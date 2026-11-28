@@ -19,6 +19,9 @@ from yadinassi.text.chars import CHARS
 from yadinassi.types.error_info import ERROR_CATEGORIES, _DIRECT_SNAPSHOT_ABI
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.values import BSLFixedArray
+from yadinassi.runtime import _Module
+from yadinassi.configuration.source_manager_modules import SourceManagers
+from yadinassi.db.metadata.source_constants_runtime import SourceConstants
 from yadinassi.types.type_qualifiers import (
     BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
     BSLNumberQualifiers, BSLStringQualifiers, BSLDateQualifiers, BSLBinaryDataQualifiers,
@@ -36,6 +39,12 @@ _LOCAL_PROPERTY_TYPES = frozenset(map(id, (
     BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
     BSLNumberQualifiers, BSLStringQualifiers, BSLDateQualifiers, BSLBinaryDataQualifiers,
 )))
+
+_QUALIFIER_PROPERTY_TYPES = frozenset(map(id, (
+    BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
+    BSLNumberQualifiers, BSLStringQualifiers, BSLDateQualifiers, BSLBinaryDataQualifiers,
+)))
+
 
 def property_receiver(context, value, *, write=False, key=None):
     kind = type(value)
@@ -72,6 +81,13 @@ def property_receiver(context, value, *, write=False, key=None):
     if (id(kind) in _LOCAL_PROPERTY_TYPES
             and getattr(context, '_verify_context', True) is False):
         return value
+    # Explicit Python embedding can use the same concrete immutable metadata
+    # values. No other verified mode receives an additional property protocol.
+    if id(kind) in _QUALIFIER_PROPERTY_TYPES:
+        vm = getattr(context, 'vm', None)
+        if vm is not None and vm.allow_extensions and vm.database_context is None:
+            context._check()
+            return value
     if kind is BSLValueList and getattr(context, '_verify_context', True) is False:
         if write:
             if key.casefold() in ('valuetype', 'типзначения', 'availablevalues', 'доступныезначения'):
@@ -89,7 +105,39 @@ def property_receiver(context, value, *, write=False, key=None):
     # concrete methods are separate. Do not admit any Python attribute read.
     if (kind is BSLFixedArray or kind is PlainFixedMap) and getattr(context, "_verify_context", True) is False:
         raise ValueError('Поле объекта не обнаружено')
+    if kind is SourceManagers or kind is SourceConstants:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            from yadinassi.execution.direct.source.python_direct_source_storage import NamespaceField
+            return NamespaceField(context, value, write=write)
+    if kind is _Module:
+        from yadinassi.execution.direct.python_direct_imports import ImportBoundary
+        if isinstance(context, ImportBoundary):
+            if write:
+                return _ModuleFieldWrite(context.bind_module_field(value, key))
+            return _ModuleFieldRead(context, value)
     raise BoundaryViolation('direct property receiver is not integrated')
+
+class _ModuleFieldRead:
+    __slots__ = ('context', 'module')
+
+    def __init__(self, context, module):
+        self.context = context
+        self.module = module
+
+    def __getitem__(self, key):
+        return self.context.read_module_field(self.module, key)
+
+
+class _ModuleFieldWrite:
+    __slots__ = ('write',)
+
+    def __init__(self, write):
+        self.write = write
+
+    def __setitem__(self, key, value):
+        self.write(value)
+
 
 class _ValueListDefaultProperties:
     __slots__ = ('value_type',)

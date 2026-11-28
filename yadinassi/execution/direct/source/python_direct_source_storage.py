@@ -36,6 +36,22 @@ def namespace(boundary,name):
     return None
 
 
+class NamespaceField:
+    """Only project-owned constant and manager namespaces support dot lookup."""
+
+    __slots__ = ('boundary', 'receiver')
+
+    def __init__(self, boundary, receiver, *, write):
+        if write:
+            check(boundary, receiver)
+            raise ValueError('source storage namespace is read-only')
+        self.boundary = boundary
+        self.receiver = receiver
+
+    def __getitem__(self, name):
+        return get(self.boundary, self.receiver, name)
+
+
 def check(boundary,value):
     boundary._check();kind=type(value);caller=boundary.vm
     if kind is SourceConstant:return check(boundary,value._owner)

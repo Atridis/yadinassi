@@ -104,6 +104,23 @@ class ExportedModuleVariableTests(unittest.TestCase):
         self.assertEqual(self.vm.execute('ThisObject.Value'), Decimal(61))
         self.assertEqual(self.vm.execute('public.Read()'), Decimal(61))
 
+    def test_self_alias_fields_use_exported_storage_during_execute(self):
+        self.initialize(MODULE + """
+            Var Result; public = ThisObject;
+            Try Message(public.Value); Except Message("alias-closed"); EndTry;
+        """)
+        self.assertEqual(self.output, ['alias-closed'])
+        self.vm.execute('Execute("Result = public.Unset = Undefined;");')
+        self.assertTrue(self.vm.execute('Result'))
+        self.vm.execute('Execute("public.Value = 61;");')
+        self.assertEqual(self.vm.execute('Value'), Decimal(61))
+        self.assertEqual(self.vm.execute('public.Value'), Decimal(61))
+        for code in ('public.Private', 'public.Missing', 'public.interpreter',
+                     'public.Private = 59;', 'public.Missing = 59;'):
+            with self.subTest(code=code), self.assertRaisesRegex(BSLError, 'Поле объекта не обнаружено'):
+                self.vm.execute(code)
+        self.assertEqual(self.vm.execute('Private'), Decimal(19))
+
     def test_unshadowed_self_names_are_read_only_and_parameter_rebinding_does_not_replace_them(self):
         self.initialize('Procedure Replace(argument) argument = 7; EndProcedure')
         for name in ('ThisObject', 'ЭтотОбъект'):

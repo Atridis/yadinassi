@@ -365,6 +365,17 @@ class ImportBoundary:
             raise ValueError('Поле объекта не обнаружено: '+name)
         return child.variables,key
 
+    def read_module_field(self,value,name):
+        if type(value) is not _Module:
+            raise BoundaryViolation('expected exact module receiver')
+        state,key=self._public_field(value,name)
+        return state[key]
+
+    def bind_module_field(self,value,name):
+        if type(value) is not _Module:
+            raise BoundaryViolation('expected exact module receiver')
+        return self.resolve_set_member(value,name)
+
     def get_member(self,value,name):
         if type(value) is not _Module:return super().get_member(value,name)
         state,key=self._public_field(value,name)
