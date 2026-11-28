@@ -7,7 +7,7 @@ import re
 from typing import Callable
 
 from yadinassi.temporal.dates import BSLDate
-from .array_index import array_offset
+from .array_index import array_delete_offset, array_offset
 from .direct_method_names import DirectMethodNames
 
 
@@ -635,6 +635,10 @@ class BSLArray(_ArrayBase):
         if position >= len(self.items):
             raise IndexError("Индекс массива вне границ")
         del self.items[int(position)]
+
+    def _bsl_proc_delete(self, index: object) -> None:
+        items = self.items
+        list.__delitem__(items, array_delete_offset(items, index))
 
     def get_member(self, name: str) -> object:
         methods = {

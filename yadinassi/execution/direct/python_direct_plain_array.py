@@ -5,7 +5,7 @@ brackets. The public BSL Get/Set operations normalize the index themselves.
 """
 from decimal import Decimal
 from yadinassi.types.direct_method_names import DirectMethodNames
-from yadinassi.types.array_index import array_offset
+from yadinassi.types.array_index import array_delete_offset, array_offset
 
 
 class PlainArray(list, DirectMethodNames):
@@ -29,9 +29,7 @@ class PlainArray(list, DirectMethodNames):
         return bounded_insert(self,index,value)
 
     def _bsl_proc_delete(self,index):
-        if type(index) is Decimal and (not index.is_finite() or index!=index.to_integral_value()):
-            raise ValueError('Ожидается целое число')
-        del self[array_offset(self,index)]
+        del self[array_delete_offset(self, index)]
 
     def _bsl_proc_find(self,value):
         if type(value) in (int,Decimal):

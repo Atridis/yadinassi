@@ -17,3 +17,9 @@ def array_offset(items, index, *, method=False):
     else:
         raise TypeError('Ожидается число')
     raise IndexError(f'Индекс массива вне границ: {index}')
+
+
+def array_delete_offset(items, index):
+    if type(index) is Decimal and (not index.is_finite() or index != index.to_integral_value()):
+        raise ValueError("Ожидается целое число")
+    return array_offset(items, index)

@@ -8,6 +8,7 @@ from weakref import WeakKeyDictionary, ref
 from decimal import Context, Decimal, DecimalException, InvalidOperation, MAX_EMAX, MIN_EMIN, Overflow, ROUND_DOWN, Rounded, localcontext
 
 from yadinassi.types.values import BSLArray, BSLObject, BSLType, HostFunction, NULL, equal, number
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.types.unique_identifiers import BSLUUID, _ZERO as _ZERO_UUID
 from .structures import BSLStructure, _key
 from yadinassi.types.type_descriptions import BSLTypeDescription, _boolean_value, _number_value, _MAX_NUMBER_DIGITS
@@ -587,6 +588,16 @@ class BSLValueTreeColumnCollection(BSLObject):
             column.width = Decimal(0)
         self.items.clear()
 
+    _bsl_proc_clear = clear
+
+    def _bsl_proc_delete(self, column):
+        from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
+        # Linux deletion already validates the touched graph. Other targets
+        # use the ordinary schema mutation with the same domain admission.
+        if current_native_target() != LINUX_8_3_27_1508:
+            self.table._clear_graph()
+        self.delete(_bsl_tree_number(column))
+
     def get_method(self, name):
         if name.casefold() in ("clear", "очистить", "delete", "удалить"):
             from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
@@ -646,11 +657,15 @@ class BSLValueTreeRow(BSLObject):
     def _bsl_value_get(self, index):
         # Python can inject a colliding key; indexing the dict would run its
         # equality hook. Inspect only this row before looking up the cell.
+        self._check_direct_cell_keys()
+        return self.get(index)
+
+    def _check_direct_cell_keys(self, width=None):
         cells = self.cells
-        if type(cells) is not dict or any(type(key) is not BSLValueTreeColumn for key in cells):
+        if (type(cells) is not dict or (width is not None and len(cells) != width)
+                or any(type(key) is not BSLValueTreeColumn or key.table is not self.tree for key in cells)):
             from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
             raise BoundaryViolation("foreign ValueTree cell key")
-        return self.get(index)
 
     _bsl_proc_get = _bsl_value_get
 
@@ -658,6 +673,10 @@ class BSLValueTreeRow(BSLObject):
         self._live()
         column = self.tree.columns.get(index)
         self.cells[column] = _adjust(column.value_type, value)
+
+    def _bsl_proc_set(self, index, value):
+        self._check_direct_cell_keys()
+        self.set(index, value)
 
     def get_index(self, index):
         self._live()
@@ -885,6 +904,9 @@ class BSLValueTreeRowCollection(BSLObject):
         if destination != position:
             self.items.insert(destination, self.items.pop(position))
 
+    def _bsl_proc_move(self, row, offset):
+        self.move(_bsl_tree_number(row), _bsl_tree_number(offset))
+
     def sort(self, *arguments):
         if not 1 <= len(arguments) <= 3:
             raise TypeError("Неверное количество параметров (Сортировать)")
@@ -894,6 +916,8 @@ class BSLValueTreeRowCollection(BSLObject):
 
     def index_of(self, row):
         return self._index_of(row)
+
+    _bsl_value_indexof = _bsl_proc_indexof = index_of
 
     def _index_of(self, row, *, admit=None):
         self._live()
@@ -910,10 +934,15 @@ class BSLValueTreeRowCollection(BSLObject):
         """First scalar match in row-major, optionally depth-first hierarchy order."""
         return self._find(value, columns, recursive)
 
-    def _find(self, value, columns="", recursive=False, *, admit=None):
+    def _bsl_value_find(self, value, columns="", recursive=False):
+        return self._find(value, columns, recursive, direct=True)
+
+    _bsl_proc_find = _bsl_value_find
+
+    def _find(self, value, columns="", recursive=False, *, admit=None, direct=False):
         self._live()
         budget = _SearchBudget()
-        if admit is not None:
+        if direct or admit is not None:
             value = _bsl_tree_number(value)
             recursive = _bsl_tree_number(recursive)
         query_units = _search_scalar(value, budget)
@@ -983,6 +1012,8 @@ class BSLValueTreeRowCollection(BSLObject):
             if type(row) is not BSLValueTreeRow or row.tree is not self.tree or row.collection is not collection:
                 raise ValueError("Строка не принадлежит коллекции поиска дерева")
             row._live()
+            if direct:
+                row._check_direct_cell_keys(len(self.tree.columns.items))
             if type(row.cells) is not dict:
                 raise ValueError("Неверные ячейки строки поиска дерева")
             if type(row.depth) is not int or not 0 <= row.depth <= _MAX_DEPTH:
@@ -990,7 +1021,7 @@ class BSLValueTreeRowCollection(BSLObject):
             values = []
             for column in selected:
                 cell = row.cells[column]
-                if admit is not None and type(cell) is int:
+                if (direct or admit is not None) and type(cell) is int:
                     cell = _bsl_tree_number(cell)
                 _search_scalar(cell, budget)
                 budget.charge(query_units)
@@ -1015,18 +1046,30 @@ class BSLValueTreeRowCollection(BSLObject):
         """Native-backed scalar search; membership snapshot, shared live rows."""
         return self._find_rows(filters, recursive)
 
-    def _find_rows(self, filters, recursive=False, *, admit=None):
+    def _bsl_value_findrows(self, filters, recursive=False):
+        return self._find_rows(filters, recursive, direct=True)
+
+    _bsl_proc_findrows = _bsl_value_findrows
+
+    def _find_rows(self, filters, recursive=False, *, admit=None, direct=False):
         self._live()
-        if type(filters) is not BSLStructure:
+        if type(filters) is BSLStructure:
+            fields = filters._items
+        elif direct:
+            from yadinassi.execution.codegen.direct_structure import _DirectStructure
+            if type(filters) is not _DirectStructure:
+                raise TypeError("Ожидается Структура отбора")
+            fields = filters
+        else:
             raise TypeError("Ожидается Структура отбора")
-        if len(filters._items) > _MAX_COLUMNS or len(self.tree.columns.items) > _MAX_COLUMNS:
+        if len(fields) > _MAX_COLUMNS or len(self.tree.columns.items) > _MAX_COLUMNS:
             raise ValueError("ДеревоЗначений: превышен предел колонок поиска Yadinassi")
         budget = _SearchBudget()
-        if admit is not None:
+        if direct or admit is not None:
             recursive = _bsl_tree_number(recursive)
         recursive = _search_recursive(recursive, budget)
         result = BSLArray()
-        if not filters._items:
+        if not fields:
             return result
 
         # Resolve every field before any empty-receiver shortcut or cell scan.
@@ -1034,12 +1077,12 @@ class BSLValueTreeRowCollection(BSLObject):
         columns = {_search_name(column.name, budget): column
                    for column in self.tree.columns.items}
         selected = []
-        for name, value in filters._items.values():
+        for name, value in dict.values(fields):
             key = _search_name(name, budget)
             column = columns.get(key)
             if column is None:
                 raise ValueError("Колонка поиска дерева не найдена")
-            if admit is not None and type(value) is int:
+            if (direct or admit is not None) and type(value) is int:
                 value = _bsl_tree_number(value)
             selected.append((column, value))
         prepared = [(column, value, _search_scalar(value, budget))
@@ -1065,6 +1108,8 @@ class BSLValueTreeRowCollection(BSLObject):
             if type(row) is not BSLValueTreeRow or row.tree is not self.tree or row.collection is not collection:
                 raise ValueError("Строка не принадлежит коллекции поиска дерева")
             row._live()
+            if direct:
+                row._check_direct_cell_keys(len(columns))
             if row.depth > _MAX_DEPTH:
                 raise ValueError("ДеревоЗначений: превышена глубина поиска Yadinassi")
             values = []
@@ -1072,7 +1117,7 @@ class BSLValueTreeRowCollection(BSLObject):
             # Charge both operands before equality, including repeated query text.
             for column, query, units in prepared:
                 value = row.cells[column]
-                if admit is not None and type(value) is int:
+                if (direct or admit is not None) and type(value) is int:
                     value = _bsl_tree_number(value)
                 _search_scalar(value, budget)
                 budget.charge(units)
@@ -1091,10 +1136,20 @@ class BSLValueTreeRowCollection(BSLObject):
 
     def load_column(self, source, column):
         """Load the local prefix only; resource limits are local Yadinassi policy."""
-        self._live()
         if type(source) is not BSLArray:
             raise TypeError("ДеревоЗначений: источник загрузки должен быть Массивом")
-        if type(source.items) is not list or len(source.items) > _MAX_ROWS:
+        self._load_column(source.items, column)
+
+    def _bsl_proc_loadcolumn(self, source, column):
+        if type(source) is BSLArray:
+            source = source.items
+        elif type(source) is not PlainArray:
+            raise TypeError("ДеревоЗначений: источник загрузки должен быть Массивом")
+        self._load_column(source, _bsl_tree_number(column), direct=True)
+
+    def _load_column(self, items, column, *, direct=False):
+        self._live()
+        if type(items) not in (list, PlainArray) or len(items) > _MAX_ROWS:
             raise ValueError("ДеревоЗначений: источник вне границ загрузки Yadinassi")
         columns = self.tree.columns.items
         if type(columns) is not list or type(self.items) is not list:
@@ -1131,25 +1186,34 @@ class BSLValueTreeRowCollection(BSLObject):
         # Resolve before empty-receiver shortcuts: unknown columns still fail.
         if selected is None:
             raise ValueError("Колонка загрузки дерева не найдена")
-        for position in range(min(len(source.items), len(self.items))):
+        width = len(columns)
+        for position in range(min(len(items), len(self.items))):
             row = self.items[position]
             if (type(row) is not BSLValueTreeRow or row.tree is not self.tree
                     or row.collection is not self):
                 raise ValueError("Строка не принадлежит коллекции загрузки дерева")
             row._live()
+            if direct:
+                row._check_direct_cell_keys(width)
             if type(row.cells) is not dict or selected not in row.cells:
                 raise ValueError("Неверные ячейки строки загрузки дерева")
             # Existing cell conversion; untyped cells retain object references.
             # Sequential writes on converter failure are local policy, not a
             # native partial-error guarantee from the 45 measured cases.
             # Do not inspect excess source entries or descend into child rows.
-            row.cells[selected] = _adjust(selected.value_type, source.items[position])
+            row.cells[selected] = _adjust(selected.value_type, items[position])
 
     def total(self, column, recursive=False):
         """Native32-backed totals; limits and corrupt-graph rejection are local policy."""
         return self._total(column, recursive)
 
-    def _total(self, column, recursive=False, *, admit=None):
+    def _bsl_value_total(self, column, recursive=False):
+        return self._total(_bsl_tree_number(column), _bsl_tree_number(recursive),
+                           direct=True)
+
+    _bsl_proc_total = _bsl_value_total
+
+    def _total(self, column, recursive=False, *, admit=None, direct=False):
         if (type(self.tree) is not BSLValueTree
                 or (self.parent is not None and type(self.parent) is not BSLValueTreeRow)):
             raise ValueError("ДеревоЗначений: неверный получатель итога")
@@ -1235,6 +1299,8 @@ class BSLValueTreeRowCollection(BSLObject):
                     or row.collection is not collection or row.parent is not collection.parent):
                 raise ValueError("ДеревоЗначений: чужая строка итога")
             row._live()
+            if direct:
+                row._check_direct_cell_keys(len(columns))
             parent = collection.parent
             if parent is not None and (type(parent.depth) is not int or not 0 <= parent.depth < _MAX_DEPTH):
                 raise ValueError("ДеревоЗначений: неверная глубина родителя итога")
@@ -1256,7 +1322,7 @@ class BSLValueTreeRowCollection(BSLObject):
                     value = Decimal(int(cell))
                 elif type(cell) is Decimal:
                     value = cell
-                elif admit is not None and type(cell) is int:
+                elif (direct or admit is not None) and type(cell) is int:
                     value = _bsl_tree_number(cell)
                 elif kinds == frozenset((BSLType.NUMBER,)):
                     raise TypeError("ДеревоЗначений: нечисловая ячейка итога")
@@ -1298,7 +1364,12 @@ class BSLValueTreeRowCollection(BSLObject):
         """Local-row value snapshot; cells are shared, array membership is not."""
         return self._unload_column(column)
 
-    def _unload_column(self, column, *, admit=None):
+    def _bsl_value_unloadcolumn(self, column):
+        return self._unload_column(_bsl_tree_number(column), direct=True)
+
+    _bsl_proc_unloadcolumn = _bsl_value_unloadcolumn
+
+    def _unload_column(self, column, *, admit=None, direct=False):
         self._live()
         columns = self.tree.columns.items
         if type(columns) is not list or type(self.items) is not list:
@@ -1345,6 +1416,8 @@ class BSLValueTreeRowCollection(BSLObject):
                     or row.collection is not self):
                 raise ValueError("Строка не принадлежит коллекции выгрузки дерева")
             row._live()
+            if direct:
+                row._check_direct_cell_keys(len(columns))
             if type(row.cells) is not dict:
                 raise ValueError("Неверные ячейки строки выгрузки дерева")
             # Opaque references: no equality, copying, conversion or descendant walk.
@@ -1378,6 +1451,51 @@ class BSLValueTreeRowCollection(BSLObject):
             return BSLValueTreeRowCollection.clear(target)
         self._live()
         self._remove_subtrees(self.items)
+        self.items.clear()
+
+    def _bsl_proc_clear(self):
+        target = self._clear_target()
+        if target is not None:
+            return target._bsl_proc_clear()
+        tree = self.tree
+        if (type(tree) is not BSLValueTree
+                or (self.parent is None and tree.rows is not self)
+                or (self.parent is not None and (type(self.parent) is not BSLValueTreeRow
+                    or self.parent.rows is not self or self.parent.tree is not tree))
+                or (entries := _registry_owned_entries(tree._all_rows, tree)) is None):
+            raise ValueError("Неверная коллекция очистки строк")
+
+        self._live()
+
+        # Validate only this collection and its descendants before detaching
+        # them; no walk through siblings, columns or opaque cell values.
+        removed = []
+        seen = set()
+        pending = [self]
+        while pending:
+            collection = pending.pop()
+            if type(collection.items) is not list or len(collection.items) > _MAX_ROWS:
+                raise ValueError("Неверная коллекция очистки строк")
+            for row in collection.items:
+                identity = id(row)
+                saved = entries.get(identity)
+                if (type(row) is not BSLValueTreeRow or identity in seen
+                        or len(seen) >= _MAX_ROWS or row.collection is not collection
+                        or row.parent is not collection.parent or row.tree is not tree
+                        or row._deleted is not False or type(saved) is not ref or saved() is not row
+                        or type(row.cells) is not dict or type(row.rows) is not BSLValueTreeRowCollection
+                        or row.rows.tree is not tree or row.rows.parent is not row
+                        or row.rows._columns_clear_forward is not False):
+                    raise ValueError("Неверная строка очистки дерева")
+                seen.add(identity)
+                removed.append(row)
+                pending.append(row.rows)
+
+        for row in removed:
+            row.rows.items.clear()
+            row.cells.clear()
+            row._deleted = True
+            del tree._all_rows[row]
         self.items.clear()
 
     def get_member(self, name):

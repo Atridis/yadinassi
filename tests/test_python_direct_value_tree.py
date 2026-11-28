@@ -38,6 +38,91 @@ class DirectValueTreeTests(unittest.TestCase):
         self.assertIs(vm.execute_prepared(prepared),second)
         self.assertIsNone(vm.execute('R.Rows.Find("hit","Name",True)'))
 
+    def test_direct_tree_search_inside_eval_preserves_rows_and_bilingual_methods(self):
+        vm = self.vm()
+        vm.execute('T=New ValueTree; T.Columns.Add("Key"); '
+                   'A=T.Rows.Add(); A.Key="hit"; B=A.Rows.Add(); B.Key="hit"; '
+                   'C=T.Rows.Add(); C.Key="miss"; Filter=New Structure("Key","hit");')
+        rows = vm.execute('Eval("T.Rows.FindRows(Filter, True)")')
+        self.assertEqual(rows.items, [vm.variables['a'], vm.variables['b']])
+        shallow = vm.execute('T.Rows.НайтиСтроки(Filter)')
+        self.assertEqual(shallow.items, [vm.variables['a']])
+        self.assertIs(vm.execute('A.Rows.Найти("hit", "Key", True)'), vm.variables['b'])
+
+    def test_direct_tree_aggregate_and_unload_only_visit_selected_depth(self):
+        vm = self.vm()
+        vm.execute('T=New ValueTree; T.Columns.Add("Amount"); '
+                   'A=T.Rows.Add(); A.Amount=3; B=A.Rows.Add(); B.Amount=5;')
+        self.assertEqual(vm.execute('T.Rows.Total("Amount", True)'), 8)
+        self.assertEqual(vm.execute('T.Rows.Итог(0)'), 3)
+        self.assertEqual(vm.execute('T.Rows.ВыгрузитьКолонку(0)').items, [3])
+        self.assertEqual(vm.execute('A.Rows.UnloadColumn("Amount")').items, [5])
+
+    def test_direct_tree_load_and_set_preserve_local_rows_and_shared_values(self):
+        vm = self.vm()
+        vm.execute('T=New ValueTree; T.Columns.Add("Id"); A=T.Rows.Add(); '
+                   'B=A.Rows.Add(); B.Id="child"; V=New Array; Cell=New Array; '
+                   'Cell.Add("before"); V.Add(Cell);')
+        vm.execute('T.Rows.LoadColumn(V, 0);')
+        vm.execute('V.Set(0, "replacement"); Cell.Set(0, "shared");')
+        self.assertEqual(vm.execute('A.Id.Get(0)'), 'shared')
+        self.assertEqual(vm.execute('B.Id'), 'child')
+        vm.execute('Execute("T.Rows.ЗагрузитьКолонку(V, ""Id"");");')
+        self.assertEqual(vm.execute('A.Id'), 'replacement')
+        vm.execute('A.Установить(0, "written");')
+        self.assertEqual(vm.execute('A.Id'), 'written')
+
+    def test_direct_row_move_and_index_share_live_rows(self):
+        vm = self.vm()
+        vm.execute('T=New ValueTree; R=T.Rows.Add(); S=T.Rows.Add(); Child=R.Rows.Add();')
+        self.assertEqual(vm.execute('T.Rows.IndexOf(S)'), 1)
+        self.assertEqual(vm.execute('T.Rows.Индекс(Child)'), -1)
+        vm.execute('T.Rows.Сдвинуть(S, -1);')
+        self.assertIs(vm.execute('T.Rows.Get(0)'), vm.variables['s'])
+        vm.execute('T.Rows.Move(0, 1);')
+        self.assertEqual(vm.execute('T.Rows.IndexOf(S)'), 1)
+
+    def test_direct_projection_result_arrays_delete_without_mutating_source(self):
+        vm = self.vm()
+        vm.execute('T=New ValueTree; T.Columns.Add("Id"); A=T.Rows.Add(); A.Id="one"; '
+                   'R=T.Rows.FindRows(New Structure("Id","one")); V=T.Rows.UnloadColumn("Id");')
+        vm.execute('R.Delete(0); V.Удалить(0);')
+        self.assertEqual(vm.execute('R.Count() + V.Count()'), 0)
+        self.assertEqual(vm.execute('A.Id'), 'one')
+        self.assertEqual(vm.execute('T.Rows.Count()'), 1)
+
+    def test_direct_clear_rows_preserves_schema_and_untouched_siblings(self):
+        vm = self.vm()
+        vm.execute('T=New ValueTree; T.Columns.Add("Id"); A=T.Rows.Add(); '
+                   'B=A.Rows.Add(); G=B.Rows.Add(); G.Id="removed"; '
+                   'S=T.Rows.Add(); S.Id="kept"; '
+                   'For I=1 To 256 Do S.Rows.Add(); EndDo;')
+        tree = vm.variables['t']
+        sibling = vm.variables['s']
+        # Opaque to the operation: only A's descendants can be detached.
+        with patch.object(sibling.rows, 'items', tuple(sibling.rows.items)):
+            vm.execute('A.Rows.Очистить();')
+        self.assertEqual(vm.execute('A.Rows.Count()'), 0)
+        self.assertEqual(vm.execute('S.Rows.Count()'), 256)
+        self.assertEqual(vm.execute('S.Id'), 'kept')
+        with self.assertRaises(BSLError):
+            vm.execute('G.Id')
+        vm.execute('T.Rows.Clear();')
+        self.assertEqual(vm.execute('T.Rows.Count()'), 0)
+        self.assertEqual(vm.execute('T.Columns.Count()'), 1)
+        self.assertEqual(len(tree._all_rows), 0)
+
+    def test_direct_column_mutations_use_concrete_schema(self):
+        vm = Interpreter(native_target='linux-8.3.27.1508')
+        self.addCleanup(vm.close)
+        vm.execute('T=New ValueTree; T.Columns.Add("Id"); T.Columns.Add("Other"); '
+                   'A=T.Rows.Add(); A.Id="kept";')
+        vm.execute('T.Columns.Удалить("Other");')
+        self.assertEqual(vm.execute('A.Id'), 'kept')
+        self.assertEqual(vm.execute('T.Columns.Count()'), 1)
+        vm.execute('T.Rows.Clear(); T.Columns.Clear();')
+        self.assertEqual(vm.execute('T.Columns.Count() + T.Rows.Count()'), 0)
+
     def test_find_checks_only_the_rows_it_reaches(self):
         vm=self.vm();tree,first=self.setup_tree(vm)
         last=tree.rows.add();last.cells={}
