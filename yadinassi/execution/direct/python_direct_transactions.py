@@ -113,6 +113,17 @@ def check_current_root_if_present(backend):
     owner.check_catalog_family()
     return owner
 
+def require_manager_family(catalogs, *, documents=None):
+    """Authorize standalone storage entry, never a source-owned manager."""
+    owner = _ROOT_OWNER.get()
+    if type(owner) is not _Owner or owner.catalogs is not catalogs:
+        raise BoundaryViolation('unregistered or foreign database receiver')
+    if documents is not None and owner.vm._documents is not documents:
+        raise BoundaryViolation('unregistered or foreign database receiver')
+    owner.check_origin()
+    owner.check_catalog_family()
+
+
 def require_preparation_origin(backend,*,expected=None):
     owner=_ROOT_OWNER.get()
     if owner is None and expected is None:raise BackendError("unsupported")

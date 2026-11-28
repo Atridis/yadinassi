@@ -22,6 +22,71 @@ class DirectDatabaseTests(unittest.TestCase):
         self.addCleanup(vm.close)
         return vm
 
+    def test_standalone_managers_create_detached_objects_and_typed_empty_refs(self):
+        from yadinassi.db.catalog.catalogs import BSLCatalogObject
+        from yadinassi.db.document.documents import BSLDocumentObject
+
+        for path, create, empty, object_type in (
+            ('Catalogs.Склады', 'CreateItem', 'EmptyRef', BSLCatalogObject),
+            ('Справочники.Склады', 'СоздатьЭлемент', 'ПустаяСсылка', BSLCatalogObject),
+            ('Documents.Receipt', 'CreateDocument', 'EmptyRef', BSLDocumentObject),
+            ('Документы.Receipt', 'СоздатьДокумент', 'ПустаяСсылка', BSLDocumentObject),
+        ):
+            text = f'M = {path}; A = M.{create}(); B = M.{create}(); E = M.{empty}();'
+            for prepared in (False, True):
+                with self.subTest(path=path, prepared=prepared):
+                    if prepared:
+                        self.vm.execute_prepared(self.vm.prepare(text))
+                    else:
+                        self.vm.execute(text)
+                    values = self.vm.variables
+                    self.assertIs(type(values['a']), object_type)
+                    self.assertTrue(values['a'].is_new())
+                    self.assertIsNot(values['a'], values['b'])
+                    self.assertTrue(values['e'].is_empty())
+                    self.assertIs(values['e'].value_type, values['m']._value_type)
+
+    def test_standalone_manager_lookup_rebinds_but_foreign_manager_calls_do_not(self):
+        for root, path, create in (
+            ('_catalogs', 'Catalogs.Склады', 'CreateItem'),
+            ('_documents', 'Documents.Receipt', 'CreateDocument'),
+        ):
+            with self.subTest(root=root):
+                other = self.interpreter()
+                prepare = self.vm.prepare(f'M = {path}; A = M.{create}(); E = M.EmptyRef();')
+                self.vm.execute_prepared(prepare)
+                other.execute_prepared(prepare)
+                self.assertIsNot(self.vm.variables['m'], other.variables['m'])
+                self.assertIs(getattr(other.variables['m'], root), getattr(other, root))
+                other.variables['foreign'] = self.vm.variables['m']
+                for call in (f'A = Foreign.{create}();', 'A = Foreign.EmptyRef();'):
+                    with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                        other.execute(call)
+
+    def test_direct_detached_object_fields_and_sections_do_not_open_posting_runtime(self):
+        from yadinassi.db.document.documents import BSLDocuments
+
+        text = ('A = Catalogs.Номенклатура.CreateItem(); A.Наименование = "Item"; '
+                'D = Documents.Receipt.CreateDocument(); D.Номер = "5"; '
+                'Title = A.Description; Number = D.Number; C = A.Склады; L = D.Lines;')
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                with patch.object(BSLDocuments, 'posting_runtime',
+                                  side_effect=AssertionError('ordinary header read loaded posting')):
+                    if prepared:
+                        self.vm.execute_prepared(self.vm.prepare(text))
+                    else:
+                        self.vm.execute(text)
+                state = self.vm.variables
+                self.assertEqual(state['title'], 'Item')
+                self.assertEqual(state['number'], '5')
+                self.assertIs(state['c'], state['a']._sections['склады'])
+                self.assertIs(state['l'], state['d']._sections['lines'])
+                other = self.interpreter()
+                other.variables['foreign'] = state['d']
+                with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                    other.execute('Foreign.Number = "other";')
+
     def test_objects_fields_sections_and_no_argument_add(self):
         self.vm.execute('A=Catalogs.Номенклатура.CreateItem(); A.Description=" Item "; Row=A.Склады.Add(); N=A.Склады.Count();')
         self.assertEqual(self.vm.variables['a'].get_member('Description'),' Item ')

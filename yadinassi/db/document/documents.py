@@ -159,6 +159,14 @@ class BSLDocumentManager(BSLObject):
     def _ref(self,record): return BSLDocumentReference(self._value_type,record,self._metadata,self._read_member,self._get_object)
     def _section_type(self,schema,family): return BSLDocumentSectionType(self._schema.identity,schema.identity,schema.name,self._documents._metadata,family)
     def empty_ref(self): return self._ref(_ZERO)
+
+    def _bsl_value_emptyref(self):
+        from yadinassi.execution.direct.python_direct_transactions import require_manager_family
+        require_manager_family(self._catalogs, documents=self._documents)
+        return self.empty_ref()
+
+    _bsl_proc_emptyref = _bsl_value_emptyref
+
     def get_ref(self,uuid=_OMITTED):
         if uuid is _OMITTED or uuid is None: uuid = BSLUUID()
         if type(uuid) is not BSLUUID: raise TypeError('GetRef requires UUID')
@@ -266,6 +274,14 @@ class BSLDocumentManager(BSLObject):
     def create_document(self):
         if not self._writable(): raise BackendError('unsupported')
         return BSLDocumentObject(self)
+
+    def _bsl_value_createdocument(self):
+        from yadinassi.execution.direct.python_direct_transactions import require_manager_family
+        require_manager_family(self._catalogs, documents=self._documents)
+        return self.create_document()
+
+    _bsl_proc_createdocument = _bsl_value_createdocument
+
     def find_by_number(self,number):
         if type(number) is not str: raise TypeError('Number requires String')
         view = self._view()
@@ -410,11 +426,16 @@ class BSLDocumentObject(BSLObject):
                    'setnewobjectref':self.set_new_object_ref,'установитьссылкунового':self.set_new_object_ref,
                    'metadata':lambda:self._manager._metadata,'метаданные':lambda:self._manager._metadata}
         if key in methods: return HostFunction(name,methods[key])
+        return self[name]
+
+    def __getitem__(self,name):
+        key = _name(name)
         if key in self._sections: return self._sections[key]
-        posting = self._manager._documents.posting_runtime()
-        if posting is not None:
-            if key in ('additionalproperties','дополнительныесвойства'): return self._additional_properties
-            if key in ('registerrecords','движения'): return posting.movements(self)
+        if key in ('additionalproperties','дополнительныесвойства','registerrecords','движения'):
+            posting = self._manager._documents.posting_runtime()
+            if posting is not None:
+                if key in ('additionalproperties','дополнительныесвойства'): return self._additional_properties
+                return posting.movements(self)
         return _field(self._values,name)
     def set_member(self,name,value):
         if self._pending_write is not None: raise BackendError('uncertain_commit')
@@ -429,6 +450,8 @@ class BSLDocumentObject(BSLObject):
             field = next(f for f in self._manager._schema.fields if f.name.casefold() == key)
             value = self._manager._assigned(field,value)
         self._values[key] = value
+    __setitem__ = set_member
+
     def __str__(self): raise ValueError('document object presentation is unsupported')
 
 

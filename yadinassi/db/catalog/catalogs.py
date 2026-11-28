@@ -96,6 +96,14 @@ class BSLCatalogManager(BSLObject):
     def _key(self,record):return CatalogKey(self._catalogs._metadata._database_id,self._schema.identity,record)
     def _ref(self,record):return BSLCatalogReference(self._value_type,record,self._metadata,self._read_member,self._get_object)
     def empty_ref(self):return self._ref(_ZERO)
+
+    def _bsl_value_emptyref(self):
+        from yadinassi.execution.direct.python_direct_transactions import require_manager_family
+        require_manager_family(self._catalogs)
+        return self.empty_ref()
+
+    _bsl_proc_emptyref = _bsl_value_emptyref
+
     def get_ref(self,uuid=_OMITTED):
         if uuid is _OMITTED or uuid is None:uuid=BSLUUID()
         if type(uuid) is not BSLUUID:raise TypeError('GetRef requires UUID')
@@ -215,6 +223,14 @@ class BSLCatalogManager(BSLObject):
     def create_item(self):
         if not self._backend.capabilities().catalog_create:raise BackendError('unsupported')
         return BSLCatalogObject(self)
+
+    def _bsl_value_createitem(self):
+        from yadinassi.execution.direct.python_direct_transactions import require_manager_family
+        require_manager_family(self._catalogs)
+        return self.create_item()
+
+    _bsl_proc_createitem = _bsl_value_createitem
+
     def create_folder(self):
         if self._schema.hierarchy != "groups_v1": raise BackendError("unsupported")
         result=self.create_item();result._values["isfolder"]=True
@@ -544,6 +560,10 @@ class BSLCatalogObject(BSLObject):
             'setnewobjectref':self.set_new_object_ref,'установитьссылкунового':self.set_new_object_ref,
             'metadata':lambda:self._manager._metadata,'метаданные':lambda:self._manager._metadata}
         if key in methods:return HostFunction(name,methods[key])
+        return self[name]
+
+    def __getitem__(self,name):
+        key=name.casefold()
         if key in self._sections:return self._sections[key]
         if key in ('ref','ссылка') and self._revision is None and self._pending_write is not None:
             from yadinassi.configuration.configuration_accumulation_references import InventoryConfiguration
@@ -585,6 +605,8 @@ class BSLCatalogObject(BSLObject):
             f=next(f for f in self._manager._schema.fields if f.name.casefold()==key)
             value=self._manager._assigned(f,value)
         self._values[key]=value
+    __setitem__ = set_member
+
     def __str__(self):return self._values['description']
 
 

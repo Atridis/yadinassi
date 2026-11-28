@@ -46,6 +46,8 @@ def field_assignment(emit, node, value):
 
 
 _ALIASES = {
+    'пустаяссылка': 'emptyref', 'создатьэлемент': 'createitem',
+    'создатьдокумент': 'createdocument',
     'количество': 'count', 'вграница': 'ubound', 'добавить': 'add',
     'очистить': 'clear', 'получить': 'get', 'установить': 'set',
     'получитьгруппы': 'getgroups',

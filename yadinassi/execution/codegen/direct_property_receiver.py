@@ -20,6 +20,9 @@ from yadinassi.types.error_info import ERROR_CATEGORIES, _DIRECT_SNAPSHOT_ABI
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.values import BSLFixedArray
 from yadinassi.runtime import _Module
+from yadinassi.db.catalog.catalogs import BSLCatalogObject, BSLCatalogs
+from yadinassi.db.document.documents import BSLDocumentObject, BSLDocuments
+from yadinassi.execution.direct.python_direct_database import CatalogBoundary
 from yadinassi.configuration.source_manager_modules import SourceManagers
 from yadinassi.db.metadata.source_constants_runtime import SourceConstants
 from yadinassi.types.type_qualifiers import (
@@ -110,6 +113,13 @@ def property_receiver(context, value, *, write=False, key=None):
         if isinstance(context, SourceBoundary):
             from yadinassi.execution.direct.source.python_direct_source_storage import NamespaceField
             return NamespaceField(context, value, write=write)
+    if ((kind is BSLCatalogs or kind is BSLDocuments)
+            and isinstance(context, CatalogBoundary) and context.vm.database_context is not None):
+        return _StandaloneManagerField(context, value, write=write)
+    if ((kind is BSLCatalogObject or kind is BSLDocumentObject)
+            and getattr(context, '_known_method_db', False) and context.policy is None):
+        context._catalog_owner(value, verify=False)
+        return value
     if kind is _Module:
         from yadinassi.execution.direct.python_direct_imports import ImportBoundary
         if isinstance(context, ImportBoundary):
@@ -117,6 +127,21 @@ def property_receiver(context, value, *, write=False, key=None):
                 return _ModuleFieldWrite(context.bind_module_field(value, key))
             return _ModuleFieldRead(context, value)
     raise BoundaryViolation('direct property receiver is not integrated')
+
+class _StandaloneManagerField:
+    """Read metadata-defined names on the two standalone manager roots."""
+
+    __slots__ = ('value',)
+
+    def __init__(self, context, value, *, write):
+        context._catalog_owner(value, verify=context._verify_context)
+        if write:
+            raise ValueError('Свойство недоступно для записи')
+        self.value = value
+
+    def __getitem__(self, key):
+        return self.value.get_index(key)
+
 
 class _ModuleFieldRead:
     __slots__ = ('context', 'module')
