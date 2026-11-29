@@ -488,7 +488,7 @@ class Emit:
 
 
 def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fragment=False,require_value=False,
-                   owned=False,module_names=(),external_names=(),current_module=False,reference_names=(),meter_loops=False,retain_generated=True,source_scopes=False,source_dispatch=False,scalar_routines=False,shadowable_externals=(),value_services=(),constructor_profile=None,catalog_budget=False,bound_constructors=(),configuration_dispatch=False,standalone_metadata=()):
+                   owned=False,module_names=(),external_names=(),current_module=False,reference_names=(),meter_loops=False,retain_generated=True,source_scopes=False,source_dispatch=False,scalar_routines=False,shadowable_externals=(),value_services=(),constructor_profile=None,catalog_budget=False,bound_constructors=(),configuration_dispatch=False,standalone_metadata=(),server_services=()):
     filename=source_name or (program[0].token.source if program else '<строка>')
     compiler=Emit(filename)
     compiler.has_jumps=any(type(n) is b.Goto for n in nodes) if nodes else direct_goto.has_goto(program)
@@ -538,6 +538,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
                                   if node.execution_context=='server'}
         compiler.server_services.update(key for key,module in getattr(vm,'_direct_routine_modules',{}).items()
                                        if key in module.server_names)
+    compiler.server_services.update(server_services)
     routines=declarations if owned else [node for node in declarations if node.execution_context=='client' and not node.is_dual]
     compiler.reference_services.update(node.name.casefold() for node in declarations
                                        if node not in routines and any(not param.by_value for param in node.parameters))
@@ -647,11 +648,12 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
 
 
 def compile_owned(program, *, source_text, source_name, module_names=(), external_names=(),
-                  exports=False, retain_generated=True, current_module=False, reference_names=(), meter_loops=False, source_scopes=False, source_dispatch=False, scalar_routines=False, shadowable_externals=(), value_services=(), constructor_profile=None, catalog_budget=False, bound_constructors=(),configuration_dispatch=False):
+                  exports=False, retain_generated=True, current_module=False, reference_names=(), meter_loops=False, source_scopes=False, source_dispatch=False, scalar_routines=False, shadowable_externals=(), value_services=(), constructor_profile=None, catalog_budget=False, bound_constructors=(),configuration_dispatch=False,server_services=()):
     if shadowable_externals and not (source_scopes and source_dispatch):
         raise ValueError('shadowable external names require a source scope')
     return compile_module(None,program,(),source_text,source_name,_exports=exports,owned=True,
                           module_names=module_names,external_names=external_names,
                           current_module=current_module,reference_names=reference_names,
                           meter_loops=meter_loops,retain_generated=retain_generated,source_scopes=source_scopes,source_dispatch=source_dispatch,scalar_routines=scalar_routines,
-                          shadowable_externals=shadowable_externals,value_services=value_services,constructor_profile=constructor_profile,catalog_budget=catalog_budget,bound_constructors=bound_constructors,configuration_dispatch=configuration_dispatch)
+                          shadowable_externals=shadowable_externals,value_services=value_services,constructor_profile=constructor_profile,catalog_budget=catalog_budget,bound_constructors=bound_constructors,configuration_dispatch=configuration_dispatch,
+                          server_services=server_services)

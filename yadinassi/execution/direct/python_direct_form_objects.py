@@ -1,10 +1,12 @@
 """Exact current-form public model protocol, not arbitrary Python reflection."""
+from contextvars import ContextVar
 from yadinassi.forms.form_model import (BSLFormItems,BSLFormCommands,BSLFormField,BSLFormTable,
                          BSLFormGroup,BSLFormButton,BSLFormCommand,BSLFormAttribute,FORM_FIELD_VIEWS)
 from yadinassi.forms.form_tables import BSLFormDataCollection,BSLFormDataCollectionItem
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.values import HostFunction, _DIRECT_COLLECTION_CLASS_ABI
 from yadinassi.types.type_descriptions import BSLTypeDescription
+ACTIVE_EVENT = ContextVar('direct_form_event', default=None)
 COLLECTIONS=(BSLFormItems,BSLFormCommands)
 CONTROLS=(BSLFormField,BSLFormTable,BSLFormGroup,BSLFormButton,BSLFormCommand,BSLFormAttribute,FORM_FIELD_VIEWS)
 KINDS=(BSLFormAttribute,BSLTypeDescription)+COLLECTIONS+CONTROLS+(BSLFormDataCollection,BSLFormDataCollectionItem)
@@ -85,3 +87,38 @@ def method(context,value,name):
             return function(*args)
         finally:context._check()
     return invoke
+
+
+def bind_model_method(value, implementation):
+    context = ACTIVE_EVENT.get()
+    if context is None:
+        raise BoundaryViolation('no active direct form event')
+    context._check()
+    require(context.session, value)
+    def invoke(*args):
+        context._check()
+        require(context.session, value)
+        try:
+            return implementation(value, *args)
+        finally:
+            context._check()
+    return invoke
+
+
+class ControlProperty:
+    __slots__ = ('context', 'control', 'write')
+
+    def __init__(self, context, control, *, key=None):
+        self.context = context
+        self.control = control
+        if key is not None and key.startswith('_'):
+            raise BoundaryViolation('private form member')
+        self.write = context.resolve_set_member(control, key) if key is not None else None
+
+    def __getitem__(self, key):
+        if key.startswith('_'):
+            raise BoundaryViolation('private form member')
+        return self.context.get_member(self.control, key)
+
+    def __setitem__(self, key, value):
+        self.write(value)

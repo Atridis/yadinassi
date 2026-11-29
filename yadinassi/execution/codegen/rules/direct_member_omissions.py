@@ -18,6 +18,18 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation):
             return call('_InvalidOmissions')
         target = attr(emit.expr(receiver), prefix + 'copy_columns_only')
         return call(target, columns=emit.expr(arguments[1]))
+    # TextReader.Open(Path, , , ) uses the declared defaults. Only concrete
+    # text openers expose this slot; other Open operations remain unsupported.
+    if prefix == '_bsl_proc_' and operation == 'open' and 2 <= len(arguments) <= 5:
+        # Native file-family case 06: leave Splitter at its default, but pass Append.
+        if len(arguments) == 4 and tuple(omitted) == (2,):
+            target = attr(emit.expr(receiver), prefix + 'open_append')
+            return call(target, emit.expr(arguments[0]), emit.expr(arguments[1]),
+                        append=emit.expr(arguments[3]))
+        count = omitted[0]
+        if count > 0 and tuple(omitted) == tuple(range(count, len(arguments))):
+            target = attr(emit.expr(receiver), prefix + 'open_defaults')
+            return call(target, *(emit.expr(arg) for arg in arguments[:count]))
     # test_value_list_runtime: only named receivers are currently supported;
     # a required hole rejects the call before evaluating the other actuals.
     defaults = _DEFAULTS.get(operation)

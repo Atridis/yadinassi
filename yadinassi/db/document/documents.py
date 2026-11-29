@@ -290,6 +290,18 @@ class BSLDocumentManager(BSLObject):
             raise BoundaryViolation('unregistered or foreign database receiver')
         require_manager_family(self._catalogs, documents=self._documents)
 
+    def _bsl_value_getref(self, identifier=_OMITTED):
+        self._require_standalone()
+        return self.get_ref(identifier)
+
+    _bsl_proc_getref = _bsl_value_getref
+
+    def _bsl_value_findbynumber(self, number):
+        self._require_standalone()
+        return self.find_by_number(number)
+
+    _bsl_proc_findbynumber = _bsl_value_findbynumber
+
     def find_by_number(self,number):
         if type(number) is not str: raise TypeError('Number requires String')
         view = self._view()
@@ -504,3 +516,4 @@ _DIRECT_MOVEMENT_PARENT_CLASSES=tuple((cls,cls.__mro__,tuple(vars(cls).items()))
     for cls in dict.fromkeys(base for receiver in (BSLDocuments,BSLDocumentManager,BSLDocumentObject,) for base in receiver.__mro__))
 
 _DIRECT_DOCUMENT_OBJECT_READER = BSLDocumentManager._get_object
+_DIRECT_DOCUMENT_FIELD_READER = BSLDocumentManager._read_member

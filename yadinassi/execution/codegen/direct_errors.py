@@ -153,7 +153,13 @@ def convert_error(error,filename,source,*,_context=None):
         lines=source.splitlines() if locations is None else locations.for_source(source)
         source_line=lines[line-1] if 0<line<=len(lines) else ''
     message=str(error) or type(error).__name__
-    if missing_method:message='Метод объекта не обнаружен: '+error.name.split('_',3)[-1]
+    if missing_method:
+        from yadinassi.temporal.dates import BSLDate
+        kind = type(error.obj)
+        if kind is int or kind is Decimal or kind is bool or kind is str or kind is BSLDate:
+            message = 'Значение не имеет методов или свойств'
+        else:
+            message = 'Метод объекта не обнаружен: ' + error.name.split('_', 3)[-1]
     elif isinstance(error,(ZeroDivisionError,DivisionByZero)):message='Деление на ноль'
     elif type(error) is NameError and chosen.tb_next is None and type(error.name) is str:
         message=_missing_message(_context,error.name,source_line,column)

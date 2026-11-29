@@ -360,6 +360,18 @@ class BSLCatalogManager(BSLObject):
 
     _bsl_proc_findbycode = _bsl_value_findbycode
 
+    def _bsl_value_getref(self, identifier=_OMITTED):
+        self._require_standalone()
+        return self.get_ref(identifier)
+
+    _bsl_proc_getref = _bsl_value_getref
+
+    def _bsl_value_findbydescription(self, description, exact=_OMITTED):
+        self._require_standalone()
+        return self.find_by_description(description, exact)
+
+    _bsl_proc_findbydescription = _bsl_value_findbydescription
+
     def find_by_description(self,description,exact=_OMITTED):
         if type(description) is not str or exact is not True:raise ValueError('explicit exact String description lookup required')
         return self._find('description',description)
@@ -674,3 +686,4 @@ _DIRECT_CATALOG_FAMILY_ABI=(BSLCatalogs,next(vars(cls)["__dict__"] for cls in BS
 
 # Only this concrete reader may be invoked by the direct reference operation.
 _DIRECT_CATALOG_OBJECT_READER = BSLCatalogManager._get_object
+_DIRECT_CATALOG_FIELD_READER = BSLCatalogManager._read_member

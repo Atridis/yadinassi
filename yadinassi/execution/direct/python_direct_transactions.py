@@ -11,7 +11,7 @@ from yadinassi.db import database_transactions as tx
 _ROOT_OWNER=ContextVar('direct_transaction_root_owner',default=None)
 
 class _Owner:
-    __slots__=('backend','token','scope','active','allowed','thread','vm','origin_token','database','scheduler','family','generation','vm_generation','profile','context_stack','module_stack','catalogs','catalog_metadata','catalog_dict')
+    __slots__=('backend','token','scope','active','allowed','thread','vm','origin_token','database','scheduler','family','generation','vm_generation','profile','context_stack','module_stack','catalogs','catalog_metadata','catalog_dict','information_registers')
     def __init__(self,backend,allowed,vm):
         self.vm=vm;self.origin_token=None
         self.database=vm.database_context;self.scheduler=vm._scheduler
@@ -24,6 +24,7 @@ class _Owner:
         self.catalogs=candidate if type(candidate) is catalog_type else None
         self.catalog_metadata=(None if self.catalogs is None else
             self.catalog_dict.__get__(self.catalogs,catalog_type).get('_metadata'))
+        self.information_registers = getattr(vm, '_information_registers', None)
         self.backend=backend;self.token=None;self.scope=None;self.active=True;self.allowed=allowed;self.thread=_thread_id()
     def check(self,backend):
         if not self.active or backend is not self.backend or self.thread!=_thread_id():

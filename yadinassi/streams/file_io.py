@@ -129,6 +129,8 @@ class BSLTextEncodings(BSLObject):
                 return value
         return super().get_member(name)
 
+    __getitem__ = get_member
+
 
 TEXT_ENCODINGS = BSLTextEncodings()
 
@@ -214,6 +216,8 @@ class BSLFile(_FileMethods):
         if key in values:
             return values[key]
         return super().get_member(name)
+    __getitem__ = get_member
+
     def exists(self):
         require_external_access("inspect file")
         return os.path.exists(self._filename)
@@ -227,6 +231,10 @@ class BSLFile(_FileMethods):
     def size(self):
         with _open_regular(self._filename) as stream:
             return Decimal(os.fstat(stream.fileno()).st_size)
+    _bsl_value_exists = _bsl_proc_exists = exists
+    _bsl_value_isfile = _bsl_proc_isfile = is_file
+    _bsl_value_isdirectory = _bsl_proc_isdirectory = is_directory
+    _bsl_value_size = _bsl_proc_size = size
     # !todo Modification timestamps, hidden/read-only attributes, UNC/foreign
     # path lexing, symlink metadata and async methods need separate calibration.
     _methods = _methods(('exists', True, 'Exists Существует'),
@@ -256,6 +264,8 @@ class BSLBinaryData(_FileMethods):
     def open_stream_for_read(self):
         from .binary_streams import binary_data_stream
         return binary_data_stream(self)
+    _bsl_value_size = _bsl_proc_size = size
+    _bsl_proc_write = write
     _methods = _methods(('size', True, 'Size Размер'), ('write', False, 'Write Записать'),
                         ('open_stream_for_read', True, 'OpenStreamForRead ОткрытьПотокДляЧтения'))
 
@@ -342,6 +352,10 @@ class BSLTextReader(_FileMethods):
         if end < 0: return self.read()
         value = self._text[self._position:end]; self._position = end + len(splitter)
         return value
+    _bsl_proc_open = _bsl_proc_open_defaults = open
+    _bsl_proc_close = close
+    _bsl_value_read = _bsl_proc_read = read
+    _bsl_value_readline = _bsl_proc_readline = read_line
     _methods = _methods(('open', False, 'Open Открыть'), ('close', False, 'Close Закрыть'),
                         ('read', True, 'Read Прочитать'), ('read_line', True, 'ReadLine ПрочитатьСтроку'))
 
@@ -427,6 +441,10 @@ class BSLTextWriter(_FileMethods):
         self.write(value + splitter)
     # !todo Native stream ownership/buffering, cross-process sharing locks, exact
     # malformed-surrogate handling and append-to-incompatible-encoding files.
+    _bsl_proc_open = _bsl_proc_open_defaults = _bsl_proc_open_append = open
+    _bsl_proc_close = close
+    _bsl_proc_write = write
+    _bsl_proc_writeline = write_line
     _methods = _methods(('open', False, 'Open Открыть'), ('close', False, 'Close Закрыть'),
                         ('write', False, 'Write Записать'), ('write_line', False, 'WriteLine ЗаписатьСтроку'))
 

@@ -107,14 +107,12 @@ _REGISTER_TYPES = frozenset(map(id, (
 )))
 
 
-def _check_register_owner(boundary, value):
+def _check_register_owner(vm, root, value):
     from yadinassi.db.database_context import SQLiteDBContext, require_database_context
     from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
-    vm = boundary.vm
     db = vm.database_context
     if db is None:
         require_database_context()
-    root = boundary._register_root
     if (type(db) is not SQLiteDBContext or type(db.backend) is not SQLiteCatalogBackend
             or db.backend._closed is not False or type(root) is not BSLInformationRegisters
             or root is not vm._information_registers or root._context is not db
@@ -184,7 +182,7 @@ class CatalogBoundary:
         root=self.vm._catalogs
         kind=type(value)
         if id(kind) in _REGISTER_TYPES:
-            _check_register_owner(self, value)
+            _check_register_owner(self.vm, self._register_root, value)
             return
         if kind is BSLXMLReader or kind is BSLXMLWriter:_reject_source_xml(value)
         if id(kind) in _DETACHED_TYPE_IDS:return
@@ -280,7 +278,7 @@ class CatalogBoundary:
         if name in ('documents','документы'):return self.vm._documents
         if name in ('informationregisters','регистрысведений'):
             root = self.vm._information_registers
-            _check_register_owner(self, root)
+            _check_register_owner(self.vm, self._register_root, root)
             return root
         if name in ('enums','перечисления'):
             if self.vm._metadata._enumerations is None:raise ValueError('enumerations require an active configuration application')

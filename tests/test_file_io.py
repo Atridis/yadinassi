@@ -34,6 +34,37 @@ class FileIOTests(unittest.TestCase):
             self.assertTrue(self.vm.execute('f.Exists()'))
             self.assertEqual(self.vm.execute('f.Size()'), D(len(self.path.read_bytes())))
 
+    def test_direct_file_and_binary_methods(self):
+        payload = bytes(range(256))
+        self.path.write_bytes(payload)
+        target = self.root / 'out.bin'
+        for prepared in (False, True):
+            for names in (
+                    ('File', 'BinaryData', 'Size', 'Exists', 'IsFile', 'IsDirectory', 'Write'),
+                    ('Файл', 'ДвоичныеДанные', 'Размер', 'Существует', 'ЭтоФайл', 'ЭтоКаталог', 'Записать')):
+                with self.subTest(prepared=prepared, names=names):
+                    file, binary, size, exists, is_file, is_directory, write = names
+                    vm = Interpreter()
+                    self.addCleanup(vm.close)
+                    vm.variables.update(p=str(self.path), target=str(target), root=str(self.root))
+                    source = (
+                        f'F=New {file}(p); Dir=New {file}(root); '
+                        f'FS=F.{size}(); Present=F.{exists}(); Regular=F.{is_file}(); '
+                        f'Directory=Dir.{is_directory}(); '
+                        f'B=New {binary}(p); BS=B.{size}(); B.{write}(target);'
+                    )
+                    target.write_bytes(b'x' * (len(payload) + 1))
+                    if prepared:
+                        vm.execute_prepared(vm.prepare(source))
+                    else:
+                        vm.execute(source)
+                    self.assertEqual(vm.variables['fs'], len(payload))
+                    self.assertEqual(vm.variables['bs'], len(payload))
+                    self.assertTrue(vm.variables['present'])
+                    self.assertTrue(vm.variables['regular'])
+                    self.assertTrue(vm.variables['directory'])
+                    self.assertEqual(target.read_bytes(), payload)
+
     def test_file_metadata_find_copy_move_delete(self):
         self.path.write_bytes(b'abc')
         obj = f.BSLFile(str(self.path))

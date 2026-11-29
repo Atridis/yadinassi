@@ -110,6 +110,18 @@ class BSLDocumentReference(BSLObject):
     def unique_identifier(self):
         return BSLUUID(str(self.reference_uuid))
 
+    def __getitem__(self, name):
+        from types import MethodType
+        from .documents import _DIRECT_DOCUMENT_FIELD_READER
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        manager = self._standalone_object_reader().__self__
+        field_reader = self.read_member
+        if (type(field_reader) is not MethodType or field_reader.__self__ is not manager
+                or field_reader.__func__ is not _DIRECT_DOCUMENT_FIELD_READER):
+            raise BoundaryViolation('unregistered or foreign database field reader')
+        return self.get_member(name)
+
     def get_metadata(self):
         if self.metadata is None:
             raise ValueError('document reference metadata is unavailable')

@@ -156,11 +156,27 @@ class BSLFormField(_Owned):
         # !todo Native handler Element argument convention is an acquisition gate.
         self._form._bind(handler, 'client', 1)
         self.action = handler
+    @property
+    def _bsl_proc_setaction(self):
+        if type(self) not in (BSLFormField, BSLFormTable):
+            raise ValueError('Метод объекта не обнаружен: SetAction')
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormField.set_action)
+
     def get_action(self, event_name):
         self._check(True)
         if text(event_name, MAX_NAME).casefold() not in ('onchange', 'приизменении'):
             raise ValueError('ПолеФормы: событие пока не поддерживается')
         return self.action
+    @property
+    def _bsl_value_getaction(self):
+        if type(self) not in (BSLFormField, BSLFormTable):
+            raise ValueError('Метод объекта не обнаружен: GetAction')
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormField.get_action)
+
+    _bsl_proc_getaction = _bsl_value_getaction
+
     def get_member(self, member):
         self._check()
         key = member.casefold()
@@ -306,7 +322,21 @@ class BSLFormCollection(_Owned):
         self._form._session._allocated += 1
         self._values[key] = item
         return item
+    @property
+    def _bsl_value_add(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormCollection.add)
+
+    _bsl_value_add_args = _bsl_proc_add = _bsl_proc_add_args = _bsl_value_add
+
     def find(self, item_name): self._check(); return self._values.get(name(item_name).casefold())
+    @property
+    def _bsl_value_find(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormCollection.find)
+
+    _bsl_proc_find = _bsl_value_find
+
     def count(self): self._check(); return Decimal(len(self._values))
     def delete(self, item):
         self._check(True)
@@ -399,15 +429,26 @@ class BSLClientApplicationForm(_Owned):
         result = BSLArray(); result.items = [a._copy(self._session) for a in self._attributes.values()]; return result
     def change_attributes(self, added=None, removed=None):
         self._check(True)
-        for value in (added, removed):
-            if value is not None and (type(value) is not BSLArray or len(value.items) > MAX_ATTRIBUTES): raise TypeError('Форма: ожидается ограниченный Массив')
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+        def items(value):
+            kind = type(value)
+            if value is None:
+                return ()
+            if kind is BSLArray:
+                value = value.items
+            elif kind is not PlainArray:
+                raise TypeError('Форма: ожидается ограниченный Массив')
+            if len(value) > MAX_ATTRIBUTES:
+                raise TypeError('Форма: ожидается ограниченный Массив')
+            return value
+        added, removed = items(added), items(removed)
         attrs = self._attributes.copy(); data = self._data.copy()
-        for key in ([] if removed is None else removed.items):
+        for key in removed:
             key = name(key).casefold()
             if key not in attrs or key in self._static: raise ValueError('Форма: реквизит нельзя удалить')
             if any(type(item) is BSLFormField and item.data_path.casefold() == key for item in self.items._values.values()): raise ValueError('Форма: реквизит связан с полем')
             del attrs[key]; del data[key]
-        for attr in ([] if added is None else added.items):
+        for attr in added:
             if type(attr) is not BSLFormAttribute: raise TypeError('Форма: требуется РеквизитФормы')
             key = attr.name.casefold()
             if key in attrs or key in self._tables or key in self._session.reserved_names or len(attrs) >= MAX_ATTRIBUTES: raise ValueError('Форма: имя занято или превышен предел')
@@ -416,7 +457,7 @@ class BSLClientApplicationForm(_Owned):
             if sum(len(x) for x in data.values() if type(x) is str) + self._table_text_size() + default_length > MAX_TOTAL_TEXT:
                 raise ValueError("Форма: превышен предел данных")
             attrs[key] = attr._copy(); data[key] = adjust_form_value(attr.value_type)
-        allocated = len([] if added is None else added.items)
+        allocated = len(added)
         if self._session._allocated + allocated > MAX_ALLOCATED: raise ValueError("Форма: превышен предел созданных объектов")
         self._session._allocated += allocated
         self._attributes, self._data = attrs, data

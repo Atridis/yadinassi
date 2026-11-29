@@ -110,6 +110,29 @@ class SQLiteDocumentTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
                 caller.execute(source)
 
+    def test_standalone_reference_reads_keep_owning_catalog_and_document(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        self.vm.execute(
+            'C=Catalogs.Categories.CreateItem(); C.Description="Customer"; C.Write(); '
+            'D=Documents.Orders.CreateDocument(); D.Text="Order"; D.Write(); '
+            'CRef=C.Ref; DRef=D.Ref;'
+        )
+        for source, expected in (('CRef.Наименование', 'Customer'), ('DRef.Text', 'Order')):
+            with self.subTest(source=source):
+                self.assertEqual(self.vm.execute(source), expected)
+                self.assertEqual(self.vm.execute_prepared(self.vm.prepare(source)), expected)
+        self.assertIs(self.vm.execute('DRef.Ref'), self.vm.variables['dref'])
+
+        foreign = Interpreter(database_context=self.context)
+        self.addCleanup(foreign.close)
+        for key, field in (('cref', 'Description'), ('dref', 'Text')):
+            foreign.set_variable('value', self.vm.variables[key])
+            with self.subTest(foreign=key), self.assertRaises(BoundaryViolation):
+                foreign.execute('Value.' + field)
+            with self.subTest(readonly=key), self.assertRaises(BSLRuntimeError):
+                self.vm.execute(key + '.' + field + '="wrong";')
+
     def test_document_preflight_checks_count_size_and_header_in_one_scan(self):
         self.vm.execute('D=Documents.Orders.CreateDocument();D.Date=Date(2026,11,9);D.Write();')
         backend = self.context.backend

@@ -10,6 +10,36 @@ from yadinassi.types.values import HostFunction
 from yadinassi.types.values import BSLObject
 from yadinassi.db.catalog.catalog_backend import BackendError
 
+def _require_register(value):
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+    from yadinassi.execution.direct.python_direct_database import _REGISTER_TYPES, _check_register_owner
+    from yadinassi.execution.direct.python_direct_transactions import _Owner, _ROOT_OWNER
+
+    owner = _ROOT_OWNER.get()
+    if type(owner) is not _Owner or id(type(value)) not in _REGISTER_TYPES:
+        raise BoundaryViolation('no standalone information register activation')
+    owner.check_origin()
+    _check_register_owner(owner.vm, owner.information_registers, value)
+
+
+def _register_slot(implementation):
+    """Bind a declared register operation; this never looks up method names."""
+    def bind(value):
+        _require_register(value)
+        def call(*args):
+            _require_register(value)
+            return implementation(value, *args)
+        return call
+    return property(bind)
+
+
+def _register_noargs(implementation):
+    def call(value):
+        _require_register(value)
+        return implementation(value)
+    return call
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class BSLInformationRegisterType(BSLObject):
     metadata_uuid: UUID
@@ -246,6 +276,15 @@ class BSLInformationRegisterManager(BSLObject):
     def slice_first(self, when, dimensions=None): return self._edge(when,dimensions,True)
     def get_last(self, when, dimensions): return self._edge(when,dimensions,False,True)
     def get_first(self, when, dimensions): return self._edge(when,dimensions,True,True)
+    _bsl_value_createrecordset = _bsl_proc_createrecordset = _register_noargs(create_record_set)
+    _bsl_value_createrecordmanager = _bsl_proc_createrecordmanager = _register_noargs(create_record_manager)
+    _bsl_value_get = _bsl_proc_get = _register_slot(get)
+    _bsl_value_select = _bsl_proc_select = _register_slot(select)
+    _bsl_value_slicelast = _bsl_proc_slicelast = _register_slot(slice_last)
+    _bsl_value_slicefirst = _bsl_proc_slicefirst = _register_slot(slice_first)
+    _bsl_value_getlast = _bsl_proc_getlast = _register_slot(get_last)
+    _bsl_value_getfirst = _bsl_proc_getfirst = _register_slot(get_first)
+
     def get_member(self, name):
         methods = {'createrecordset':self.create_record_set,'создатьнаборзаписей':self.create_record_set,
             'createrecordmanager':self.create_record_manager,'создатьменеджерзаписи':self.create_record_manager,
@@ -330,6 +369,12 @@ class BSLInformationRegisterRecordManager(BSLObject):
             raise error
     def write(self): return self._write(False)
     def delete(self): return self._write(True)
+    _bsl_proc_read = _register_noargs(read)
+    _bsl_proc_write = _register_noargs(write)
+    _bsl_proc_delete = _register_noargs(delete)
+    _bsl_value_selected = _bsl_proc_selected = _register_noargs(selected)
+    _bsl_proc_clear = _register_noargs(clear)
+
     def get_method(self, name):
         methods={'read':self.read,'прочитать':self.read,'write':self.write,'записать':self.write,
             'delete':self.delete,'удалить':self.delete,'selected':self.selected,'выбран':self.selected,
@@ -361,6 +406,8 @@ class BSLInformationRegisterSelection(BSLObject):
     def next(self):
         if self._position<len(self._rows): self._position+=1
         return self._position<len(self._rows)
+    _bsl_value_next = _bsl_proc_next = _register_noargs(next)
+
     def get_method(self, name):
         if name.casefold() in ('next','следующий'): return HostFunction(name,self.next)
         return super().get_method(name)
@@ -382,6 +429,9 @@ class _RegisterFilterItem(BSLObject):
         value=self._owner._manager._assigned(self._field,value)
         self._owner._change_filter();self._value=value;self._used=True
     def clear(self): self._owner._change_filter();self._used=False;self._value=None
+    _bsl_proc_set = _register_slot(set)
+    _bsl_proc_clear = _register_noargs(clear)
+
     def get_member(self,name):
         key=name.casefold()
         if key in ('set','установить'): return HostFunction(name,self.set)
@@ -459,8 +509,13 @@ class BSLInformationRegisterRecordSet(BSLObject):
     def clear(self): self._editable();self._rows=[]
     def count(self): return Decimal(len(self._rows))
     def get(self,index):
-        if type(index) is not Decimal or not index.is_finite() or index!=index.to_integral_value(): raise TypeError('integer index required')
-        i=int(index)
+        kind = type(index)
+        if kind is int:
+            i = index
+        elif kind is Decimal and index.is_finite() and index == index.to_integral_value():
+            i = int(index)
+        else:
+            raise TypeError('integer index required')
         if not 0<=i<len(self._rows): raise IndexError('record index out of range')
         return self._rows[i]
     get_index=get
@@ -516,6 +571,13 @@ class BSLInformationRegisterRecordSet(BSLObject):
                     if (not isinstance(cleanup_error,Exception) or isinstance(cleanup_error,MemoryError)) and isinstance(error,Exception) and not isinstance(error,MemoryError): error=cleanup_error
             if committing and isinstance(error,Exception) and not isinstance(error,MemoryError): raise BackendError('uncertain_commit') from None
             raise error
+    _bsl_value_add = _bsl_proc_add = _register_noargs(add)
+    _bsl_proc_clear = _register_noargs(clear)
+    _bsl_value_count = _bsl_proc_count = _register_noargs(count)
+    _bsl_value_get = _bsl_proc_get = _register_slot(get)
+    _bsl_proc_read = _register_noargs(read)
+    _bsl_proc_write = _register_slot(write)
+
     def get_member(self,name):
         if name.casefold() in ('filter','отбор'): return self._filter
         methods={'add':self.add,'добавить':self.add,'clear':self.clear,'очистить':self.clear,

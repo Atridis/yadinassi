@@ -118,6 +118,9 @@ class InvocationPort:
             if key in session.reserved_names or key in session.form._static:
                 raise ValueError('form invocation name already bound')
             self._bind(session.interpreter, binding, _form_transport=True)
+            # Compile this exact call as a crossing on the next form activation.
+            session._direct_form_remote_names = (*getattr(session, '_direct_form_remote_names', ()), key)
+            session._direct_form_schema = None
             # Later server-side composition cannot shadow the trusted alias with
             # a dynamic attribute. No renderer input can install this binding.
             session.reserved_names.add(key)

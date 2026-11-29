@@ -77,7 +77,7 @@ class PreparedHandlers:
                 for slot,by_value in zip(slots,descriptor.by_value)]
 
 
-def prepare_handlers(program,*,source_text,source_name='<direct-form>',module_names=(),external_names=(),_source_routine_scopes=False):
+def prepare_handlers(program,*,source_text,source_name='<direct-form>',module_names=(),external_names=(),_source_routine_scopes=False,client_server_services=()):
     """Prepare an already-admitted form module; never infer host capabilities.
 
     Only same-side routines share a generated closure family. A cross-side call
@@ -101,5 +101,6 @@ def prepare_handlers(program,*,source_text,source_name='<direct-form>',module_na
         selected=[node for node in owned if node.execution_context==side]
         plans[side]=compile_owned(selected,retain_generated=False,source_text=source_text,source_name=source_name,
             module_names=module_names,external_names=external_names,
-            exports=True,meter_loops=True,source_scopes=_source_routine_scopes)
+            exports=True,meter_loops=True,source_scopes=_source_routine_scopes,
+            server_services=client_server_services if side == 'client' else ())
     return PreparedHandlers(MappingProxyType(plans),MappingProxyType(descriptors),source_text,source_name)

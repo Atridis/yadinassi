@@ -38,6 +38,16 @@ class FormBoundary(ConfigurationBoundary):
         self._services = session.interpreter.functions
         self.generation = session.interpreter._family_owner._family_generation
 
+    def enter(self):
+        super().enter()
+        from .python_direct_form_objects import ACTIVE_EVENT
+        self._event_token = ACTIVE_EVENT.set(self)
+
+    def leave(self):
+        from .python_direct_form_objects import ACTIVE_EVENT
+        ACTIVE_EVENT.reset(self._event_token)
+        super().leave()
+
     def _check_command_scope(self):
         if self._command_scope is not None or _COMMAND_SCOPE.get() is not None:
             raise BoundaryViolation('scalar configuration commands cannot enter form execution')
@@ -430,7 +440,8 @@ def prepare_form(session, program, source, attributes, tables, *, install_metada
                         if source_mode or helpers else program)
     prepared=prepare_handlers(executable_program, source_text=source if type(source) is str else '',
                             external_names=names,
-                            _source_routine_scopes=source_mode)
+                            _source_routine_scopes=source_mode,
+                            client_server_services=getattr(session, '_direct_form_remote_names', ()))
     if install_metadata and local_server_calls:
         vm=session.interpreter
         def bind(routine):
@@ -439,7 +450,8 @@ def prepare_form(session, program, source, attributes, tables, *, install_metada
                         or session._owned_form_enrollment is not None or session.reference_scope is not None):
                     raise BoundaryViolation('local form server call requires standalone ownership')
                 result=invoke_export(session,routine,values)
-                return vm._copy_context_packet([result])[0]
+                from .python_direct_numbers import public_number
+                return vm._copy_context_packet([public_number(result)])[0]
             return call
         for node in program:
             if type(node) is ast.Routine and node.module_context and node.execution_context=='server' and not node.parameters:
@@ -449,7 +461,7 @@ def prepare_form(session, program, source, attributes, tables, *, install_metada
 
 def invoke_form(session, handler, side, arguments, *, _export_routine=None):
     # Replica schemas are validated before installation; names may arrive after
-    # the client's declaration-only factory was first prepared. Recompile only
+    # the client's factory was prepared. A trusted port can also invalidate it. Recompile only
     # the owned declarations, never renderer-supplied source or a module body.
     schema=frozenset(session.form._static)|frozenset(session.form._tables)
     if schema != session._direct_form_schema:
