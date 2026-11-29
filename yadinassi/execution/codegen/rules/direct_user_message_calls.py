@@ -27,10 +27,10 @@ def _effect(emit, helper, receiver, operation, arguments, want_value, omitted, *
     return call(bound, *(emit.expr(arg) for arg in arguments)) if not omitted else call(bound)
 
 
-def member(emit, receiver, operation, arguments, want_value, omitted):
+def member(emit, receiver, operation, arguments, want_value, omitted, *, receiver_ast=None):
     if emit.catalog_budget or operation not in ('message', 'setdata'):
         return None
-    return _effect(emit, '_MessageOperation', emit.expr(receiver), operation,
+    return _effect(emit, '_MessageOperation', emit.expr(receiver) if receiver_ast is None else receiver_ast, operation,
                    arguments, want_value, omitted)
 
 

@@ -1,5 +1,6 @@
 """Closed source-document storage declarations; no module or database activation."""
 from dataclasses import dataclass
+from yadinassi.syntax.ast import Routine
 from yadinassi.types.errors import BSLError
 from uuid import uuid5
 from yadinassi.configuration.configuration_source import ConfigurationSource
@@ -16,6 +17,7 @@ class SourceDocumentDefinition:
     sections: tuple = ()
     object_module: str | None = None
     write_blockers: tuple = ()
+    exported_methods: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,10 +163,11 @@ def source_document_definitions(source, enum_namespace=None, reference_scope=Non
                     sections.append(SourceDocumentSectionDefinition(sid,sn,tuple(section_fields)))
                     if len(sections)>16:raise ValueError('section count bound')
                 else:raise ValueError('document tabular sections/child kind unsupported')
-            blockers=()
+            program, blockers = (), ()
             if module_path is not None:
-                _,blockers=document_module_program(files[module_path],module_path,fields,sections)
-            definitions[name.casefold()] = SourceDocumentDefinition(entry.identity,name,tuple(fields),tuple(sections),module_path,blockers)
+                program,blockers=document_module_program(files[module_path],module_path,fields,sections)
+            exports = frozenset(node.name.casefold() for node in program if type(node) is Routine and node.exported)
+            definitions[name.casefold()] = SourceDocumentDefinition(entry.identity,name,tuple(fields),tuple(sections),module_path,blockers,exports)
         except (ValueError,KeyError,AttributeError,BSLError) as error:
             unsupported[entry.name.casefold()] = str(error)
     return definitions, unsupported

@@ -1,5 +1,6 @@
 """Closed source-catalog storage declarations; no module or database activation."""
 from dataclasses import dataclass
+from yadinassi.syntax.ast import Routine
 from yadinassi.types.errors import BSLError
 from uuid import uuid5
 from yadinassi.configuration.configuration_source import ConfigurationSource
@@ -14,6 +15,7 @@ class SourceCatalogDefinition:
     name: str
     fields: tuple
     object_module: str | None = None
+    exported_methods: frozenset[str] = frozenset()
 
 
 def catalog_definition_record(definition):
@@ -136,9 +138,9 @@ def source_catalog_definitions(source, enum_namespace=None, reference_scope=None
                     enum_namespace=enum_namespace,type_dependencies=dependencies,reference_scope=reference_scope))
                 if len(fields)>67:
                     raise ValueError('catalog attribute count bound')
-            if module_path is not None:
-                catalog_module_program(files[module_path],module_path,fields)
-            definitions[name.casefold()] = SourceCatalogDefinition(entry.identity,name,tuple(fields),module_path)
+            program = () if module_path is None else catalog_module_program(files[module_path],module_path,fields)
+            exports = frozenset(node.name.casefold() for node in program if type(node) is Routine and node.exported)
+            definitions[name.casefold()] = SourceCatalogDefinition(entry.identity,name,tuple(fields),module_path,exports)
         except (ValueError,KeyError,AttributeError,BSLError) as error:
             unsupported[entry.name.casefold()] = str(error)
     return definitions, unsupported

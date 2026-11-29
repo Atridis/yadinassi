@@ -357,6 +357,13 @@ def property_receiver(context, value, *, write=False, key=None):
                 owner = None
             if is_file_factory(owner):
                 return _TypedFieldReader(file_metadata_field, None, value)
+    if kind is BSLQueryResultSelection and not write:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            # ObjectModule handlers own their boundary without replacing the
+            # outer frame. Selection columns are read through that boundary.
+            from yadinassi.execution.direct.source import python_direct_source_query as query
+            return _TypedFieldReader(query.get_member, context, value)
     if SOURCE_FRAME.get() is context:
         from yadinassi.db.metadata.source_constant_managers import SourceConstantValueManager
         from yadinassi.db.query.source_constant_queries import SourceConstantQuery

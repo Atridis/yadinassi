@@ -24,6 +24,13 @@ class SourceCatalogModuleTests(unittest.TestCase):
             'Message(O.Metadata().Name); Message(O.Метаданные().Name); O.Metadata();')
         self.assertEqual(out, ['Items', 'Items'])
 
+    def test_declared_export_and_concrete_collection_share_a_name(self):
+        module = ('Procedure Add(V, Val S="changed") Export V=S; EndProcedure')
+        _, out = self.run_body(module, CREATE +
+            'A=New Array; A.Add(7); X="initial"; O.Add(X,); '
+            'Message(A[0]); Message(A.Count()); Message(X);')
+        self.assertEqual(out, ['7', '1', 'changed'])
+
     def test_beforewrite_persists_fields(self):
         _,out=self.run_body('Procedure BeforeWrite(Cancel) Description="before"; EndProcedure',CREATE+'O.Write(); Message(O.Ref.GetObject().Description);')
         self.assertEqual(out,['before'])
@@ -55,8 +62,8 @@ class SourceCatalogModuleTests(unittest.TestCase):
         _,out=self.run_body('Var Counter Export; Procedure Change() Export Counter=Counter+1; Description="changed"; EndProcedure Counter=0;',CREATE+'O.Change(); Message(O.Counter); O.Counter=5; Message(O.Counter); O.Write();')
         self.assertEqual(out,['1','5'])
     def test_export_calls_write_with_cancel(self):
-        app,out=self.run_body('Procedure Save() Export ThisObject.Write(); EndProcedure Procedure BeforeWrite(Cancel) Cancel=True; EndProcedure',CREATE+'Try O.Save(); Except Message(O.IsNew()); EndTry;')
-        self.assertEqual(out,['Да']);self.assertEqual(app.constant_store.read_records('Items'),[])
+        app,out=self.run_body('Procedure Save() Export ThisObject.Write(); EndProcedure Procedure BeforeWrite(Cancel) Message("handler-ran"); Cancel=True; EndProcedure',CREATE+'Try O.Save(); Except Message(O.IsNew()); EndTry;')
+        self.assertEqual(out,['handler-ran','Да']);self.assertEqual(app.constant_store.read_records('Items'),[])
     def test_private_export_unavailable(self):
         with self.assertRaises(BSLError):self.run_body('Procedure Secret() EndProcedure',CREATE+'O.Secret();')
     def test_handler_field_byref(self):

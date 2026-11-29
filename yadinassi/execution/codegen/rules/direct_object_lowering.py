@@ -188,19 +188,38 @@ def member_call(self, x, c, want_value):
             bound = call(attr(name('_C'), 'bind_declaration_call'), self.expr(c.object), literal(c.name))
             return call(bound, *(self.expr(arg) for arg in x.arguments))
     folded = c.name.casefold()
+    if folded in self.record_module_exports:
+        # Only names declared Export in this source configuration get a bind.
+        # Ordinary receivers with the same spelling keep the normal Python call.
+        receiver, bound = self.temp(), self.temp()
+        record = p.NamedExpr(target=name(receiver, True), value=self.expr(c.object))
+        binding = call(attr(name('_C'), 'bind_declared_record_export'), record, literal(folded),
+                       literal(want_value), literal(len(x.arguments)))
+        resolved = p.NamedExpr(target=name(bound, True), value=binding)
+        return p.IfExp(test=p.Compare(left=resolved, ops=[p.IsNot()], comparators=[literal(None)]),
+                       body=self.bound_call(name(bound), x.arguments, omitted, references=True),
+                       orelse=_concrete_member_call(self, x, c, want_value, omitted, name(receiver)))
+    return _concrete_member_call(self, x, c, want_value, omitted)
+
+
+def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
+    def receiver_expr():
+        return self.expr(c.object) if receiver_ast is None else receiver_ast
+
+    folded = c.name.casefold()
     operation = _ALIASES.get(folded, folded)
     prefix = '_bsl_value_' if want_value else '_bsl_proc_'
-    message = direct_user_message_calls.member(self, c.object, operation, x.arguments, want_value, omitted)
+    message = direct_user_message_calls.member(self, c.object, operation, x.arguments, want_value, omitted, receiver_ast=receiver_ast)
     if message is not None:
         return message
     if omitted:
-        return direct_member_omissions.lower_omissions(self, c.object, x.arguments, omitted, prefix, operation)
+        return direct_member_omissions.lower_omissions(self, c.object, x.arguments, omitted, prefix, operation, receiver_ast=receiver_ast)
     if operation == 'showchooseitem':
         # An exact form-command entry point, not an ordinary list method.
-        bound = call('_BindValueListChoice', name('_C'), self.expr(c.object),
+        bound = call('_BindValueListChoice', name('_C'), receiver_expr(),
                      literal(len(x.arguments)), literal(want_value))
         return call(bound, *(self.expr(arg) for arg in x.arguments))
-    receiver = direct_member_omissions.bind_receiver_arity(self, operation, self.expr(c.object), len(x.arguments))
+    receiver = direct_member_omissions.bind_receiver_arity(self, operation, receiver_expr(), len(x.arguments))
     if self.source_dispatch and (
             (x.arguments and operation in (
                 'write', 'read', 'isnew', 'getobject', 'next', 'execute', 'executebatch',

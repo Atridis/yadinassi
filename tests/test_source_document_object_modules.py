@@ -62,7 +62,7 @@ class SourceDocumentModuleTests(unittest.TestCase):
     def test_loaded_sections_override_initializer(self):
         _,out=self.run_body('R=Lines.Add(); R.Flag=False;',CREATE+'D.Lines.Clear(); R=D.Lines.Add(); R.Flag=True; D.Write(); O=D.Ref.GetObject(); Message(O.Lines.Count()); Message(O.Lines.Get(0).Flag);',True);self.assertEqual(out,['1','Да'])
     def test_export_save_cancel_private_alias(self):
-        app,out=self.run_body('Procedure Save() Export ThisObject.Write(); EndProcedure Procedure OnWrite(Cancel) Cancel=True; EndProcedure',CREATE+'Try D.Save(); Except Message("cancel"); EndTry;');self.assertEqual(out,['cancel']);self.assertEqual(app.constant_store.read_documents('Invoice'),[])
+        app,out=self.run_body('Procedure Save() Export ThisObject.Write(); EndProcedure Procedure OnWrite(Cancel) Message("handler-ran"); Cancel=True; EndProcedure',CREATE+'Try D.Save(); Except Message("cancel"); EndTry;');self.assertEqual(out,['handler-ran','cancel']);self.assertEqual(app.constant_store.read_documents('Invoice'),[])
     def test_beforewrite_blocks_no_event_execution(self):
         app,out=self.run_body('Procedure BeforeWrite(Cancel,Mode,PostingMode) Message("bad"); EndProcedure Procedure OnWrite(Cancel) Message("bad"); EndProcedure',CREATE+'Try D.Write(); Except Message("unsupported"); EndTry;');self.assertEqual(out,['unsupported']);self.assertEqual(app.constant_store.read_documents('Invoice'),[])
     def test_blocked_module_exports_work(self):

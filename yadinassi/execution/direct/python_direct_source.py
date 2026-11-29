@@ -171,7 +171,8 @@ def _compile(owner,program,*,exports=False,layout=(),_extra_externals=(),_callab
         source_name=program[0].token.source if program else '<source>',
         module_names=tuple(layout),external_names=tuple(dict.fromkeys((*_external_names(owner,names|set(layout)),*_extra_externals))),
         exports=exports,source_scopes=True,source_dispatch=True,meter_loops=_meter_loops,shadowable_externals=shadowable,
-        scalar_routines=getattr(owner,'_direct_source_scalar_reuse',False))
+        scalar_routines=getattr(owner,'_direct_source_scalar_reuse',False),
+        record_module_exports=owner.application._record_module_exports)
     native={'array','массив','structure','структура','map','соответствие','uuid','уникальныйидентификатор'}
     plan._source_scalar_reuse=getattr(owner,'_direct_source_scalar_reuse',False)
     plan._source_layout=frozenset(layout)
@@ -674,6 +675,9 @@ class SourceBoundary(ServicesBoundary,BoundaryContext):
                                     for key in instance_keys(self.app, owner)):
             raise BoundaryViolation('foreign indexed source manager module')
         return self._routine(owner, owner._self_module.routine(name), **contract)
+
+    def bind_declared_record_export(self, value, name, require_value, argument_count):
+        return storage.bind_declared_record_export(self, value, name, require_value, argument_count)
 
     def resolve_source_member(self,value,name,*,require_value=False,argument_count=None,allow_references=False):
         from yadinassi.runtime import _Module

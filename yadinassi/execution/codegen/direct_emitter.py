@@ -180,6 +180,7 @@ class Emit:
         self.persistent_services=frozenset()
         self.import_roots=frozenset()
         self.source_dispatch=False
+        self.record_module_exports=frozenset()
         self.scalar_routines=False
         self.shadowable=frozenset()
         self.implicit_shadows=set()
@@ -498,7 +499,7 @@ class Emit:
 
 
 def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fragment=False,require_value=False,
-                   owned=False,module_names=(),external_names=(),current_module=False,reference_names=(),meter_loops=False,retain_generated=True,source_scopes=False,source_dispatch=False,scalar_routines=False,shadowable_externals=(),value_services=(),constructor_profile=None,catalog_budget=False,bound_constructors=(),configuration_dispatch=False,configuration_modules=(),standalone_metadata=(),server_services=()):
+                   owned=False,module_names=(),external_names=(),current_module=False,reference_names=(),meter_loops=False,retain_generated=True,source_scopes=False,source_dispatch=False,scalar_routines=False,shadowable_externals=(),value_services=(),constructor_profile=None,catalog_budget=False,bound_constructors=(),configuration_dispatch=False,configuration_modules=(),standalone_metadata=(),server_services=(),record_module_exports=()):
     filename=source_name or (program[0].token.source if program else '<строка>')
     compiler=Emit(filename)
     compiler.has_jumps=any(type(n) is b.Goto for n in nodes) if nodes else direct_goto.has_goto(program)
@@ -512,6 +513,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     compiler.meter_loops=meter_loops
     compiler.source_scopes=source_scopes
     compiler.source_dispatch=source_dispatch
+    compiler.record_module_exports=record_module_exports
     compiler.catalog_budget=catalog_budget
     compiler.bound_constructors=frozenset(bound_constructors)
     compiler.configuration_dispatch=configuration_dispatch
@@ -660,7 +662,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
 
 
 def compile_owned(program, *, source_text, source_name, module_names=(), external_names=(),
-                  exports=False, retain_generated=True, current_module=False, reference_names=(), meter_loops=False, source_scopes=False, source_dispatch=False, scalar_routines=False, shadowable_externals=(), value_services=(), constructor_profile=None, catalog_budget=False, bound_constructors=(),configuration_dispatch=False,configuration_modules=(),server_services=()):
+                  exports=False, retain_generated=True, current_module=False, reference_names=(), meter_loops=False, source_scopes=False, source_dispatch=False, scalar_routines=False, shadowable_externals=(), value_services=(), constructor_profile=None, catalog_budget=False, bound_constructors=(),configuration_dispatch=False,configuration_modules=(),server_services=(),record_module_exports=()):
     if shadowable_externals and not (source_scopes and source_dispatch):
         raise ValueError('shadowable external names require a source scope')
     return compile_module(None,program,(),source_text,source_name,_exports=exports,owned=True,
@@ -668,4 +670,4 @@ def compile_owned(program, *, source_text, source_name, module_names=(), externa
                           current_module=current_module,reference_names=reference_names,
                           meter_loops=meter_loops,retain_generated=retain_generated,source_scopes=source_scopes,source_dispatch=source_dispatch,scalar_routines=scalar_routines,
                           shadowable_externals=shadowable_externals,value_services=value_services,constructor_profile=constructor_profile,catalog_budget=catalog_budget,bound_constructors=bound_constructors,configuration_dispatch=configuration_dispatch,configuration_modules=configuration_modules,
-                          server_services=server_services)
+                          server_services=server_services,record_module_exports=record_module_exports)

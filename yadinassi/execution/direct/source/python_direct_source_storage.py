@@ -227,6 +227,18 @@ def set_member(boundary,value,name):
     return assign
 
 
+def bind_declared_record_export(boundary, value, name, require_value, argument_count):
+    kind = type(value)
+    if kind not in (SourceCatalogObject, SourceDocumentObject) or name not in value.definition.exported_methods:
+        return None
+    if kind is SourceCatalogObject:
+        from .python_direct_source_catalog import bind_export
+    else:
+        from .python_direct_source_document import bind_export
+    return bind_export(boundary, value, name, require_value=require_value,
+                       argument_count=argument_count, allow_references=True)
+
+
 def resolve(boundary,value,name,*,require_value=False,allow_references=False,argument_count=None):
     check(boundary,value)
     if type(value) is SourceDocumentObject:

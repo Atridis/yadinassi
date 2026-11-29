@@ -227,6 +227,12 @@ class SourceApplication:
             except BaseException:
                 self.close()
                 raise
+        self._record_module_exports = frozenset(
+            name
+            for family in ("catalog_definitions", "document_definitions")
+            for definition in getattr(self.constant_store, family, {}).values()
+            for name in definition.exported_methods
+        )
         self._session_owner = None
         self._session_handler = None
 
