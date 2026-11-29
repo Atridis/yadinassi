@@ -136,6 +136,31 @@ class SourceCatalogSelection(BSLObject):
         if operation is None:raise ValueError('source selection fields require interpreter access')
         return HostFunction(name,SourceCatalogCall(self,operation))
 
+    def _bsl_value_next(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        store_for(self.manager, record_caller(self))
+        return self._next_row()
+
+    _bsl_proc_next = _bsl_value_next
+
+    def _next_row(self):
+        self.index += 1
+        return self.index < len(self.rows)
+
+    def _bsl_value_getobject(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        caller = record_caller(self)
+        _, store = store_for(self.manager, caller)
+        return self._current_object(caller, store.catalog(self.manager.name))
+
+    _bsl_proc_getobject = _bsl_value_getobject
+
+    def _current_object(self, caller, definition):
+        if not 0 <= self.index < len(self.rows):
+            raise ValueError('source selection is not positioned')
+        identity, revision, fields = self.rows[self.index]
+        return create_object(caller, self.manager, definition, identity, revision, fields)
+
 
 class SourceCatalogCall:
     def __init__(self,receiver,operation,identity=None):
@@ -156,12 +181,9 @@ class SourceCatalogCall:
         if self.operation=='getobject':
             return load_object(caller,manager,definition,store,self.identity)
         if self.operation=='next':
-            receiver.index+=1
-            return receiver.index<len(receiver.rows)
+            return receiver._next_row()
         if self.operation=='object':
-            if not 0<=receiver.index<len(receiver.rows):raise ValueError('source selection is not positioned')
-            identity,revision,fields=receiver.rows[receiver.index]
-            return (create_object(caller,manager,definition,identity,revision,fields))
+            return receiver._current_object(caller, definition)
         receiver.authorize(caller)
         if self.operation=='new':return receiver.revision==0
         if self.operation=='metadata':return app.references.definition('Catalog',manager.name)[2]

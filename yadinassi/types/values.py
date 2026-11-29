@@ -598,7 +598,7 @@ class BSLArray(_ArrayBase):
     def add(self, value: object = None) -> None:
         self.items.append(value)
 
-    _bsl_proc_add = add
+    _bsl_proc_add = _bsl_proc_add_args = add
 
     def _bsl_proc_clear(self) -> None:
         self.items.clear()

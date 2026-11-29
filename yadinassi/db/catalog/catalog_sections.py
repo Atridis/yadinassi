@@ -196,7 +196,7 @@ class BSLCatalogSection(BSLObject):
         self._require_direct_owner()
         return self.add()
 
-    _bsl_proc_add = _bsl_value_add
+    _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = _bsl_value_add
 
     def _bsl_value_count(self):
         self._require_direct_owner()

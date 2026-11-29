@@ -459,7 +459,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
             # only carry a valid cache across the successfully completed sort.
             self._text_cache = (self._revision, cached[1])
 
-    _bsl_value_add = _bsl_proc_add = add
+    _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
     _bsl_value_insert = _bsl_proc_insert = insert
     _bsl_value_add_omitted = _bsl_proc_add_omitted = add
     _bsl_value_insert_omitted = _bsl_proc_insert_omitted = insert

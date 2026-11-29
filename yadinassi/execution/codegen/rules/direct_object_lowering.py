@@ -111,9 +111,12 @@ def member_call(self, x, c, want_value):
         from .direct_member_omissions import lower_omissions
         return lower_omissions(self, c.object, x.arguments, omitted, prefix, operation)
     receiver = self.expr(c.object)
-    if self.source_dispatch and x.arguments and operation in (
-            'write', 'read', 'isnew', 'getobject', 'execute', 'executebatch'):
-        # Only zero-argument source storage contracts preflight supplied actuals.
+    if self.source_dispatch and (
+            (x.arguments and operation in (
+                'write', 'read', 'isnew', 'getobject', 'next', 'execute', 'executebatch',
+                'clear', 'count'))
+            or (len(x.arguments) != 1 and operation in ('get', 'delete'))):
+        # Preserve source storage rejection before evaluating invalid actuals.
         receiver = call(attr(name('_C'), 'source_storage_call_receiver'), receiver, literal(operation))
     if self.catalog_budget and not x.arguments:
         # BeforeWrite's references read through its existing writer view;
@@ -128,7 +131,10 @@ def member_call(self, x, c, want_value):
     if property_output:
         slot = self.temp()
         receiver = p.NamedExpr(target=name(slot, True), value=receiver)
-    bound = attr(receiver, prefix + operation)
+    # Add with supplied arguments is still a concrete method lookup. A source
+    # section refuses that slot before Python starts evaluating the arguments.
+    method = 'add_args' if self.source_dispatch and operation == 'add' and x.arguments else operation
+    bound = attr(receiver, prefix + method)
     if property_output:
         native = call('_OwnsPropertyOutput', name(slot))
         return call(bound, self.expr(x.arguments[0]), self.actual_address(x.arguments[1], native))

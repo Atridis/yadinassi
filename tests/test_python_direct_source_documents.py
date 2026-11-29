@@ -62,6 +62,48 @@ class DirectSourceDocumentTests(unittest.TestCase):
             app.start()
         self.assertEqual(out, [*calls, 'Нет', 'Нет'])
 
+    def test_direct_source_selections_read_current_record(self):
+        app, out = self.app(
+            'C=Catalogs.Items.CreateItem(); C.Code="C"; C.Write(); D.Write(); '
+            'S=Catalogs.Items.Select(); T=Documents.Invoice.Select(); '
+            'Try S.Next(Effect()); Except Message("next"); EndTry; '
+            'Try T.GetObject(Effect()); Except Message("get"); EndTry; '
+            'Message(S.Next()); Message(S.Code); Message(S.GetObject().Code); '
+            'Message(T.Следующий()); Message(T.Number=D.Number); '
+            'Message(T.ПолучитьОбъект().Number=D.Number); '
+            'Message(S.Next()); Message(T.Next());',
+            ' Function Effect() Message("effect"); Return True; EndFunction')
+        app.start()
+        self.assertEqual(out, ['next', 'get', 'Да', 'C', 'C', 'Да', 'Да', 'Да', 'Нет', 'Нет'])
+
+    def test_direct_section_rejects_bad_arity_without_touching_arguments(self):
+        app, out = self.app(
+            'S=D.Lines; R=S.Добавить(); R.Flag=True; '
+            'Try S.Add(Effect()); Except Message("add"); EndTry; '
+            'Try S.Count(Effect()); Except Message("count"); EndTry; '
+            'Try S.Clear(Effect()); Except Message("clear"); EndTry; '
+            'Try S.Get(0,Effect()); Except Message("get"); EndTry; '
+            'Try S.Delete(R,Effect()); Except Message("delete"); EndTry; '
+            'Message(S.Количество()); Message(S.Get(0).Flag); '
+            'A=New Array; A.Add(Effect()); Message(A.Count()); '
+            'S.Удалить(R); Message(S.Count());',
+            ' Function Effect() Message("effect"); Return True; EndFunction')
+        app.start()
+        self.assertEqual(out, ['add', 'count', 'clear', 'get', 'delete', '1', 'Да', 'effect', '1', '0'])
+
+    def test_source_append_with_argument_is_a_concrete_method_lookup(self):
+        import ast
+        from yadinassi.execution.codegen.direct_emitter import compile_owned
+        from yadinassi.syntax.parser import parse
+
+        body = 'A=New Array; A.Add(1);'
+        plan = compile_owned(parse(body), source_name='<append>', source_text=body,
+                             source_dispatch=True)
+        attrs = {node.attr for node in ast.walk(plan._generated_tree)
+                 if isinstance(node, ast.Attribute)}
+        self.assertIn('_bsl_proc_add_args', attrs)
+        self.assertNotIn('source_storage_call_receiver', attrs)
+
     def test_saved_section_method_rechecks_invalidation(self):
         app,out=self.app('Add=D.Lines.Add; D.Write(); D.Read(); Try Add(); Except Message("stale method"); EndTry; Message(D.Lines.Count());')
         with self.no_vm():app.start()

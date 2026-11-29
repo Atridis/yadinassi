@@ -75,6 +75,8 @@ class RecordField:
             boundary._check()
             from yadinassi.db.document import source_document_runtime as reference
             return boundary.vm, value, reference
+        if kind in (SourceDocumentSection, SourceDocumentRow):
+            return section_caller(value, boundary), value, None
         return record_caller(value, boundary), value, None
 
     def __getitem__(self, name):
@@ -94,11 +96,21 @@ class RecordField:
 
 def storage_field(boundary, value):
     if type(value) in (SourceCatalogObject, SourceDocumentObject,
-                       BSLCatalogReference, BSLDocumentReference):
+                       BSLCatalogReference, BSLDocumentReference,
+                       SourceCatalogSelection, SourceDocumentSelection,
+                       SourceDocumentSection, SourceDocumentRow):
         return RecordField(boundary, value)
     if type(value) is SourceConstantQuery:
         return value
     return None
+
+
+def section_caller(value, boundary=None):
+    if type(value) is SourceDocumentRow:
+        value = value.section
+    if type(value) is not SourceDocumentSection or type(value.owner) is not SourceDocumentObject:
+        raise BoundaryViolation('foreign source document section')
+    return record_caller(value.owner, boundary)
 
 
 def record_caller(value, boundary=None):
@@ -106,11 +118,12 @@ def record_caller(value, boundary=None):
         from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
         boundary = _SOURCE_FRAME.get()
     kind = type(value)
-    if (boundary is None or kind not in (SourceCatalogObject, SourceDocumentObject)
+    if (boundary is None or kind not in (SourceCatalogObject, SourceDocumentObject,
+                                        SourceCatalogSelection, SourceDocumentSelection)
             or type(value.manager) is not SourceReferenceManager or value.manager._app() is not boundary.app):
         raise BoundaryViolation('foreign source record')
     boundary._check()
-    if value.interpreter is not None:
+    if kind in (SourceCatalogObject, SourceDocumentObject) and value.interpreter is not None:
         if kind is SourceCatalogObject:
             from .python_direct_source_catalog import check_object
         else:

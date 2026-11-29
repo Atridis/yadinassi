@@ -389,7 +389,7 @@ class BSLValueTreeColumnCollection(BSLObject):
     def add(self, name="", value_type=None, title="", width=Decimal(0)):
         return self.insert(len(self.items), name, value_type, title, width)
 
-    _bsl_value_add = _bsl_proc_add = add
+    _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
     _bsl_value_add_column_defaults = _bsl_proc_add_column_defaults = add
 
     def insert(self, index, name="", value_type=None, title="", width=Decimal(0)):
@@ -853,7 +853,7 @@ class BSLValueTreeRowCollection(BSLObject):
             return BSLValueTreeRowCollection.add(target)
         return self.insert(len(self.items))
 
-    _bsl_value_add = _bsl_proc_add = add
+    _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
 
     def insert(self, index):
         target = BSLValueTreeRowCollection._clear_target(self)

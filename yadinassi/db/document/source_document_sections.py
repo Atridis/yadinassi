@@ -70,12 +70,81 @@ class SourceDocumentSection(BSLObject):
         return HostFunction(name,SourceDocumentSectionCall(self,_METHODS[name.casefold()]))
     def get_index(self,caller,index):
         self.authorize(caller);return self.rows[_index(index,len(self.rows))]
+
+    def _bsl_value_add(self):
+        self.authorize(_section_caller(self))
+        return self._add_row()
+
+    _bsl_proc_add = _bsl_value_add
+
+    @property
+    def _bsl_value_add_args(self):
+        self.authorize(_section_caller(self))
+        raise TypeError('section method takes no arguments')
+
+    _bsl_proc_add_args = _bsl_value_add_args
+
+    def _bsl_value_get(self, index):
+        return self.get_index(_section_caller(self), index)
+
+    _bsl_proc_get = _bsl_value_get
+
+    def _bsl_value_count(self):
+        self.authorize(_section_caller(self))
+        return Decimal(len(self.rows))
+
+    _bsl_proc_count = _bsl_value_count
+
+    def _bsl_proc_clear(self):
+        self.authorize(_section_caller(self))
+        self._clear_rows()
+
+    def _bsl_proc_delete(self, value):
+        caller = _section_caller(self)
+        self.authorize(caller)
+        self._delete_row(caller, value)
+
+    def _add_row(self):
+        row = SourceDocumentRow(self, {}, len(self.rows))
+        self.rows.append(row)
+        try:
+            self.buffer_bound()
+        except BaseException:
+            self.rows.pop()
+            row.live = False
+            raise
+        self.version += 1
+        return row
+
+    def _clear_rows(self):
+        for row in self.rows:
+            row.live = False
+        self.rows.clear()
+        self.version += 1
+
+    def _delete_row(self, caller, value):
+        if type(value) is SourceDocumentRow:
+            value.authorize(caller)
+            if value.section is not self:
+                raise ValueError('row belongs to another section')
+            index = value._position
+        else:
+            index = _index(value, len(self.rows))
+        pop_row(self.rows, index).live = False
+        self.version += 1
+
     def iterate(self,caller):
         self.authorize(caller);version=self.version
         for row in tuple(self.rows):
             self.authorize(caller)
             if version!=self.version:raise ValueError('section changed during iteration')
             yield row
+
+
+def _section_caller(section):
+    from yadinassi.execution.direct.source.python_direct_source_storage import section_caller
+    return section_caller(section)
+
 
 class SourceDocumentSectionCall:
     def __init__(self,section,operation):self.section,self.operation=section,operation
@@ -87,21 +156,7 @@ class SourceDocumentSectionCall:
         elif values:raise TypeError('section method takes no arguments')
         if op=='count':return Decimal(len(section.rows))
         if op=='get':return section.get_index(caller,values[0])
-        if op=='add':
-            row=SourceDocumentRow(section,{},len(section.rows))
-            section.rows.append(row)
-            try:section.buffer_bound()
-            except BaseException:section.rows.pop();row.live=False;raise
-            section.version+=1;return row
-        if op=='clear':
-            for row in section.rows:row.live=False
-            section.rows.clear();section.version+=1;return None
-        if op=='delete':
-            value=values[0]
-            if type(value) is SourceDocumentRow:
-                value.authorize(caller)
-                if value.section is not section:raise ValueError('row belongs to another section')
-                index=value._position
-            else:index=_index(value,len(section.rows))
-            pop_row(section.rows,index).live=False;section.version+=1;return None
+        if op=='add':return section._add_row()
+        if op=='clear':return section._clear_rows()
+        if op=='delete':return section._delete_row(caller, values[0])
         raise ValueError('unsupported section operation')

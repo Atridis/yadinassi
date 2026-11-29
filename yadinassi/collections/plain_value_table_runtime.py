@@ -122,7 +122,7 @@ class BSLValueTableColumnCollection(BSLObject):
         default = _default(value_type) if value_type.types else None
         self.table._storage.add_column(name,column,default);self._items.append(column)
         return column
-    _bsl_value_add = _bsl_proc_add = add
+    _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
     _bsl_value_add_column_defaults = _bsl_proc_add_column_defaults = add
     def _append_materialized(self,column):
         if type(column) is not BSLValueTableColumn or column.table is not self.table:raise ValueError('foreign column')
@@ -456,7 +456,7 @@ class BSLCollectionIndexes(BSLObject):
         return self._add_positions(tuple(schema.offset(name) for part in names.split(',')
                                          if (name := part.strip())))
 
-    _bsl_value_add = _bsl_proc_add = add
+    _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
     def _positions(self, columns, positions):
         if type(columns) is not tuple:
             raise ValueError('invalid index columns')
@@ -580,7 +580,7 @@ class BSLValueTable(BSLObject):
     __setitem__=set_index
     def __iter__(self):return iter(self.rows)
     def count(self):return Decimal(len(self.rows))
-    _bsl_value_add = _bsl_proc_add = add
+    _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
     def _bsl_value_count(self):
         # Test: Python must not replace the row alias while the table's
         # writer still owns a different list.

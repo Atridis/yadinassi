@@ -21,6 +21,8 @@ class PlainArray(list, DirectMethodNames):
     def _bsl_proc_add(self,value=None):
         self.append(value)
 
+    _bsl_proc_add_args = _bsl_proc_add
+
     def _bsl_proc_ubound(self):
         return len(self) - 1
 

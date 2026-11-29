@@ -136,6 +136,35 @@ class SourceDocumentSelection(BSLObject):
         if operation is None:raise ValueError('source selection fields require interpreter access')
         return HostFunction(name,SourceDocumentCall(self,operation))
 
+    def _bsl_value_next(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        store_for(self.manager, record_caller(self))
+        return self._next_row()
+
+    _bsl_proc_next = _bsl_value_next
+
+    def _next_row(self):
+        self.index += 1
+        return self.index < len(self.rows)
+
+    def _bsl_value_getobject(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        caller = record_caller(self)
+        _, store = store_for(self.manager, caller)
+        return self._current_object(caller, store.document(self.manager.name), store)
+
+    _bsl_proc_getobject = _bsl_value_getobject
+
+    def _current_object(self, caller, definition, store):
+        if 'onread' in definition.write_blockers:
+            raise ValueError('document OnRead lifecycle unsupported')
+        if not 0 <= self.index < len(self.rows):
+            raise ValueError('source selection is not positioned')
+        identity, revision, fields = self.rows[self.index]
+        if definition.sections:
+            return load_object(caller, self.manager, definition, store, identity)
+        return create_object(caller, self.manager, definition, identity, revision, fields)
+
 
 class SourceDocumentCall:
     def __init__(self,receiver,operation,identity=None):
@@ -151,13 +180,9 @@ class SourceDocumentCall:
         if self.operation=='getobject':
             return (load_object(caller,manager,definition,store,self.identity))
         if self.operation=='next':
-            receiver.index+=1;return receiver.index<len(receiver.rows)
+            return receiver._next_row()
         if self.operation=='object':
-            if 'onread' in definition.write_blockers:raise ValueError('document OnRead lifecycle unsupported')
-            if not 0<=receiver.index<len(receiver.rows):raise ValueError('source selection is not positioned')
-            identity,revision,fields=receiver.rows[receiver.index]
-            if definition.sections:return (load_object(caller,manager,definition,store,identity))
-            return (create_object(caller,manager,definition,identity,revision,fields))
+            return receiver._current_object(caller, definition, store)
         receiver.authorize(caller)
         if self.operation=='new':return receiver.revision==0
         if self.operation=='metadata':return app.references.definition('Document',manager.name)[2]

@@ -197,12 +197,23 @@ class SourceBoundary(ServicesBoundary,BoundaryContext):
 
     def source_storage_call_receiver(self, value, operation):
         kind = type(value)
+        if kind is storage.SourceDocumentSection:
+            if operation in ('clear', 'count'):
+                value.authorize(storage.section_caller(value, self))
+                raise TypeError('section method takes no arguments')
+            if operation in ('get', 'delete'):
+                value.authorize(storage.section_caller(value, self))
+                raise TypeError('section method requires one argument')
         if operation in ('write', 'read', 'isnew') and kind in (
                 storage.SourceDocumentObject, storage.SourceCatalogObject):
             storage.record_caller(value, self)
             if kind is storage.SourceDocumentObject:
                 raise TypeError('source document methods accept no arguments; posting unsupported')
             raise TypeError('source catalog method supports no arguments in this profile')
+        if operation in ('next', 'getobject') and kind in (
+                storage.SourceCatalogSelection, storage.SourceDocumentSelection):
+            storage.record_caller(value, self)
+            raise TypeError('source selection method takes no arguments')
         if operation == 'getobject' and kind in (storage.BSLCatalogReference, storage.BSLDocumentReference):
             if kind is storage.BSLCatalogReference:
                 from yadinassi.db.catalog.source_catalog_runtime import is_source_reference
