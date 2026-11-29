@@ -51,6 +51,13 @@ class DirectSourceManagers(unittest.TestCase):
                 with self.no_vm():app.start()
                 self.assertEqual(out,['5'])
 
+    def test_indexed_server_export_uses_local_address_and_default(self):
+        body = 'Procedure Change(X, Val Amount=3) Export X=X+Amount; EndProcedure'
+        app, out = self.app(configuration(
+            'X=2; Catalogs["Items"].Change(X,); Message(X);', body=body))
+        app.start()
+        self.assertEqual(out, ['5'])
+
     def test_private_client_and_initializer_denied_without_effects(self):
         configs=(configuration(body='Function Answer() Return 1; EndFunction'),
                  configuration(session=False),
@@ -83,7 +90,8 @@ class DirectSourceManagers(unittest.TestCase):
             with self.assertRaisesRegex(BoundaryViolation,'replaced|binding|module'):bound(9)
 
     def test_wrong_arity_and_procedure_as_value_before_argument_effect(self):
-        for statement in ('Catalogs.Items.Answer(ArgumentEffect());', 'X=Catalogs.Items.Action(ArgumentEffect());'):
+        for statement in ('Catalogs.Items.Answer(ArgumentEffect());', 'X=Catalogs.Items.Action(ArgumentEffect());',
+                          'Catalogs["Items"].Answer(ArgumentEffect());', 'X=Catalogs["Items"].Action(ArgumentEffect());'):
             app,out=self.app(configuration('',body='Function Answer() Export Return 1; EndFunction Procedure Action(X) Export EndProcedure'), allow_extensions=True)
             with self.no_vm():app.start()
             effects=[];owner=app._session_owner
@@ -92,6 +100,22 @@ class DirectSourceManagers(unittest.TestCase):
             with self.no_vm(),self.assertRaises(BSLError):
                 owner.execute('&AtServer\nProcedure Run() '+statement+' EndProcedure Run();')
             self.assertEqual(effects,[])
+
+
+    def test_only_indexed_declared_export_binds_before_arguments(self):
+        from yadinassi.execution.codegen.direct_emitter import compile_owned
+        from yadinassi.syntax.parser import parse
+
+        source = ('A = Catalogs["Items"].Answer(); '
+                  'B = Catalogs["Items"].CreateItem(); C = Value.Get(0);')
+        python = compile_owned(parse(source), source_text=source, source_name="<manager-rule>",
+                               external_names=('catalogs',), source_scopes=True,
+                               source_dispatch=True).generated_source
+        self.assertEqual(python.count('resolve_indexed_manager_export'), 1)
+        self.assertIn("'Catalog', 'Answer'", python)
+        self.assertNotIn('_SourceShapes', python)
+        self.assertIn('._bsl_value_createitem()', python)
+        self.assertIn('._bsl_value_get(0)', python)
 
 
 if __name__=='__main__':unittest.main()

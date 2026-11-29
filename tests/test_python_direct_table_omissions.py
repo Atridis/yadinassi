@@ -39,6 +39,24 @@ class DirectTableOmissionsTests(unittest.TestCase):
         self.assertEqual(vm.execute('R.Count()'),1);self.assertEqual(vm.execute('Q.Count()'),0)
         with self.assertRaises(BSLError):vm.execute('T.Columns.Add(Undefined);')
 
+    def test_column_defaults_lower_to_keywords_and_ordinary_calls_stay_direct(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        python = vm.prepare('T=New ValueTable; T.Columns.Add("X"); '
+                            'C=T.Columns.Add(,,"Title"); D=T.Columns.Insert(0,"D",,);')._plan.generated_source
+        self.assertIn("._bsl_proc_add('X')", python)
+        self.assertIn("._bsl_value_add_table_column_defaults(title='Title')", python)
+        self.assertIn("._bsl_value_insert_table_column_defaults(index=0, name='D')", python)
+        self.assertNotIn('_BindCollectionDefaults', python)
+
+    def test_same_omission_uses_the_actual_collection_parameters(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('T=New ValueTable; Cols=T.Columns; C=Cols.Add(,,"Title"); '
+                   'V=New ValueList; Item=V.Add(,,True);')
+        self.assertEqual(vm.execute('C.Title'), 'Title')
+        self.assertIs(vm.execute('Item.Check'), True)
+
     def test_valid_effect_order_and_once(self):
         vm=Interpreter(allow_extensions=True);vm.execute('T=New ValueTable;');seen=[]
         vm.register_function('Arg',lambda tag,value:seen.append(tag) or value)
@@ -46,15 +64,23 @@ class DirectTableOmissionsTests(unittest.TestCase):
         self.assertEqual(seen,['index','name','title','width']);self.assertEqual(vm.execute('C.Width'),4)
 
     def test_owner_mutation_and_close_rechecked_after_arguments(self):
-        for action in ('owner','close'):
-            vm=Interpreter(allow_extensions=True);vm.execute('T=New ValueTable;Cols=T.Columns;');columns=vm.variables['cols']
-            def effect():
-                if action=='owner':columns.table=object()
-                else:vm.close()
-                return 'H'
-            vm.register_function('Effect',effect)
-            with self.subTest(action=action),self.assertRaises(BoundaryViolation):vm.execute('Cols.Add(,,Effect());')
-            self.assertEqual(columns.items,())
+        for receiver in ('T.Columns','Cols'):
+            for operation in ('.Add(,,Effect())','.Insert(0,"X",,Effect())'):
+                for action in ('owner','close'):
+                    with self.subTest(receiver=receiver,operation=operation,action=action):
+                        vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close)
+                        vm.execute('T=New ValueTable;Cols=T.Columns;');columns=vm.variables['cols']
+                        def effect():
+                            if action=='owner':
+                                columns.table=other
+                            else:vm.close()
+                            return 'H'
+                        vm.execute('Other=New ValueTable;');other=vm.variables['other']
+                        vm.register_function('Effect',effect)
+                        with self.assertRaises(BoundaryViolation):
+                            vm.execute(receiver+operation+';')
+                        self.assertEqual(columns.items,())
+                        self.assertEqual(other.columns.items,())
 
     def test_computed_receiver_and_subclass_remain_unadmitted(self):
         vm=Interpreter(allow_extensions=True);seen=[]
@@ -68,14 +94,28 @@ class DirectTableOmissionsTests(unittest.TestCase):
         self.assertEqual(seen,[])
 
     def test_bounded_slice_write_guard_is_not_relaxed(self):
-        vm=Interpreter(allow_extensions=True);vm.execute('T=New ValueTable;');table=vm.variables['t'];table._bounded_slice_read=True
+        vm=Interpreter(allow_extensions=True);vm.execute('T=New ValueTable;Cols=T.Columns;');table=vm.variables['t'];table._bounded_slice_read=True
         seen=[];vm.register_function('Effect',lambda:seen.append('effect') or 'H')
         for code in ('T.Columns.Add(,,Effect());','T.Columns.Add(Effect());',
+                     'T.Columns.Insert(0,"X",,Effect());','Cols.Insert(0,"X",,Effect());',
                      'T.FillValues(Effect(),);','T.Copy(,Effect());','T.Copy(,);'):
             with self.assertRaises(BSLError):vm.execute(code)
             self.assertEqual(seen,[])
         self.assertEqual(table.columns.items,())
         self.assertEqual(table.count(),0)
+
+    def test_bounded_insert_omission_rejects_before_bsl_actual_without_extensions(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('Var Touched; Touched=0; T=New ValueTable; Cols=T.Columns; '
+                   'Function Effect() Touched=Touched+1; Return "Title"; EndFunction;')
+        table = vm.variables['t']
+        table._bounded_slice_read = True
+        for receiver in ('T.Columns', 'Cols'):
+            with self.subTest(receiver=receiver), self.assertRaisesRegex(BSLError, 'readonly'):
+                vm.execute(receiver+'.Insert(0,"X",,Effect());')
+            self.assertEqual(vm.variables['touched'], 0)
+            self.assertEqual(table.columns.items, ())
 
     def test_bound_copy_does_not_export_a_table_restricted_during_actuals(self):
         vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close)

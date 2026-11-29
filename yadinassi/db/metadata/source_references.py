@@ -66,6 +66,31 @@ class SourceReferenceManager(BSLObject):
         app.references.definition(self.family, self.name)
         return app
 
+    def _direct_caller(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation, SOURCE_FRAME
+        frame = SOURCE_FRAME.get()
+        if type(self) is not SourceReferenceManager or frame is None or self._app() is not frame.app:
+            raise BoundaryViolation('foreign source manager')
+        return frame.vm
+
+    def _bsl_value_createitem(self):
+        from yadinassi.db.catalog.source_catalog_runtime import create_object
+        return create_object(self._direct_caller(), self)
+
+    _bsl_proc_createitem = _bsl_value_createitem
+
+    def _bsl_value_createdocument(self):
+        from yadinassi.db.document.source_document_runtime import create_object
+        return create_object(self._direct_caller(), self)
+
+    _bsl_proc_createdocument = _bsl_value_createdocument
+
+    def _bsl_value_findbyattribute(self, name, value):
+        from yadinassi.db.catalog.source_catalog_runtime import find_reference
+        return find_reference(self._direct_caller(), self, 'findattribute', (name, value))
+
+    _bsl_proc_findbyattribute = _bsl_value_найтипореквизиту = _bsl_proc_найтипореквизиту = _bsl_value_findbyattribute
+
     def module(self, caller):
         return self.authorize(caller).manager_module(self.family, self.name, caller)
 

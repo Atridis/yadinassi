@@ -1,5 +1,5 @@
 """An explicit notification invocation, not a generic builtin fallback."""
-from yadinassi.execution.direct.python_direct_callback import NAMES, bind
+from yadinassi.execution.direct.python_direct_callback import NAMES, bind, capture
 from ..direct_python_ast import call, literal, name
 
 
@@ -16,4 +16,26 @@ def lower(emit, key, arguments):
     return emit.bound_call(target, arguments, emit.omissions(arguments))
 
 
-HELPERS = {'_BindNotification': _bind}
+def lower_reference(emit, key):
+    if not emit.host_extensions or emit.owned or key not in NAMES or key in emit.persistent_services:
+        return None
+    import ast as p
+    # A supplied module value remains a variable, not a captured builtin.
+    bound = p.Compare(left=literal(key), ops=[p.In()], comparators=[name('_S')])
+    return p.IfExp(test=bound, body=emit.var(key),
+                   orelse=call('_CaptureNotification', name('_C'), literal(key)))
+
+
+def _bind_choice(context, value, count, want_value):
+    from yadinassi.collections.value_lists import BSLValueList
+    from yadinassi.execution.direct.python_direct_configuration import ConfigurationBoundary
+
+    if type(value) is not BSLValueList or not isinstance(context, ConfigurationBoundary):
+        raise ValueError('ShowChooseItem requires an application-owned client dispatch')
+    if not 1 <= count <= 3:
+        raise TypeError('ShowChooseItem expects 1 to 3 arguments')
+    return ConfigurationBoundary._bind_value_selection(context, value, 'ShowChooseItem', want_value, ())
+
+
+HELPERS = {'_BindNotification': _bind, '_CaptureNotification': capture,
+           '_BindValueListChoice': _bind_choice}

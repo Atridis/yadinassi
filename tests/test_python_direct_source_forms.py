@@ -71,6 +71,15 @@ class DirectSourceForms(unittest.TestCase):
         self.assertIsNone(self.command(controller)['error'])
         self.assertEqual(dict(controller.client.session.snapshot().attributes)['Greeting'],'remote')
 
+    def test_query_text_in_server_form_event(self):
+        code=CODE.replace(b'Greeting = Helpers.Text();',b'''Q = New Query();
+ Q.Text = "SELECT 7 AS N";
+ Greeting = Q.Text;''')
+        _,controller=self.controller(code)
+        self.assertIsNone(controller.exchange(request())['result']['error'])
+        self.assertIsNone(self.command(controller)['error'])
+        self.assertEqual(dict(controller.client.session.snapshot().attributes)['Greeting'],'SELECT 7 AS N')
+
     def test_closed_source_owner_cannot_receive_event(self):
         with self.no_vm():
             app,controller=self.controller();controller.exchange(request());app.close()

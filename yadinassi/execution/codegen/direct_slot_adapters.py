@@ -1,6 +1,6 @@
 """Adapt reference protocols only where they enter or leave direct BSL slots."""
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
-from yadinassi.types.array_index import array_offset
+from yadinassi.types.array_index import array_reference_offset
 from .direct_collections import _bound_ref, _OMITTED_REF
 from .direct_live_state import _ForwardReference, _SlotReference
 from .direct_reference_runtime import Address, bind_local_index_reference, local_field_reference
@@ -56,7 +56,7 @@ def slot_reference(storage, key):
 def index_pair(context, receiver, key):
     kind = type(receiver)
     if kind is list or kind is PlainArray:
-        return receiver, array_offset(receiver, key)
+        return receiver, array_reference_offset(receiver, key)
     return reference_pair(bind_local_index_reference(context, receiver)(key))
 
 

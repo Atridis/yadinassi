@@ -171,10 +171,10 @@ class SourceCatalogCall:
     def invoke(self,caller,values):
         receiver=self.receiver
         manager=receiver if type(receiver) is SourceReferenceManager else receiver.manager
+        if self.operation in ('findcode','finddescription','findattribute'):
+            return find_reference(caller,manager,self.operation,values)
         app,store=store_for(manager,caller)
         definition=store.catalog(manager.name)
-        if self.operation in ('findcode','finddescription','findattribute'):
-            return find_reference(caller,manager,definition,self.operation,values)
         if values:raise TypeError('source catalog method supports no arguments in this profile')
         if self.operation=='create':return (create_object(caller,manager,definition))
         if self.operation=='select':return SourceCatalogSelection(manager,store.read_records(manager.name))
@@ -275,8 +275,9 @@ def direct_source_reference_object(receiver):
     return load_object(caller, manager, store.catalog(manager.name), store, receiver.reference_uuid)
 
 
-def find_reference(caller,manager,definition,operation,arguments):
+def find_reference(caller,manager,operation,arguments):
     app,store=store_for(manager,caller)
+    definition=store.catalog(manager.name)
     if operation=='findcode':
         if len(arguments)!=1:raise TypeError('FindByCode requires one explicit String code')
         key,value='code',arguments[0]
@@ -326,8 +327,10 @@ _DIRECT_CATALOG_ABI=tuple((name,getattr(_ObjectInterpreter,name)) for name in (
     '_new_query','_new_type_description','_new_temp_tables_manager'))
 
 
-def create_object(caller,manager,definition,identity=None,revision=0,values=None):
+def create_object(caller,manager,definition=None,identity=None,revision=0,values=None):
     app,store=store_for(manager,caller)
+    if definition is None:
+        definition = store.catalog(manager.name)
     obj=SourceCatalogObject(manager,definition,identity)
     path=definition.object_module
     if path is not None:

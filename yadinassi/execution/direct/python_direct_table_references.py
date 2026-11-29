@@ -26,7 +26,9 @@ def hooks(value):
     validate(value,row_only=True)
 
 
-def bind(context,value,key,*,index=False):
+def bind(context,value,key,*,index=False,local=False):
+    if local:
+        return _RowAddress(context, value, key, index)
     verify=getattr(context,'_verify_context',True) is not False
     if verify:context._check()
     hooks(value);root=owner(value)
@@ -337,11 +339,11 @@ class _RowAddress(_Reference):
 def local_member(context,row,name):
     if not context._known_method_local or context._verify_context or context.policy is not None:
         return context.reference_member(row,name)
-    return _RowAddress(context,row,name,False)
+    return bind(context,row,name,local=True)
 
 
 def local_index(context,row,key):
     if (not context._known_method_local or context._verify_context or context.policy is not None
             or (type(key) is not int and type(key) is not Decimal and type(key) is not str)):
         return context.reference_index(row,key)
-    return _RowAddress(context,row,key,True)
+    return bind(context,row,key,index=True,local=True)

@@ -29,6 +29,16 @@ def capture(context, key):
     return CapturedRunCallback(ref(vm), key, service)
 
 
+def captured_argument(context, key, arguments):
+    if arguments:
+        value = arguments[0]
+    elif context.vm.allow_extensions and type(context.vm.variables) is dict:
+        value = context.vm.variables.get(key)
+    else:
+        return None
+    return value if type(value) is CapturedRunCallback else None
+
+
 def resolve_captured(context, value, *, argument_count=None):
     if (type(value.owner) is not ReferenceType or value.owner() is not context.vm
             or type(value.key) is not str or value.key not in NAMES

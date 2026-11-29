@@ -419,6 +419,16 @@ class BSLClientApplicationForm(_Owned):
         if not self._session.interpreter._has_module_context: raise ValueError('Форма недоступна без контекста')
         if server and self._session.interpreter.execution_context != 'server': raise ValueError('Форма: операция доступна только на сервере')
     def _bind(self, handler, side, arity): return self._session._bind(name(handler), side, arity)
+    @property
+    def _bsl_proc_close(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.execution.direct.python_direct_form_objects import ACTIVE_EVENT
+
+        event = ACTIVE_EVENT.get()
+        if type(self) is not BSLClientApplicationForm or event is None or event.session.form is not self:
+            raise BoundaryViolation('Close requires the current owned form event')
+        return event.resolve_member(self, 'close')
+
     def get_method(self, method):
         if method.casefold() in ('close', 'закрыть'):
             from yadinassi.types.values import HostFunction

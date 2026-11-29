@@ -68,6 +68,15 @@ class ConfigurationEnumerationTests(unittest.TestCase):
         files=enum_files();a=self.application(files);b=self.application(files)
         self.assertNotEqual(a.execute('Enums.Status.Active'),b.execute('Enums.Status.Active'))
 
+    def test_forced_foreign_source_manager_cannot_read_members(self):
+        files = enum_files()
+        app = self.source_application(files)
+        other = self.source_application(files)
+        app.interpreter.variables['foreign'] = other.interpreter.execute('Enums.Status')
+        for expression in ('Foreign.Active', 'Foreign.Count()', 'Foreign.Get(0)'):
+            with self.subTest(expression=expression), self.assertRaisesRegex(BoundaryViolation, 'foreign'):
+                app.interpreter.execute(expression)
+
     def test_metadata_declared_order(self):
         app=self.application()
         self.assertEqual(app.execute('Metadata.Enums.Status.EnumValues.Get(0).Name'),'Active')

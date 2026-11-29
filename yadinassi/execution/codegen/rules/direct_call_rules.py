@@ -25,3 +25,6 @@ HELPERS = {
     **direct_notification_call.HELPERS,
     **direct_optional_builtin_calls.HELPERS,
 }
+
+
+lower_notification_reference = direct_notification_call.lower_reference

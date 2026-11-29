@@ -4,6 +4,7 @@ Unported receivers fail closed. Do not fall back to context-wide member
 resolution or invoke an arbitrary Python receiver's protocol.
 """
 from decimal import Decimal
+from yadinassi.application.direct_callbacks import CallbackDescription, read as read_callback_field
 from yadinassi.application.source_system_info import SourceSystemInfo
 from yadinassi.application.source_host_session import SourceHostSession
 from yadinassi.application.session_parameters import BSLSessionParameters
@@ -138,6 +139,8 @@ def property_receiver(context, value, *, write=False, key=None):
         raise TypeError("Значение не имеет методов или свойств")
     if kind is PlainMap:
         raise ValueError('Поле объекта не обнаружено')
+    if kind is CallbackDescription:
+        return _CallbackFields(value)
     if kind in (BSLXMLReader, BSLXMLWriter, BSLJSONReader, BSLJSONWriter):
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
@@ -217,6 +220,11 @@ def property_receiver(context, value, *, write=False, key=None):
     if (id(kind) in _LOCAL_PROPERTY_TYPES
             and getattr(context, '_verify_context', True) is False):
         return value
+    if kind is BSLValueListItem:
+        from yadinassi.execution.direct.python_direct_forms import FormBoundary
+        if isinstance(context, FormBoundary):
+            context._check()
+            return value
     if (kind is BSLStructure or kind is BSLFixedStructure) and isinstance(context, CatalogBoundary):
         if context.vm.allow_extensions and context.vm.database_context is None and context.policy is None:
             context._catalog_owner(value)
@@ -268,6 +276,13 @@ def property_receiver(context, value, *, write=False, key=None):
                 raise ValueError('metadata is read-only')
             return _ConfigurationDeclaration(context, value)
     if kind is BSLEnumerations or kind is BSLEnumManager:
+        if SOURCE_FRAME.get() is context:
+            root = context.app.enumerations
+            if not (value is root or root._owns_manager(value)):
+                raise BoundaryViolation('foreign source enumeration receiver')
+            if write:
+                raise ValueError('enumerations are read-only')
+            return value
         if (isinstance(context, CatalogBoundary) and context.policy is None
                 and context.vm.database_context is not None):
             context._catalog_owner(value, verify=False)
@@ -409,6 +424,11 @@ def property_receiver(context, value, *, write=False, key=None):
             if not context._metadata(value):
                 raise BoundaryViolation('foreign source metadata receiver')
             return _VerifiedDatabaseFields(context, value, key if write else None)
+        from yadinassi.execution.direct.source.python_direct_source_nocontext import NoContextBoundary
+        if type(context) is NoContextBoundary:
+            if write:
+                raise ValueError('source NoContext metadata is read-only')
+            return _TypedFieldReader(NoContextBoundary.get_member, context, value)
     if id(kind) in LIVE_METADATA_TYPES:
         if getattr(context, '_known_method_db', False) and context.policy is None:
             if write:
@@ -448,6 +468,10 @@ def property_receiver(context, value, *, write=False, key=None):
             return _TypedFieldReader(ProductEventBoundary.get_member, context, value)
     if type(context) is CatalogPreparationBoundary or type(context) is ProductEventBoundary:
         return context.preparation_properties(value, write=write)
+    from yadinassi.collections import plain_value_table_runtime as table
+    if kind in (table.BSLValueTable, table.BSLValueTableColumn,
+                table.BSLValueTableColumnCollection, table.BSLValueTableRow):
+        return value
     source_field = getattr(context, '_source_storage_field', None)
     if source_field is not None:
         record = source_field(value)
@@ -526,6 +550,21 @@ class _ModuleFieldRead:
 
     def __getitem__(self, key):
         return self.context.read_module_field(self.module, key)
+
+
+class _CallbackFields:
+    """Dot access is passive; descriptions still have no item or method protocol."""
+
+    __slots__ = ('value',)
+
+    def __init__(self, value):
+        self.value = value
+
+    def __getitem__(self, key):
+        return read_callback_field(self.value, key)
+
+    def __setitem__(self, key, value):
+        raise ValueError('Свойство недоступно для записи: ' + key)
 
 
 class _BoundFieldWrite:

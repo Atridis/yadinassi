@@ -88,6 +88,19 @@ class DirectArrayElementAddressTests(unittest.TestCase):
                         else:vm.execute(source)
                     self.assertEqual(vm.variables['t'],[value])
 
+    def test_fractional_native_address_fails_before_next_actual(self):
+        source = ('Procedure Change(X, Val Y) X=9; EndProcedure '
+                  'T=New Array; T.Add(2); Change(T[0.5],1/0);')
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                vm = self.vm()
+                with self.assertRaisesRegex(BSLRuntimeError, 'Ожидается целое число'):
+                    if prepared:
+                        vm.execute_prepared(vm.prepare(source))
+                    else:
+                        vm.execute(source)
+                self.assertEqual(vm.execute('T[0]'), 2)
+
     def test_guarded_local_boxed_array_addresses_keep_aliases_and_argument_order(self):
         vm=Interpreter(allow_extensions=True)
         self.addCleanup(vm.close)

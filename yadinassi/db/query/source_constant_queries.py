@@ -30,12 +30,19 @@ class SourceConstantQuery(BSLQuery):
     def execute_batch(self):
         raise ValueError('source constant query packages require actual interpreter caller')
 
-    def _direct_frame(self):
+    def _direct_frame(self, *, form_field=False):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
         from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
         from yadinassi.execution.direct.source.python_direct_source_query import owns
 
         frame = _SOURCE_FRAME.get()
+        if frame is None and form_field:
+            from yadinassi.execution.direct.python_direct_form_objects import ACTIVE_EVENT
+            event = ACTIVE_EVENT.get()
+            if event is not None:
+                from yadinassi.execution.direct.source.python_direct_source_forms import SourceFormBoundary
+                if type(event) is SourceFormBoundary:
+                    frame = event
         if type(self) is not SourceConstantQuery or frame is None or not owns(frame, self):
             raise BoundaryViolation('foreign source query')
         return frame
@@ -55,11 +62,11 @@ class SourceConstantQuery(BSLQuery):
         self.set_parameter(name, Decimal(value) if type(value) is int else value)
 
     def __getitem__(self, name):
-        self._direct_frame()
+        self._direct_frame(form_field=True)
         return super().__getitem__(name)
 
     def __setitem__(self, name, value):
-        frame = self._direct_frame()
+        frame = self._direct_frame(form_field=True)
         if name.casefold() in ('temptablesmanager', 'менеджервременныхтаблиц') and value is not None:
             from .query_packages import BSLTempTablesManager
             from yadinassi.execution.direct.source.python_direct_source_query import owns

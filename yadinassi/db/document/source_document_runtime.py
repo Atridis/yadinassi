@@ -301,8 +301,10 @@ _DIRECT_DOCUMENT_ABI=tuple((name,getattr(_ObjectInterpreter,name)) for name in (
     '_new_query','_new_type_description','_new_temp_tables_manager'))
 
 
-def create_object(caller,manager,definition,identity=None,revision=0,values=None,sections=None):
+def create_object(caller,manager,definition=None,identity=None,revision=0,values=None,sections=None):
     app,store=store_for(manager,caller)
+    if definition is None:
+        definition = store.document(manager.name)
     obj=SourceDocumentObject(manager,definition,identity)
     path=definition.object_module
     if path is not None:

@@ -3,6 +3,7 @@ from decimal import Decimal
 from functools import partial
 
 from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
+from yadinassi.collections.plain_value_table_runtime import BSLValueTableRow
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.execution.direct.python_direct_plain_map import PlainMap
 from yadinassi.types.values import BSLArray, BSLFixedArray, BSLObject, Reference
@@ -93,6 +94,9 @@ def bind_local_index_reference(context, receiver):
         return partial(ArrayElementAddress,receiver)
     if (kind is BSLArray or kind is BSLFixedArray) and context.policy is None:
         return partial(boxed_array_reference, context, receiver)
+    if kind is BSLValueTableRow and getattr(context, '_known_method_local', False):
+        from yadinassi.execution.direct.python_direct_table_references import local_index
+        return partial(local_index, context, receiver)
     return bind_index_reference(context, receiver)
 
 
@@ -217,6 +221,9 @@ def local_field_reference(context, receiver, key):
     kind=type(receiver)
     if (kind is BSLStructure or kind is BSLFixedStructure) and context.policy is None:
         return boxed_field_reference(context, receiver, key)
+    if kind is BSLValueTableRow and getattr(context, '_known_method_local', False):
+        from yadinassi.execution.direct.python_direct_table_references import local_member
+        return local_member(context, receiver, key)
     return field_reference(context, receiver, key)
 
 

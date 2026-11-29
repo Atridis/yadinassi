@@ -4,7 +4,7 @@ from yadinassi.types.values import NULL
 from ..direct_python_ast import _node, attr, call, literal, name
 from .direct_reference_lowering import SELF_NAMES
 from . import direct_user_message_calls
-from . import direct_member_omissions
+from . import direct_member_omissions, direct_named_routine_call
 import ast as p
 
 
@@ -119,6 +119,7 @@ _ALIASES = {
     'записатьзначение': 'writevalue', 'прочитать': 'read', 'пропустить': 'skip',
     'записатьначалообъекта': 'writestartobject', 'записатьконецобъекта': 'writeendobject',
     'записатьимясвойства': 'writepropertyname',
+    'показатьвыборэлемента': 'showchooseitem',
     'индекс': 'indexof', 'найтипоидентификатору': 'findbyid',
     'найтипозначению': 'findbyvalue', 'получитьидентификатор': 'getid',
     'скопировать': 'copy', 'выгрузитьзначения': 'unloadvalues',
@@ -143,6 +144,9 @@ def member_call(self, x, c, want_value):
             options['local_omissions'] = literal(True)
         bound = call(attr(name('_C'), 'resolve_public_module_call'), self.expr(root), literal(c.name), **options)
         return self.bound_call(bound, x.arguments, omitted, references=True)
+    manager_export = direct_named_routine_call.lower_indexed_manager_export(self, root, c.name, x.arguments, omitted, want_value)
+    if manager_export is not None:
+        return manager_export
     qualifier = root
     while type(qualifier) in (b.Group, b.Attribute):
         qualifier = qualifier.expression if type(qualifier) is b.Group else qualifier.object
@@ -191,6 +195,11 @@ def member_call(self, x, c, want_value):
         return message
     if omitted:
         return direct_member_omissions.lower_omissions(self, c.object, x.arguments, omitted, prefix, operation)
+    if operation == 'showchooseitem':
+        # An exact form-command entry point, not an ordinary list method.
+        bound = call('_BindValueListChoice', name('_C'), self.expr(c.object),
+                     literal(len(x.arguments)), literal(want_value))
+        return call(bound, *(self.expr(arg) for arg in x.arguments))
     receiver = direct_member_omissions.bind_receiver_arity(self, operation, self.expr(c.object), len(x.arguments))
     if self.source_dispatch and (
             (x.arguments and operation in (

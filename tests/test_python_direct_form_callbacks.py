@@ -60,6 +60,23 @@ class DirectCallbackTests(unittest.TestCase):
             self.assertIs(session._direct_handlers,current)
         finally:session._busy=False;session._gate.release()
         self.assertEqual(values,['first','second'])
+    def test_direct_close_refuses_standalone_foreign_form_before_actuals(self):
+        from yadinassi import Interpreter
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        session = self.make('Procedure Idle() EndProcedure', allow_extensions=False)
+        requested = []
+        session._owned_close = requested.append
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.variables['foreign'] = session.form
+        hits = []
+        vm.register_function('Touch',lambda: hits.append('argument'))
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('Foreign.Close(Touch());')
+        self.assertEqual(hits, [])
+        self.assertEqual(requested, [])
+
     def test_close_only_uses_existing_owned_command_admission(self):
         session=self.make('Procedure CloseIt() ThisObject.Close("result");EndProcedure',allow_extensions=False)
         results=[];session._owned_close=results.append

@@ -103,7 +103,7 @@ _OP.update(_RequiresReference=requires_reference,_OwnedIndex=owned_index,_OwnedS
 _OP.update(_WriteBracket=write_bracket,_ReadBracket=read_bracket)
 _OP.update(direct_user_message_calls.HELPERS)
 _OP.update(direct_member_omissions.ARITY_HELPERS)
-_OP.update(direct_member_omissions.FILE_HELPERS)
+_OP.update(direct_member_omissions.OMISSION_HELPERS)
 
 
 def bind(template,state):
@@ -300,6 +300,9 @@ class Emit:
                     return direct_object_lowering.standalone_metadata_read(self, key)
                 if key in self.externals:
                     return self.read_external(key)
+                captured = direct_call_rules.lower_notification_reference(self, key)
+                if captured is not None:
+                    return captured
                 if key in SYSTEM_NAMES and not self.owned:
                     if key in CHARS_ALIASES:
                         return call(attr(name('_C'),'character_namespace'),literal(key))

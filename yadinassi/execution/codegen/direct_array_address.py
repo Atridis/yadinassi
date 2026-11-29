@@ -1,5 +1,5 @@
 """A live address for an element of the compiler's native list."""
-from yadinassi.types.array_index import array_offset
+from yadinassi.types.array_index import array_reference_offset
 from .direct_collections import _Reference
 
 
@@ -8,7 +8,7 @@ class ArrayElementAddress(_Reference):
 
     def __init__(self, array, key):
         self.array = array
-        self.offset = array_offset(array, key)
+        self.offset = array_reference_offset(array, key)
 
     @property
     def value(self):

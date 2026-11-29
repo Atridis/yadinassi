@@ -95,6 +95,22 @@ class InputHostTests(InputFixture, unittest.TestCase):
                 self.rpc(app, 'hello', protocol=PROTOCOL, **({'dialogCapability':DIALOG_CAPABILITY} if dialogs else {}))
             with self.assertRaises(ValueError): self.rpc(app, 'hello', protocol=PROTOCOL, inputCapability='unknown/9')
 
+    def test_choice_does_not_lend_form_context_to_foreign_python_receiver(self):
+        hits = []
+
+        class Foreign(BSLValueList):
+            def _bsl_proc_showchooseitem(self, *args):
+                hits.append('receiver')
+                return lambda *values: hits.append('called')
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.variables['foreign'] = Foreign()
+        vm.register_function('Touch',lambda: hits.append('argument'))
+        with self.assertRaises(BSLError):
+            vm.execute('Foreign.ShowChooseItem(Touch());')
+        self.assertEqual(hits, [])
+
     def test_legacy_client_has_no_new_fields_and_no_invisible_input(self):
         for showing in (INPUT, CHOOSE):
             app, owner, result = self.refused(sources(showing=showing), negotiated=False)

@@ -1,7 +1,7 @@
 """Names owned by a compiled BSL routine module, not the builtin resolver."""
 from yadinassi.execution.direct.python_direct_routines import bind_omissions, resolve
 from yadinassi.syntax import ast as b
-from ..direct_python_ast import call, literal, name
+from ..direct_python_ast import attr, call, literal, name
 from .direct_call_lowering import ungroup
 
 
@@ -51,3 +51,32 @@ def lower(emit, key, actuals, want_value):
 
 
 HELPERS = {'_BindNamedRoutine': _bind, '_BindInvocationPort': _bind_invocation}
+
+
+def lower_indexed_manager_export(emit, receiver, member, arguments, omitted, want_value):
+    if not (emit.source_dispatch or emit.source_scopes) or type(receiver) is not b.Index:
+        return None
+    root = receiver.object
+    while type(root) is b.Group:
+        root = root.expression
+    if type(root) is not b.Name or not emit.external(key := root.name.casefold()):
+        return None
+    from yadinassi.configuration.source_manager_modules import MANAGER_NAMES
+    family = MANAGER_NAMES.get(key)
+    if family is None:
+        return None
+    if family in ('Catalog', 'Document'):
+        from yadinassi.db.metadata.source_references import _METHODS
+        if family == 'Catalog':
+            from yadinassi.db.catalog.source_catalog_runtime import _MANAGER_METHODS
+        else:
+            from yadinassi.db.document.source_document_runtime import _MANAGER_METHODS
+        spelling = member.casefold()
+        if spelling in _METHODS or spelling in _MANAGER_METHODS:
+            return None  # Built-in operations stay concrete methods.
+
+    bound = call(attr(name('_C'), 'resolve_indexed_manager_export'),
+                 emit.expr(receiver), literal(family), literal(member),
+                 require_value=literal(want_value), argument_count=literal(len(arguments)),
+                 allow_references=literal(True))
+    return emit.bound_call(bound, arguments, omitted, references=True)

@@ -308,9 +308,6 @@ class ServicesBoundary:
             raise ValueError('Свойство недоступно для записи: '+name)
         return readonly
 
-    def capture_run_callback(self,key):
-        return callbacks.capture(self,key)
-
     def resolve_callable(self,value,*,require_value=False,allow_references=False,_extension_value=False):
         if type(value) is callbacks.CapturedRunCallback:
             return callbacks.resolve_captured(self,value)
@@ -466,9 +463,10 @@ class ServicesBoundary:
                 if kwargs.get('allow_references',False):
                     invoke_bits.requires_reference=operation.requires_reference
                 return invoke_bits
-        if (function is None and args and type(args[0]) is callbacks.CapturedRunCallback
-                and key not in self._services):
-            return callbacks.resolve_captured(self,args[0],argument_count=kwargs.get('argument_count'))
+        if function is None and key not in self._services:
+            captured = callbacks.captured_argument(self, key, args)
+            if captured is not None:
+                return callbacks.resolve_captured(self,captured,argument_count=kwargs.get('argument_count'))
         if (key in callbacks.NAMES and type(function) is HostFunction and function.function is run_callback_marker):
             return callbacks.bind(self,key,function,argument_count=kwargs.get('argument_count'))
         if key in ('readjson','прочитатьjson','writejson','записатьjson'):

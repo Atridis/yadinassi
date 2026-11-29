@@ -78,9 +78,9 @@ class BSLValueTableColumn(BSLObject):
     def name(self,value):self.table.columns.rename(self,value)
     def get_member(self,name):
         key=name.casefold()
+        if key in ('name','имя'):return self._name
         table=self.table
         if type(table) is not BSLValueTable:raise ValueError('noncanonical value table owner')
-        if key in ('name','имя'):return self._name
         if table._bounded_slice_read:
             columns=table.columns._items
             if key not in ('valuetype','типзначения') or not columns or columns[0] is not self:
@@ -122,8 +122,16 @@ class BSLValueTableColumnCollection(BSLObject):
         default = _default(value_type) if value_type.types else None
         self.table._storage.add_column(name,column,default);self._items.append(column)
         return column
-    _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
-    _bsl_value_add_column_defaults = _bsl_proc_add_column_defaults = add
+    @property
+    def _bsl_value_add(self):
+        # Bounded query slices cannot start mutating operations, including
+        # evaluating their actual arguments.
+        _writable(self.table)
+        return self.add
+
+    _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = _bsl_value_add
+    _bsl_value_add_column_defaults = _bsl_proc_add_column_defaults = _bsl_value_add
+    _bsl_value_add_table_column_defaults = _bsl_proc_add_table_column_defaults = _bsl_value_add
     def _append_materialized(self,column):
         if type(column) is not BSLValueTableColumn or column.table is not self.table:raise ValueError('foreign column')
         description=column.value_type
@@ -215,6 +223,12 @@ class BSLValueTableColumnCollection(BSLObject):
         indexes._replace_signatures(bindings)
         return column
     _bsl_value_insert = _bsl_proc_insert = insert
+    @property
+    def _bsl_value_insert_table_column_defaults(self):
+        _writable(self.table)
+        return self.insert
+
+    _bsl_proc_insert_table_column_defaults = _bsl_value_insert_table_column_defaults
     def move(self,column,offset):
         table=self.table
         if type(table) is not BSLValueTable:raise ValueError('foreign table')
@@ -679,6 +693,11 @@ class BSLValueTable(BSLObject):
         else:self._storage.fill(value,names)
     _bsl_proc_fillvalues = fill_values
 
+    @property
+    def _bsl_proc_fillvalues_table_defaults(self):
+        _writable(self)
+        return self.fill_values
+
     def unload_column(self,column):
         if self._bounded_slice_read:raise ValueError('only bounded slice reads are admitted')
         name=self.columns.resolve(column).name
@@ -780,7 +799,12 @@ class BSLValueTable(BSLObject):
         if columns is None:self.indexes._copy_definitions(result.indexes)
         return result
     _bsl_value_copy = _bsl_proc_copy = copy
-    _bsl_value_copy_columns_only = _bsl_proc_copy_columns_only = copy
+    @property
+    def _bsl_value_copy_columns_only(self):
+        _writable(self)
+        return self.copy
+
+    _bsl_proc_copy_columns_only = _bsl_value_copy_columns_only
 
     def group_by(self,grouping_columns,totaling_columns=None):
         _writable(self)

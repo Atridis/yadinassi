@@ -316,6 +316,22 @@ Function Receive(Val D) Return 1; EndFunction
         self.assertEqual(self.vm.variables['a'], Decimal(9))
         self.assertEqual(self.vm.variables['b'], Decimal(7))
 
+    def test_captured_run_callback_preserves_shadowing_and_owning_interpreter(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        self.vm.execute('RunCallback=7; Shadow=RunCallback;')
+        self.assertEqual(self.vm.variables['shadow'], Decimal(7))
+        self.vm.variables.pop('runcallback')
+        self.vm.execute('Bound=RunCallback;')
+        value = self.vm.variables['bound']
+        hits = []
+        with closing(Interpreter(allow_extensions=True)) as foreign:
+            foreign.variables['bound'] = value
+            foreign.register_function('Touch',lambda: hits.append('argument'))
+            with self.assertRaises(BoundaryViolation):
+                foreign.execute('Bound(Touch());')
+        self.assertEqual(hits, [])
+
     def test_imported_modules_are_stable_distinct_and_string_names_are_explicit(self):
         module='''Var Count; Function Add(R,E) Export Count=Count+1; Return R+E+Count; EndFunction Count=0;'''
         with tempfile.TemporaryDirectory() as temp:
@@ -480,6 +496,7 @@ class PassiveCallbackBoundaryTests(unittest.TestCase):
                         Try c.ProcedureName(Mark()); Except call = ErrorInfo().Description; EndTry;
                         Try c.__class__; Except private = ErrorInfo().Description; EndTry;
                         Try c[0]; Except indexed = ErrorInfo().Description; EndTry;
+                        Try c["Module"]; Except indexedName = ErrorInfo().Description; EndTry;
                         Try For Each item In c Do Message("iterated"); EndDo;
                         Except iterated = ErrorInfo().Description; EndTry;
                         kept = c.ProcedureName; original = c.AdditionalParameters;
@@ -489,6 +506,7 @@ class PassiveCallbackBoundaryTests(unittest.TestCase):
                     self.assertIn("Метод объекта не обнаружен", vm.variables["call"])
                     self.assertIn("Поле объекта не обнаружено", vm.variables["private"])
                     self.assertTrue(vm.variables["indexed"])
+                    self.assertTrue(vm.variables["indexedname"])
                     self.assertTrue(vm.variables["iterated"])
                     self.assertEqual(vm.variables["kept"], "Keep")
                     self.assertEqual(vm.variables["original"], Decimal(3))

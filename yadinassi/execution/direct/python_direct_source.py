@@ -659,6 +659,20 @@ class SourceBoundary(ServicesBoundary,BoundaryContext):
                 return value.get_member(name)
             finally:self._check()
         raise ValueError('direct source receiver is not integrated')
+    def resolve_indexed_manager_export(self, value, family, name, **contract):
+        from yadinassi.db.metadata.source_references import SourceReferenceManager
+        self._check()
+        if type(value) is SourceReferenceManager:
+            if value.family != family:
+                raise BoundaryViolation('wrong indexed source manager family')
+            owner = self._manager_export(value, name)
+        else:
+            owner = self._module(value, _caller_checked=True)
+        if owner is None or not any(_manager_key(key) and key[1] == family
+                                    for key in instance_keys(self.app, owner)):
+            raise BoundaryViolation('foreign indexed source manager module')
+        return self._routine(owner, owner._self_module.routine(name), **contract)
+
     def resolve_source_member(self,value,name,*,require_value=False,argument_count=None,allow_references=False):
         from yadinassi.runtime import _Module
         if (type(value) is _Module and self._local_scalars()

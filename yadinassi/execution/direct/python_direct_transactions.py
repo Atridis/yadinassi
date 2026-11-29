@@ -128,6 +128,10 @@ def require_manager_family(catalogs, *, documents=None):
 def require_enum_manager(value):
     owner = _ROOT_OWNER.get()
     if type(owner) is not _Owner:
+        from yadinassi.execution.codegen.direct_boundaries import SOURCE_FRAME
+        frame = SOURCE_FRAME.get()
+        if frame is not None and frame.app.enumerations._owns_manager(value):
+            return
         raise BoundaryViolation('unregistered or foreign database receiver')
     owner.check_origin()
     enums = owner.vm._metadata._enumerations

@@ -4,16 +4,69 @@ from yadinassi.formats.xml.xml_io import BSLXMLReader
 from yadinassi.formats.xml.xml_writer import BSLXMLWriter
 from yadinassi.formats.json.json_processing import BSLJSONReader, BSLJSONWriter
 from yadinassi.syntax import ast as b
-from ..direct_python_ast import attr, call, literal
+from ..direct_python_ast import attr, call, literal, name
 
-_DEFAULTS = {'add': (None, '', False), 'insert': (None, None, '', False)}
+_COLUMN_PARAMETERS = ('name', 'value_type', 'title', 'width')
+_LIST_PARAMETERS = ('value', 'presentation', 'check')
 
 
 def invalid_file_arguments():
     raise TypeError('Пропуск обязательного аргумента или неверное количество аргументов OpenFile')
 
 
-FILE_HELPERS = {'_InvalidFileArguments': invalid_file_arguments}
+def copy_table_defaults(value):
+    from yadinassi.collections.plain_value_table_runtime import BSLValueTable
+    from ..direct_boundaries import BoundaryViolation
+    if type(value) is not BSLValueTable:
+        raise BoundaryViolation('copy defaults require an exact detached ValueTable')
+    return value.copy()
+
+
+def bind_collection_defaults(context, receiver, insert, count, positions, *, columns_only=False):
+    from yadinassi.collections.plain_value_table_runtime import BSLValueTable, BSLValueTableColumnCollection
+    from yadinassi.collections.value_lists import BSLValueList
+    from ..direct_boundaries import BoundaryViolation
+    from ..direct_collections import _host_omission_error
+
+    kind = type(receiver)
+    if kind is BSLValueList and not columns_only:
+        parameters = _LIST_PARAMETERS
+        method = receiver.insert if insert else receiver.add
+    elif kind is BSLValueTableColumnCollection:
+        parameters = _COLUMN_PARAMETERS
+        table = receiver.table
+        if type(table) is not BSLValueTable or table.columns is not receiver:
+            raise BoundaryViolation('invalid column collection owner')
+        if table._bounded_slice_read:
+            raise ValueError('bounded table slice is readonly')
+        method = receiver.insert if insert else receiver.add
+    else:
+        _host_omission_error()
+    if insert:
+        parameters = ('index', *parameters)
+    trailing_list_hole = (kind is BSLValueList and count == len(parameters) + 1
+                          and len(parameters) not in positions)
+    if count > len(parameters) and not trailing_list_hole:
+        _host_omission_error()
+
+    keys = tuple(parameters[index] for index in positions)
+    if kind is BSLValueList:
+        return lambda *values: method(**dict(zip(keys, values)))
+    verify = getattr(context, '_verify_context', False)
+
+    def apply(*values):
+        if verify:
+            context._check_effect()
+        if receiver.table is not table or table.columns is not receiver:
+            raise BoundaryViolation('column collection owner changed during Add/Insert')
+        return method(**dict(zip(keys, values)))
+
+    return apply
+
+
+OMISSION_HELPERS = {'_InvalidFileArguments': invalid_file_arguments,
+                '_CopyTableDefaults': copy_table_defaults,
+                '_BindCollectionDefaults': bind_collection_defaults}
 
 
 def lower_omissions(emit, receiver, arguments, omitted, prefix, operation):
@@ -36,6 +89,35 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation):
         target = attr(emit.expr(receiver), prefix + 'add_column_defaults')
         return call(target, emit.expr(arguments[0]), title=emit.expr(arguments[2]),
                     width=emit.expr(arguments[3]))
+    # Table Columns.Add/Insert defaults come from the concrete Python method.
+    root = receiver
+    while type(root) is b.Group:
+        root = root.expression
+    if (operation in ('add', 'insert') and type(root) is b.Attribute
+            and root.name.casefold() in ('columns', 'колонки')):
+        parameters = _COLUMN_PARAMETERS
+        if operation == 'insert':
+            parameters = ('index', *parameters)
+        if len(arguments) > len(parameters) or (operation == 'insert' and 0 in omitted):
+            return call('_InvalidOmissions')
+        if emit.host_extensions:
+            # A registered Python actual can close or reparent an admitted
+            # table. Use the same binding as a named column collection.
+            positions = tuple(i for i in range(len(arguments)) if i not in omitted)
+            bound = call('_BindCollectionDefaults', name('_C'), emit.expr(receiver),
+                         literal(operation == 'insert'), literal(len(arguments)), literal(positions),
+                         columns_only=literal(True))
+            return call(bound, *(emit.expr(arguments[i]) for i in positions))
+        target = attr(emit.expr(receiver), prefix + operation + '_table_column_defaults')
+        return call(target, **{key: emit.expr(argument)
+                               for i, (key, argument) in enumerate(zip(parameters, arguments))
+                               if i not in omitted})
+    if operation == 'copy' and len(arguments) == 2 and tuple(omitted) == (0, 1):
+        if type(root) is not b.Name:
+            return call('_InvalidOmissions')
+        return call('_CopyTableDefaults', emit.expr(receiver))
+    if prefix == '_bsl_proc_' and operation == 'fillvalues' and len(arguments) == 2 and tuple(omitted) == (1,):
+        return call(attr(emit.expr(receiver), prefix + 'fillvalues_table_defaults'), emit.expr(arguments[0]))
     # Native table projections select columns while leaving rows at default.
     if operation == 'copy' and len(arguments) == 2 and tuple(omitted) == (0,):
         if type(receiver) is not b.Name:
@@ -89,21 +171,22 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation):
         if tuple(omitted) == tuple(range(count, len(arguments))):
             target = attr(emit.expr(receiver), prefix + 'openstream_defaults')
             return call(target, *(emit.expr(arg) for arg in arguments[:count]))
-    # test_value_list_runtime: only named receivers are currently supported;
-    # a required hole rejects the call before evaluating the other actuals.
-    defaults = _DEFAULTS.get(operation)
-    root = receiver
-    while type(root) is b.Group:
-        root = root.expression
-    if (type(root) is not b.Name or defaults is None
-            or any(i < (operation == 'insert') or i > len(defaults) for i in omitted)
-            or len(arguments) > len(defaults) + (len(defaults) in omitted)):
+    # A named receiver can be either a ValueList or an alias of Columns.
+    if type(root) is not b.Name or operation not in ('add', 'insert'):
         return call('_InvalidOmissions')
-
-    actuals = [literal(defaults[i]) if i in omitted else emit.expr(argument)
-               for i, argument in enumerate(arguments[:len(defaults)])]
-    target = attr(emit.expr(receiver), prefix + operation + '_omitted')
-    return call(target, *actuals)
+    insert = operation == 'insert'
+    if (insert and 0 in omitted) or len(arguments) > len(_COLUMN_PARAMETERS) + insert:
+        return call('_InvalidOmissions')
+    positions = tuple(i for i in range(len(arguments)) if i not in omitted)
+    if (not insert and positions == (0, 2) and type(arguments[2]) is b.Literal
+            and type(arguments[2].value) is bool):
+        # A Boolean in the third slot here can be ValueList.Check, not
+        # ValueTableColumn.Title. Keep that native signature direct.
+        target = attr(emit.expr(receiver), prefix + 'add_omitted')
+        return call(target, emit.expr(arguments[0]), literal(''), emit.expr(arguments[2]))
+    target = call('_BindCollectionDefaults', name('_C'), emit.expr(receiver),
+                  literal(insert), literal(len(arguments)), literal(positions))
+    return call(target, *(emit.expr(arguments[i]) for i in positions))
 
 
 # Native receiver-dependent calls with effectful actuals.
