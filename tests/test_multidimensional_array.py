@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter, BSLError
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.types.values import BSLArray
 from yadinassi.formats.storage.serialization import value_to_string_internal, value_from_string_internal
 
@@ -28,20 +29,20 @@ class MultidimensionalArrayTests(unittest.TestCase):
         self.assertEqual(vm.execute('a[0][0].Count()'), Decimal(2))
         self.assertEqual(vm.execute('a[1][1].Count()'), Decimal(3))
         value = vm.execute('a')
-        self.assertIs(type(value), list)
+        self.assertIs(type(value), PlainArray)
         for plane in value:
-            self.assertIs(type(plane), list)
+            self.assertIs(type(plane), PlainArray)
         branches = [row for plane in value for row in plane]
         for branch in branches:
-            self.assertIs(type(branch), list)
+            self.assertIs(type(branch), PlainArray)
         self.assertEqual(len({id(branch) for branch in branches}), 4)
 
     def test_zero_dimensions_and_existing_default(self):
         vm = Interpreter()
         for expression in ('New Array', 'New Array()', 'New Array(0)'):
             result = vm.execute(expression)
-            self.assertIs(type(result), list)
-            self.assertEqual(result, [])
+            self.assertIs(type(result), PlainArray)
+            self.assertEqual(list(list.__iter__(result)), [])
         for arguments in ('0, 3', '2, 0, 4', '2, 0', '0, 0', '1, 2, 0'):
             with self.subTest(arguments=arguments), self.assertRaises(BSLError):
                 vm.execute(f'New Array({arguments})')
@@ -74,14 +75,18 @@ class MultidimensionalArrayTests(unittest.TestCase):
     def test_python_serializer_does_not_admit_direct_list(self):
         vm = Interpreter()
         original = vm.execute('New Array(2, 2)')
-        self.assertIs(type(original), list)
+        self.assertIs(type(original), PlainArray)
+        self.assertEqual(value_to_string_internal(original),
+                         value_to_string_internal(BSLArray(Decimal(2), Decimal(2))))
+        foreign = [list(row) for row in original]
+        self.assertIs(type(foreign), list)
         with self.assertRaisesRegex(TypeError, 'поддерживаемым типам BSL'):
-            value_to_string_internal(original)
+            value_to_string_internal(foreign)
 
     def test_bsl_serialization_roundtrip_for_direct_nested_array(self):
         vm = Interpreter()
         vm.execute('a = New Array(2, 2); a[0][1] = "Я";')
-        self.assertIs(type(vm.execute('a')), list)
+        self.assertIs(type(vm.execute('a')), PlainArray)
         vm.execute('text = ValueToStringInternal(a); b = ValueFromStringInternal(text);')
         self.assertTrue(vm.execute('(ValueToStringInternal(b) = text)'))
         self.assertIsNone(vm.execute('b[0][0]'))
@@ -102,7 +107,11 @@ class MultidimensionalArrayTests(unittest.TestCase):
                 self.assertEqual(vm.execute('saved'), Decimal(7))
                 vm.execute(f'Try New Array({arguments}); Except saved = 9; EndTry;')
                 self.assertEqual(vm.execute('saved'), Decimal(9))
-                self.assertEqual(vm.execute('New Array(1, 1)'), [[None]])
+                recovered = vm.execute('New Array(1, 1)')
+                self.assertIs(type(recovered), PlainArray)
+                self.assertEqual(len(recovered), 1)
+                self.assertIs(type(recovered[0]), PlainArray)
+                self.assertEqual(list(list.__iter__(recovered[0])), [None])
         for value in ('NaN', 'Infinity', '-Infinity', 'sNaN'):
             with self.assertRaises(ValueError):
                 BSLArray(Decimal(0), Decimal(value))

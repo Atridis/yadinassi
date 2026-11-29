@@ -98,7 +98,7 @@ class DescriptionConstructionTests(unittest.TestCase):
                         vm.execute_prepared(vm.prepare_program(parse(source)))
                     else:
                         vm.execute(source)
-                    self.assertIs(type(vm.variables['a']), list)
+                    self.assertIs(type(vm.variables['a']), PlainArray)
                     self.assertEqual(vm.variables['r'].types, (BSLType.STRING, BSLType.NUMBER))
                     self.assertEqual(vm.variables['s'].types, (BSLType.DATE, BSLType.NUMBER))
                     self.assertEqual(vm.execute('New TypeDescription(New Array)').types, ())

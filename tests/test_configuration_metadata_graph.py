@@ -36,6 +36,35 @@ class MetadataGraphTests(unittest.TestCase):
         self.assertEqual(vm.execute('Metadata.Name'),'OwnedApplication')
         self.assertEqual(vm.execute('Метаданные.Синоним + Metadata.Comment'),'')
 
+    def test_standalone_metadata_reads_issued_graph_without_server_revalidation(self):
+        vm, _ = self.runtime()
+        other, _ = self.runtime()
+        with patch('yadinassi.execution.direct.python_direct_live_metadata.check',
+                   side_effect=AssertionError('unexpected server metadata validation')):
+            self.assertEqual(vm.execute('Метаданные.Справочники.Products.ПолноеИмя()'),
+                             'Справочник.Products')
+            self.assertEqual(vm.execute('Metadata.Catalogs.Products.Attributes.Count()'), Decimal(5))
+            self.assertEqual(vm.execute('Metadata.Catalogs.Products.Attributes[0].Name'), 'Text')
+            vm.execute('Names=""; For Each M In Metadata.Catalogs.Products.Attributes Do Names=Names+M.Name+";"; EndDo;')
+            self.assertEqual(vm.execute('Names'), 'Text;Amount;Active;Stamp;Category;')
+            vm.set_variable('ForeignMetadata', other._metadata)
+            with self.assertRaisesRegex(BoundaryViolation, 'foreign live metadata receiver'):
+                vm.execute('ForeignMetadata.Catalogs')
+
+    def test_metadata_rejects_write_before_value_evaluation(self):
+        attached, _ = self.runtime()
+        plain = Interpreter()
+        self.addCleanup(plain.close)
+        for vm in (plain, attached):
+            vm.execute('Var Effects; Effects=0; Function Effect() Effects=Effects+1; Return "x"; EndFunction')
+            for target in ('Metadata.Name', 'Metadata.Documents.Missing'):
+                with self.subTest(database=vm is attached, target=target):
+                    with self.assertRaisesRegex(BSLRuntimeError, 'read-only'):
+                        vm.execute(f'{target}=Effect();')
+                    self.assertEqual(vm.execute('Effects'), Decimal(0))
+            self.assertEqual(vm.execute('Effect()'), 'x')
+            self.assertEqual(vm.execute('Effects'), Decimal(1))
+
     def test_attribute_collection_does_not_include_standard_fields(self):
         vm,_ = self.runtime()
         self.assertEqual(vm.execute('Metadata.Catalogs.Products.Attributes.Count()'),Decimal(5))

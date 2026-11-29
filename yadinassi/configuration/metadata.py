@@ -54,6 +54,25 @@ class _MetadataObject(BSLObject):
     def __str__(self) -> str:
         raise ValueError('metadata presentation is unsupported')
 
+    def _require_standalone(self):
+        from yadinassi.execution.direct.python_direct_live_metadata import require_standalone
+        require_standalone(self)
+
+    def __getitem__(self, name):
+        self._require_standalone()
+        return self.get_member(name)
+
+    def __setitem__(self, name, value):
+        self._require_standalone()
+        raise ValueError('metadata is read-only')
+
+    @property
+    def _bsl_value_fullname(self):
+        self._require_standalone()
+        return self.full_name
+
+    _bsl_proc_fullname = _bsl_value_fullname
+
 
 class MetadataObjectCollection(_MetadataObject):
     """Immutable named metadata objects, ordered only by admitted source order."""
@@ -91,6 +110,36 @@ class MetadataObjectCollection(_MetadataObject):
 
     def contains(self, item):
         return any(candidate is item for candidate in self._snapshot().values())
+
+    def _bsl_value_count(self):
+        self._require_standalone()
+        return self.count()
+
+    @property
+    def _bsl_value_find(self):
+        self._require_standalone()
+        return self.find
+
+    @property
+    def _bsl_value_get(self):
+        self._require_standalone()
+        return self.get
+
+    @property
+    def _bsl_value_indexof(self):
+        self._require_standalone()
+        return self.index_of
+
+    @property
+    def _bsl_value_contains(self):
+        self._require_standalone()
+        return self.contains
+
+    _bsl_proc_count = _bsl_value_count
+    _bsl_proc_find = _bsl_value_find
+    _bsl_proc_get = _bsl_value_get
+    _bsl_proc_indexof = _bsl_value_indexof
+    _bsl_proc_contains = _bsl_value_contains
 
     def get_method(self, name):
         method = {'count':self.count, 'количество':self.count,
@@ -199,6 +248,12 @@ class StandardAttributeDescriptions(_MetadataObject):
         if name.casefold() in ('count','количество'):
             return HostFunction(name, lambda:Decimal(len(self._items)))
         return super().get_method(name)
+
+    def _bsl_value_count(self):
+        self._require_standalone()
+        return Decimal(len(self._items))
+
+    _bsl_proc_count = _bsl_value_count
 
     def get_index(self, index):
         if type(index) is str:
@@ -462,6 +517,19 @@ class BSLMetadata(_MetadataObject):
         if key in ('findbytype','найтипотипу'): return HostFunction(name,self.find_by_type)
         if key in ('findbyfullname','найтипополномуимени'): return HostFunction(name,self.find_by_full_name)
         return super().get_method(name)
+
+    @property
+    def _bsl_value_findbytype(self):
+        self._require_standalone()
+        return self.find_by_type
+
+    @property
+    def _bsl_value_findbyfullname(self):
+        self._require_standalone()
+        return self.find_by_full_name
+
+    _bsl_proc_findbytype = _bsl_value_findbytype
+    _bsl_proc_findbyfullname = _bsl_value_findbyfullname
 
 
     def get_member(self, name: str) -> object:

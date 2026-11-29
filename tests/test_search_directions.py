@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.errors import BSLRuntimeError
 from yadinassi.collections.maps import BSLFixedMap, BSLMap
@@ -260,8 +261,8 @@ class SearchDirectionIterationTests(unittest.TestCase):
                     Для Каждого item Из {name} Цикл found.Add(item); КонецЦикла;
                 ''')
                 found = self.vm.variables['found']
-                self.assertIs(type(found), list)
-                self.assertEqual(found, [BEGIN, END])
+                self.assertIs(type(found), PlainArray)
+                self.assertEqual(list(list.__iter__(found)), [BEGIN, END])
                 self.assertIs(found[0], BEGIN)
                 self.assertIs(found[1], END)
         self.assertEqual(calls, [True])

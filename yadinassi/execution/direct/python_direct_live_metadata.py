@@ -27,6 +27,84 @@ _ORIGINS=native._LIVE_METADATA_ORIGINS
 _COLLECTIONS=(native.BSLCatalogMetadataCollection,native.BSLDocumentMetadataCollection,
               native.BSLInformationRegisterMetadataCollection,native._DeclaredMetadataCollection,native.StandardAttributeDescriptions)
 
+def require_standalone(value):
+    """Resolve only the issued metadata ancestry in the ordinary SQLite activation."""
+    from .python_direct_transactions import _ROOT_OWNER, _Owner
+    owner = _ROOT_OWNER.get()
+    kind = type(value)
+    if owner is None and id(kind) in TYPE_IDS and _ORIGINS.get(value) is not None:
+        unconfigured = (value._catalogs._context is None if kind is native.BSLMetadata
+                        else value._context is None if kind in _COLLECTIONS[:3] else False)
+        if unconfigured:
+            from yadinassi.db.database_context import require_database_context
+            require_database_context()
+    if (type(owner) is not _Owner or not owner.active or owner.vm.allow_extensions
+            or owner.vm._direct_active is not True or owner.vm.database_context is not owner.database
+            or owner.vm.execution_context != 'client'
+            or id(type(value)) not in TYPE_IDS):
+        raise BoundaryViolation('foreign live metadata receiver')
+    root = owner.vm._metadata
+    current = value
+    for _ in range(12):
+        if current is root and type(root) is native.BSLMetadata:
+            return
+        origin = _ORIGINS.get(current)
+        if origin is None or origin[0] is None:
+            break
+        parent = origin[0]()
+        if parent is None:
+            break
+        kind, key = origin[1]
+        if kind == 'field':
+            linked = vars(parent).get(key)
+        elif kind == 'child':
+            linked = parent._children.get(key)
+        elif kind == 'item':
+            linked = parent._items.get(key)
+        elif kind == 'standard':
+            linked = parent._items[key] if key < len(parent._items) else None
+        else:
+            break
+        if linked is not current:
+            break
+        current = parent
+    raise BoundaryViolation('foreign live metadata receiver')
+
+
+def standalone_index(value, operation):
+    require_standalone(value)
+    if type(value) not in _COLLECTIONS:
+        raise ValueError('metadata object is not a collection')
+    if operation == '__getitem__':
+        return value.get_index
+    if operation == '__setitem__':
+        return value.set_index
+    return lambda: iter(value)
+
+
+def owns_unconfigured(boundary, value):
+    if (not getattr(boundary, '_known_method_local', False) or boundary.policy is not None
+            or boundary.vm.database_context is not None):
+        return False
+    root = boundary.vm._metadata
+    return type(root) is native.BSLMetadata and (
+        value is root or value is root._catalogs or value is root._documents
+        or value is root._information_registers)
+
+
+class UnconfiguredField:
+    __slots__ = ('value',)
+
+    def __init__(self, value):
+        self.value = value
+
+    def __getitem__(self, name):
+        return self.value.get_member(name)
+
+    def __setitem__(self, name, value):
+        raise ValueError('metadata is read-only')
+
+
 def _class_hooks(records):
     for cls,mro,fields in records:
         now=vars(cls)
@@ -284,6 +362,12 @@ class LiveMetadataBoundary:
         if omitted:raise TypeError('metadata methods do not accept omissions')
         return self.resolve_member(value,name)
     def resolve_member(self,value,name):
+        if name in ('__getitem__', '__setitem__', '__iter__') and id(type(value)) in TYPE_IDS:
+            if getattr(self, '_known_method_db', False) and self.policy is None:
+                return standalone_index(value, name)
+            if owns_unconfigured(self, value):
+                from yadinassi.db.database_context import require_database_context
+                require_database_context()
         if not registered(value):return super().resolve_member(value,name)
         return _bind(self,value,name)
     def resolve_callable(self,value,*,require_value=False,allow_references=False,_extension_value=False):

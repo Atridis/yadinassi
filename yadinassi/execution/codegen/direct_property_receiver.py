@@ -28,6 +28,10 @@ from yadinassi.db.document.document_posting_values import DOCUMENT_WRITE_MODES
 from yadinassi.db.query.queries import BSLQuery, BSLQueryResultSelection
 from yadinassi.db.metadata.enumerations import BSLEnumerations, BSLEnumManager
 from yadinassi.execution.direct.python_direct_database import CatalogBoundary
+from yadinassi.execution.direct.python_direct_live_metadata import (
+    TYPE_IDS as LIVE_METADATA_TYPES, owns_unconfigured, require_standalone as require_live_metadata, UnconfiguredField,
+)
+from yadinassi.db.registers.information_registers import BSLInformationRegisters
 from yadinassi.configuration.source_manager_modules import SourceManagers
 from yadinassi.db.metadata.source_constants_runtime import SourceConstants
 from yadinassi.types.type_qualifiers import (
@@ -121,6 +125,8 @@ def property_receiver(context, value, *, write=False, key=None):
     if ((kind is BSLCatalogs or kind is BSLDocuments)
             and isinstance(context, CatalogBoundary) and context.vm.database_context is not None):
         return _StandaloneManagerField(context, value, write=write)
+    if kind is BSLInformationRegisters and getattr(context, '_known_method_db', False) and context.policy is None:
+        return _StandaloneManagerField(context, value, write=write)
     if ((kind is BSLCatalogObject or kind is BSLDocumentObject)
             and getattr(context, '_known_method_db', False) and context.policy is None):
         context._catalog_owner(value, verify=False)
@@ -134,6 +140,16 @@ def property_receiver(context, value, *, write=False, key=None):
     if kind is BSLQuery and getattr(context, '_known_method_db', False):
         value._require_standalone()
         return value
+    if id(kind) in LIVE_METADATA_TYPES:
+        if getattr(context, '_known_method_db', False) and context.policy is None:
+            if write:
+                require_live_metadata(value)
+                raise ValueError('metadata is read-only')
+            return value
+        if owns_unconfigured(context, value):
+            if write:
+                raise ValueError('metadata is read-only')
+            return UnconfiguredField(value)
     if ((value is DOCUMENT_WRITE_MODES or kind is BSLEnumerations or kind is BSLEnumManager)
             and getattr(context, '_known_method_db', False) and context.policy is None):
         context._catalog_owner(value, verify=False)
@@ -158,7 +174,7 @@ def property_receiver(context, value, *, write=False, key=None):
     raise BoundaryViolation('direct property receiver is not integrated')
 
 class _StandaloneManagerField:
-    """Read metadata-defined names on the two standalone manager roots."""
+    """Read metadata-defined names on standalone manager namespaces."""
 
     __slots__ = ('value',)
 

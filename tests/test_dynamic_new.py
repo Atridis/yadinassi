@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import BSLError, Interpreter
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.syntax.parser import parse
 from yadinassi.types.values import BSLType
 
@@ -15,7 +16,7 @@ class DynamicNewTests(unittest.TestCase):
         self.vm = Interpreter(allow_extensions=True)
 
     def assert_array_representation(self, value):
-        self.assertIs(type(value), list)
+        self.assertIs(type(value), PlainArray)
 
     def test_keyword_and_type_aliases(self):
         for keyword in ('Новый', 'New', 'нОвЫй', 'nEw'):
