@@ -21,7 +21,9 @@ from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.values import BSLFixedArray
 from yadinassi.runtime import _Module
 from yadinassi.db.catalog.catalogs import BSLCatalogObject, BSLCatalogs
+from yadinassi.db.catalog.catalog_sections import BSLCatalogSectionRow
 from yadinassi.db.document.documents import BSLDocumentObject, BSLDocuments
+from yadinassi.db.document.document_lines import BSLDocumentLine
 from yadinassi.execution.direct.python_direct_database import CatalogBoundary
 from yadinassi.configuration.source_manager_modules import SourceManagers
 from yadinassi.db.metadata.source_constants_runtime import SourceConstants
@@ -119,6 +121,10 @@ def property_receiver(context, value, *, write=False, key=None):
     if ((kind is BSLCatalogObject or kind is BSLDocumentObject)
             and getattr(context, '_known_method_db', False) and context.policy is None):
         context._catalog_owner(value, verify=False)
+        return value
+    if ((kind is BSLCatalogSectionRow or kind is BSLDocumentLine)
+            and getattr(context, '_known_method_db', False) and context.policy is None):
+        value._section._require_direct_owner()
         return value
     if kind is _Module:
         from yadinassi.execution.direct.python_direct_imports import ImportBoundary

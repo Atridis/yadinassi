@@ -612,6 +612,8 @@ class CatalogBoundary:
             function=value.set_index
         elif name=='__getitem__' and any(type(value) is kind for kind in _DOM_LISTS):
             function=value.item
+        elif name=='__getitem__' and type(value) in (BSLCatalogSection, BSLDocumentLines):
+            function=value._read_bsl_index
         elif name=='__getitem__':
             function=value.get if type(value) in (BSLFixedArray, BSLMap, BSLFixedStructure) else lambda index:value.get_index(index)
         elif name=='__setitem__':
@@ -627,7 +629,7 @@ class CatalogBoundary:
         if verify:self._check_effect()
         key = name.casefold()
         normalize_position = (type(value) is BSLCatalogSection and key in
-                              ('get','получить','delete','удалить','__getitem__')
+                              ('get','получить','delete','удалить')
                               or type(value) is BSLArray and key in
                               ('insert','вставить','delete','удалить'))
         def invoke(*args):

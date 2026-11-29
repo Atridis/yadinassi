@@ -27,6 +27,14 @@ def _index(value, count):
     return result
 
 
+def _direct_index(value, count):
+    if type(value) is not int:
+        return _index(value, count)
+    if 0 <= value < count:
+        return value
+    raise IndexError('tabular section index out of bounds')
+
+
 def _units(value):
     if type(value) is str:
         if len(value) > 65536: raise ValueError('tabular field text limit')
@@ -87,6 +95,9 @@ class BSLCatalogSectionRow(BSLObject):
         self._section._bytes += delta
         self._section._dirty = True
 
+    __getitem__ = get_member
+    __setitem__ = set_member
+
     def get_index(self, name): return self.get_member(name)
     def set_index(self, name, value): self.set_member(name, value)
     def __str__(self): raise ValueError('tabular row presentation is unsupported')
@@ -144,16 +155,71 @@ class BSLCatalogSection(BSLObject):
         self._version += 1; self._dirty = True
 
     def delete(self, value):
+        self._delete(value, _index)
+
+    def _delete(self, value, offset):
         self._mutable()
         if type(value) is self._row_class:
             if value._section is not self or not value._attached:
                 raise ValueError('tabular row belongs to another section or is detached')
             index = value._position
         else:
-            index = _index(value, len(self._rows))
+            index = offset(value, len(self._rows))
         row = pop_row(self._rows, index)
         row._attached = False; self._bytes -= row._bytes
         self._version += 1; self._dirty = True
+
+    def _require_direct_owner(self):
+        from yadinassi.db.catalog.catalogs import BSLCatalogManager, BSLCatalogObject
+        from yadinassi.db.document.document_lines import BSLDocumentLines
+        from yadinassi.db.document.documents import BSLDocumentManager, BSLDocumentObject
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.execution.direct.python_direct_transactions import require_manager_family
+
+        owner = self._owner
+        if type(self) is BSLCatalogSection and type(owner) is BSLCatalogObject:
+            manager_type = BSLCatalogManager
+        elif type(self) is BSLDocumentLines and type(owner) is BSLDocumentObject:
+            manager_type = BSLDocumentManager
+        else:
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        manager = owner._manager
+        if (type(manager) is not manager_type
+                or owner._sections.get(self._schema.name.casefold()) is not self):
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        if manager_type is BSLCatalogManager:
+            require_manager_family(manager._catalogs)
+        else:
+            require_manager_family(manager._catalogs, documents=manager._documents)
+
+    def _bsl_value_add(self):
+        self._require_direct_owner()
+        return self.add()
+
+    _bsl_proc_add = _bsl_value_add
+
+    def _bsl_value_count(self):
+        self._require_direct_owner()
+        return self.count()
+
+    _bsl_proc_count = _bsl_value_count
+
+    def _read_bsl_index(self, index):
+        return self._rows[_direct_index(index, len(self._rows))]
+
+    def _bsl_value_get(self, index):
+        self._require_direct_owner()
+        return self._read_bsl_index(index)
+
+    _bsl_proc_get = _bsl_value_get
+
+    def _bsl_proc_clear(self):
+        self._require_direct_owner()
+        self.clear()
+
+    def _bsl_proc_delete(self, index):
+        self._require_direct_owner()
+        self._delete(index, _direct_index)
 
     def __iter__(self):
         version = self._version

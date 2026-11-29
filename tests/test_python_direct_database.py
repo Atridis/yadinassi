@@ -92,6 +92,48 @@ class DirectDatabaseTests(unittest.TestCase):
         self.assertEqual(self.vm.variables['a'].get_member('Description'),' Item ')
         self.assertEqual(self.vm.variables['n'],1)
 
+    def test_standalone_tabular_sections_use_concrete_methods(self):
+        for section_path, field in (
+                ('Catalogs.Номенклатура.CreateItem().Склады', 'Склад'),
+                ('Documents.Receipt.CreateDocument().Lines', 'Quantity')):
+            with self.subTest(section=section_path):
+                source = (
+                    f'S = {section_path}; A = S.Добавить(); B = S.Add(); '
+                    f'R = S.Получить(1); I = S[1]; F = R.{field}; N = R.НомерСтроки; '
+                    'Before = S.Count(); S.Delete(0); M = R.LineNumber; '
+                    'S.Очистить(); After = S.Количество();')
+                for execute in (lambda: self.vm.execute(source),
+                                lambda: self.vm.execute_prepared(self.vm.prepare(source))):
+                    execute()
+                    values = self.vm.variables
+                    self.assertIs(values['r'], values['b'])
+                    self.assertIs(values['i'], values['r'])
+                    self.assertEqual((values['n'], values['before'], values['m'], values['after']),
+                                     (2, 2, 1, 0))
+                with self.assertRaisesRegex(BSLRuntimeError, 'detached tabular row'):
+                    self.vm.execute('X = R.LineNumber;')
+                self.vm.execute('R = S.Add();')
+                for offset in ('-1', '1', '0.5', 'True'):
+                    for expr in (f'S.Get({offset})', f'S[{offset}]'):
+                        with self.subTest(expr=expr), self.assertRaises(BSLRuntimeError):
+                            self.vm.execute(f'X = {expr};')
+                with self.assertRaisesRegex(BSLRuntimeError, 'row replacement is unsupported'):
+                    self.vm.execute('S[0] = R;')
+                self.assertIs(self.vm.execute('S[0]'), self.vm.variables['r'])
+                with self.assertRaisesRegex(BSLRuntimeError, 'another section'):
+                    self.vm.execute(f'T = {section_path}; T.Delete(R);')
+
+    def test_standalone_tabular_sections_never_use_a_foreign_owner(self):
+        self.vm.execute('S = Documents.Receipt.CreateDocument().Lines; R = S.Add(); '
+                        'R.Quantity = 10; Value = R.Quantity;')
+        self.assertEqual(self.vm.variables['value'], 10)
+        other = self.interpreter()
+        other.variables['s'] = self.vm.variables['s']
+        other.variables['r'] = self.vm.variables['r']
+        for text in ('S.Add();', 'N = S.Count();', 'N = S[0];', 'N = R.LineNumber;', 'R.Quantity = 10;'):
+            with self.subTest(text=text), self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                other.execute(text)
+
     def test_plain_catalog_write_readback_uses_existing_writer(self):
         self.vm.execute('A=Catalogs.Склады.CreateItem(); A.Description="Warehouse"; A.Write(); B=A.Ref.GetObject();')
         self.assertEqual(self.vm.variables['b'].get_member('Description'),'Warehouse')
