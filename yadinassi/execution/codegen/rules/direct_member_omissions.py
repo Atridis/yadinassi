@@ -139,11 +139,40 @@ def require_string_codec_arity(value, operation, positional_count):
     return value
 
 
+_SOURCE_FACTORY_CODEC_COUNTS = {'readxml':2, 'writexml':4, 'readjson':2, 'writejson':2}
+
+
+def reject_invalid_source_factory_codec_arguments(value):
+    from yadinassi.formats.xml.xdto_io import BSLXDTOFactory
+    if type(value) is BSLXDTOFactory:
+        raise TypeError('source XDTO codec method argument count')
+    return value
+
+
+def reject_source_session_arguments(value):
+    from yadinassi.application.source_host_session import SourceHostSession
+    if type(value) is SourceHostSession:
+        raise TypeError('source session query takes no arguments')
+    return value
+
+
+def reject_source_constant_arguments(value, operation):
+    from yadinassi.db.metadata.source_constants_runtime import SourceConstantSet
+    from yadinassi.db.metadata.source_constant_managers import SourceConstantValueManager
+    kind = type(value)
+    if kind is SourceConstantValueManager or (kind is SourceConstantSet and operation != 'metadata'):
+        raise TypeError('source constant method takes no arguments')
+    return value
+
+
 ARITY_HELPERS = {
     '_SingleXDTOAdd': require_single_xdto_add,
     '_NoXDTOTypeArguments': require_no_xdto_type_arguments,
     '_NoXDTOFactoryArguments': require_no_xdto_factory_arguments,
     '_SourceStringCodecArity': require_string_codec_arity,
+    '_InvalidSourceFactoryCodecArguments': reject_invalid_source_factory_codec_arguments,
+    '_NoSourceSessionArguments': reject_source_session_arguments,
+    '_NoSourceConstantArguments': reject_source_constant_arguments,
 }
 
 
@@ -156,6 +185,13 @@ def bind_receiver_arity(emit, operation, value, positional_count):
             return call('_NoXDTOTypeArguments', value)
         if operation == 'factory':
             return call('_NoXDTOFactoryArguments', value)
+        if operation in ('read', 'write', 'metadata'):
+            return call('_NoSourceConstantArguments', value, literal(operation))
+        if operation == 'getbackgroundjob':
+            return call('_NoSourceSessionArguments', value)
+        supplied = _SOURCE_FACTORY_CODEC_COUNTS.get(operation)
+        if supplied is not None and positional_count != supplied:
+            return call('_InvalidSourceFactoryCodecArguments', value)
         if operation in ('setstring', 'close'):
             return call('_SourceStringCodecArity', value, literal(operation), literal(positional_count))
     return value

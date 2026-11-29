@@ -33,6 +33,17 @@ class SourceCatalogPackageTests(unittest.TestCase):
         self.assertEqual(out,['Alpha','Beta'])
     def test_closed_temp_manager(self):
         with self.assertRaises(BSLError):self.run_body('M=New TempTablesManager; M.Close(); Q=New Query("SELECT Ref FROM Catalog.Items"); Q.TempTablesManager=M; Q.Execute();')
+    def test_direct_close_refuses_unissued_manager(self):
+        from yadinassi.db.query.query_packages import BSLTempTablesManager
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        app, _ = self.run_body('M=New TempTablesManager; M.Close();')
+        foreign = BSLTempTablesManager()
+        app.interpreter.variables['foreign'] = foreign
+        with self.assertRaises(BoundaryViolation):
+            app.interpreter.execute('Foreign.Close();')
+        self.assertFalse(foreign._closed)
+
     def test_safe_mode_requery(self):
         with self.assertRaises(BSLError):self.run_body('Q=New Query("SELECT Ref AS R FROM Catalog.Items"); T=Q.Execute().Unload(); Q.Text="SELECT R FROM &Input"; Q.SetParameter("Input",T); SetSafeMode(True); Q.Execute();')
     def test_user_parameter_collision(self):

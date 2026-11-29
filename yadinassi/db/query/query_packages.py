@@ -73,6 +73,26 @@ class BSLTempTablesManager(BSLObject):
             self._lock.release()
 
 
+    @property
+    def _bsl_proc_close(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation, SOURCE_FRAME
+        from yadinassi.execution.direct.python_direct_transactions import _ROOT_OWNER, _Owner
+        frame = SOURCE_FRAME.get()
+        if frame is not None:
+            from yadinassi.execution.direct.source.python_direct_source_query import owns
+            if (type(self) is BSLTempTablesManager
+                    and self._owner is frame.app.interpreter._catalogs._metadata and owns(frame, self)):
+                return self.close
+            raise BoundaryViolation('unregistered or foreign source temporary-table manager')
+        owner = _ROOT_OWNER.get()
+        if (type(self) is not BSLTempTablesManager or type(owner) is not _Owner
+                or self._owner is not owner.catalog_metadata):
+            raise BoundaryViolation('unregistered or foreign temporary-table manager')
+        owner.check_origin()
+        owner.check_catalog_family()
+        return self.close
+
+
 def _package_sources(statements, validate_node=None):
     """Collect all source requirements in the same pre-order as binding."""
     families, external = set(), {}

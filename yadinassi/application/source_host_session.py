@@ -31,6 +31,19 @@ class SourceHostSession(BSLObject):
         raise ValueError('source host session member is not supported: ' + name)
 
 
+    @property
+    def _bsl_value_getbackgroundjob(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation, SOURCE_FRAME
+        from yadinassi.execution.direct.source.python_direct_source_host_info import resolve
+
+        frame = SOURCE_FRAME.get()
+        if frame is None:
+            raise BoundaryViolation('source session method requires the owning application')
+        return resolve(frame, self, 'GetBackgroundJob', argument_count=0, require_value=True)
+
+    _bsl_proc_getbackgroundjob = _bsl_value_getbackgroundjob
+
+
 class SourceSessionCall:
     def __init__(self, session, current):
         self.session, self.current = session, current

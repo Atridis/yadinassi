@@ -28,7 +28,10 @@ class EnumCountPushdownTests(unittest.TestCase):
             self.vm.execute('Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Номенклатура");S=Q.Execute().Select();S.Next();Message(S.N);')
             batch=BSLQuery(self.vm._catalogs,'SELECT COUNT(*) AS N FROM Catalog.Номенклатура;SELECT COUNT(*) AS N FROM Catalog.Номенклатура')
             self.assertEqual([r._rows for r in batch.execute_batch().items],[((Decimal(1),),)]*2)
-        self.assertEqual(self.output,['1'])
+            self.vm.execute('Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Номенклатура;'
+                            'SELECT COUNT(*) AS N FROM Catalog.Номенклатура");'
+                            'B=Q.ExecuteBatch();Message(B.Count());')
+        self.assertEqual(self.output,['1','2'])
     def test_one_statement_without_storage_or_source_preflight(self):
         self.query().execute()
         statements=[]

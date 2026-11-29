@@ -308,6 +308,15 @@ class BSLQuery(BSLObject):
 
     _bsl_proc_execute = _bsl_value_execute
 
+    def _bsl_value_executebatch(self):
+        self._require_standalone()
+        manager = self._temp_tables_manager
+        if manager is not None:
+            self._require_temp_manager(manager)
+        return self.execute_batch()
+
+    _bsl_proc_executebatch = _bsl_value_executebatch
+
     def __getitem__(self, name):
         key = name.casefold()
         if key in ('text', 'текст'):

@@ -46,6 +46,10 @@ class SourceHostSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(BSLError,'no arguments'):
             self.app('GetCurrentInfoBaseSession(1);')[0].start()
 
+    def test_local_background_job_arity_rejects_before_actual(self):
+        with self.assertRaisesRegex(BSLError, 'no arguments'):
+            self.app('S=GetCurrentInfoBaseSession(); S.GetBackgroundJob(1/0);')[0].start()
+
     def test_real_source_sqlite_connection_identity(self):
         a,out=self.app('Message(InfoBaseConnectionString());')
         a.start()

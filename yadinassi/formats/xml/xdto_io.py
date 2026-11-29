@@ -296,10 +296,12 @@ class BSLXDTOFactory(_FileMethods):
         _reject_live_codec(writer)
         return self.write_json(writer, value, type_assignment)
 
-    _bsl_value_readxml = _bsl_proc_readxml = _file_factory_slot(_read_file_factory_xml)
-    _bsl_proc_writexml = _file_factory_slot(_write_file_factory_xml)
-    _bsl_value_readjson = _bsl_proc_readjson = _file_factory_slot(_read_file_factory_json)
-    _bsl_proc_writejson = _file_factory_slot(_write_file_factory_json)
+    _bsl_value_readxml = _file_factory_slot(_read_file_factory_xml, 'readxml', value=True)
+    _bsl_proc_readxml = _file_factory_slot(_read_file_factory_xml, 'readxml')
+    _bsl_proc_writexml = _file_factory_slot(_write_file_factory_xml, 'writexml')
+    _bsl_value_readjson = _file_factory_slot(_read_file_factory_json, 'readjson', value=True)
+    _bsl_proc_readjson = _file_factory_slot(_read_file_factory_json, 'readjson')
+    _bsl_proc_writejson = _file_factory_slot(_write_file_factory_json, 'writejson')
 
 
 def _reject_live_codec(codec):

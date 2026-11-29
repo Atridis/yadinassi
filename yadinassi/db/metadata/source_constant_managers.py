@@ -3,6 +3,7 @@ from contextvars import ContextVar
 from yadinassi.types.values import BSLObject, HostFunction, InterpreterCall
 from yadinassi.syntax import ast
 from yadinassi.configuration.configuration_source_runtime import _SourceInterpreter
+from .source_constants_runtime import _constant_method
 
 _active_write = ContextVar('source_constant_write', default=False)
 _constructing = ContextVar('source_constant_construction', default=())
@@ -37,6 +38,11 @@ _DIRECT_CONSTANT_ABI=tuple((name,getattr(_ValueInterpreter,name)) for name in (
 
 
 class SourceConstantValueManager(BSLObject):
+    _bsl_proc_read = _constant_method('read', count=0)
+    _bsl_proc_write = _constant_method('write', count=0)
+    _bsl_value_metadata = _constant_method('metadata', value=True, count=0)
+    _bsl_proc_metadata = _constant_method('metadata', count=0)
+
     def __init__(self, owner, name):
         self.owner, self.name = owner, name
         self.value = _UNSET

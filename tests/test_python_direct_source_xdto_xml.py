@@ -51,7 +51,8 @@ class SourceXDTOXMLTests(unittest.TestCase):
         app=self.ready();vm=app.interpreter;effects=[]
         vm.functions['touch']=HostFunction('Touch',lambda:effects.append('arg') or '')
         for code in ('New XMLReader(Touch());','New XMLWriter(Touch());','W.SetString(Touch());',
-                     'R.SetString(Touch(),Touch());','XDTOFactory.ReadXML(R);','XDTOFactory.WriteXML(W,P,Touch());'):
+                     'R.SetString(Touch(),Touch());','XDTOFactory.ReadXML(R);','XDTOFactory.WriteXML(W,P,Touch());',
+                     'F=XDTOFactory; F.WriteXML(W,P,Touch());','F=XDTOFactory; F.ReadXML(Touch());'):
             with self.subTest(code=code),self.assertRaises(basic.DENIED):vm.execute(code)
         self.assertEqual(effects,[])
     def test_foreign_and_forged_receivers_denied(self):

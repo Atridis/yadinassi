@@ -4,6 +4,8 @@ Unported receivers fail closed. Do not fall back to context-wide member
 resolution or invoke an arbitrary Python receiver's protocol.
 """
 from decimal import Decimal
+from yadinassi.application.source_system_info import SourceSystemInfo
+from yadinassi.application.source_host_session import SourceHostSession
 from yadinassi.application.session_parameters import BSLSessionParameters
 from yadinassi.application.user_messages import BSLUserMessage
 from yadinassi.forms.form_dialogs import QUESTION_DIALOG_MODES, DIALOG_RETURN_CODES
@@ -69,13 +71,13 @@ from yadinassi.execution.direct.python_direct_live_metadata import (
 )
 from yadinassi.db.registers.information_registers import BSLInformationRegisters
 from yadinassi.configuration.source_manager_modules import SourceManagers
-from yadinassi.db.metadata.source_constants_runtime import SourceConstants
+from yadinassi.db.metadata.source_constants_runtime import SourceConstants, SourceConstantSet
 from yadinassi.types.type_qualifiers import (
     BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
     BSLNumberQualifiers, BSLStringQualifiers, BSLDateQualifiers, BSLBinaryDataQualifiers,
 )
 
-from .direct_boundaries import BoundaryViolation
+from .direct_boundaries import BoundaryViolation, SOURCE_FRAME
 from .direct_structure import _DirectStructure
 
 
@@ -278,6 +280,13 @@ def property_receiver(context, value, *, write=False, key=None):
         from yadinassi.execution.direct.python_direct_forms import FormBoundary
         if isinstance(context, (ServicesBoundary, FormBoundary)):
             return messages.Fields(context, value, key if write else None)
+    if kind is SourceSystemInfo or kind is SourceHostSession:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            from yadinassi.execution.direct.source import python_direct_source_host_info as host_info
+            if write:
+                return _BoundFieldWrite(host_info.set_member(context, value, key))
+            return _TypedFieldReader(host_info.get, context, value)
     if kind is BSLSessionParameters:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
@@ -321,6 +330,19 @@ def property_receiver(context, value, *, write=False, key=None):
                 owner = None
             if is_file_factory(owner):
                 return _TypedFieldReader(file_metadata_field, None, value)
+    if SOURCE_FRAME.get() is context:
+        from yadinassi.db.metadata.source_constant_managers import SourceConstantValueManager
+        from yadinassi.db.query.source_constant_queries import SourceConstantQuery
+        if kind is SourceConstantValueManager or kind is SourceConstantSet:
+            from yadinassi.execution.direct.source import python_direct_source_storage as storage
+            if write:
+                return _BoundFieldWrite(storage.set_member(context, value, key))
+            return _TypedFieldReader(storage.get, context, value)
+        if kind is SourceConstantQuery or kind is BSLQueryResultSelection or kind is BSLValueTableRow:
+            from yadinassi.execution.direct.source import python_direct_source_query as query
+            if write:
+                return _BoundFieldWrite(query.resolve_set_member(context, value, key))
+            return _TypedFieldReader(query.get_member, context, value)
     if kind is SourceManagers or kind is SourceConstants:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
@@ -414,7 +436,11 @@ def property_receiver(context, value, *, write=False, key=None):
                 return _BoundFieldWrite(context.bind_module_field(value, key))
             return _ModuleFieldRead(context, value)
     from yadinassi.execution.direct.python_direct_catalog_preparation import CatalogPreparationBoundary
-    from yadinassi.execution.direct.python_direct_form_events import ProductEventBoundary
+    from yadinassi.execution.direct.python_direct_form_events import ProductEventBoundary, ScalarEventBoundary
+    if type(context) is ScalarEventBoundary and context._owned.get(id(value)) is value:
+        if write:
+            return _BoundFieldWrite(context.resolve_set_member(value, key))
+        return _TypedFieldReader(ScalarEventBoundary.get_member, context, value)
     if type(context) is ProductEventBoundary:
         if write and value is context.receiver:
             return _BoundFieldWrite(context.resolve_set_member(value, key))

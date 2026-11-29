@@ -13,7 +13,21 @@ def constant_runtime_value(value):
     return Decimal(value)
 
 
+def _constant_method(name, *, value=False, count=None):
+    @property
+    def bind(receiver):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation, SOURCE_FRAME
+        from yadinassi.execution.direct.source.python_direct_source_storage import resolve
+        frame = SOURCE_FRAME.get()
+        if frame is None:
+            raise BoundaryViolation('source constant operation requires its owning application')
+        return resolve(frame, receiver, name, require_value=value, argument_count=count)
+    return bind
+
+
 class SourceConstants(BSLObject):
+    _bsl_value_createset = _constant_method('createset', value=True)
+
     def __init__(self, application):
         self._application = weakref.ref(application)
 
@@ -59,6 +73,11 @@ class SourceConstants(BSLObject):
 
 
 class SourceConstant(BSLObject):
+    _bsl_value_createvaluemanager = _constant_method('createvaluemanager', value=True, count=0)
+    _bsl_value_get = _constant_method('get', value=True, count=0)
+    _bsl_proc_get = _constant_method('get', count=0)
+    _bsl_proc_set = _constant_method('set', count=1)
+
     def __init__(self, owner, name):
         self._owner, self._name = owner, name
 
@@ -111,6 +130,9 @@ class ConstantCall:
 
 class SourceConstantSet(BSLObject):
     """Explicitly assigned scalar buffer, no guessed defaults or handler bypass."""
+    _bsl_proc_read = _constant_method('read', count=0)
+    _bsl_proc_write = _constant_method('write', count=0)
+
     def __init__(self, owner, names):
         self.owner, self.names, self.values = owner, tuple(names), {}
         self.keys = {name.casefold(): name for name in self.names}

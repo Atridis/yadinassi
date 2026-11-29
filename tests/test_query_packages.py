@@ -70,6 +70,17 @@ Message(TypeOf(M)=Type("TempTablesManager"));Message(Q.TempTablesManager=M);M.Cl
 Message(З.ВыполнитьПакет()[1].Выгрузить()[0].Итог);М.Закрыть();''')
         self.assertEqual(self.output,['120'])
 
+    def test_direct_close_does_not_close_another_interpreters_manager(self):
+        from contextlib import closing
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        with closing(Interpreter(database_context=self.context)) as other:
+            manager = other.execute('New TempTablesManager')
+            self.vm.variables['foreign'] = manager
+            with self.assertRaises(BoundaryViolation):
+                self.vm.execute('Foreign.Close();')
+            self.assertFalse(manager._closed)
+
     def test_explicit_manager_retains_tables_between_queries(self):
         manager=self.manager()
         self.rows('SELECT Code AS Item,Amount INTO Prepared FROM Catalog.Products',manager)

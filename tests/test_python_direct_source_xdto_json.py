@@ -94,7 +94,8 @@ class SourceXDTOJSONTests(unittest.TestCase):
     def test_arity_before_argument_effects(self):
         app=self.ready();vm=app.interpreter;effects=[]
         vm.functions['touch']=HostFunction('Touch',lambda:effects.append('arg') or '')
-        for code in ('New JSONWriter(Touch());','New JSONReader(Touch());','R.SetString(Touch(),Touch());','XDTOFactory.ReadJSON(Touch());','XDTOFactory.WriteJSON(Touch());'):
+        for code in ('New JSONWriter(Touch());','New JSONReader(Touch());','R.SetString(Touch(),Touch());','XDTOFactory.ReadJSON(Touch());','XDTOFactory.WriteJSON(Touch());',
+                     'F=XDTOFactory; F.ReadJSON(Touch());','F=XDTOFactory; F.WriteJSON(W,P,Touch());'):
             with self.subTest(code=code),self.assertRaises(basic.DENIED):vm.execute(code)
         self.assertEqual(effects,[])
     def test_duplicate_and_unknown_properties_fail_atomically(self):
