@@ -613,13 +613,31 @@ class BSLValueTreeColumnCollection(BSLObject):
 
     _bsl_proc_clear = clear
 
-    def _bsl_proc_delete(self, column):
+    @property
+    def _bsl_value_clear(self):
+        from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
+        if current_native_target() == LINUX_8_3_27_1508:
+            raise TypeError("Процедура не возвращает значение: Очистить")
+        return self.clear
+
+    def _bsl_proc_delete(self, *arguments):
+        if len(arguments) > 1:
+            raise TypeError("Слишком много фактических параметров (Удалить)")
+        if not arguments:
+            raise TypeError("Неподдерживаемое число аргументов (Удалить)")
         from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
         # Linux deletion already validates the touched graph. Other targets
         # use the ordinary schema mutation with the same domain admission.
         if current_native_target() != LINUX_8_3_27_1508:
             self.table._clear_graph()
-        self.delete(_bsl_tree_number(column))
+        self.delete(_bsl_tree_number(arguments[0]))
+
+    @property
+    def _bsl_value_delete(self):
+        from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
+        if current_native_target() == LINUX_8_3_27_1508:
+            raise TypeError("Процедура не возвращает значение: Удалить")
+        return self._bsl_proc_delete
 
     def get_method(self, name):
         if name.casefold() in ("clear", "очистить", "delete", "удалить"):

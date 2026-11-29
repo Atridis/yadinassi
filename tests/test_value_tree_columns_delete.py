@@ -110,6 +110,16 @@ class DeletePolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError): c.get_member('Title')
             self.assertEqual(len(t._all_rows),3)
 
+    def test_windows_expression_reuses_the_column_mutation(self):
+        for method in ('Delete', 'Удалить'):
+            with self.subTest(method=method):
+                vm = Interpreter(native_target=WINDOWS_8_3_27_2342)
+                self.addCleanup(vm.close)
+                vm.execute('T=New ValueTree;T.Columns.Add("Key");T.Columns.Add("Other");')
+                vm.execute('R=T.Columns.'+method+'(0); Left=T.Columns.Get(0).Name;')
+                self.assertIsNone(vm.variables['r'])
+                self.assertEqual(vm.variables['left'], 'Other')
+
     def test_procedure_policy_before_argument_evaluation(self):
         for method in ('Delete', 'Удалить'):
             vm = Interpreter(native_target=LINUX_8_3_27_1508)
