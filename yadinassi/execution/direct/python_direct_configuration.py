@@ -111,16 +111,24 @@ class ConfigurationBoundary(BoundaryContext):
         if result is None:raise BoundaryViolation('unsupported configuration name: '+name)
         if self._command_scope is not None:self._command_scope.admit_module(name,result)
         return result
+    def read_declaration(self, value, name):
+        from .python_direct_configuration_metadata import is_reader
+        if self._command_scope is None:
+            raise BoundaryViolation('metadata reads require an active configuration command scope')
+        if is_reader(value):
+            readers = self._command_scope.metadata
+            if name.casefold() in enums.NAMES and readers.record(self, value)[0] == 'root':
+                return self._enums().root().metadata
+            return readers.get(self, value, name)
+        if enums.receiver_type(value):
+            return self._enums().get(value, name)
+        raise BoundaryViolation('unsupported configuration declaration receiver')
+
     def get_member(self,value,name):
         if self._command_scope is not None:
             from .python_direct_configuration_metadata import is_reader
-            if is_reader(value):
-                readers=self._command_scope.metadata
-                if name.casefold() in enums.NAMES and readers.record(self,value)[0]=='root':
-                    return self._enums().root().metadata
-                return readers.get(self,value,name)
-            if enums.receiver_type(value):
-                return self._enums().get(value,name)
+            if is_reader(value) or enums.receiver_type(value):
+                return self.read_declaration(value, name)
         return super().get_member(value,name)
 
     def external_set(self,name,value):
@@ -209,29 +217,38 @@ class ConfigurationBoundary(BoundaryContext):
         if allow_references:invoke.requires_reference=call.requires_reference
         return invoke
 
+    def bind_declaration_call(self, value, name):
+        from .python_direct_configuration_metadata import is_reader, session_full_name
+        scope = self._command_scope
+        if scope is None:
+            raise BoundaryViolation('metadata calls require an active configuration command scope')
+        if is_reader(value):
+            readers = scope.metadata
+            key = name.casefold()
+            if key in enums.FIND_TYPE + enums.FIND_NAME and readers.record(self, value)[0] == 'root':
+                if key in enums.FIND_NAME and scope.configuration.session_parameters:
+                    session = readers.method(self, value, name)
+                    if not scope.configuration.enumerations:
+                        return session
+                    enum = self._enums().metadata_method(key)
+                    def find(full_name):
+                        return session(full_name) if session_full_name(full_name) else enum(full_name)
+                    find.returns_value = True
+                    return find
+                return self._enums().metadata_method(key)
+            return readers.method(self, value, name)
+        if enums.receiver_type(value):
+            bound = self._enums().method(value, name)
+            bound.returns_value = True
+            return bound
+        raise BoundaryViolation('unsupported configuration metadata receiver')
+
     def resolve_member(self,value,name):
         self._check()
         if self._command_scope is not None:
-            from .python_direct_configuration_metadata import is_reader, session_full_name
-            if is_reader(value):
-                readers=self._command_scope.metadata
-                key=name.casefold()
-                if key in enums.FIND_TYPE+enums.FIND_NAME and readers.record(self,value)[0]=='root':
-                    if key in enums.FIND_NAME and self._command_scope.configuration.session_parameters:
-                        session=readers.method(self,value,name)
-                        if not self._command_scope.configuration.enumerations:return session
-                        enum=self._enums().metadata_method(key)
-                        def find(full_name):
-                            if session_full_name(full_name):return session(full_name)
-                            return enum(full_name)
-                        find.returns_value=True
-                        return find
-                    return self._enums().metadata_method(key)
-                return readers.method(self,value,name)
-            if enums.receiver_type(value):
-                bound=self._enums().method(value,name)
-                bound.returns_value=True
-                return bound
+            from .python_direct_configuration_metadata import is_reader
+            if is_reader(value) or enums.receiver_type(value):
+                return self.bind_declaration_call(value, name)
         if self._command_scope is not None:
             binding=self._command_scope.module_bindings.get(id(value))
             if binding is None or binding[1] is not value:
@@ -426,6 +443,7 @@ def install(app,owner,program,source_text=''):
     plan=compile_owned(owned,retain_generated=False,source_text=source_text,source_name=program[0].token.source if program else '<configuration>',
         external_names=external_names,
         exports=True,configuration_dispatch=True,
+        configuration_modules=() if session_owner else app._definitions,
         meter_loops=app._cli_database is None and (not session_owner or owner.allow_extensions))
     # Capture original declaration bindings when this exact plan is installed.
     # Never infer a default from later host-mutated declaration metadata.

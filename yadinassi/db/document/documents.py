@@ -315,6 +315,12 @@ class BSLDocumentManager(BSLObject):
                 key = view.find_document_number(self._schema.identity,number)
         finally: view.close()
         return self.empty_ref() if key is None else self._ref(key.record_id)
+    def _bsl_value_select(self, start=None, end=None):
+        self._require_standalone()
+        return self.select(start, end)
+
+    _bsl_proc_select = _bsl_value_select
+
     def select(self,start=None,end=None):
         request = DocumentSelection(None if start is None else _date(start),None if end is None else _date(end))
         from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
@@ -365,6 +371,29 @@ class BSLDocumentObject(BSLObject):
     def _section_row_count(self): return sum(len(s._rows) for s in self._sections.values())
     def _section_buffer_bytes(self): return sum(s._bytes for s in self._sections.values())
     def is_new(self): return self._revision is None
+    def _require_standalone_object(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        if (type(self) is not BSLDocumentObject or type(self._manager) is not BSLDocumentManager
+                or self._object_type is not self._manager._object_type):
+            raise BoundaryViolation('unregistered or foreign database object')
+        self._manager._require_standalone()
+
+    def _bsl_value_isnew(self):
+        self._require_standalone_object()
+        return self.is_new()
+
+    _bsl_proc_isnew = _bsl_value_isnew
+
+    def _bsl_value_metadata(self):
+        self._require_standalone_object()
+        return self._manager._metadata
+
+    _bsl_proc_metadata = _bsl_value_metadata
+
+    def _bsl_proc_setnewobjectref(self, ref):
+        self._require_standalone_object()
+        self.set_new_object_ref(ref)
+
     def set_new_object_ref(self,ref):
         if self._pending_write is not None: raise BackendError('uncertain_commit')
         if not self.is_new(): raise ValueError('document already persisted')
@@ -496,13 +525,37 @@ class BSLDocumentSelection(BSLObject):
             SelectionRows.install(state,BSLDocumentManager._selection_page(
                 self._manager,self._selection_origin,after))
         return SelectionRows.next(state)
+    def _require_standalone(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        if (type(self) is not BSLDocumentSelection or type(self._manager) is not BSLDocumentManager
+                or self._selection_type is not self._manager._selection_type):
+            raise BoundaryViolation('unregistered or foreign database selection')
+        self._manager._require_standalone()
+
+    def _bsl_value_next(self):
+        self._require_standalone()
+        return self.next()
+
+    _bsl_proc_next = _bsl_value_next
+
+    def _bsl_value_getobject(self):
+        self._require_standalone()
+        return self.get_object()
+
+    _bsl_proc_getobject = _bsl_value_getobject
+
+    def __getitem__(self, name):
+        self._require_standalone()
+        return self.get_member(name)
+
+    def get_object(self):
+        card = current_selection_row(self._selection)
+        return None if card is None else BSLDocumentObject(self._manager,card)
+
     def get_method(self,name):
         if name.casefold() in ('next','следующий'): return HostFunction(name,self.next)
         if name.casefold() in ('getobject','получитьобъект'):
-            def get_object():
-                card = current_selection_row(self._selection)
-                return None if card is None else BSLDocumentObject(self._manager,card)
-            return HostFunction(name,get_object)
+            return HostFunction(name,self.get_object)
         return super().get_method(name)
     def get_member(self,name):
         card = current_selection_row(self._selection)

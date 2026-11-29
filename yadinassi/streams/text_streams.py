@@ -4,6 +4,8 @@ This is a local profile, not a claim about native ownership or buffering.
 Snapshots consume from the current position; failed transforms restore it.
 No arbitrary host streams, network endpoints, or implicit source close.
 """
+from weakref import WeakKeyDictionary, ref
+
 from .binary_streams import BSLStream, BSLMemoryStream, BSLFileStream, _number
 from .file_io import MAX_BYTES
 
@@ -31,6 +33,20 @@ def read_snapshot(stream, transform, max_bytes=MAX_BYTES):
     except BaseException:
         stream._state.position = position
         raise
+
+
+# Witness for a borrowed sink acquired by an admitted BSL OpenStream call.
+# Both links are weak; closing/reopening a writer never retains an old stream.
+_DIRECT_SINKS = WeakKeyDictionary()
+
+
+def mark_direct_sink(writer, sink):
+    _DIRECT_SINKS[writer] = ref(sink)
+
+
+def is_direct_sink(writer, sink):
+    origin = _DIRECT_SINKS.get(writer)
+    return origin is not None and origin() is sink
 
 
 class BinaryStreamSink:

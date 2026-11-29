@@ -252,16 +252,6 @@ class FormBoundary(ConfigurationBoundary):
                 self._check()
                 return result
             return create
-        if args and args[0].casefold() in ('getattributes','получитьреквизиты'):
-            bound=(ConfigurationBoundary.resolve_service(self,*args,**kwargs) if self.owner._configuration_runtime is not None
-                   else BoundaryContext.resolve_service(self,*args,**kwargs))
-            def attributes(*values):
-                from yadinassi.types.values import BSLArray
-                result=bound(*values)
-                if type(result) is not BSLArray:raise BoundaryViolation('form attribute service result')
-                return result.items
-            if hasattr(bound,'requires_reference'):attributes.requires_reference=bound.requires_reference
-            return attributes
         if self.owner._configuration_runtime is not None:return ConfigurationBoundary.resolve_service(self,*args,**kwargs)
         return BoundaryContext.resolve_service(self,*args,**kwargs)
 

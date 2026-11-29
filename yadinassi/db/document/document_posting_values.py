@@ -115,6 +115,33 @@ class BSLRecorderSet(BSLObject):
         transaction = self._document._posting_active
         if transaction is None: raise BackendError('unsupported')
         self._replace(transaction,self._stored_rows())
+    def _bsl_value_add(self):
+        from yadinassi.execution.direct.python_direct_movements import call_native_movement
+        return call_native_movement(self, BSLRecorderSet.add)
+
+    _bsl_proc_add = _bsl_value_add
+
+    @property
+    def _bsl_value_get(self):
+        from yadinassi.execution.direct.python_direct_movements import bind_native_movement_get
+        return bind_native_movement_get(self, BSLRecorderSet.get)
+
+    _bsl_proc_get = _bsl_value_get
+
+    def _bsl_value_count(self):
+        from yadinassi.execution.direct.python_direct_movements import call_native_movement
+        return call_native_movement(self, BSLRecorderSet.count)
+
+    _bsl_proc_count = _bsl_value_count
+
+    def _bsl_proc_clear(self):
+        from yadinassi.execution.direct.python_direct_movements import call_native_movement
+        return call_native_movement(self, BSLRecorderSet.clear)
+
+    def _bsl_proc_write(self):
+        from yadinassi.execution.direct.python_direct_movements import call_native_movement
+        return call_native_movement(self, BSLRecorderSet.write)
+
     def get_method(self, name):
         if name.casefold() in ('write','записать'): return HostFunction(name,self.write,returns_value=False)
         return super().get_method(name)

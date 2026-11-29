@@ -623,17 +623,10 @@ class SourceBoundary(ServicesBoundary,BoundaryContext):
         if value is not owner._self_module or not value.ready:raise BoundaryViolation('inactive source module')
         return owner
     def _metadata(self,value):
-        from yadinassi.configuration.configuration_source_metadata import SourceMetadataRoot,SourceMetadataObject
-        from yadinassi.configuration.metadata import _DeclaredMetadataCollection
-        root=self.app.metadata
+        from yadinassi.configuration.configuration_source_metadata import source_metadata_member
         from yadinassi.configuration.source_metadata_properties import SourceObjectProperties,_SCRIPT_VARIANT,_COMPATIBILITY
         if type(value) is SourceObjectProperties or value is _SCRIPT_VARIANT or value is _COMPATIBILITY:return True
-        if type(value) is SourceMetadataRoot:return value is root
-        if type(value) is SourceMetadataObject:return value._root is root
-        if type(value) is _DeclaredMetadataCollection:
-            owners=[root,*root._objects.values()]
-            return any(value is collection for owner in owners for collection in owner._collections.values())
-        return False
+        return source_metadata_member(self.app.metadata, value)
     def _manager_export(self,value,name):
         from yadinassi.db.metadata.source_references import SourceReferenceManager,_METHODS
         if type(value) is not SourceReferenceManager:return None

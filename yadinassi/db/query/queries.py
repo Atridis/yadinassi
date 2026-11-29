@@ -10,6 +10,7 @@ until truthful dynamic column TypeDescription support exists.
 from yadinassi.db.database_transactions import query_view as _transaction_query_view
 
 from dataclasses import dataclass
+from yadinassi.execution.direct.posting_activation import ACTIVE_POSTING
 from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_EVEN
 from uuid import UUID
 import sys
@@ -286,15 +287,24 @@ class BSLQuery(BSLObject):
         require_manager_family(self._catalogs, documents=self._documents)
 
     def _bsl_proc_setparameter(self, name, value):
-        self._require_standalone()
+        posting = ACTIVE_POSTING.get()
+        if posting is None:
+            self._require_standalone()
+        else:
+            posting._receiver(self)
         self.set_parameter(name, Decimal(value) if type(value) is int else value)
 
     def _bsl_value_execute(self):
-        self._require_standalone()
+        posting = ACTIVE_POSTING.get()
+        if posting is None:
+            self._require_standalone()
+        else:
+            posting._receiver(self)
         manager = self._temp_tables_manager
         if manager is not None:
             self._require_temp_manager(manager)
-        return self.execute()
+        result = self.execute()
+        return result if posting is None else posting._adopt(result, self)
 
     _bsl_proc_execute = _bsl_value_execute
 
@@ -458,7 +468,14 @@ class BSLQueryResult(BSLObject):
     def select(self):
         return BSLQueryResultSelection(self)
 
-    _bsl_value_select = _bsl_proc_select = select
+    def _bsl_value_select(self):
+        posting = ACTIVE_POSTING.get()
+        if posting is None:
+            return self.select()
+        posting._receiver(self)
+        return posting._adopt(self.select(), self)
+
+    _bsl_proc_select = _bsl_value_select
 
     def _bsl_value_isempty(self):
         return not self._rows
@@ -476,7 +493,20 @@ class BSLQueryResult(BSLObject):
                              for column in self._columns)
         return materialize(self._columns, descriptions, self._rows)
 
-    _bsl_value_unload = _bsl_proc_unload = unload
+    def _bsl_value_unload(self):
+        posting = ACTIVE_POSTING.get()
+        if posting is None:
+            return self.unload()
+        posting._receiver(self)
+        if (BSLQueryResult.unload is not _DIRECT_QUERY_RESULT_UNLOAD
+                or _DIRECT_QUERY_RESULT_UNLOAD.__code__ is not _DIRECT_QUERY_RESULT_UNLOAD_CODE):
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('query result unload binding changed')
+        table = _DIRECT_QUERY_RESULT_UNLOAD(self)
+        posting._owned[id(table)] = table
+        return table
+
+    _bsl_proc_unload = _bsl_value_unload
 
 
 # Definition-time target for a posting boundary's detached-table publication.

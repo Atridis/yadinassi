@@ -58,6 +58,8 @@ class _Namespace(BSLObject):
             if name.casefold() in (alias.casefold() for alias in item.value): return item
         return super().get_member(name)
 
+    __getitem__ = get_member
+
 
 BYTE_ORDERS = _Namespace(BSLByteOrder)
 FILE_OPEN_MODES = _Namespace(BSLFileOpenMode)
@@ -112,6 +114,9 @@ class BSLBinaryDataBuffer(_FileMethods):
         if name.casefold() in ('byteorder', 'порядокбайтов'):
             self._order = _order(value); return
         return super().set_member(name, value)
+    __getitem__ = get_member
+    __setitem__ = set_member
+
     def get(self, position):
         start, _ = self._range(position, 1)
         return Decimal(self._view[start])
@@ -153,6 +158,22 @@ class BSLBinaryDataBuffer(_FileMethods):
     def write16(self, position, value, order=None): self._write_int(position, value, 2, order)
     def write32(self, position, value, order=None): self._write_int(position, value, 4, order)
     def write64(self, position, value, order=None): self._write_int(position, value, 8, order)
+    _bsl_value_getslice = _bsl_proc_getslice = get_slice
+    _bsl_value_read = _bsl_proc_read = read
+    _bsl_value_concat = _bsl_proc_concat = concat
+    _bsl_value_copy = _bsl_proc_copy = copy
+    _bsl_proc_write = write
+    _bsl_proc_set = set
+    _bsl_proc_setreadonly = set_readonly
+    _bsl_value_get = _bsl_proc_get = get
+    _bsl_value_reverse = _bsl_proc_reverse = reverse
+    _bsl_value_readint16 = _bsl_proc_readint16 = read16
+    _bsl_value_readint32 = _bsl_proc_readint32 = read32
+    _bsl_value_readint64 = _bsl_proc_readint64 = read64
+    _bsl_proc_writeint16 = write16
+    _bsl_proc_writeint32 = write32
+    _bsl_proc_writeint64 = write64
+
     # !todo Split and bitwise bulk operations, DataReader/DataWriter and async
     # stream APIs are a separate ordinary workflow, not inferred here.
     _methods = _methods(('get', True, 'Get Получить'), ('set', False, 'Set Установить'),
@@ -211,6 +232,9 @@ class BSLStream(_FileMethods):
             return True if getattr(self, '_reported_writable_view', False) else self._canwrite()
         if key in ('canseek', 'доступноизменениепозиции'): self._open(); return True
         return super().get_member(name)
+    def __getitem__(self, name):
+        return self.get_member(name)
+
     def close(self):
         if self._closed: return
         self._closed = True
@@ -292,6 +316,17 @@ class BSLStream(_FileMethods):
         result = BSLStream.__new__(BSLStream)
         result._state, result._readonly, result._closed = self._state, True, False
         return result
+    _bsl_proc_close = close
+    _bsl_value_size = _bsl_proc_size = size
+    _bsl_value_currentposition = _bsl_proc_currentposition = current_position
+    _bsl_value_seek = _bsl_proc_seek = seek
+    _bsl_value_read = _bsl_proc_read = read
+    _bsl_proc_flush = flush
+    _bsl_proc_setsize = set_size
+    _bsl_proc_write = write
+    _bsl_value_copyto = _bsl_proc_copyto = copy_to
+    _bsl_value_getreadonlystream = _bsl_proc_getreadonlystream = get_readonly_stream
+
     # !todo Async/Begin methods, cross-process sharing/locking and platform
     # sparse-file details need separate calibration. Gap bytes are unspecified
     # by 1C; this bounded implementation zero-fills rather than leaking memory.
@@ -326,12 +361,16 @@ class BSLMemoryStream(BSLStream):
         # !todo Source-close/view lifetime needs native calibration; child close
         # leaves the parent usable, as observed by BF27.
         return result
+    _bsl_value_getreadonlystream = _bsl_proc_getreadonlystream = get_readonly_stream
+
     def __str__(self): return 'ПотокВПамяти'
     def close_and_get_binary_data(self):
         self._open()
         data = BSLBinaryData.from_bytes(bytes(self._state.data))
         self.close()
         return data
+    _bsl_value_closeandgetbinarydata = _bsl_proc_closeandgetbinarydata = close_and_get_binary_data
+
     _methods = {**BSLStream._methods, **_methods(
         ('close_and_get_binary_data', True, 'CloseAndGetBinaryData ЗакрытьИПолучитьДвоичныеДанные'))}
 

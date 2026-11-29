@@ -389,7 +389,8 @@ def _execute_program(app,program,text,source,*,starting=False):
     scope=_Scope(app,starting=starting)
     app.check_program(program);referenced=_validate_command(program,app)
     plan=compile_owned(_snapshot(program),retain_generated=False,source_text=text,source_name=source,
-        external_names=referenced+metadata.ROOT_NAMES,configuration_dispatch=True,meter_loops=app._cli_database is None)
+        external_names=referenced+metadata.ROOT_NAMES,configuration_dispatch=True,
+        configuration_modules=referenced,meter_loops=app._cli_database is None)
     owner=app.interpreter
     previous=getattr(owner,"_transaction_activation_allowed",True)
     with _DIRECT_EXECUTION_SCOPE_ABI(owner):

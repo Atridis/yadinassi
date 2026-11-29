@@ -32,6 +32,11 @@ def require_standalone(value):
     from .python_direct_transactions import _ROOT_OWNER, _Owner
     owner = _ROOT_OWNER.get()
     kind = type(value)
+    if owner is None and kind is native._DeclaredMetadataCollection:
+        from yadinassi.configuration.configuration_source_metadata import _SOURCE_METADATA_COLLECTIONS, require_source_metadata
+        if value in _SOURCE_METADATA_COLLECTIONS:
+            require_source_metadata(value)
+            return
     if owner is None and id(kind) in TYPE_IDS and _ORIGINS.get(value) is not None:
         unconfigured = (value._catalogs._context is None if kind is native.BSLMetadata
                         else value._context is None if kind in _COLLECTIONS[:3] else False)

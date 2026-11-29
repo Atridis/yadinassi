@@ -266,6 +266,7 @@ class BSLBinaryData(_FileMethods):
         return binary_data_stream(self)
     _bsl_value_size = _bsl_proc_size = size
     _bsl_proc_write = write
+    _bsl_value_openstreamforread = _bsl_proc_openstreamforread = open_stream_for_read
     _methods = _methods(('size', True, 'Size Размер'), ('write', False, 'Write Записать'),
                         ('open_stream_for_read', True, 'OpenStreamForRead ОткрытьПотокДляЧтения'))
 

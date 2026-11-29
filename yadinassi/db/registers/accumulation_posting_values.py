@@ -31,6 +31,9 @@ class _AccumulationRecordTypes(BSLObject):
         return super().get_member(name)
 
 
+    __getitem__ = get_member
+
+
 ACCUMULATION_RECORD_TYPES = _AccumulationRecordTypes()
 
 
@@ -84,6 +87,16 @@ class BSLAccumulationSet(BSLRecorderSet):
         self._rows.append(row)
         self._bytes += row._bytes
         return row
+
+    def _bsl_value_add(self):
+        from yadinassi.execution.direct.python_direct_movements import call_native_movement
+        return call_native_movement(self, BSLAccumulationSet.add)
+
+    _bsl_proc_add = _bsl_value_add
+
+    def _bsl_proc_write(self):
+        from yadinassi.execution.direct.python_direct_movements import call_native_movement
+        return call_native_movement(self, BSLAccumulationSet.write)
 
     def _stored_rows(self):
         if any(row._active is not True for row in self._rows):

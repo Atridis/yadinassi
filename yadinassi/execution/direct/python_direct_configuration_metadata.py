@@ -49,11 +49,16 @@ _TOKEN_TYPE=_Reader
 def is_reader(value):return type(value) is _TOKEN_TYPE
 
 
+def _check_definition_abi():
+    fields = vars(CommonModuleDefinition)
+    if (fields.get('__getattribute__') is not _GETATTRIBUTE
+            or any(fields.get(name) is not descriptor for name, descriptor in _STORAGE)):
+        raise BoundaryViolation('common-module metadata ABI changed')
+
+
 def validate_definition(definition):
     if type(definition) is not CommonModuleDefinition:raise BoundaryViolation('foreign common-module definition')
-    if (vars(CommonModuleDefinition).get('__getattribute__') is not _GETATTRIBUTE
-            or any(vars(CommonModuleDefinition).get(name) is not descriptor for name,descriptor in _STORAGE)):
-        raise BoundaryViolation('common-module metadata ABI changed')
+    _check_definition_abi()
     fields=tuple(descriptor.__get__(definition,CommonModuleDefinition) for _,descriptor in _STORAGE)
     if type(fields[0]) is not str or any(type(value) is not bool for value in fields[1:5]) or type(fields[5]) is not str:
         raise BoundaryViolation('invalid common-module metadata')
@@ -65,6 +70,7 @@ class Readers:
         self.scope=scope
         self.definitions=tuple(scope.configuration.common_modules)
         self.snapshots=None
+        self.indices=None
         self.issued={};self.cache={}
         self.sessions=None
 
@@ -115,8 +121,15 @@ class Readers:
     def check(self,context):
         context._check()
         if context._command_scope is not self.scope:raise BoundaryViolation('foreign metadata scope')
-        for definition,snapshot in zip(self.definitions,self.snapshots or ()):
-            if validate_definition(definition)!=snapshot:raise BoundaryViolation('common-module metadata changed')
+        if self.scope.configuration.common_modules is not self.definitions:
+            raise BoundaryViolation('common-module metadata changed')
+        if self.snapshots is not None:
+            _check_definition_abi()
+
+    def declaration(self, index):
+        if validate_definition(self.definitions[index]) != self.snapshots[index]:
+            raise BoundaryViolation('common-module metadata changed')
+        return self.issue('item', index)
 
     def issue(self,kind,index=None):
         key=(kind,index)
@@ -132,15 +145,17 @@ class Readers:
         record=self.issued.get(id(value))
         if not is_reader(value) or record is None or record[0] is not value:
             raise BoundaryViolation('unissued or stale metadata reader')
-        return record[1:]
+        kind, index = record[1:]
+        if kind == 'item':
+            self.declaration(index)
+        return kind, index
 
     def find(self,name):
         if type(name) is not str and type(name) is not Decimal:
             raise TypeError('metadata name requires String or Number')
         key=to_string(name).casefold()
-        for index,snapshot in enumerate(self.snapshots):
-            if snapshot[0].casefold()==key:return self.issue('item',index)
-        return None
+        index = self.indices.get(key)
+        return None if index is None else self.declaration(index)
 
     def find_reader(self,name):
         result=self.find(name)
@@ -154,7 +169,7 @@ class Readers:
         if type(index) is not int and (type(index) is not Decimal or not index.is_finite() or index!=index.to_integral_value()):
             raise TypeError('metadata index requires integer Number')
         if index<0 or index>=len(self.snapshots):raise IndexError('metadata index out of bounds')
-        return self.issue('item',int(index))
+        return self.declaration(int(index))
 
     def get(self,context,value,name):
         kind,index=self.record(context,value)
@@ -163,6 +178,7 @@ class Readers:
         if kind=='root' and key in COLLECTION_NAMES:
             if self.snapshots is None:
                 self.snapshots=tuple(validate_definition(d) for d in self.definitions)
+                self.indices={row[0].casefold(): i for i, row in enumerate(self.snapshots)}
             return self.issue('collection')
         if kind=='root' and key in SESSION_NAMES:return self.issue('sessions')
         if kind=='sessions':

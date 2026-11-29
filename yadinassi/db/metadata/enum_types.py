@@ -42,6 +42,8 @@ class BSLEnumReference(BSLObject):
     def is_empty(self):
         return self.reference_uuid.int==0
 
+    _bsl_value_isempty = _bsl_proc_isempty = is_empty
+
     def get_member(self,name):
         key=name.casefold()
         if key in ('ref','ссылка'): return self

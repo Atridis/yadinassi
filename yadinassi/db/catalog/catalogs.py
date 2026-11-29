@@ -231,10 +231,22 @@ class BSLCatalogManager(BSLObject):
 
     _bsl_proc_createitem = _bsl_value_createitem
 
+    def _bsl_value_createfolder(self):
+        self._require_standalone()
+        return self.create_folder()
+
+    _bsl_proc_createfolder = _bsl_value_createfolder
+
     def create_folder(self):
         if self._schema.hierarchy != "groups_v1": raise BackendError("unsupported")
         result=self.create_item();result._values["isfolder"]=True
         return result
+    def _bsl_value_select(self):
+        self._require_standalone()
+        return self.select()
+
+    _bsl_proc_select = _bsl_value_select
+
     def select(self):
         from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
         # Hierarchical groups currently validate one complete parent graph.
@@ -424,6 +436,29 @@ class BSLCatalogObject(BSLObject):
             return _changed_sections(sections)
         return tuple(section._stored_rows() for section in sections)
     def is_new(self):return self._revision is None
+    def _require_standalone_object(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        if (type(self) is not BSLCatalogObject or type(self._manager) is not BSLCatalogManager
+                or self._object_type is not self._manager._object_type):
+            raise BoundaryViolation('unregistered or foreign database object')
+        self._manager._require_standalone()
+
+    def _bsl_value_isnew(self):
+        self._require_standalone_object()
+        return self.is_new()
+
+    _bsl_proc_isnew = _bsl_value_isnew
+
+    def _bsl_value_metadata(self):
+        self._require_standalone_object()
+        return self._manager._metadata
+
+    _bsl_proc_metadata = _bsl_value_metadata
+
+    def _bsl_proc_setnewobjectref(self, ref):
+        self._require_standalone_object()
+        self.set_new_object_ref(ref)
+
     def set_new_object_ref(self,ref):
         if self._uncertain_write or self._pending_write is not None:raise BackendError('uncertain_commit')
         if not self.is_new():raise ValueError('object already persisted')
@@ -663,13 +698,37 @@ class BSLCatalogSelection(BSLObject):
             page = BSLCatalogManager._selection_page(self._manager,self._selection_origin,after,size)
             SelectionRows.install(state,page,requested_size=size)
         return SelectionRows.next(state)
+    def _require_standalone(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        if (type(self) is not BSLCatalogSelection or type(self._manager) is not BSLCatalogManager
+                or self._selection_type is not self._manager._selection_type):
+            raise BoundaryViolation('unregistered or foreign database selection')
+        self._manager._require_standalone()
+
+    def _bsl_value_next(self):
+        self._require_standalone()
+        return self.next()
+
+    _bsl_proc_next = _bsl_value_next
+
+    def _bsl_value_getobject(self):
+        self._require_standalone()
+        return self.get_object()
+
+    _bsl_proc_getobject = _bsl_value_getobject
+
+    def __getitem__(self, name):
+        self._require_standalone()
+        return self.get_member(name)
+
+    def get_object(self):
+        card = current_selection_row(self._selection)
+        return None if card is None else self._manager._get_object(self._manager._ref(card.key.record_id))
+
     def get_method(self,name):
         if name.casefold() in ('next','следующий'):return HostFunction(name,self.next)
         if name.casefold() in ('getobject','получитьобъект'):
-            def get_object():
-                card = current_selection_row(self._selection)
-                return None if card is None else self._manager._get_object(self._manager._ref(card.key.record_id))
-            return HostFunction(name,get_object)
+            return HostFunction(name,self.get_object)
         return super().get_method(name)
     def get_member(self,name):
         card = current_selection_row(self._selection)

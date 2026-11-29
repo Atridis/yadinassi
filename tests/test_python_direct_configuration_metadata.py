@@ -101,6 +101,23 @@ class DirectConfigurationMetadataTests(unittest.TestCase):
                 with self.assertRaises(BoundaryViolation):context.get_member(item,'Name')
             finally:object.__setattr__(definition,'name','Tools')
 
+    def test_lookup_revalidates_only_the_selected_declaration(self):
+        app = self.app()
+        with self.context(app) as (_, context):
+            token = context.external_get('Metadata')
+            collection = context.get_member(token, 'CommonModules')
+            unused = app.configuration.common_modules[1]
+            original = unused.name
+            object.__setattr__(unused, 'name', 'unrelated-change')
+            try:
+                choice = context.resolve_member(collection, 'Find')('Tools')
+                self.assertEqual(context.get_member(choice, 'Name'), 'Tools')
+                rejected = context.resolve_member(collection, 'Find')
+                with self.assertRaises(BoundaryViolation):
+                    rejected(original)
+            finally:
+                object.__setattr__(unused, 'name', original)
+
     def test_no_receiver_hooks_or_public_type_rebinding(self):
         app=self.app();events=[]
         class Host:

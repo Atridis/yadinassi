@@ -73,7 +73,9 @@ def _detached_writer_method(method):
     def invoke(writer, *args):
         reject_source_owned(writer)
         if writer._stream is not None:
-            raise BoundaryViolation('XML writer sink requires its owning I/O boundary')
+            from yadinassi.streams.text_streams import is_direct_sink
+            if not is_direct_sink(writer, writer._stream):
+                raise BoundaryViolation('XML writer sink requires its owning I/O boundary')
         return method(writer, *args)
     return invoke
 
@@ -371,6 +373,21 @@ class BSLXMLWriter(BSLObject):
             # File Close is terminal even when rendering, encoding or writing
             # fails. String assembly remains repairable after incomplete Close.
             if is_file:self._dispose()
+    def _open_direct_stream(self, stream, settings=None, add_bom=None):
+        from yadinassi.streams.text_streams import mark_direct_sink
+        self.open_stream(stream, settings, add_bom)
+        mark_direct_sink(self, self._stream)
+
+    @property
+    def _bsl_proc_openstream_io(self):
+        reject_source_owned(self)
+        if self._stream is not None:
+            from yadinassi.streams.text_streams import is_direct_sink
+            if not is_direct_sink(self, self._stream):
+                raise BoundaryViolation('XML writer sink requires its owning I/O boundary')
+        return self._open_direct_stream
+
+    _bsl_proc_openstream_defaults = _bsl_proc_openstream_bom = _bsl_proc_openstream_io
     _bsl_proc_setstring = _detached_writer_method(set_string)
     _bsl_proc_writestartelement = _detached_writer_method(write_start_element)
     _bsl_proc_writeendelement = _detached_writer_method(write_end_element)

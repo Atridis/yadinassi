@@ -192,6 +192,7 @@ class Emit:
         self.catalog_budget=False
         self.bound_constructors=frozenset()
         self.configuration_dispatch=False
+        self.configuration_modules=frozenset()
 
     def plain_target(self, key):
         slot=self.call_slots.get(key)
@@ -488,7 +489,7 @@ class Emit:
 
 
 def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fragment=False,require_value=False,
-                   owned=False,module_names=(),external_names=(),current_module=False,reference_names=(),meter_loops=False,retain_generated=True,source_scopes=False,source_dispatch=False,scalar_routines=False,shadowable_externals=(),value_services=(),constructor_profile=None,catalog_budget=False,bound_constructors=(),configuration_dispatch=False,standalone_metadata=(),server_services=()):
+                   owned=False,module_names=(),external_names=(),current_module=False,reference_names=(),meter_loops=False,retain_generated=True,source_scopes=False,source_dispatch=False,scalar_routines=False,shadowable_externals=(),value_services=(),constructor_profile=None,catalog_budget=False,bound_constructors=(),configuration_dispatch=False,configuration_modules=(),standalone_metadata=(),server_services=()):
     filename=source_name or (program[0].token.source if program else '<строка>')
     compiler=Emit(filename)
     compiler.has_jumps=any(type(n) is b.Goto for n in nodes) if nodes else direct_goto.has_goto(program)
@@ -505,6 +506,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     compiler.catalog_budget=catalog_budget
     compiler.bound_constructors=frozenset(bound_constructors)
     compiler.configuration_dispatch=configuration_dispatch
+    compiler.configuration_modules=frozenset(configuration_modules)
     compiler.scalar_routines=scalar_routines
     compiler.shadowable=frozenset(shadowable_externals)
     compiler.value_services=frozenset(value_services)
@@ -648,12 +650,12 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
 
 
 def compile_owned(program, *, source_text, source_name, module_names=(), external_names=(),
-                  exports=False, retain_generated=True, current_module=False, reference_names=(), meter_loops=False, source_scopes=False, source_dispatch=False, scalar_routines=False, shadowable_externals=(), value_services=(), constructor_profile=None, catalog_budget=False, bound_constructors=(),configuration_dispatch=False,server_services=()):
+                  exports=False, retain_generated=True, current_module=False, reference_names=(), meter_loops=False, source_scopes=False, source_dispatch=False, scalar_routines=False, shadowable_externals=(), value_services=(), constructor_profile=None, catalog_budget=False, bound_constructors=(),configuration_dispatch=False,configuration_modules=(),server_services=()):
     if shadowable_externals and not (source_scopes and source_dispatch):
         raise ValueError('shadowable external names require a source scope')
     return compile_module(None,program,(),source_text,source_name,_exports=exports,owned=True,
                           module_names=module_names,external_names=external_names,
                           current_module=current_module,reference_names=reference_names,
                           meter_loops=meter_loops,retain_generated=retain_generated,source_scopes=source_scopes,source_dispatch=source_dispatch,scalar_routines=scalar_routines,
-                          shadowable_externals=shadowable_externals,value_services=value_services,constructor_profile=constructor_profile,catalog_budget=catalog_budget,bound_constructors=bound_constructors,configuration_dispatch=configuration_dispatch,
+                          shadowable_externals=shadowable_externals,value_services=value_services,constructor_profile=constructor_profile,catalog_budget=catalog_budget,bound_constructors=bound_constructors,configuration_dispatch=configuration_dispatch,configuration_modules=configuration_modules,
                           server_services=server_services)

@@ -264,3 +264,115 @@ def captured(boundary,function,*,require_value=False,allow_references=False):
         finally:boundary._check()
     if allow_references:invoke.requires_reference=lambda index:False
     return invoke
+
+
+def _standalone_movement(value):
+    """Read exact current document membership, not the unrelated row graph."""
+    kind = type(value)
+    if kind in _ROWS:
+        group, _ = _origin(value, 'row')
+        if type(group) not in _SETS or value._owner is not group:
+            raise BoundaryViolation('movement row owner changed')
+    elif kind in _SETS:
+        group = value
+    elif kind in _COLLECTIONS:
+        group = None
+    else:
+        raise BoundaryViolation('movement receiver is not canonical')
+    if group is None:
+        document, _ = _origin(value, 'collection')
+        schema = None
+    else:
+        document, schema = _origin(group, 'set')
+        if group._document is not document or group._schema is not schema:
+            raise BoundaryViolation('movement set owner changed')
+    if type(document) is not BSLDocumentObject:
+        raise BoundaryViolation('movement document expired')
+    document._require_standalone_object()
+    collection = document._movements
+    if (type(collection) not in _COLLECTIONS or collection._document is not document
+            or type(collection._sets) is not dict):
+        raise BoundaryViolation('movement document collection changed')
+    if group is None:
+        if value is not collection:
+            raise BoundaryViolation('movement collection was replaced')
+    elif (type(schema) not in (RecorderRegisterSchema, AccumulationRegisterSchema)
+            or collection._sets.get(schema.name.casefold()) is not group):
+        raise BoundaryViolation('movement set was removed')
+
+
+def admit_native_movement(value):
+    from .posting_activation import ACTIVE_POSTING
+    posting = ACTIVE_POSTING.get()
+    if posting is None:
+        _standalone_movement(value)
+        from .python_direct_transactions import _ROOT_OWNER
+        owner = _ROOT_OWNER.get()
+        if owner.vm.allow_extensions:
+            check(_ExtensionMovementBoundary(owner), value)
+    else:
+        posting._receiver(value)
+    return posting
+
+
+def call_native_movement(value, implementation, *args):
+    posting = admit_native_movement(value)
+    result = implementation(value, *args)
+    return result if posting is None else posting._adopt(result, value)
+
+
+def bind_native_movement_get(value, implementation):
+    # Only an actual posting event or an opted-in Python callback needs a
+    # second admission after evaluating the caller's index.
+    posting = admit_native_movement(value)
+    if posting is None:
+        from .python_direct_transactions import _ROOT_OWNER
+        if not _ROOT_OWNER.get().vm.allow_extensions:
+            return implementation.__get__(value)
+    return lambda index: call_native_movement(value, implementation, index)
+
+
+class _ExtensionMovementBoundary:
+    """Only opted-in Python extensions retain the full integrity proof."""
+
+    __slots__ = ('vm', '_owner')
+
+    def __init__(self, owner):
+        self._owner = owner
+        self.vm = owner.vm
+
+    def _check(self):
+        self._owner.check_origin()
+
+
+class MovementFields:
+    """The selected document's actual movement collection, set or row."""
+
+    __slots__ = ('context', 'value', 'write')
+
+    def __init__(self, context, value, *, write=False):
+        self.context = context
+        self.value = value
+        self.write = write
+        if write:
+            self._admit()
+
+    def _admit(self):
+        from .python_direct_posting import PostingBoundary
+        if type(self.context) is PostingBoundary:
+            self.context._receiver(self.value)
+        elif getattr(self.context, '_known_method_db', False):
+            _standalone_movement(self.value)
+        else:
+            check(self.context, self.value)
+
+    def __getitem__(self, name):
+        from .python_direct_posting import PostingBoundary
+        if type(self.context) is PostingBoundary:
+            return self.context.get_member(self.value, name)
+        self._admit()
+        return self.value.get_member(name)
+
+    def __setitem__(self, name, new):
+        self._admit()
+        self.value.set_member(name, new)

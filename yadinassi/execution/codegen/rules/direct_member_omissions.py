@@ -30,6 +30,41 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation):
         if count > 0 and tuple(omitted) == tuple(range(count, len(arguments))):
             target = attr(emit.expr(receiver), prefix + 'open_defaults')
             return call(target, *(emit.expr(arg) for arg in arguments[:count]))
+    # An explicit trailing Count omission uses DataHashing's own default.
+    if (prefix == '_bsl_proc_' and operation == 'append' and type(receiver) is b.Name
+            and len(arguments) == 2 and tuple(omitted) == (1,)):
+        return call(attr(emit.expr(receiver), prefix + 'append_defaults'), emit.expr(arguments[0]))
+    # DataWriter.WriteLine(Text, , Splitter) leaves the encoding unchanged.
+    if (prefix == '_bsl_proc_' and operation == 'writeline' and type(receiver) is b.Name
+            and len(arguments) == 3 and tuple(omitted) == (1,)):
+        return call(attr(emit.expr(receiver), prefix + 'writeline_splitter'),
+                    emit.expr(arguments[0]), splitter=emit.expr(arguments[2]))
+    # XMLReader.SetString(Text, Settings, ) uses the reader's schema default.
+    if (prefix == '_bsl_proc_' and operation == 'setstring' and len(arguments) == 3
+            and tuple(omitted) == (2,)):
+        target = attr(emit.expr(receiver), prefix + 'setstring_schema_default')
+        return call(target, emit.expr(arguments[0]), emit.expr(arguments[1]))
+    # Stream readers use their own trailing defaults; writers share the
+    # specific omitted-encoding / explicit AddBOM form on their own slot.
+    if (prefix == '_bsl_proc_' and operation == 'openstream' and type(receiver) is b.Name
+            and 2 <= len(arguments) <= 4 and omitted[0] > 0):
+        # JSON keeps writer settings alongside AddBOM; XML keeps encoding
+        # when both reader settings and schemas are omitted.
+        if len(arguments) == 4:
+            if tuple(omitted) == (1,):
+                target = attr(emit.expr(receiver), prefix + 'openstream_bom_settings')
+                return call(target, emit.expr(arguments[0]), add_bom=emit.expr(arguments[2]),
+                            settings=emit.expr(arguments[3]))
+            if tuple(omitted) == (1, 2):
+                target = attr(emit.expr(receiver), prefix + 'openstream_encoding')
+                return call(target, emit.expr(arguments[0]), encoding=emit.expr(arguments[3]))
+        if len(arguments) >= 3 and tuple(omitted) == (1, *range(3, len(arguments))):
+            target = attr(emit.expr(receiver), prefix + 'openstream_bom')
+            return call(target, emit.expr(arguments[0]), add_bom=emit.expr(arguments[2]))
+        count = omitted[0]
+        if tuple(omitted) == tuple(range(count, len(arguments))):
+            target = attr(emit.expr(receiver), prefix + 'openstream_defaults')
+            return call(target, *(emit.expr(arg) for arg in arguments[:count]))
     # test_value_list_runtime: only named receivers are currently supported;
     # a required hole rejects the call before evaluating the other actuals.
     defaults = _DEFAULTS.get(operation)

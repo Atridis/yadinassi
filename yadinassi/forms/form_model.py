@@ -347,6 +347,12 @@ class BSLFormCollection(_Owned):
         if self._commands and any(type(x) is BSLFormButton and x.command_name.casefold() == item.name.casefold() for x in self._form.items._values.values()):
             raise ValueError('Форма: команда используется кнопкой')
         del self._values[item.name.casefold()]; item._removed = True
+
+    @property
+    def _bsl_proc_delete(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormCollection.delete)
+
     def get_member(self, member):
         self._check()
         if member.casefold() in self._values: return self._values[member.casefold()]
@@ -426,7 +432,8 @@ class BSLClientApplicationForm(_Owned):
     def get_attributes(self, path=''):
         self._check(True)
         if text(path, MAX_NAME): raise ValueError('Форма: вложенные реквизиты пока не поддерживаются')
-        result = BSLArray(); result.items = [a._copy(self._session) for a in self._attributes.values()]; return result
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+        return PlainArray(a._copy(self._session) for a in self._attributes.values())
     def change_attributes(self, added=None, removed=None):
         self._check(True)
         from yadinassi.execution.direct.python_direct_plain_array import PlainArray

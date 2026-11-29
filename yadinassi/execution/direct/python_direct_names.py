@@ -23,6 +23,11 @@ from yadinassi.types.error_info import ERROR_CATEGORIES
 from yadinassi.formats.json.json_dates import JSON_DATE_FORMATS, JSON_DATE_WRITING_VARIANTS
 from yadinassi.formats.json.json_processing import JSON_LINE_BREAKS, JSON_VALUE_TYPES
 
+STREAM_ENUM_NAMESPACE_IDS = frozenset(map(id, (
+    BYTE_ORDERS, FILE_OPEN_MODES, FILE_ACCESSES, POSITIONS_IN_STREAM,
+    HASH_FUNCTIONS, BYTE_ORDER_MARK_USE, *(ns for _, ns in _ZIP_NAMESPACES),
+)))
+
 VALUE_LIST_CONSTRUCTOR_ALIASES = ("valuelist", "списокзначений")
 VALUE_LIST_CHOICE_ALIASES = ("showchooseitem", "показатьвыборэлемента")
 CHARS_ALIASES = ("chars", "символы")

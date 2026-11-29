@@ -72,6 +72,10 @@ def _row_identity(value):
 
 
 def _position(value, count):
+    if type(value) is int:
+        if 0 <= value < count:
+            return value
+        raise ValueError('ТаблицаФормы: индекс вне границ')
     if (type(value) is not Decimal or not value.is_finite() or
             value != value.to_integral_value() or not 0 <= value < count):
         raise ValueError('ТаблицаФормы: индекс вне границ')
@@ -298,6 +302,13 @@ class BSLFormDataCollection(_Owned):
         self._commit_usage(text_size, wire_size)
         return row
 
+    @property
+    def _bsl_value_add(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormDataCollection.add)
+
+    _bsl_proc_add = _bsl_value_add
+
     def get(self, index):
         self._check(); return self._rows[_position(index, len(self._rows))]
 
@@ -310,7 +321,7 @@ class BSLFormDataCollection(_Owned):
 
     def delete(self, row):
         self._check(True)
-        if type(row) is Decimal: row = self.get(row)
+        if type(row) is int or type(row) is Decimal: row = self.get(row)
         if (type(row) is not BSLFormDataCollectionItem or row._table is not self or
                 self._by_id.get(row._row_id) is not row or row._removed):
             raise ValueError('ТаблицаФормы: чужая или удаленная строка')
@@ -336,6 +347,30 @@ class BSLFormDataCollection(_Owned):
         self._by_id.clear()
         self._commit_usage(0, self._empty_wire_size)
         self._clear_removed_selection()
+
+    @property
+    def _bsl_value_count(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormDataCollection.count)
+
+    _bsl_proc_count = _bsl_value_count
+
+    @property
+    def _bsl_value_get(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormDataCollection.get)
+
+    _bsl_proc_get = _bsl_value_get
+
+    @property
+    def _bsl_proc_delete(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormDataCollection.delete)
+
+    @property
+    def _bsl_proc_clear(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormDataCollection.clear)
 
     def __iter__(self):
         self._check()
@@ -385,6 +420,14 @@ class BSLFormDataCollectionItem(_Owned):
             raise ValueError('ТаблицаФормы: чужая или удаленная строка')
 
     def get_id(self): self._check(); return Decimal(self._row_id)
+
+    @property
+    def _bsl_value_getid(self):
+        from yadinassi.execution.direct.python_direct_form_objects import bind_model_method
+        return bind_model_method(self, BSLFormDataCollectionItem.get_id)
+
+    _bsl_proc_getid = _bsl_value_getid
+
 
     def get_member(self, member):
         self._check()

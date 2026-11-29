@@ -168,6 +168,19 @@ class ZIPTests(unittest.TestCase):
         z=self.root/'z.zip';w=Writer(str(z));w.add(str(self.src/'a.bin'));w.write();out=[]
         Interpreter(out.append).execute(f'r=New ЧтениеZipФайла("{z}"); Message(TypeOf(r)=Type("ZipFileReader")); Message(r.Items[0].Name); For Each x In r.Items Do Message(x.UncompressedSize); EndDo; Try r.Items[0]=1; Except Message("readonly"); EndTry; r.Close();')
         self.assertEqual(out,['Да','a.bin','3','readonly'])
+    def test_registered_zip_enums_are_readable_in_both_execution_paths(self):
+        code = 'Compression=ZIPCompressionMethod.Copy; Alias=МетодСжатияZIP.Копирование;'
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                vm = Interpreter()
+                self.addCleanup(vm.close)
+                if prepared:
+                    vm.execute_prepared(vm.prepare(code))
+                else:
+                    vm.execute(code)
+                self.assertIs(vm.variables['compression'], Method.COPY)
+                self.assertIs(vm.variables['alias'], Method.COPY)
+
     def test_direct_writer_file_and_binary_workflows(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

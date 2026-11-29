@@ -384,9 +384,18 @@ class BSLXMLReader(_FileMethods):
     def attribute_value(self, name, uri=None): return self.get_attribute(name, uri)
 
     # These methods operate on the reader's in-memory snapshot only.
+    @property
+    def _bsl_proc_openstream_io(self):
+        reject_source_owned(self)
+        return self.open_stream
+
+    _bsl_proc_openstream_defaults = _bsl_proc_openstream_io
+    _bsl_proc_openstream_encoding = _bsl_proc_openstream_io
     _bsl_proc_setstring = _detached_reader_method(set_string)
+    _bsl_proc_setstring_schema_default = _bsl_proc_setstring
     _bsl_proc_close = _detached_reader_method(close)
     _bsl_value_read = _bsl_proc_read = _detached_reader_method(read)
+    _bsl_value_attributecount = _bsl_proc_attributecount = _detached_reader_method(attribute_count)
     _bsl_value_getattribute = _bsl_proc_getattribute = _detached_reader_method(get_attribute)
     _bsl_value_attributename = _bsl_proc_attributename = _detached_reader_method(attribute_name)
     _bsl_value_attributelocalname = _bsl_proc_attributelocalname = _detached_reader_method(attribute_local_name)
@@ -396,10 +405,21 @@ class BSLXMLReader(_FileMethods):
 
     def __getitem__(self, name):
         reject_source_owned(self)
-        field = _DIRECT_CURSOR_FIELDS.get(name.casefold())
-        if field is None:
-            raise ValueError('Поле объекта не обнаружено: ' + name)
-        return self._current[field]
+        key = name.casefold()
+        field = _DIRECT_CURSOR_FIELDS.get(key)
+        if field is not None:
+            return self._current[field]
+        if key in ('namespacecontext', 'контекстпространствимен'):
+            return BSLXMLNamespaceContext(self._current['context'], self._current['depth'])
+        if key in ('ignorewhitespace', 'игнорироватьпробелы'):
+            return self._settings.ignore_whitespace
+        raise ValueError('Поле объекта не обнаружено: ' + name)
+
+    def __setitem__(self, name, value):
+        reject_source_owned(self)
+        if name.casefold() not in ('ignorewhitespace', 'игнорироватьпробелы'):
+            raise ValueError('Свойство недоступно для записи: ' + name)
+        self._settings.ignore_whitespace = _bool(value)
 
     def _writer_current(self):
         e = self._current

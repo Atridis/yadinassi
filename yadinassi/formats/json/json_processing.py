@@ -151,6 +151,13 @@ def _tokens(value, depth=0):
         yield kind, value
 
 
+def _direct_json_stream_boundary():
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+    from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
+    if _SOURCE_FRAME.get() is not None:
+        raise BoundaryViolation('source JSON file/stream capability forbidden')
+
+
 class BSLJSONReader(BSLObject, DirectMethodNames):
     # Ordinary XDTO copies its reader. Seed copyreg's cache before the source
     # codec seals this class so that a copy cannot change the class inventory.
@@ -239,6 +246,12 @@ class BSLJSONReader(BSLObject, DirectMethodNames):
         return self.read()
 
     _bsl_proc_setstring = set_string
+    @property
+    def _bsl_proc_openstream_io(self):
+        _direct_json_stream_boundary()
+        return self.open_stream
+
+    _bsl_proc_openstream_defaults = _bsl_proc_openstream_io
     _bsl_proc_close = close
     _bsl_value_read = _bsl_proc_read = read
     _bsl_value_skip = _bsl_proc_skip = skip
@@ -744,9 +757,30 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
             raise ValueError("JSON: файловый приёмник требует явного доступа")
         return self.set_string(settings)
 
+    def _require_direct_stream(self):
+        if self._file is not None:
+            _direct_json_stream_boundary()
+            from yadinassi.streams.text_streams import is_direct_sink
+            if not is_direct_sink(self, self._file):
+                raise ValueError("JSON: файловый приёмник требует явного доступа")
+
+    def _open_direct_stream(self, stream, encoding=None, add_bom=None, settings=None):
+        from yadinassi.streams.text_streams import mark_direct_sink
+        self.open_stream(stream, encoding, add_bom, settings)
+        mark_direct_sink(self, self._file)
+
+    @property
+    def _bsl_proc_openstream_io(self):
+        _direct_json_stream_boundary()
+        self._require_direct_stream()
+        return self._open_direct_stream
+
+    _bsl_proc_openstream_defaults = _bsl_proc_openstream_bom = _bsl_proc_openstream_io
+    _bsl_proc_openstream_bom_settings = _bsl_proc_openstream_io
+
     def _bsl_value_close(self):
         if self._file is not None:
-            raise ValueError("JSON: файловый приёмник требует явного доступа")
+            self._require_direct_stream()
         return self.close()
 
     _bsl_proc_close = _bsl_value_close

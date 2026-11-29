@@ -73,9 +73,14 @@ class BSLReadDataResult(_FileMethods):
         if key in ('markerfound', 'маркернайден'): return self._marker >= 0
         if key in ('markerindex', 'индексмаркера'): return Decimal(self._marker)
         return super().get_member(name)
+    __getitem__ = get_member
+
     def get_binary_data(self): return BSLBinaryData.from_bytes(self._data)
     def get_buffer(self): return BSLBinaryDataBuffer.from_bytes(self._data)
     def open_stream(self): return binary_data_stream(self.get_binary_data())
+    _bsl_value_getbinarydata = _bsl_proc_getbinarydata = get_binary_data
+    _bsl_value_getbinarydatabuffer = _bsl_proc_getbinarydatabuffer = get_buffer
+    _bsl_value_openstreamforread = _bsl_proc_openstreamforread = open_stream
     _methods = _methods(('get_binary_data', True, 'GetBinaryData ПолучитьДвоичныеДанные'),
         ('get_buffer', True, 'GetBinaryDataBuffer ПолучитьБуферДвоичныхДанных'),
         ('open_stream', True, 'OpenStreamForRead ОткрытьПотокДляЧтения'))
@@ -103,6 +108,8 @@ class _DataIO(_FileMethods):
         finally:
             self._closed = True
             if self._owned: self._stream.close()
+    _bsl_proc_close = close
+
     def get_member(self, name):
         key = name.casefold(); self._open()
         if key in ('textencoding', 'кодировкатекста'): return self._encoding_value
@@ -124,6 +131,12 @@ class _DataIO(_FileMethods):
             if type(self) is BSLDataReader: raise ValueError('Изменение разделителя чтения не поддерживается')
             self._convert = _string(value, MAX_MARKER_BYTES); return
         return super().set_member(name, value)
+
+
+    def __getitem__(self, name):
+        return self.get_member(name)
+
+    __setitem__ = set_member
 
 
 class BSLDataReader(_DataIO):
@@ -193,10 +206,10 @@ class BSLDataReader(_DataIO):
         return self._stream.current_position()
     def _markers(self, value, encoding=None):
         codec = self._codec_for(encoding)
-        if type(value) is list:
-            # Direct Array uses exact Python list storage. Copy only up to the
-            # first over-limit item, with no call to a supplied iterator.
-            values = value[:MAX_MARKERS+1]
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+        if type(value) is list or type(value) is PlainArray:
+            # Copy only up to the first over-limit item; do not use a host iterator.
+            values = list.__getitem__(value, slice(MAX_MARKERS + 1))
             if len(values) > MAX_MARKERS: raise ValueError('Слишком много маркеров')
         elif type(value) in (BSLArray, BSLFixedArray):
             if len(value.items) > MAX_MARKERS: raise ValueError('Слишком много маркеров')
@@ -327,6 +340,23 @@ class BSLDataReader(_DataIO):
     def copy_to(self, target, count=None):
         if type(target) is BSLDataWriter: target = target._open()
         self._open(); return self._stream.copy_to(target, count)
+    _bsl_value_readbyte = _bsl_proc_readbyte = read_byte
+    _bsl_value_copyto = _bsl_proc_copyto = copy_to
+    _bsl_value_readline = _bsl_proc_readline = read_line
+    _bsl_value_readintobinarydatabuffer = _bsl_proc_readintobinarydatabuffer = read_buffer
+    _bsl_value_skip = _bsl_proc_skip = skip
+    _bsl_value_sourcestream = _bsl_proc_sourcestream = source_stream
+    _bsl_value_splitinpartsof = _bsl_proc_splitinpartsof = split_parts
+    _bsl_value_read = _bsl_proc_read = read
+    _bsl_value_readto = _bsl_proc_readto = read_to
+    _bsl_value_skipto = _bsl_proc_skipto = skip_to
+    _bsl_value_split = _bsl_proc_split = split
+    _bsl_value_readchars = _bsl_proc_readchars = read_chars
+
+    _bsl_value_readint16 = _bsl_proc_readint16 = read16
+    _bsl_value_readint32 = _bsl_proc_readint32 = read32
+    _bsl_value_readint64 = _bsl_proc_readint64 = read64
+
     _methods = _methods(('close', False, 'Close Закрыть'), ('source_stream', True, 'SourceStream ИсходныйПоток'),
         ('read', True, 'Read Прочитать'), ('read_buffer', True, 'ReadIntoBinaryDataBuffer ПрочитатьВБуферДвоичныхДанных'),
         ('read_byte', True, 'ReadByte ПрочитатьБайт'), ('read16', True, 'ReadInt16 ПрочитатьЦелое16'),
@@ -383,6 +413,16 @@ class BSLDataWriter(_DataIO):
         text = _string(text); splitter = self._splitter if splitter is None else _string(splitter, MAX_MARKER_BYTES)
         if len(text) + len(splitter) > MAX_BYTES: raise ValueError('Данные: превышен предел ресурсов')
         data = _encoded(text + splitter, self._codec_for(encoding)); self._open()._write_bytes(data)
+    _bsl_proc_writeline = _bsl_proc_writeline_splitter = write_line
+    _bsl_value_targetstream = _bsl_proc_targetstream = target_stream
+    _bsl_proc_write = write
+    _bsl_proc_writechars = write_chars
+    _bsl_proc_writebinarydatabuffer = write_buffer
+    _bsl_proc_writebyte = write_byte
+    _bsl_proc_writeint16 = write16
+    _bsl_proc_writeint32 = write32
+    _bsl_proc_writeint64 = write64
+
     _methods = _methods(('close', False, 'Close Закрыть'), ('flush', False, 'Flush СброситьБуферы'),
         ('target_stream', True, 'TargetStream ЦелевойПоток'), ('write', False, 'Write Записать'),
         ('write_byte', False, 'WriteByte ЗаписатьБайт'), ('write16', False, 'WriteInt16 ЗаписатьЦелое16'),

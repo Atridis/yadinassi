@@ -7,8 +7,9 @@ identities are read from XML without granting executable/storage capabilities.
 """
 import xml.etree.ElementTree as ET
 from io import BytesIO
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, ref
 _DIRECT_DETACHED_METADATA_ORIGINS=WeakKeyDictionary()
+_SOURCE_METADATA_COLLECTIONS = WeakKeyDictionary()
 
 from .configuration_source import ConfigurationSource, SourceMetadata, _identity
 from .configuration_xml import MD, XR, XSI
@@ -106,12 +107,46 @@ _SCALARS = {
 }
 
 
+def source_metadata_member(root, value):
+    kind = type(value)
+    if kind is SourceMetadataRoot:
+        return value is root
+    if kind is SourceMetadataObject:
+        return value._root is root
+    if kind is _DeclaredMetadataCollection:
+        origin = _SOURCE_METADATA_COLLECTIONS.get(value)
+        if origin is None:
+            return False
+        parent = origin[0]()
+        return (parent is not None and parent._root is root
+                and parent._collections.get(origin[1]) is value)
+    return False
+
+
+def require_source_metadata(value):
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+    from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
+    boundary = _SOURCE_FRAME.get()
+    if boundary is None or not source_metadata_member(boundary.app.metadata, value):
+        raise BoundaryViolation('foreign source metadata receiver')
+    boundary._check()
+
+
 class SourceMetadataObject(_MetadataObject):
     def __init__(self, root, entry, parent=None):
         self._root, self._entry, self._parent = root, entry, parent
         self._name = entry.name
         self._xml = None
         self._collections = {}
+
+    def _require_standalone(self):
+        require_source_metadata(self)
+
+    def _publish_collection(self, key, values):
+        result = _DeclaredMetadataCollection(tuple(values))
+        self._collections[key] = result
+        _SOURCE_METADATA_COLLECTIONS[result] = (ref(self), key)
+        return result
 
     def _object(self):
         if self._xml is None:
@@ -188,9 +223,7 @@ class SourceMetadataObject(_MetadataObject):
             values.append(child)
         if family[0] == 'Command':
             self._check_file_inventory(family, external_names)
-        result = _DeclaredMetadataCollection(tuple(values))
-        self._collections[family[0]] = result
-        return result
+        return self._publish_collection(family[0], values)
 
     def _file_prefix(self, family):
         directory = '' if self._entry.family == 'Configuration' else self._entry.path[:-4] + '/'
@@ -235,9 +268,7 @@ class SourceMetadataObject(_MetadataObject):
             names.append(node.text)
         self._check_file_inventory(family, names)
         values = [self._file_child(family, name) for name in names]
-        result = _DeclaredMetadataCollection(tuple(values))
-        self._collections[family[0]] = result
-        return result
+        return self._publish_collection(family[0], values)
 
     def get_member(self, name):
         key = name.casefold()
@@ -303,9 +334,14 @@ class SourceMetadataRoot(SourceMetadataObject):
             if value is None:
                 raise ValueError('source metadata reference is not declared: ' + text)
             values.append(value)
-        result = _DeclaredMetadataCollection(tuple(values))
-        self._collections[cache_key] = result
-        return result
+        return self._publish_collection(cache_key, values)
+
+    @property
+    def _bsl_value_findbyfullname(self):
+        require_source_metadata(self)
+        return self.find_by_full_name
+
+    _bsl_proc_findbyfullname = _bsl_value_findbyfullname
 
     def find_by_full_name(self, name):
         if type(name) is not str:

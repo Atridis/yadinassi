@@ -22,6 +22,8 @@ from yadinassi.db.query.queries import (BSLQuery, BSLQueryResult, BSLQueryResult
     _DIRECT_QUERY_RESULT_UNLOAD, _DIRECT_QUERY_RESULT_UNLOAD_CODE)
 from yadinassi.db.query.query_packages import BSLTempTablesManager, TEMP_TABLE_MANAGER_NAMES
 
+from .posting_activation import ACTIVE_POSTING
+
 SELF=('thisobject','этотобъект')
 SYSTEM={'accumulationrecordtype':ACCUMULATION_RECORD_TYPES,'виддвижениянакопления':ACCUMULATION_RECORD_TYPES,
         'documentwritemode':DOCUMENT_WRITE_MODES,'режимзаписидокумента':DOCUMENT_WRITE_MODES}
@@ -38,6 +40,14 @@ class PostingBoundary(BoundaryContext):
         self._owned={id(self.document):self.document}
         self._owned.update((id(value),value) for value in SYSTEM.values())
         self._services.update(('new:'+name,value) for name,value in vm.types.items() if name in _POSTING_CONSTRUCTORS)
+    def enter(self):
+        super().enter()
+        self._posting_token = ACTIVE_POSTING.set(self)
+
+    def leave(self):
+        ACTIVE_POSTING.reset(self._posting_token)
+        super().leave()
+
     def _check(self):
         super()._check()
         owner=self.vm._family_owner
@@ -68,7 +78,15 @@ class PostingBoundary(BoundaryContext):
         return value
     def _receiver(self,value):
         self._check()
-        if self._owned.get(id(value)) is not value:raise BoundaryViolation('unbound posting receiver')
+        if self._owned.get(id(value)) is value:
+            return
+        # Native rows/columns have no independent BSL constructor. Their
+        # concrete table parent is the same identity admitted by Unload().
+        if id(type(value)) in _TABLE_CHILD_IDS:
+            owner = value.table
+            if type(owner) is BSLValueTable and self._owned.get(id(owner)) is owner:
+                return
+        raise BoundaryViolation('unbound posting receiver')
     def external_get(self,name):
         self._check()
         if name in SELF:return self.document
@@ -90,6 +108,8 @@ class PostingBoundary(BoundaryContext):
         self._receiver(value)
         result=value.get_member(name)
         if type(result) is HostFunction:raise BoundaryViolation('captured posting methods are unsupported')
+        if type(result) is BSLValueTable and self._owned.get(id(result)) is not result:
+            raise BoundaryViolation('unbound posting receiver')
         return self._adopt(result,value)
     def resolve_set_member(self,value,name):
         self._receiver(value)

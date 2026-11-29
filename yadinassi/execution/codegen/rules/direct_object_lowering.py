@@ -54,12 +54,29 @@ _ALIASES = {
     'выбрать': 'select', 'следующий': 'next',
     'установитьдействие': 'setaction', 'получитьдействие': 'getaction',
     'размер': 'size', 'существует': 'exists', 'этофайл': 'isfile', 'этокаталог': 'isdirectory',
-    'открыть': 'open', 'прочитатьстроку': 'readline', 'записатьстроку': 'writeline',
+    'перейти': 'seek', 'текущаяпозиция': 'currentposition', 'перевернуть': 'reverse',
+    'установитьтолькочтение': 'setreadonly', 'установитьразмер': 'setsize', 'копироватьв': 'copyto',
+    'получитьпотоктолькодлячтения': 'getreadonlystream', 'открытьпотокдлячтения': 'openstreamforread',
+    'добавитьфайл': 'appendfile', 'записатьбайт': 'writebyte',
+    'получитьсрез': 'getslice', 'соединить': 'concat', 'сброситьбуферы': 'flush',
+    'закрытьиполучитьдвоичныеданные': 'closeandgetbinarydata', 'получитьдвоичныеданные': 'getbinarydata',
+    'получитьбуфердвоичныхданных': 'getbinarydatabuffer', 'прочитатьбайт': 'readbyte',
+    'прочитатьвбуфердвоичныхданных': 'readintobinarydatabuffer', 'исходныйпоток': 'sourcestream',
+    'разделитьначастипо': 'splitinpartsof', 'записатьсимволы': 'writechars',
+    'целевойпоток': 'targetstream',
+    'записатьбуфердвоичныхданных': 'writebinarydatabuffer',
+    'прочитатьцелое16': 'readint16', 'прочитатьцелое32': 'readint32', 'прочитатьцелое64': 'readint64',
+    'записатьцелое16': 'writeint16', 'записатьцелое32': 'writeint32', 'записатьцелое64': 'writeint64',
+    'открыть': 'open', 'открытьпоток': 'openstream',
+    'прочитатьстроку': 'readline', 'записатьстроку': 'writeline',
+    'прочитатьдо': 'readto', 'пропуститьдо': 'skipto', 'разделить': 'split', 'прочитатьсимволы': 'readchars',
     'пустой': 'isempty', 'выгрузить': 'unload',
     'записать': 'write', 'этоновый': 'isnew', 'содержит': 'contains',
     'найтипотипу': 'findbytype', 'найтипополномуимени': 'findbyfullname', 'полноеимя': 'fullname',
     'пустаяссылка': 'emptyref', 'создатьэлемент': 'createitem',
     'создатьдокумент': 'createdocument',
+    'создатьгруппу': 'createfolder', 'метаданные': 'metadata',
+    'установитьссылкунового': 'setnewobjectref',
     'создатьменеджерзаписи': 'createrecordmanager', 'создатьнаборзаписей': 'createrecordset',
     'срезпоследних': 'slicelast', 'срезпервых': 'slicefirst', 'получитьпоследнее': 'getlast',
     'получитьпервое': 'getfirst', 'выбран': 'selected',
@@ -73,7 +90,7 @@ _ALIASES = {
     'установитьтекст': 'settext', 'добавитьстроку': 'addline',
     'вставитьстроку': 'insertline', 'заменитьстроку': 'replaceline', 'удалитьстроку': 'deleteline',
     'заполнитьзначения': 'fillvalues', 'загрузитьколонку': 'loadcolumn', 'свернуть': 'groupby',
-    'установитьстроку': 'setstring', 'закрыть': 'close',
+    'установитьстроку': 'setstring', 'закрыть': 'close', 'количествоатрибутов': 'attributecount',
     'записатьначалоэлемента': 'writestartelement', 'записатьконецэлемента': 'writeendelement',
     'записатьатрибут': 'writeattribute', 'записатьтекст': 'writetext',
     'записатьначаломассива': 'writestartarray', 'записатьконецмассива': 'writeendarray',
@@ -112,6 +129,33 @@ def member_call(self, x, c, want_value):
                      require_value=literal(want_value), argument_count=literal(len(x.arguments)),
                      allow_references=literal(True))
         return self.bound_call(bound, x.arguments, omitted, references=True, crossing=True, shapes=True)
+    if (self.configuration_modules and type(root) is b.Name
+            and (module := root.name.casefold()) in self.configuration_modules and self.external(module)):
+        # Calls to declared modules are the command's real binding boundary.
+        # Other member calls still go directly to the concrete Python methods.
+        bound = call(attr(name('_C'), 'resolve_configuration_member_call'), self.expr(root), literal(c.name),
+                     require_value=literal(want_value), omitted=literal(tuple(omitted)),
+                     argument_count=literal(len(x.arguments)))
+        # The bound module already owns the omission positions; Python
+        # receives None as a placeholder, not a second omission protocol.
+        return call(bound, *(literal(None) if i in omitted else self.expr(arg)
+                             for i, arg in enumerate(x.arguments)))
+    if self.configuration_dispatch and not omitted:
+        # Configuration metadata reads use scope-issued tokens, not ordinary
+        # Python objects. Other methods are still emitted as concrete calls.
+        declaration = root
+        while type(declaration) in (b.Group, b.Attribute, b.Index, b.Call):
+            if type(declaration) is b.Group:
+                declaration = declaration.expression
+            elif type(declaration) is b.Call:
+                declaration = declaration.callee
+            else:
+                declaration = declaration.object
+        if (type(declaration) is b.Name
+                and declaration.name.casefold() in ('metadata', 'метаданные', 'enums', 'перечисления')
+                and self.external(declaration.name.casefold())):
+            bound = call(attr(name('_C'), 'bind_declaration_call'), self.expr(c.object), literal(c.name))
+            return call(bound, *(self.expr(arg) for arg in x.arguments))
     folded = c.name.casefold()
     operation = _ALIASES.get(folded, folded)
     prefix = '_bsl_value_' if want_value else '_bsl_proc_'
@@ -142,6 +186,8 @@ def member_call(self, x, c, want_value):
     # Add with supplied arguments is still a concrete method lookup. A source
     # section refuses that slot before Python starts evaluating the arguments.
     method = 'add_args' if self.source_dispatch and operation == 'add' and x.arguments else operation
+    if operation == 'openstream':
+        method = 'openstream_io'
     bound = attr(receiver, prefix + method)
     if property_output:
         native = call('_OwnsPropertyOutput', name(slot))

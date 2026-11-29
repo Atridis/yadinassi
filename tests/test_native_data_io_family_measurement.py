@@ -78,8 +78,9 @@ class DataIOFamilyMeasurementTests(unittest.TestCase):
 
     def test_action_failure_still_cleans_owned_paths(self):
         from yadinassi.streams.data_io import BSLDataWriter
-        with mock.patch.object(BSLDataWriter, 'write_chars', side_effect=ValueError('injected')):
+        with mock.patch.object(BSLDataWriter, '_bsl_proc_writechars', side_effect=ValueError('injected')) as fault:
             raw = emit()
+        fault.assert_called()
         records = wire.validate_output(raw)
         self.assertTrue(any(row['status'] == 'action-error' for row in records))
         self.assertFalse(any(row['status'] == 'observer-error' for row in records))

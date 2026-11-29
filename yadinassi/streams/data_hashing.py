@@ -50,6 +50,8 @@ class BSLDataHashing(_FileMethods):
             return BSLBinaryData.from_bytes(self._hash.digest())
         return super().get_member(name)
 
+    __getitem__ = get_member
+
     def _preflight(self, size):
         if size > MAX_BYTES or self._total + size > MAX_TOTAL_BYTES:
             raise ValueError('ХешированиеДанных: превышен предел ресурсов')
@@ -101,5 +103,7 @@ class BSLDataHashing(_FileMethods):
         try: self.append(stream)
         finally: stream.close()
 
+    _bsl_proc_add = _bsl_proc_add_args = _bsl_proc_append = _bsl_proc_append_defaults = append
+    _bsl_proc_appendfile = append_file
     _methods = _methods(('append', False, 'Append Добавить'),
                         ('append_file', False, 'AppendFile ДобавитьФайл'))

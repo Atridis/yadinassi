@@ -4,6 +4,7 @@ Unported receivers fail closed. Do not fall back to context-wide member
 resolution or invoke an arbitrary Python receiver's protocol.
 """
 from decimal import Decimal
+from yadinassi.application.session_parameters import BSLSessionParameters
 from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap, PlainMap
 from yadinassi.temporal.dates import BSLDate
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
@@ -18,6 +19,11 @@ from yadinassi.formats.regex.regex_functions import BSLRegexGroup, BSLRegexResul
 from yadinassi.formats.xml.xml_io import BSLXMLReader, XML_NODE_TYPES
 from yadinassi.numeric.round_modes import ROUND_MODES
 from yadinassi.streams.file_io import BSLFile, TEXT_ENCODINGS
+from yadinassi.streams.binary_streams import (
+    _Namespace as _StreamEnumNamespace, BSLBinaryDataBuffer, BSLStream, BSLMemoryStream, BSLFileStream,
+)
+from yadinassi.streams.data_io import BSLReadDataResult, BSLDataReader, BSLDataWriter
+from yadinassi.streams.data_hashing import BSLDataHashing
 from yadinassi.forms.form_model import (
     BSLClientApplicationForm, BSLFormAttribute, BSLFormButton, BSLFormCommand,
     BSLFormField, BSLFormTable, BSLFormGroup, BSLFormItems, BSLFormCommands, FORM_FIELD_VIEWS,
@@ -27,16 +33,23 @@ from yadinassi.types.error_info import ERROR_CATEGORIES, _DIRECT_SNAPSHOT_ABI
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.values import BSLFixedArray, NULL
 from yadinassi.runtime import _Module
-from yadinassi.db.catalog.catalogs import BSLCatalogObject, BSLCatalogs
+from yadinassi.db.document.document_posting_values import BSLRecorderCollection, BSLRecorderSet, BSLRecorderRow
+from yadinassi.db.registers.accumulation_posting_values import BSLAccumulationCollection, BSLAccumulationSet, BSLAccumulationRow, ACCUMULATION_RECORD_TYPES
+from yadinassi.configuration.configuration_source_metadata import SourceMetadataRoot, SourceMetadataObject
+from yadinassi.configuration.metadata import _DeclaredMetadataCollection
+from yadinassi.configuration.source_metadata_properties import SourceObjectProperties, _SCRIPT_VARIANT, _COMPATIBILITY
+from yadinassi.db.catalog.catalogs import BSLCatalogObject, BSLCatalogs, BSLCatalogSelection
 from yadinassi.db.catalog.catalog_types import BSLCatalogReference
 from yadinassi.db.catalog.catalog_sections import BSLCatalogSectionRow
-from yadinassi.db.document.documents import BSLDocumentObject, BSLDocuments
+from yadinassi.db.document.documents import BSLDocumentObject, BSLDocuments, BSLDocumentSelection
 from yadinassi.db.document.document_types import BSLDocumentReference
-from yadinassi.db.document.document_lines import BSLDocumentLine
+from yadinassi.db.document.document_lines import BSLDocumentLine, BSLDocumentLines
 from yadinassi.db.document.document_posting_values import DOCUMENT_WRITE_MODES
-from yadinassi.db.query.queries import BSLQuery, BSLQueryResultSelection
-from yadinassi.db.metadata.enumerations import BSLEnumerations, BSLEnumManager
+from yadinassi.db.query.queries import BSLQuery, BSLQueryResult, BSLQueryResultSelection
+from yadinassi.db.metadata.enumerations import BSLEnumerations, BSLEnumManager, EnumMetadata, EnumValueMetadata
+from yadinassi.db.metadata.enum_types import BSLEnumReference
 from yadinassi.execution.direct.python_direct_database import CatalogBoundary, _REGISTER_TYPES
+from yadinassi.execution.direct.python_direct_configuration_metadata import is_reader as is_configuration_reader
 from yadinassi.execution.direct.python_direct_live_metadata import (
     TYPE_IDS as LIVE_METADATA_TYPES, owns_unconfigured, require_standalone as require_live_metadata, UnconfiguredField,
 )
@@ -52,8 +65,21 @@ from .direct_boundaries import BoundaryViolation
 from .direct_structure import _DirectStructure
 
 
+from yadinassi.forms.form_tables import BSLFormDataCollectionItem
+
+_MOVEMENT_TYPES = frozenset(map(id, (
+    BSLRecorderCollection, BSLRecorderSet, BSLRecorderRow,
+    BSLAccumulationCollection, BSLAccumulationSet, BSLAccumulationRow,
+)))
+
+_POSTING_PROPERTY_TYPES = frozenset(map(id, (
+    BSLDocumentObject, BSLDocumentLines, BSLDocumentLine, BSLStructure, BSLQuery,
+    BSLQueryResult, BSLQueryResultSelection, BSLValueTable, BSLValueTableRow,
+    BSLValueTableColumn, BSLValueTableColumnCollection,
+)))
+
 _FORM_PROPERTY_TYPES = frozenset(map(id, (
-    BSLClientApplicationForm, BSLFormAttribute, BSLFormButton, BSLFormCommand,
+    BSLFormDataCollectionItem, BSLClientApplicationForm, BSLFormAttribute, BSLFormButton, BSLFormCommand,
     BSLFormField, BSLFormTable, BSLFormGroup, BSLFormItems, BSLFormCommands,
 )))
 
@@ -83,6 +109,22 @@ def property_receiver(context, value, *, write=False, key=None):
     if kind is BSLXMLReader:
         if getattr(context, '_verify_context', True):
             context._check()
+        return value
+    if kind is _StreamEnumNamespace:
+        from yadinassi.execution.direct.python_direct_names import STREAM_ENUM_NAMESPACE_IDS
+        if id(value) in STREAM_ENUM_NAMESPACE_IDS:
+            if write:
+                raise ValueError('Свойство недоступно для записи: ' + key)
+            return value
+    if kind is BSLStream or kind is BSLMemoryStream or kind is BSLFileStream or kind is BSLReadDataResult:
+        if write:
+            raise ValueError('Свойство недоступно для записи: ' + key)
+        return value
+    if kind is BSLDataReader or kind is BSLDataWriter:
+        return value
+    if kind is BSLDataHashing or kind is BSLBinaryDataBuffer:
+        if write and (kind is BSLDataHashing or key.casefold() not in ('byteorder', 'порядокбайтов')):
+            raise ValueError('Свойство недоступно для записи: ' + key)
         return value
     if kind is BSLFile or value is TEXT_ENCODINGS:
         if getattr(context, '_verify_context', True):
@@ -146,6 +188,31 @@ def property_receiver(context, value, *, write=False, key=None):
     # concrete methods are separate. Do not admit any Python attribute read.
     if (kind is BSLFixedArray or kind is PlainFixedMap) and getattr(context, "_verify_context", True) is False:
         raise ValueError('Поле объекта не обнаружено')
+    # Only configured tokens and read-only enums use their command scope.
+    configuration_reader = is_configuration_reader(value)
+    if configuration_reader or kind in (BSLEnumerations, BSLEnumManager, BSLEnumReference,
+                                        EnumMetadata, EnumValueMetadata, _DeclaredMetadataCollection):
+        from yadinassi.execution.direct.python_direct_configuration import ConfigurationBoundary
+        if type(context) is ConfigurationBoundary and context._command_scope is not None:
+            if write:
+                if configuration_reader:
+                    context._command_scope.metadata.record(context, value)
+                else:
+                    context._enums().check(value)
+                raise ValueError('metadata is read-only')
+            return _ConfigurationDeclaration(context, value)
+    if kind is BSLSessionParameters:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            from yadinassi.execution.direct.source import python_direct_source_sessions as sessions
+            if write:
+                return _BoundSessionWrite(sessions.set_member(context, value, key))
+            return _SessionFields(sessions.get, context, value)
+        from yadinassi.execution.direct.python_direct_configuration_sessions import SessionServer, SessionStartup
+        if (type(context) is SessionServer or type(context) is SessionStartup) and value is context.store:
+            if write:
+                return _BoundSessionWrite(context.resolve_set_member(value, key))
+            return _SessionFields(type(context).get_member, context, value)
     if kind is SourceManagers or kind is SourceConstants:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
@@ -154,10 +221,36 @@ def property_receiver(context, value, *, write=False, key=None):
     if ((kind is BSLCatalogs or kind is BSLDocuments)
             and isinstance(context, CatalogBoundary) and context.vm.database_context is not None):
         return _StandaloneManagerField(context, value, write=write)
+    if id(kind) in _MOVEMENT_TYPES:
+        from yadinassi.execution.direct.python_direct_movements import MovementFields
+        from yadinassi.execution.direct.python_direct_posting import PostingBoundary
+        if isinstance(context, CatalogBoundary) or type(context) is PostingBoundary:
+            return MovementFields(context, value, write=write)
+    if value is ACCUMULATION_RECORD_TYPES:
+        if write:
+            raise ValueError('Вид движения доступен только для чтения')
+        return value
+    if (kind is BSLDocumentObject or kind is BSLDocumentLines or kind is BSLDocumentLine
+            or kind is BSLQueryResultSelection or kind is BSLTypeDescription or kind is BSLValueTable or kind is BSLValueTableColumn or kind is BSLValueTableRow
+            or kind is BSLValueTableColumnCollection):
+        if isinstance(context, CatalogBoundary) and getattr(context, '_direct_transaction_owner', None) is not None and context._verify_context:
+            return _VerifiedDatabaseFields(context, value, key if write else None)
+    if id(kind) in _POSTING_PROPERTY_TYPES:
+        from yadinassi.execution.direct.posting_activation import ACTIVE_POSTING
+        if ACTIVE_POSTING.get() is context:
+            return _VerifiedDatabaseFields(context, value, key if write else None)
+    if id(kind) in _QUALIFIER_PROPERTY_TYPES and isinstance(context, CatalogBoundary) and getattr(context, '_direct_transaction_owner', None) is not None:
+        return _VerifiedDatabaseFields(context, value, key if write else None)
     if id(kind) in _REGISTER_TYPES and getattr(context, '_known_method_db', False) and context.policy is None:
         if kind is BSLInformationRegisters:
             return _StandaloneManagerField(context, value, write=write)
-        return _RegisterFields(context, value, key if write else None)
+        return _VerifiedDatabaseFields(context, value, key if write else None)
+    if ((kind is BSLCatalogSelection or kind is BSLDocumentSelection)
+            and getattr(context, '_known_method_db', False) and context.policy is None):
+        if write:
+            value._require_standalone()
+            raise ValueError('Поля выборки недоступны для записи')
+        return value
     if ((kind is BSLCatalogReference or kind is BSLDocumentReference)
             and getattr(context, '_known_method_db', False) and context.policy is None):
         if write:
@@ -177,6 +270,12 @@ def property_receiver(context, value, *, write=False, key=None):
     if kind is BSLQuery and getattr(context, '_known_method_db', False):
         value._require_standalone()
         return value
+    if (kind is SourceMetadataRoot or kind is SourceMetadataObject or kind is _DeclaredMetadataCollection
+            or kind is SourceObjectProperties or value is _SCRIPT_VARIANT or value is _COMPATIBILITY):
+        if getattr(context, '_source_storage_field', None) is not None:
+            if not context._metadata(value):
+                raise BoundaryViolation('foreign source metadata receiver')
+            return _VerifiedDatabaseFields(context, value, key if write else None)
     if id(kind) in LIVE_METADATA_TYPES:
         if getattr(context, '_known_method_db', False) and context.policy is None:
             if write:
@@ -187,6 +286,10 @@ def property_receiver(context, value, *, write=False, key=None):
             if write:
                 raise ValueError('metadata is read-only')
             return UnconfiguredField(value)
+    if value is DOCUMENT_WRITE_MODES and isinstance(context, CatalogBoundary) and getattr(context, '_direct_transaction_owner', None) is not None:
+        if write:
+            raise ValueError('document write mode is read-only')
+        return value
     if ((value is DOCUMENT_WRITE_MODES or kind is BSLEnumerations or kind is BSLEnumManager)
             and getattr(context, '_known_method_db', False) and context.policy is None):
         context._catalog_owner(value, verify=False)
@@ -210,8 +313,8 @@ def property_receiver(context, value, *, write=False, key=None):
             return record
     raise BoundaryViolation('direct property receiver is not integrated')
 
-class _RegisterFields:
-    """Typed standalone register properties keep ownership on lookup and write."""
+class _VerifiedDatabaseFields:
+    """An admitted exact database receiver uses its current owning boundary."""
 
     __slots__ = ('context', 'value', 'write')
 
@@ -225,6 +328,36 @@ class _RegisterFields:
 
     def __setitem__(self, key, value):
         self.write(value)
+
+
+class _SessionFields:
+    __slots__ = ('getter', 'context', 'value')
+
+    def __init__(self, getter, context, value):
+        self.getter, self.context, self.value = getter, context, value
+
+    def __getitem__(self, name):
+        return self.getter(self.context, self.value, name)
+
+
+class _BoundSessionWrite:
+    __slots__ = ('assign',)
+
+    def __init__(self, assign):
+        self.assign = assign
+
+    def __setitem__(self, key, value):
+        self.assign(value)
+
+
+class _ConfigurationDeclaration:
+    __slots__ = ('context', 'value')
+
+    def __init__(self, context, value):
+        self.context, self.value = context, value
+
+    def __getitem__(self, key):
+        return self.context.read_declaration(self.value, key)
 
 
 class _StandaloneManagerField:
