@@ -35,7 +35,7 @@ def read_snapshot(stream, transform, max_bytes=MAX_BYTES):
         raise
 
 
-# Witness for a borrowed sink acquired by an admitted BSL OpenStream call.
+# Witness for a sink acquired by an admitted BSL OpenFile or OpenStream.
 # Both links are weak; closing/reopening a writer never retains an old stream.
 _DIRECT_SINKS = WeakKeyDictionary()
 

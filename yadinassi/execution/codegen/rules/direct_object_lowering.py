@@ -3,6 +3,8 @@ from yadinassi.syntax import ast as b
 from yadinassi.types.values import NULL
 from ..direct_python_ast import _node, attr, call, literal, name
 from .direct_reference_lowering import SELF_NAMES
+from . import direct_user_message_calls
+from . import direct_member_omissions
 import ast as p
 
 
@@ -67,7 +69,7 @@ _ALIASES = {
     'записатьбуфердвоичныхданных': 'writebinarydatabuffer',
     'прочитатьцелое16': 'readint16', 'прочитатьцелое32': 'readint32', 'прочитатьцелое64': 'readint64',
     'записатьцелое16': 'writeint16', 'записатьцелое32': 'writeint32', 'записатьцелое64': 'writeint64',
-    'открыть': 'open', 'открытьпоток': 'openstream',
+    'открыть': 'open', 'открытьпоток': 'openstream', 'открытьфайл': 'openfile',
     'прочитатьстроку': 'readline', 'записатьстроку': 'writeline',
     'прочитатьдо': 'readto', 'пропуститьдо': 'skipto', 'разделить': 'split', 'прочитатьсимволы': 'readchars',
     'пустой': 'isempty', 'выгрузить': 'unload',
@@ -85,6 +87,9 @@ _ALIASES = {
     'получитьгруппы': 'getgroups',
     'привестизначение': 'adjustvalue', 'скопироватьколонки': 'copycolumns',
     'содержиттип': 'containstype',
+    'тип': 'type', 'фабрика': 'factory', 'владеющеесвойство': 'owningproperty',
+    'установлено': 'isset', 'получитьсписок': 'getlist', 'получитьxdto': 'getxdto',
+    'проверить': 'validate', 'сбросить': 'unset', 'этопотомок': 'isdescendant',
     'удалитьнедопустимыесимволыxml': 'deletedisallowedxmlcharacters',
     'получитьтекст': 'gettext', 'количествострок': 'linecount', 'получитьстроку': 'getline',
     'установитьтекст': 'settext', 'добавитьстроку': 'addline',
@@ -93,6 +98,13 @@ _ALIASES = {
     'установитьстроку': 'setstring', 'закрыть': 'close', 'количествоатрибутов': 'attributecount',
     'записатьначалоэлемента': 'writestartelement', 'записатьконецэлемента': 'writeendelement',
     'записатьатрибут': 'writeattribute', 'записатьтекст': 'writetext',
+    'прочитатьатрибут': 'readattribute', 'первыйатрибут': 'firstattribute',
+    'следующийатрибут': 'nextattribute', 'перейтиксодержимому': 'movetocontent',
+    'записатьначалоатрибута': 'writestartattribute', 'записатьконецатрибута': 'writeendattribute',
+    'записатьобъявлениеxml': 'writexmldeclaration', 'записатьсекциюcdata': 'writecdatasection',
+    'записатькомментарий': 'writecomment', 'записатьинструкциюобработки': 'writeprocessinginstruction',
+    'записатьсоответствиепространстваимен': 'writenamespacemapping', 'найтипрефикс': 'lookupprefix',
+    'записатьбезобработки': 'writeraw', 'записатьтекущий': 'writecurrent',
     'записатьначаломассива': 'writestartarray', 'записатьконецмассива': 'writeendarray',
     'записатьзначение': 'writevalue', 'прочитать': 'read', 'пропустить': 'skip',
     'записатьначалообъекта': 'writestartobject', 'записатьконецобъекта': 'writeendobject',
@@ -133,9 +145,14 @@ def member_call(self, x, c, want_value):
             and (module := root.name.casefold()) in self.configuration_modules and self.external(module)):
         # Calls to declared modules are the command's real binding boundary.
         # Other member calls still go directly to the concrete Python methods.
+        if self.source_scopes:
+            bound = call(attr(name('_C'), 'resolve_source_member'), self.expr(root), literal(c.name),
+                         require_value=literal(want_value), argument_count=literal(len(x.arguments)),
+                         allow_references=literal(True))
+            return self.bound_call(bound, x.arguments, omitted, references=True, crossing=True, shapes=True)
         bound = call(attr(name('_C'), 'resolve_configuration_member_call'), self.expr(root), literal(c.name),
                      require_value=literal(want_value), omitted=literal(tuple(omitted)),
-                     argument_count=literal(len(x.arguments)))
+                     argument_count=literal(len(x.arguments)), declared_module=literal(module))
         # The bound module already owns the omission positions; Python
         # receives None as a placeholder, not a second omission protocol.
         return call(bound, *(literal(None) if i in omitted else self.expr(arg)
@@ -159,10 +176,12 @@ def member_call(self, x, c, want_value):
     folded = c.name.casefold()
     operation = _ALIASES.get(folded, folded)
     prefix = '_bsl_value_' if want_value else '_bsl_proc_'
+    message = direct_user_message_calls.member(self, c.object, operation, x.arguments, want_value, omitted)
+    if message is not None:
+        return message
     if omitted:
-        from .direct_member_omissions import lower_omissions
-        return lower_omissions(self, c.object, x.arguments, omitted, prefix, operation)
-    receiver = self.expr(c.object)
+        return direct_member_omissions.lower_omissions(self, c.object, x.arguments, omitted, prefix, operation)
+    receiver = direct_member_omissions.bind_receiver_arity(self, operation, self.expr(c.object), len(x.arguments))
     if self.source_dispatch and (
             (x.arguments and operation in (
                 'write', 'read', 'isnew', 'getobject', 'next', 'execute', 'executebatch',
@@ -186,8 +205,8 @@ def member_call(self, x, c, want_value):
     # Add with supplied arguments is still a concrete method lookup. A source
     # section refuses that slot before Python starts evaluating the arguments.
     method = 'add_args' if self.source_dispatch and operation == 'add' and x.arguments else operation
-    if operation == 'openstream':
-        method = 'openstream_io'
+    if operation in ('openstream', 'openfile'):
+        method = operation + '_io'
     bound = attr(receiver, prefix + method)
     if property_output:
         native = call('_OwnsPropertyOutput', name(slot))

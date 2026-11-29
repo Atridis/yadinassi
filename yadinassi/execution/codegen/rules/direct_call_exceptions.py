@@ -4,6 +4,13 @@ from yadinassi.execution.direct.python_direct_fill import fill_plain
 from yadinassi.execution.direct.python_direct_names import CHARS_ALIASES
 from yadinassi.syntax import ast as bsl
 from ..direct_python_ast import call, literal, name
+from ..direct_boundaries import BoundaryViolation
+
+_XML_CLEANUP_MEMBERS = frozenset(('deletedisallowedxmlcharacters', 'удалитьнедопустимыесимволыxml'))
+
+
+def _unregistered_xml_cleanup(key):
+    raise BoundaryViolation('unregistered host service: ' + key)
 
 
 def _not_callable(key):
@@ -30,6 +37,9 @@ def lower(emit, key, arguments):
     # Local and published routines have already had precedence.
     if key in CHARS_ALIASES:
         return call('_NotCallable', literal(key))
+    # This is a method of an explicit manager, never an implicit global.
+    if key in _XML_CLEANUP_MEMBERS:
+        return call('_UnregisteredXMLCleanup', literal(key))
     # Dates reject omitted components (native date.construct.omitted).
     # Message rejects holes before any actual can write to the output.
     required = (len(arguments) if key in ('date', 'дата', 'message', 'сообщить')
@@ -56,4 +66,5 @@ HELPERS = {
     '_NotCallable': _not_callable,
     '_InvalidEvalCall': _invalid_eval_call,
     '_FillProperties': fill_plain,
+    '_UnregisteredXMLCleanup': _unregistered_xml_cleanup,
 }

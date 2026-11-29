@@ -243,7 +243,7 @@ class ConfigurationBoundary(BoundaryContext):
             return bound
         raise BoundaryViolation('unsupported configuration metadata receiver')
 
-    def resolve_member(self,value,name):
+    def resolve_member(self,value,name,*,declared_module=None):
         self._check()
         if self._command_scope is not None:
             from .python_direct_configuration_metadata import is_reader
@@ -254,6 +254,14 @@ class ConfigurationBoundary(BoundaryContext):
             if binding is None or binding[1] is not value:
                 raise BoundaryViolation('unsupported configuration member receiver')
             module_name,side=binding[0]
+        elif declared_module is not None:
+            module_name = declared_module
+            if self.app._modules.get((module_name, 'client')) is value:
+                side = 'client'
+            elif self.app._modules.get((module_name, 'server')) is value:
+                side = 'server'
+            else:
+                raise BoundaryViolation('declared common-module receiver changed')
         else:
             matches=[key for key,module in self.app._modules.items() if module is value]
             if not matches:raise BoundaryViolation('unsupported configuration member receiver')
@@ -382,7 +390,17 @@ class ConfigurationBoundary(BoundaryContext):
             invoke.check_argument_count=check_argument_count
         return invoke
 
-    def resolve_configuration_member_call(self,value,name,*,require_value=False,omitted=(),argument_count):
+    def resolve_configuration_member_call(self,value,name,*,require_value=False,omitted=(),argument_count,declared_module=None):
+        if declared_module is not None and self._command_scope is None:
+            bound = ConfigurationBoundary.resolve_member(self, value, name, declared_module=declared_module)
+            if require_value and not bound.returns_value:
+                raise TypeError('Процедура не возвращает значение: ' + name)
+            if omitted:
+                prepare = getattr(bound, 'with_omissions', None)
+                if prepare is None:
+                    raise TypeError('common module does not accept omitted arguments in this scope')
+                bound = prepare(omitted)
+            return bound
         if self._command_scope is not None and enums.receiver_type(value):
             if omitted:raise TypeError('enumeration methods do not accept omitted arguments')
             return self._enums().method(value,name,require_value=require_value,argument_count=argument_count)

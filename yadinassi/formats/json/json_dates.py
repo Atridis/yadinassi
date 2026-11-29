@@ -14,6 +14,7 @@ below are local implementation bounds, not claimed native limits.
 
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from types import MappingProxyType
 import math
 import os
 import re
@@ -45,18 +46,27 @@ class BSLJSONDateWritingVariant(Enum):
 
 class _EnumNamespace(BSLObject):
     def __init__(self, enum):
-        self._enum = enum
+        self._names = MappingProxyType({alias.casefold(): member for member in enum for alias in member.value})
 
     def get_member(self, name):
-        key = name.casefold()
-        for member in self._enum:
-            if key in (alias.casefold() for alias in member.value):
-                return member
-        return super().get_member(name)
+        value = self._names.get(name.casefold())
+        return super().get_member(name) if value is None else value
+
+    __getitem__ = get_member
 
 
 JSON_DATE_FORMATS = _EnumNamespace(BSLJSONDateFormat)
 JSON_DATE_WRITING_VARIANTS = _EnumNamespace(BSLJSONDateWritingVariant)
+
+
+_SERIALIZER_FIELDS = MappingProxyType({
+    'вариантзаписидаты': ('date_writing_variant', BSLJSONDateWritingVariant),
+    'datewritingvariant': ('date_writing_variant', BSLJSONDateWritingVariant),
+    'сериализовыватьмассивыкакобъекты': ('serialize_arrays_as_objects', bool),
+    'serializearraysasobjects': ('serialize_arrays_as_objects', bool),
+    'форматсериализациидат': ('date_serialization_format', BSLJSONDateFormat),
+    'dateserializationformat': ('date_serialization_format', BSLJSONDateFormat),
+})
 
 
 class BSLJSONSerializerSettings(BSLObject):
@@ -70,14 +80,7 @@ class BSLJSONSerializerSettings(BSLObject):
 
     @staticmethod
     def _property(name):
-        return {
-            'вариантзаписидаты': ('date_writing_variant', BSLJSONDateWritingVariant),
-            'datewritingvariant': ('date_writing_variant', BSLJSONDateWritingVariant),
-            'сериализовыватьмассивыкакобъекты': ('serialize_arrays_as_objects', bool),
-            'serializearraysasobjects': ('serialize_arrays_as_objects', bool),
-            'форматсериализациидат': ('date_serialization_format', BSLJSONDateFormat),
-            'dateserializationformat': ('date_serialization_format', BSLJSONDateFormat),
-        }.get(name.casefold())
+        return _SERIALIZER_FIELDS.get(name.casefold())
 
     def get_member(self, name):
         member = self._property(name)
@@ -95,6 +98,9 @@ class BSLJSONSerializerSettings(BSLObject):
         if type(value) is not member[1]:
             raise TypeError('НастройкиСериализацииJSON: недопустимый тип свойства')
         setattr(self, member[0], value)
+
+    __getitem__ = get_member
+    __setitem__ = set_member
 
 
 _ISO = re.compile(r'([0-9]{4})-([0-9]{2})-([0-9]{2})T'

@@ -4,7 +4,6 @@ SourceApplication still owns compilation selection, module access, safe mode,
 transactions and closure. Unsupported crossings/receivers fail before effects.
 """
 from contextlib import contextmanager
-from contextvars import ContextVar
 from decimal import Decimal, localcontext
 from yadinassi.execution.codegen.direct_boundaries import BoundaryContext, BoundaryViolation, _MISSING
 from yadinassi.execution.codegen.direct_collections import _Cell
@@ -36,7 +35,7 @@ from .source import python_direct_source_xdto_local as local_xdto
 from .source.python_direct_source_scalar_services import resolve as resolve_scalar
 
 
-_SOURCE_FRAME = ContextVar("direct_source_frame", default=None)
+from yadinassi.execution.codegen.direct_boundaries import SOURCE_FRAME as _SOURCE_FRAME
 _SOURCE_NAMES = frozenset((
     'metadata','метаданные','xdtofactory','фабрикаxdto','constants','константы',
     'sessionparameters','параметрысеанса','enums','перечисления',

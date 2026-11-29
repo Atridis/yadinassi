@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
+from types import MappingProxyType
 import json
 import os
 import stat
@@ -12,6 +13,7 @@ from yadinassi.execution.direct.python_direct_plain_map import (
     PlainMap, PlainFixedMap, _DIRECT_FIXED_MAP_STORAGE,
 )
 from yadinassi.execution.safe_mode import require_external_access
+from yadinassi.execution.direct.python_direct_xml_ownership import detached_event, detached_event_slot, source_string_slot
 from yadinassi.types.direct_method_names import DirectMethodNames
 from yadinassi.types.values import BSLObject, HostFunction, BSLArray, BSLFixedArray
 from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
@@ -71,12 +73,13 @@ class BSLJSONValueType(Enum):
         return "Нет" if self is BSLJSONValueType.NONE else self.value[0]
 
 
+_JSON_VALUE_TYPE_NAMES = MappingProxyType({alias.casefold(): member for member in BSLJSONValueType for alias in member.value})
+
+
 class BSLJSONValueTypes(BSLObject):
     def get_member(self, name):
-        for item in BSLJSONValueType:
-            if name.casefold() in tuple(n.casefold() for n in item.value):
-                return item
-        return super().get_member(name)
+        value = _JSON_VALUE_TYPE_NAMES.get(name.casefold())
+        return super().get_member(name) if value is None else value
 
     __getitem__ = get_member
     __setitem__ = BSLObject.set_member
@@ -149,13 +152,6 @@ def _tokens(value, depth=0):
     else:
         kind = {str: T.STRING, Decimal: T.NUMBER, bool: T.BOOLEAN, type(None): T.NULL}[type(value)]
         yield kind, value
-
-
-def _direct_json_stream_boundary():
-    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
-    from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
-    if _SOURCE_FRAME.get() is not None:
-        raise BoundaryViolation('source JSON file/stream capability forbidden')
 
 
 class BSLJSONReader(BSLObject, DirectMethodNames):
@@ -245,16 +241,26 @@ class BSLJSONReader(BSLObject, DirectMethodNames):
                 elif self._current[0] in (T.END_OBJECT, T.END_ARRAY): depth -= 1
         return self.read()
 
-    _bsl_proc_setstring = set_string
+    _bsl_proc_openfile_io = _bsl_proc_openfile_defaults = detached_event_slot(open_file)
+
+    @property
+    def _bsl_proc_openfile_writer_defaults(self):
+        raise TypeError('Неверное количество аргументов JSON OpenFile')
+
+    @property
+    def _bsl_proc_openfile_bom_settings(self):
+        raise TypeError('Неверное количество аргументов JSON OpenFile')
+
+    _bsl_proc_setstring = source_string_slot(set_string, 'setstring', format='json')
     @property
     def _bsl_proc_openstream_io(self):
-        _direct_json_stream_boundary()
+        detached_event(self)
         return self.open_stream
 
     _bsl_proc_openstream_defaults = _bsl_proc_openstream_io
-    _bsl_proc_close = close
-    _bsl_value_read = _bsl_proc_read = read
-    _bsl_value_skip = _bsl_proc_skip = skip
+    _bsl_proc_close = source_string_slot(close, 'close', format='json')
+    _bsl_value_read = _bsl_proc_read = detached_event_slot(read)
+    _bsl_value_skip = _bsl_proc_skip = detached_event_slot(skip)
 
     def __getitem__(self, name):
         if name.casefold() not in ('типтекущегозначения', 'currentvaluetype',
@@ -509,12 +515,13 @@ class BSLJSONLineBreak(Enum):
         return self.value[0]
 
 
+_JSON_LINE_BREAK_NAMES = MappingProxyType({alias.casefold(): member for member in BSLJSONLineBreak for alias in member.value})
+
+
 class BSLJSONLineBreaks(BSLObject):
     def get_member(self, name):
-        for item in BSLJSONLineBreak:
-            if name.casefold() in tuple(n.casefold() for n in item.value):
-                return item
-        return super().get_member(name)
+        value = _JSON_LINE_BREAK_NAMES.get(name.casefold())
+        return super().get_member(name) if value is None else value
 
     __getitem__ = get_member
     __setitem__ = BSLObject.set_member
@@ -546,6 +553,8 @@ class BSLJSONWriterSettings(BSLObject):
         if key in ("экранироватьугловыескобки", "escapeanglebrackets", "экранироватьамперсанд", "escapeampersand",
                    "экранироватьодинарныекавычки", "escapesinglequotes", "экранироватьслеш", "escapeslash"): return False
         return super().get_member(name)
+
+    __getitem__ = get_member
 
 
 def _layout(text, settings):
@@ -752,17 +761,30 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
         self._parts = []
         return result
 
-    def _bsl_proc_setstring(self, settings=None):
+    def _set_direct_string(self, settings=None):
         if self._file is not None:
             raise ValueError("JSON: файловый приёмник требует явного доступа")
         return self.set_string(settings)
 
-    def _require_direct_stream(self):
+    def _require_direct_sink(self):
         if self._file is not None:
-            _direct_json_stream_boundary()
             from yadinassi.streams.text_streams import is_direct_sink
             if not is_direct_sink(self, self._file):
                 raise ValueError("JSON: файловый приёмник требует явного доступа")
+
+    def _open_direct_file(self, filename, encoding='UTF-8', add_bom=False, settings=None):
+        from yadinassi.streams.text_streams import mark_direct_sink
+        self.open_file(filename, encoding, add_bom, settings)
+        mark_direct_sink(self, self._file)
+
+    @property
+    def _bsl_proc_openfile_io(self):
+        detached_event(self)
+        self._require_direct_sink()
+        return self._open_direct_file
+
+    _bsl_proc_openfile_defaults = _bsl_proc_openfile_io
+    _bsl_proc_openfile_writer_defaults = _bsl_proc_openfile_bom_settings = _bsl_proc_openfile_io
 
     def _open_direct_stream(self, stream, encoding=None, add_bom=None, settings=None):
         from yadinassi.streams.text_streams import mark_direct_sink
@@ -771,25 +793,27 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
 
     @property
     def _bsl_proc_openstream_io(self):
-        _direct_json_stream_boundary()
-        self._require_direct_stream()
+        detached_event(self)
+        self._require_direct_sink()
         return self._open_direct_stream
 
     _bsl_proc_openstream_defaults = _bsl_proc_openstream_bom = _bsl_proc_openstream_io
     _bsl_proc_openstream_bom_settings = _bsl_proc_openstream_io
 
-    def _bsl_value_close(self):
+    def _close_direct(self):
         if self._file is not None:
-            self._require_direct_stream()
+            self._require_direct_sink()
         return self.close()
 
-    _bsl_proc_close = _bsl_value_close
-    _bsl_proc_writestartarray = write_start_array
-    _bsl_proc_writeendarray = write_end_array
-    _bsl_proc_writestartobject = write_start_object
-    _bsl_proc_writeendobject = write_end_object
-    _bsl_proc_writepropertyname = write_property_name
-    _bsl_proc_writevalue = write_value
+    _bsl_proc_setstring = source_string_slot(_set_direct_string, 'setstring', format='json')
+    _bsl_value_close = source_string_slot(_close_direct, 'close', format='json', value=True)
+    _bsl_proc_close = source_string_slot(_close_direct, 'close', format='json')
+    _bsl_proc_writestartarray = detached_event_slot(write_start_array)
+    _bsl_proc_writeendarray = detached_event_slot(write_end_array)
+    _bsl_proc_writestartobject = detached_event_slot(write_start_object)
+    _bsl_proc_writeendobject = detached_event_slot(write_end_object)
+    _bsl_proc_writepropertyname = detached_event_slot(write_property_name)
+    _bsl_proc_writevalue = detached_event_slot(write_value)
 
     def __getitem__(self, name):
         if name.casefold() in ("параметры", "settings"):

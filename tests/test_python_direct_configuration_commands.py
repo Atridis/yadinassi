@@ -12,6 +12,33 @@ from configuration_runtime_fixture import CLIENT, SERVER, module_files
 
 
 class DirectConfigurationCommandTests(unittest.TestCase):
+
+    def test_loaded_qualified_call_binds_only_its_declared_module(self):
+        from configuration_runtime_fixture import module_files
+        from yadinassi.configuration.configuration_runtime import ConfigurationApplication
+        from yadinassi.execution.direct.python_direct_configuration import invoke_routine
+
+        files = module_files((
+            ('Tools', 'Function Pick() Export Return 42; EndFunction', {}),
+            ('Caller', 'Function Read() Export Return Tools.Pick(); EndFunction', {}),
+        ))
+        app = ConfigurationApplication.from_files(files)
+        self.addCleanup(lambda: app.close(force=True))
+        app.start()
+        owner = app._modules['caller', 'client'].interpreter
+        routine = owner.routines['read']
+        original = app._modules
+
+        class SelectedOnly(dict):
+            def items(self):
+                raise AssertionError('unrelated module inventory scanned')
+
+        app._modules = SelectedOnly(original)
+        try:
+            self.assertEqual(invoke_routine(app, owner, routine, ()), 42)
+        finally:
+            app._modules = original
+
     def app(self,modules=(CLIENT,),output=None,*,allow_extensions=False):
         app=ConfigurationApplication.from_files(module_files(modules),output=output or (lambda x:None),
                                                 allow_extensions=allow_extensions)

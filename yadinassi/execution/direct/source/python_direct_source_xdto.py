@@ -408,6 +408,14 @@ def get(boundary,value,name):
     raise ValueError('source XDTO member not integrated')
 
 
+def bind_native_method(value, name, *, require_value=False):
+    from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
+    boundary = _SOURCE_FRAME.get()
+    if boundary is None:
+        raise BoundaryViolation('XDTO method requires the owning source application')
+    return resolve(boundary, value, name, require_value=require_value)
+
+
 def resolve(boundary,value,name,*,require_value=False,argument_count=None,allow_references=False):
     from . import python_direct_source_xdto_objects as objects
     if objects.owns(value):return objects.resolve(boundary,value,name,require_value=require_value,argument_count=argument_count,allow_references=allow_references)

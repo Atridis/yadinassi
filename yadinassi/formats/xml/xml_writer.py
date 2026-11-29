@@ -1,7 +1,7 @@
 """Bounded XML 1.0 writer; no DTD, entities or external resources."""
 from xml.parsers import expat
 from yadinassi.execution.safe_mode import require_external_access
-from yadinassi.execution.direct.python_direct_xml_ownership import reject_source_owned
+from yadinassi.execution.direct.python_direct_xml_ownership import detached_event, detached_event_slot, source_string_slot
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.values import BSLObject, HostFunction
 from yadinassi.streams import file_io
@@ -69,15 +69,18 @@ class BSLXMLWriterSettings(BSLObject):
         return super().get_member(name)
 
 
-def _detached_writer_method(method):
+def _writer_sink_method(method):
     def invoke(writer, *args):
-        reject_source_owned(writer)
         if writer._stream is not None:
             from yadinassi.streams.text_streams import is_direct_sink
             if not is_direct_sink(writer, writer._stream):
                 raise BoundaryViolation('XML writer sink requires its owning I/O boundary')
         return method(writer, *args)
     return invoke
+
+
+def _detached_writer_method(method):
+    return detached_event_slot(_writer_sink_method(method))
 
 
 class BSLXMLWriter(BSLObject):
@@ -373,6 +376,18 @@ class BSLXMLWriter(BSLObject):
             # File Close is terminal even when rendering, encoding or writing
             # fails. String assembly remains repairable after incomplete Close.
             if is_file:self._dispose()
+    def _open_direct_file(self, filename, settings=None, add_bom=None):
+        from yadinassi.streams.text_streams import mark_direct_sink
+        self.open_file(filename, settings, add_bom)
+        mark_direct_sink(self, self._stream)
+
+    def _write_direct_current(self, reader):
+        from yadinassi.execution.direct.python_direct_xml_ownership import reject_source_owned
+        reject_source_owned(reader)
+        return self.write_current(reader)
+
+    _bsl_proc_openfile_io = _detached_writer_method(_open_direct_file)
+
     def _open_direct_stream(self, stream, settings=None, add_bom=None):
         from yadinassi.streams.text_streams import mark_direct_sink
         self.open_stream(stream, settings, add_bom)
@@ -380,7 +395,7 @@ class BSLXMLWriter(BSLObject):
 
     @property
     def _bsl_proc_openstream_io(self):
-        reject_source_owned(self)
+        detached_event(self)
         if self._stream is not None:
             from yadinassi.streams.text_streams import is_direct_sink
             if not is_direct_sink(self, self._stream):
@@ -388,12 +403,23 @@ class BSLXMLWriter(BSLObject):
         return self._open_direct_stream
 
     _bsl_proc_openstream_defaults = _bsl_proc_openstream_bom = _bsl_proc_openstream_io
-    _bsl_proc_setstring = _detached_writer_method(set_string)
+    _bsl_proc_setstring = source_string_slot(_writer_sink_method(set_string), 'setstring', format='xml')
     _bsl_proc_writestartelement = _detached_writer_method(write_start_element)
     _bsl_proc_writeendelement = _detached_writer_method(write_end_element)
     _bsl_proc_writeattribute = _detached_writer_method(write_attribute)
     _bsl_proc_writetext = _detached_writer_method(write_text)
-    _bsl_value_close = _bsl_proc_close = _detached_writer_method(close)
+    _bsl_proc_writestartattribute = _detached_writer_method(write_start_attribute)
+    _bsl_proc_writeendattribute = _detached_writer_method(write_end_attribute)
+    _bsl_proc_writexmldeclaration = _detached_writer_method(write_xml_declaration)
+    _bsl_proc_writecdatasection = _detached_writer_method(write_cdata_section)
+    _bsl_proc_writecomment = _detached_writer_method(write_comment)
+    _bsl_proc_writeprocessinginstruction = _detached_writer_method(write_processing_instruction)
+    _bsl_proc_writenamespacemapping = _detached_writer_method(write_namespace_mapping)
+    _bsl_proc_writeraw = _detached_writer_method(write_raw)
+    _bsl_proc_writecurrent = _detached_writer_method(_write_direct_current)
+    _bsl_value_lookupprefix = _bsl_proc_lookupprefix = _detached_writer_method(lookup_prefix)
+    _bsl_value_close = source_string_slot(_writer_sink_method(close), 'close', format='xml', value=True)
+    _bsl_proc_close = source_string_slot(_writer_sink_method(close), 'close', format='xml')
 
     # !todo Native calibration of exact pretty-print bytes, implicit closing of
     # incomplete documents, repeated Close and advanced XML 1.1 settings.

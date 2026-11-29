@@ -1,6 +1,7 @@
 """Finite immutable system namespaces for the direct backend."""
 from types import MappingProxyType
 from yadinassi.formats.xml.dom_nodes import DOM_NODE_TYPES
+from yadinassi.forms.form_dialogs import QUESTION_DIALOG_MODES, DIALOG_RETURN_CODES, QuestionDialogMode, DialogReturnCode
 from yadinassi.formats.xml.xml_processing import XML_STRING_PROCESSING
 from yadinassi.formats.xml.xml_io import XML_NODE_TYPES, XML_SPACES, XML_VALIDATION_TYPES
 
@@ -37,6 +38,8 @@ NAMES = MappingProxyType({
     alias: value
     for aliases, value in (
         (("domnodetype", "типузлаdom"), DOM_NODE_TYPES),
+        (("questiondialogmode", "режимдиалогавопрос"), QUESTION_DIALOG_MODES),
+        (("dialogreturncode", "кодвозвратадиалога"), DIALOG_RETURN_CODES),
         (("xmlnodetype", "типузлаxml"), XML_NODE_TYPES),
         (("xmlspace", "пробельныесимволыxml"), XML_SPACES),
         (XML_CLEANUP_ALIASES, XML_STRING_PROCESSING),
@@ -74,8 +77,8 @@ ITERABLES = (SEARCH_DIRECTIONS, SORT_DIRECTIONS, ROUND_MODES)
 # authority (including authority to dispatch a Python protocol).
 ITERABLE_IDS = frozenset(map(id, ITERABLES))
 OPAQUE_ENUM_VALUES = (*BSLSearchDirection, *BSLSortDirection, *BSLRoundMode, *BSLType,
-                      *BSLAllowedSign, *BSLAllowedLength, *BSLDateFractions, *_ZIP_ENUM_VALUES)
+                      *BSLAllowedSign, *BSLAllowedLength, *BSLDateFractions, *_ZIP_ENUM_VALUES, *QuestionDialogMode, *DialogReturnCode)
 OPAQUE_ENUM_IDS = frozenset(map(id, OPAQUE_ENUM_VALUES))
-FIELD_ONLY_NAMESPACE_IDS = frozenset(map(id, (ALLOWED_SIGNS, ALLOWED_LENGTHS, DATE_FRACTIONS,
+FIELD_ONLY_NAMESPACE_IDS = frozenset(map(id, (ALLOWED_SIGNS, ALLOWED_LENGTHS, DATE_FRACTIONS, QUESTION_DIALOG_MODES, DIALOG_RETURN_CODES,
     *(ns for _, ns in _ZIP_NAMESPACES))))
 METHODLESS_NAMESPACE_IDS = ITERABLE_IDS | FIELD_ONLY_NAMESPACE_IDS | frozenset((id(CHARS),))

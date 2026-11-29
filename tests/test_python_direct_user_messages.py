@@ -17,6 +17,14 @@ class DirectUserMessageSecurity(unittest.TestCase):
             vm.execute_prepared(plan);vm.execute_prepared(plan)
         self.assertEqual([r.text for r in seen],['once','once'])
 
+    def test_saved_message_as_expression_does_not_deliver(self):
+        seen = []
+        vm = self.vm(user_message_sink=seen.append)
+        vm.execute('M=New UserMessage; Saved=M.Message;')
+        with self.assertRaises(BSLError):
+            vm.execute('R=Saved();')
+        self.assertEqual(seen, [])
+
     def test_foreign_message_cannot_deliver_or_change(self):
         seen=[];a=self.vm(user_message_sink=seen.append);b=self.vm()
         a.execute('M=New UserMessage;M.Text="owned";Saved=M.Message;');b.variables['m']=a.variables['m'];b.variables['saved']=a.variables['saved']

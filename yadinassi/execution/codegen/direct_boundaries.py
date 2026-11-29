@@ -5,6 +5,7 @@ unit is one generated loop header calling checkpoint(), not one BSL AST node.
 Registered services are trusted Python capabilities, not a Python sandbox.
 Post-call invalidation does not undo a service's already completed side effects.
 """
+from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
@@ -12,6 +13,9 @@ from yadinassi.types.values import HostFunction, NULL, _DIRECT_INTERPRETER_CALL_
 from yadinassi.temporal.dates import BSLDate
 _MISSING=object()
 _SCALAR_TYPE_IDS = frozenset(map(id, (str, int, bool, Decimal, BSLDate, type(None))))
+
+
+SOURCE_FRAME = ContextVar('direct_source_frame', default=None)
 
 
 class BoundaryViolation(BaseException):

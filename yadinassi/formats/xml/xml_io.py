@@ -11,7 +11,7 @@ from xml.parsers import expat
 
 from yadinassi.types.values import BSLObject, BSLArray, HostFunction
 from yadinassi.collections.maps import BSLMap
-from yadinassi.execution.direct.python_direct_xml_ownership import reject_source_owned
+from yadinassi.execution.direct.python_direct_xml_ownership import reject_source_owned, detached_event, detached_event_slot, source_string_slot
 from yadinassi.streams.file_io import _FileMethods, _methods, _read_bytes, _decode, _text, _bool
 
 MAX_XML_BYTES = 16 * 1024 * 1024
@@ -24,13 +24,6 @@ _DIRECT_CURSOR_FIELDS = MappingProxyType({
     'prefix':'prefix', 'префикс':'prefix', 'namespaceuri':'uri', 'uriпространстваимен':'uri',
     'nodetype':'kind', 'типузла':'kind', 'value':'value', 'значение':'value',
 })
-
-
-def _detached_reader_method(method):
-    def invoke(reader, *args):
-        reject_source_owned(reader)
-        return method(reader, *args)
-    return invoke
 
 
 class BSLXMLNodeType(Enum):
@@ -386,22 +379,28 @@ class BSLXMLReader(_FileMethods):
     # These methods operate on the reader's in-memory snapshot only.
     @property
     def _bsl_proc_openstream_io(self):
-        reject_source_owned(self)
+        detached_event(self)
         return self.open_stream
 
+    _bsl_proc_openfile_io = detached_event_slot(open_file)
+    _bsl_proc_skip = detached_event_slot(skip)
+    _bsl_value_movetocontent = _bsl_proc_movetocontent = detached_event_slot(move_to_content)
+    _bsl_value_readattribute = _bsl_proc_readattribute = detached_event_slot(read_attribute)
+    _bsl_value_nextattribute = _bsl_proc_nextattribute = _bsl_value_readattribute
+    _bsl_value_firstattribute = _bsl_proc_firstattribute = detached_event_slot(first_attribute)
     _bsl_proc_openstream_defaults = _bsl_proc_openstream_io
     _bsl_proc_openstream_encoding = _bsl_proc_openstream_io
-    _bsl_proc_setstring = _detached_reader_method(set_string)
+    _bsl_proc_setstring = source_string_slot(set_string, 'setstring', format='xml')
     _bsl_proc_setstring_schema_default = _bsl_proc_setstring
-    _bsl_proc_close = _detached_reader_method(close)
-    _bsl_value_read = _bsl_proc_read = _detached_reader_method(read)
-    _bsl_value_attributecount = _bsl_proc_attributecount = _detached_reader_method(attribute_count)
-    _bsl_value_getattribute = _bsl_proc_getattribute = _detached_reader_method(get_attribute)
-    _bsl_value_attributename = _bsl_proc_attributename = _detached_reader_method(attribute_name)
-    _bsl_value_attributelocalname = _bsl_proc_attributelocalname = _detached_reader_method(attribute_local_name)
-    _bsl_value_attributeprefix = _bsl_proc_attributeprefix = _detached_reader_method(attribute_prefix)
-    _bsl_value_attributenamespaceuri = _bsl_proc_attributenamespaceuri = _detached_reader_method(attribute_namespace_uri)
-    _bsl_value_attributevalue = _bsl_proc_attributevalue = _detached_reader_method(attribute_value)
+    _bsl_proc_close = source_string_slot(close, 'close', format='xml')
+    _bsl_value_read = _bsl_proc_read = detached_event_slot(read)
+    _bsl_value_attributecount = _bsl_proc_attributecount = detached_event_slot(attribute_count)
+    _bsl_value_getattribute = _bsl_proc_getattribute = detached_event_slot(get_attribute)
+    _bsl_value_attributename = _bsl_proc_attributename = detached_event_slot(attribute_name)
+    _bsl_value_attributelocalname = _bsl_proc_attributelocalname = detached_event_slot(attribute_local_name)
+    _bsl_value_attributeprefix = _bsl_proc_attributeprefix = detached_event_slot(attribute_prefix)
+    _bsl_value_attributenamespaceuri = _bsl_proc_attributenamespaceuri = detached_event_slot(attribute_namespace_uri)
+    _bsl_value_attributevalue = _bsl_proc_attributevalue = detached_event_slot(attribute_value)
 
     def __getitem__(self, name):
         reject_source_owned(self)
@@ -413,6 +412,8 @@ class BSLXMLReader(_FileMethods):
             return BSLXMLNamespaceContext(self._current['context'], self._current['depth'])
         if key in ('ignorewhitespace', 'игнорироватьпробелы'):
             return self._settings.ignore_whitespace
+        if key in ('iswhitespace', 'этопробельныесимволы'):
+            return self._is_whitespace()
         raise ValueError('Поле объекта не обнаружено: ' + name)
 
     def __setitem__(self, name, value):
@@ -429,13 +430,17 @@ class BSLXMLReader(_FileMethods):
         return dict(e, kind=kinds[e['kind']], empty=False,
                     attrs=[('xmlns'+(':'+p if p else ''),u) for p,u in e['declarations']] +
                           [(a['name'],a['value']) for a in e['attrs']])
+    def _is_whitespace(self):
+        event = self._current
+        return event['kind'] in (T.TEXT, T.WHITESPACE) and not event['value'].strip(' \t\r\n')
+
     def get_member(self, name):
         key = name.casefold(); e = self._current
         if key in _DIRECT_CURSOR_FIELDS: return e[_DIRECT_CURSOR_FIELDS[key]]
         if key in ('hasname','имеетимя'): return bool(e['name'])
         if key in ('hasvalue','имеетзначение'): return e['kind'] in (T.TEXT,T.CDATA,T.WHITESPACE,T.ATTRIBUTE,T.COMMENT,T.PI,T.DECLARATION)
         if key in ('ischaracters','этосимвольныеданные'): return e['kind'] in (T.TEXT,T.CDATA,T.WHITESPACE)
-        if key in ('iswhitespace','этопробельныесимволы'): return e['kind'] in (T.TEXT,T.WHITESPACE) and not e['value'].strip(' \t\r\n')
+        if key in ('iswhitespace','этопробельныесимволы'): return self._is_whitespace()
         if key in ('namespacecontext','контекстпространствимен'): return BSLXMLNamespaceContext(e['context'],e['depth'])
         if key in ('settings','параметры'): return self._settings
         if key in ('ignorewhitespace','игнорироватьпробелы'): return self._settings.ignore_whitespace

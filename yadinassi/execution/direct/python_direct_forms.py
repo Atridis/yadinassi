@@ -380,8 +380,8 @@ def prepare_form(session, program, source, attributes, tables, *, install_metada
     from yadinassi.forms.form_runtime import _FormInterpreter
     from .source.python_direct_source_forms import is_source_session,check_source_session,external_names
     source_mode=is_source_session(session)
-    if source_mode:check_source_session(session)
-    elif type(session.interpreter) is not _FormInterpreter:
+    source_app=check_source_session(session) if source_mode else None
+    if not source_mode and type(session.interpreter) is not _FormInterpreter:
         raise BoundaryViolation('direct specialized source-form runtime is not connected')
     from yadinassi.execution import safe_mode
     from yadinassi.db import source_transactions, database_transactions
@@ -428,9 +428,11 @@ def prepare_form(session, program, source, attributes, tables, *, install_metada
     executable_program=([node for node in program
                          if type(node) is not ast.Routine or node.module_context]
                         if source_mode or helpers else program)
+    qualified_modules=source_app.modules if source_app is not None else (() if app is None else app._definitions)
     prepared=prepare_handlers(executable_program, source_text=source if type(source) is str else '',
                             external_names=names,
                             _source_routine_scopes=source_mode,
+                            configuration_modules=qualified_modules,
                             client_server_services=getattr(session, '_direct_form_remote_names', ()))
     if install_metadata and local_server_calls:
         vm=session.interpreter

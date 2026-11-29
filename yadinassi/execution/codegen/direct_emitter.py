@@ -3,7 +3,7 @@ import ast as p
 from dataclasses import replace
 from .rules import direct_goto, direct_call_rules, direct_call_lowering, direct_reference_lowering, direct_flow_lowering
 from .rules import direct_routine_lowering, direct_scalar_lowering, direct_object_lowering, direct_constructor_lowering
-from .rules import direct_catalog_budget
+from .rules import direct_catalog_budget, direct_user_message_calls, direct_member_omissions
 from .direct_python_ast import _node, arguments, attr, call, literal, name
 from .rules.direct_reference_lowering import SELF_NAMES
 from .direct_access_runtime import (bsl_iterable, metered, owned_index, owned_iterable,
@@ -101,6 +101,9 @@ def requires_reference(bound,index):
 
 _OP.update(_RequiresReference=requires_reference,_OwnedIndex=owned_index,_OwnedSetIndex=owned_set_index,_Metered=metered,_OwnedIterable=owned_iterable,_BSLIterable=bsl_iterable,_PropertyReceiver=property_receiver,_FieldRef=field_reference,_OwnsPropertyOutput=owns_property_output)
 _OP.update(_WriteBracket=write_bracket,_ReadBracket=read_bracket)
+_OP.update(direct_user_message_calls.HELPERS)
+_OP.update(direct_member_omissions.ARITY_HELPERS)
+_OP.update(direct_member_omissions.FILE_HELPERS)
 
 
 def bind(template,state):
@@ -187,6 +190,7 @@ class Emit:
         self.host_extensions=False
         self.named_services=frozenset()
         self.plain_calls=False
+        self.plain_builtin_names=()
         self.call_slots={}
         self.invocation_services=frozenset()
         self.catalog_budget=False
@@ -352,6 +356,8 @@ class Emit:
                 if self.plain_calls:
                     exceptional=direct_call_rules.lower(self,key,x.arguments,want_value)
                     if exceptional is not None:return exceptional
+                    stored = direct_user_message_calls.stored(self, key, c.name, x.arguments, want_value)
+                    if stored is not None:return stored
                     actuals=(literal(None) if type(arg) is b.OmittedArgument else self.expr(arg)
                              for arg in x.arguments)
                     return direct_scalar_lowering.builtin_result(key, call(self.plain_target(key),*actuals))
@@ -518,6 +524,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         compiler.import_roots=frozenset(import_names(vm,program))
         compiler.host_extensions=vm.allow_extensions
         compiler.plain_calls=not fragment and not vm.allow_extensions and vm.database_context is None
+        if compiler.plain_calls:compiler.plain_builtin_names=vm._builtin_functions
         compiler.invocation_services=frozenset(getattr(vm,'_direct_invocation_ports',()))
         if compiler.host_extensions:
             compiler.named_services=frozenset(vm.functions) | frozenset(getattr(vm,'_direct_routine_modules',()))

@@ -33,6 +33,21 @@ class DirectXMLStringWriterTests(unittest.TestCase):
                         vm.execute(source)
                     self.assertEqual(vm.variables['result'], expected)
 
+    def test_detached_xml_cursor_and_writer_use_concrete_operations(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        source = (
+            'R=New XMLReader; R.SetString("<r a=""1"" b=""2""/>"); '
+            'R.MoveToContent(); R.FirstAttribute(); A=R.Name; '
+            'R.NextAttribute(); B=R.Name; '
+            'W=New XMLWriter; W.SetString(); W.WriteStartElement("r"); '
+            'W.WriteCDATASection("a<b"); W.WriteComment("c"); '
+            'W.WriteEndElement(); Result=W.Close();'
+        )
+        vm.execute_prepared(vm.prepare(source))
+        self.assertEqual((vm.variables['a'], vm.variables['b']), ('a', 'b'))
+        self.assertEqual(vm.variables['result'], '<r>\n\t<![CDATA[a<b]]>\n\t<!--c-->\n</r>')
+
     def test_source_owned_and_stream_writers_keep_their_io_boundary(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

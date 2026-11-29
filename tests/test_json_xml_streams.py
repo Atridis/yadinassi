@@ -50,6 +50,23 @@ class JSONXMLStreamTests(unittest.TestCase):
         writer.close()
         self.assertEqual(content(sink), b'9')
 
+    def test_json_close_cannot_adopt_a_host_opened_file(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        with tempfile.TemporaryDirectory(prefix='json-owned-file-') as directory:
+            path = Path(directory) / 'host.json'
+            writer = JSONWriter()
+            writer.open_file(str(path))
+            try:
+                writer.write_value(7)
+                vm.variables['w'] = writer
+                with self.assertRaises(BSLError):
+                    vm.execute('W.Close();')
+                self.assertEqual(path.read_bytes(), b'')
+            finally:
+                writer.close()
+            self.assertEqual(path.read_bytes(), b'7')
+
     def test_json_encoding_bom_roundtrip(self):
         for encoding, codec in [('UTF-8', 'utf-8'), ('UTF-16', 'utf-16-le'), ('UTF-16BE', 'utf-16-be')]:
             for bom in (False, True):

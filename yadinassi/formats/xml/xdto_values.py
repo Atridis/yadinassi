@@ -31,6 +31,14 @@ def index(v,limit,*,end=False):
     return i
 
 
+def _source_method(operation, *, value=False):
+    @property
+    def bind(receiver):
+        from yadinassi.execution.direct.source.python_direct_source_xdto import bind_native_method
+        return bind_native_method(receiver, operation, require_value=value)
+    return bind
+
+
 class _Readonly(_FileMethods):
     def set_member(self,name,value):raise ValueError('XDTO: свойство только для чтения')
 
@@ -70,6 +78,9 @@ class BSLXDTOProperty(_Readonly):
 
 class BSLXDTOValueType(_Readonly):
     _methods=_methods(('is_descendant',True,'IsDescendant ЭтоПотомок'),('validate',False,'Validate Проверить'))
+    _bsl_value_isdescendant = _source_method('isdescendant', value=True)
+    _bsl_proc_isdescendant = _source_method('isdescendant')
+
     def __init__(self,factory,name,uri=XS):self._factory=factory;self._name=name;self._uri=uri;self._base=None
     def __str__(self):return 'ТипЗначенияXDTO'
     def is_descendant(self,other):
@@ -169,6 +180,9 @@ def scalar(kind,value):
 
 class BSLXDTODataValue(_Readonly):
     _methods=_methods(('type',True,'Type Тип'),('factory',True,'Factory Фабрика'))
+    _bsl_value_type = _source_method('type', value=True)
+    _bsl_proc_type = _source_method('type')
+
     def __init__(self,kind,value):
         native,lexical=scalar(kind,value);kind._factory._reserve(1,len(lexical))
         self._type=kind;self._value=native;self._lexical=lexical;self._factory=kind._factory
@@ -228,6 +242,25 @@ def _detach(value):
 class BSLXDTOList(_Readonly):
     _methods=_methods(('count',True,'Count Количество'),('get',True,'Get Получить'),('get_xdto',True,'GetXDTO ПолучитьXDTO'),
         ('add',True,'Add Добавить'),('insert',True,'Insert Вставить'),('set',True,'Set Установить'),('delete',True,'Delete Удалить'),('clear',False,'Clear Очистить'))
+    _bsl_value_count = _source_method('count', value=True)
+    _bsl_proc_count = _source_method('count')
+    _bsl_value_get = _source_method('get', value=True)
+    _bsl_proc_get = _source_method('get')
+    _bsl_value_getxdto = _source_method('getxdto', value=True)
+    _bsl_proc_getxdto = _source_method('getxdto')
+    _bsl_value_add = _source_method('add', value=True)
+    _bsl_proc_add = _source_method('add')
+    _bsl_value_add_args = _bsl_value_add
+    _bsl_proc_add_args = _bsl_proc_add
+    _bsl_value_insert = _source_method('insert', value=True)
+    _bsl_proc_insert = _source_method('insert')
+    _bsl_value_set = _source_method('set', value=True)
+    _bsl_proc_set = _source_method('set')
+    _bsl_value_delete = _source_method('delete', value=True)
+    _bsl_proc_delete = _source_method('delete')
+    _bsl_value_clear = _source_method('clear', value=True)
+    _bsl_proc_clear = _source_method('clear')
+
     def __init__(self,owner,prop):self._owner=owner;self._prop=prop;self._items=[]
     def __str__(self):return 'СписокXDTO'
     def count(self):return Decimal(len(self._items))
@@ -270,6 +303,25 @@ class BSLXDTODataObject(_FileMethods):
         ('owner',True,'Owner Владелец'),('owning_property',True,'OwningProperty ВладеющееСвойство'),
         ('get',True,'Get Получить'),('get_xdto',True,'GetXDTO ПолучитьXDTO'),('get_list',True,'GetList ПолучитьСписок'),
         ('set',False,'Set Установить'),('unset',False,'Unset Сбросить'),('is_set',True,'IsSet Установлено'),('validate',False,'Validate Проверить'))
+    _bsl_value_type = _source_method('type', value=True)
+    _bsl_proc_type = _source_method('type')
+    _bsl_value_factory = _source_method('factory', value=True)
+    _bsl_proc_factory = _source_method('factory')
+    _bsl_value_owner = _source_method('owner', value=True)
+    _bsl_proc_owner = _source_method('owner')
+    _bsl_value_owningproperty = _source_method('owningproperty', value=True)
+    _bsl_proc_owningproperty = _source_method('owningproperty')
+    _bsl_value_isset = _source_method('isset', value=True)
+    _bsl_proc_isset = _source_method('isset')
+    _bsl_value_getlist = _source_method('getlist', value=True)
+    _bsl_proc_getlist = _source_method('getlist')
+    _bsl_value_getxdto = _source_method('getxdto', value=True)
+    _bsl_proc_getxdto = _source_method('getxdto')
+    _bsl_value_validate = _source_method('validate', value=True)
+    _bsl_proc_validate = _source_method('validate')
+    _bsl_value_unset = _source_method('unset', value=True)
+    _bsl_proc_unset = _source_method('unset')
+
     def __init__(self,kind):
         kind._factory._reserve(1,0);self._factory=kind._factory;self._type=kind
         self._owner=None;self._owning=None;self._values={}

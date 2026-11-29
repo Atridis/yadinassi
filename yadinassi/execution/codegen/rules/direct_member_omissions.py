@@ -1,11 +1,35 @@
-"""Direct calls with omissions observed in concrete collection signatures."""
+"""Concrete member-call arity and omission rules backed by tests."""
+from yadinassi.formats.xml.xdto_values import BSLXDTOList, BSLXDTODataValue, BSLXDTODataObject
+from yadinassi.formats.xml.xml_io import BSLXMLReader
+from yadinassi.formats.xml.xml_writer import BSLXMLWriter
+from yadinassi.formats.json.json_processing import BSLJSONReader, BSLJSONWriter
 from yadinassi.syntax import ast as b
 from ..direct_python_ast import attr, call, literal
 
 _DEFAULTS = {'add': (None, '', False), 'insert': (None, None, '', False)}
 
 
+def invalid_file_arguments():
+    raise TypeError('Пропуск обязательного аргумента или неверное количество аргументов OpenFile')
+
+
+FILE_HELPERS = {'_InvalidFileArguments': invalid_file_arguments}
+
+
 def lower_omissions(emit, receiver, arguments, omitted, prefix, operation):
+    if prefix == '_bsl_proc_' and operation == 'openfile':
+        count = len(arguments)
+        if omitted[0] == 0 or count > 4:
+            return call('_InvalidFileArguments')
+        # Bind the reader/writer slot first. A reader cannot accept two
+        # optional positions; passing a single Path must not hide that.
+        if count == 2 and omitted == (1,):
+            return call(attr(emit.expr(receiver), prefix + 'openfile_defaults'), emit.expr(arguments[0]))
+        if count == 3 and omitted == (1, 2):
+            return call(attr(emit.expr(receiver), prefix + 'openfile_writer_defaults'), emit.expr(arguments[0]))
+        if count == 4 and omitted == (1,):
+            return call(attr(emit.expr(receiver), prefix + 'openfile_bom_settings'), emit.expr(arguments[0]),
+                        add_bom=emit.expr(arguments[2]), settings=emit.expr(arguments[3]))
     # Native collection replay and ValueTree copy: Add(Name, , Title, Width).
     # Skip the type through the column method's actual Python default.
     if operation == 'add' and len(arguments) == 4 and tuple(omitted) == (1,):
@@ -80,3 +104,58 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation):
                for i, argument in enumerate(arguments[:len(defaults)])]
     target = attr(emit.expr(receiver), prefix + operation + '_omitted')
     return call(target, *actuals)
+
+
+# Native receiver-dependent calls with effectful actuals.
+def require_single_xdto_add(value):
+    if type(value) is BSLXDTOList:
+        raise TypeError('source XDTO Add requires exactly one argument')
+    return value
+
+
+def require_no_xdto_type_arguments(value):
+    kind = type(value)
+    if kind is BSLXDTODataValue or kind is BSLXDTODataObject:
+        raise TypeError('source XDTO Type requires no arguments')
+    return value
+
+
+def require_no_xdto_factory_arguments(value):
+    if type(value) is BSLXDTODataObject:
+        raise TypeError('source XDTO Factory requires no arguments')
+    return value
+
+
+def require_string_codec_arity(value, operation, positional_count):
+    kind = type(value)
+    if kind is BSLXMLReader or kind is BSLJSONReader:
+        expected = 1 if operation == 'setstring' else 0
+    elif kind is BSLXMLWriter or kind is BSLJSONWriter:
+        expected = 0
+    else:
+        return value
+    if positional_count != expected:
+        raise TypeError('source string codec method argument count')
+    return value
+
+
+ARITY_HELPERS = {
+    '_SingleXDTOAdd': require_single_xdto_add,
+    '_NoXDTOTypeArguments': require_no_xdto_type_arguments,
+    '_NoXDTOFactoryArguments': require_no_xdto_factory_arguments,
+    '_SourceStringCodecArity': require_string_codec_arity,
+}
+
+
+def bind_receiver_arity(emit, operation, value, positional_count):
+    if emit.source_dispatch and positional_count:
+        # These are receiver-dependent: other Add/Type methods keep their slots.
+        if operation == 'add' and positional_count > 1:
+            return call('_SingleXDTOAdd', value)
+        if operation == 'type':
+            return call('_NoXDTOTypeArguments', value)
+        if operation == 'factory':
+            return call('_NoXDTOFactoryArguments', value)
+        if operation in ('setstring', 'close'):
+            return call('_SourceStringCodecArity', value, literal(operation), literal(positional_count))
+    return value

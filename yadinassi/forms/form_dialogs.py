@@ -1,6 +1,7 @@
 """Closed, host-lifetime dialog values and receipts. No browser callbacks."""
 from dataclasses import dataclass
 from enum import Enum
+from types import MappingProxyType
 
 from yadinassi.types.values import BSLObject
 
@@ -30,16 +31,30 @@ class DialogReturnCode(Enum):
         raise ValueError('dialog return presentation is outside the host profile')
 
 
+_MODES = MappingProxyType({
+    'ok': QuestionDialogMode.OK, 'ок': QuestionDialogMode.OK,
+    'okcancel': QuestionDialogMode.OK_CANCEL, 'окотмена': QuestionDialogMode.OK_CANCEL,
+    'yesno': QuestionDialogMode.YES_NO, 'данет': QuestionDialogMode.YES_NO,
+    'yesnocancel': QuestionDialogMode.YES_NO_CANCEL, 'данетотмена': QuestionDialogMode.YES_NO_CANCEL,
+})
+
+_RETURN_CODES = MappingProxyType({
+    'ok': DialogReturnCode.OK, 'ок': DialogReturnCode.OK,
+    'cancel': DialogReturnCode.CANCEL, 'отмена': DialogReturnCode.CANCEL,
+    'yes': DialogReturnCode.YES, 'да': DialogReturnCode.YES,
+    'no': DialogReturnCode.NO, 'нет': DialogReturnCode.NO,
+})
+
+
 class _QuestionModes(BSLObject):
     def __str__(self):
         raise ValueError('dialog namespace presentation is outside the host profile')
 
     def get_member(self, name):
-        values = {'ok': QuestionDialogMode.OK, 'ок': QuestionDialogMode.OK,
-                  'okcancel': QuestionDialogMode.OK_CANCEL, 'окотмена': QuestionDialogMode.OK_CANCEL,
-                  'yesno': QuestionDialogMode.YES_NO, 'данет': QuestionDialogMode.YES_NO,
-                  'yesnocancel': QuestionDialogMode.YES_NO_CANCEL, 'данетотмена': QuestionDialogMode.YES_NO_CANCEL}
-        return values[name.casefold()] if name.casefold() in values else super().get_member(name)
+        value = _MODES.get(name.casefold())
+        return super().get_member(name) if value is None else value
+
+    __getitem__ = get_member
 
 
 class _ReturnCodes(BSLObject):
@@ -47,11 +62,10 @@ class _ReturnCodes(BSLObject):
         raise ValueError('dialog namespace presentation is outside the host profile')
 
     def get_member(self, name):
-        values = {'ok': DialogReturnCode.OK, 'ок': DialogReturnCode.OK,
-                  'cancel': DialogReturnCode.CANCEL, 'отмена': DialogReturnCode.CANCEL,
-                  'yes': DialogReturnCode.YES, 'да': DialogReturnCode.YES,
-                  'no': DialogReturnCode.NO, 'нет': DialogReturnCode.NO}
-        return values[name.casefold()] if name.casefold() in values else super().get_member(name)
+        value = _RETURN_CODES.get(name.casefold())
+        return super().get_member(name) if value is None else value
+
+    __getitem__ = get_member
 
 
 QUESTION_DIALOG_MODES = _QuestionModes()

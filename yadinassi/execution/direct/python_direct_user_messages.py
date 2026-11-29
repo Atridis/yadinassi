@@ -118,10 +118,48 @@ def resolve(context,value,name,*,require_value=False,omitted=(),operation='call_
     return invoke
 
 
+def bind_message_operation(context, value, operation, *, require_value=False, omitted=()):
+    if type(value) is BSLUserMessage:
+        return resolve(context, value, operation, require_value=require_value, omitted=omitted)
+    from .python_direct_catalog_preparation import _PreparationMessage
+    from .python_direct_form_events import ProductEventBoundary
+    if type(value) is _PreparationMessage and type(context) is ProductEventBoundary and value._owner is context:
+        if require_value:
+            raise TypeError('Процедура не возвращает значение: ' + operation)
+        if omitted:
+            raise TypeError('UserMessage method argument omission is unsupported')
+        if operation == 'message':
+            return _PreparationMessage._bsl_proc_message.__get__(value)
+        if operation == 'setdata':
+            return _PreparationMessage._bsl_proc_setdata.__get__(value)
+    raise AttributeError('Метод объекта не обнаружен: ' + operation)
+
+
+def bind_captured_message(context, value, name, *, require_value=False, omitted=()):
+    bound = captured(context, value, require_value=require_value, omitted=omitted)
+    if bound is None:
+        raise TypeError('Значение не является функцией: ' + name)
+    return bound
+
+
+class Fields:
+    __slots__ = ('context', 'value', 'write')
+
+    def __init__(self, context, value, key=None):
+        self.context, self.value = context, value
+        self.write = setter(context, value, key) if key is not None else None
+
+    def __getitem__(self, key):
+        return get(self.context, self.value, key)
+
+    def __setitem__(self, key, value):
+        self.write(value)
+
+
 def captured(context,value,**kwargs):
     if (type(value) is not HostFunction or type(value.function) is not MethodType
             or type(value.function.__self__) is not BSLUserMessage):return None
     receiver=value.function.__self__;name=value.name
     if type(name) is not str or _METHODS.get(name.casefold()) is not value.function.__func__:
         raise BoundaryViolation('UserMessage captured method changed')
-    return resolve(context,receiver,name,require_value=kwargs.get('require_value',False),operation=kwargs.get('operation','call_value'),wrapper=value)
+    return resolve(context,receiver,name,require_value=kwargs.get('require_value',False),omitted=kwargs.get('omitted',()),operation=kwargs.get('operation','call_value'),wrapper=value)

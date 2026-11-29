@@ -5,6 +5,8 @@ resolution or invoke an arbitrary Python receiver's protocol.
 """
 from decimal import Decimal
 from yadinassi.application.session_parameters import BSLSessionParameters
+from yadinassi.application.user_messages import BSLUserMessage
+from yadinassi.forms.form_dialogs import QUESTION_DIALOG_MODES, DIALOG_RETURN_CODES
 from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap, PlainMap
 from yadinassi.temporal.dates import BSLDate
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
@@ -14,9 +16,19 @@ from yadinassi.collections.value_tables import (BSLValueTable, BSLValueTableColu
 
 from yadinassi.collections.search_directions import BSLSearchDirections
 from yadinassi.collections.sort_directions import BSLSortDirections
-from yadinassi.formats.json.json_processing import BSLJSONLineBreaks, BSLJSONValueTypes, BSLJSONReader, BSLJSONWriter
+from yadinassi.formats.json.json_processing import (
+    BSLJSONReader, BSLJSONWriter, BSLJSONWriterSettings, JSON_LINE_BREAKS, JSON_VALUE_TYPES,
+)
+from yadinassi.formats.json.json_dates import BSLJSONSerializerSettings, JSON_DATE_FORMATS, JSON_DATE_WRITING_VARIANTS
 from yadinassi.formats.regex.regex_functions import BSLRegexGroup, BSLRegexResult
 from yadinassi.formats.xml.xml_io import BSLXMLReader, XML_NODE_TYPES
+from yadinassi.formats.xml.xml_writer import BSLXMLWriter
+from yadinassi.formats.xml.xml_processing import XML_STRING_PROCESSING
+from yadinassi.formats.xml.xdto_io import BSLXDTOFactory, XML_FORMS
+from yadinassi.formats.xml.xdto_values import (
+    BSLXDTOValueType, BSLXDTODataValue, BSLXDTOObjectType, BSLXDTODataObject,
+    BSLXDTOList, BSLXDTOProperty, BSLXDTOPropertyCollection, BSLXDTOPackageCollection, BSLXDTOPackage,
+)
 from yadinassi.numeric.round_modes import ROUND_MODES
 from yadinassi.streams.file_io import BSLFile, TEXT_ENCODINGS
 from yadinassi.streams.binary_streams import (
@@ -78,6 +90,12 @@ _POSTING_PROPERTY_TYPES = frozenset(map(id, (
     BSLValueTableColumn, BSLValueTableColumnCollection,
 )))
 
+_XDTO_FIELD_TYPES = frozenset(map(id, (
+    BSLXDTOFactory, BSLXDTOValueType, BSLXDTODataValue, BSLXDTOObjectType,
+    BSLXDTODataObject, BSLXDTOList, BSLXDTOProperty, BSLXDTOPropertyCollection,
+    BSLXDTOPackageCollection, BSLXDTOPackage,
+)))
+
 _FORM_PROPERTY_TYPES = frozenset(map(id, (
     BSLFormDataCollectionItem, BSLClientApplicationForm, BSLFormAttribute, BSLFormButton, BSLFormCommand,
     BSLFormField, BSLFormTable, BSLFormGroup, BSLFormItems, BSLFormCommands,
@@ -86,7 +104,8 @@ _FORM_PROPERTY_TYPES = frozenset(map(id, (
 _LOCAL_PROPERTY_TYPES = frozenset(map(id, (
     BSLValueTable, BSLValueTableColumnCollection, BSLValueTableColumn,
     BSLValueTableRow, BSLFixedStructure, BSLStructure, BSLValueListItem,
-    BSLSortDirections, BSLJSONLineBreaks, BSLJSONValueTypes,
+    BSLSortDirections,
+    BSLJSONSerializerSettings,
     BSLTypeDescription,
     BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
     BSLNumberQualifiers, BSLStringQualifiers, BSLDateQualifiers, BSLBinaryDataQualifiers,
@@ -106,6 +125,16 @@ def property_receiver(context, value, *, write=False, key=None):
         raise TypeError("Значение не имеет методов или свойств")
     if kind is PlainMap:
         raise ValueError('Поле объекта не обнаружено')
+    if kind in (BSLXMLReader, BSLXMLWriter, BSLJSONReader, BSLJSONWriter):
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            if write:
+                raise ValueError('source string codec properties are read-only')
+            if kind is BSLXMLReader or kind is BSLXMLWriter:
+                from yadinassi.execution.direct.source.python_direct_source_xdto_xml import get
+            else:
+                from yadinassi.execution.direct.source.python_direct_source_xdto_json import get
+            return _TypedFieldReader(get, context, value)
     if kind is BSLXMLReader:
         if getattr(context, '_verify_context', True):
             context._check()
@@ -140,6 +169,8 @@ def property_receiver(context, value, *, write=False, key=None):
         if write:
             raise ValueError("Свойство недоступно для записи: " + key)
         return value
+    if value is XML_STRING_PROCESSING:
+        raise ValueError('XML string processing exposes no properties: ' + (key or ''))
     if value is XML_NODE_TYPES and not write and getattr(context, '_verify_context', True) is False:
         return value
     if value is CHARS or kind is _DirectStructure or kind is BSLKeyAndValue:
@@ -147,6 +178,11 @@ def property_receiver(context, value, *, write=False, key=None):
     if kind is BSLRegexGroup or kind is BSLRegexResult or kind is BSLSearchDirections:
         if getattr(context, '_verify_context', True):
             context._check()
+        return value
+    if (value is JSON_DATE_FORMATS or value is JSON_DATE_WRITING_VARIANTS
+            or value is JSON_LINE_BREAKS or value is JSON_VALUE_TYPES or kind is BSLJSONWriterSettings):
+        if write:
+            raise ValueError('JSON settings or constants are read-only')
         return value
     if kind is BSLJSONReader or kind is BSLJSONWriter:
         # The classes expose only passive fields; resource operations and
@@ -159,6 +195,10 @@ def property_receiver(context, value, *, write=False, key=None):
     if (id(kind) in _LOCAL_PROPERTY_TYPES
             and getattr(context, '_verify_context', True) is False):
         return value
+    if (kind is BSLStructure or kind is BSLFixedStructure) and isinstance(context, CatalogBoundary):
+        if context.vm.allow_extensions and context.vm.database_context is None and context.policy is None:
+            context._catalog_owner(value)
+            return value
     # Explicit Python embedding can use the same concrete immutable metadata
     # values. No other verified mode receives an additional property protocol.
     if id(kind) in _QUALIFIER_PROPERTY_TYPES:
@@ -166,6 +206,10 @@ def property_receiver(context, value, *, write=False, key=None):
         if vm is not None and vm.allow_extensions and vm.database_context is None:
             context._check()
             return value
+    if value is QUESTION_DIALOG_MODES or value is DIALOG_RETURN_CODES:
+        if write:
+            raise ValueError('dialog constants are read-only')
+        return value
     if id(kind) in _FORM_PROPERTY_TYPES or value is FORM_FIELD_VIEWS:
         from yadinassi.execution.direct.python_direct_forms import FormBoundary
         if isinstance(context, FormBoundary):
@@ -201,18 +245,34 @@ def property_receiver(context, value, *, write=False, key=None):
                     context._enums().check(value)
                 raise ValueError('metadata is read-only')
             return _ConfigurationDeclaration(context, value)
+    if kind is BSLUserMessage:
+        from yadinassi.execution.direct import python_direct_user_messages as messages
+        from yadinassi.execution.direct.python_direct_services import ServicesBoundary
+        from yadinassi.execution.direct.python_direct_forms import FormBoundary
+        if isinstance(context, (ServicesBoundary, FormBoundary)):
+            return messages.Fields(context, value, key if write else None)
     if kind is BSLSessionParameters:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
             from yadinassi.execution.direct.source import python_direct_source_sessions as sessions
             if write:
                 return _BoundSessionWrite(sessions.set_member(context, value, key))
-            return _SessionFields(sessions.get, context, value)
+            return _TypedFieldReader(sessions.get, context, value)
         from yadinassi.execution.direct.python_direct_configuration_sessions import SessionServer, SessionStartup
         if (type(context) is SessionServer or type(context) is SessionStartup) and value is context.store:
             if write:
                 return _BoundSessionWrite(context.resolve_set_member(value, key))
-            return _SessionFields(type(context).get_member, context, value)
+            return _TypedFieldReader(type(context).get_member, context, value)
+    if id(kind) in _XDTO_FIELD_TYPES or value is XML_FORMS:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            if write:
+                if kind is not BSLXDTODataObject and kind is not BSLXDTOList:
+                    raise ValueError('XDTO declaration is read-only')
+                from yadinassi.execution.direct.source.python_direct_source_xdto_objects import set_member
+                return _BoundFieldWrite(set_member(context, value, key))
+            from yadinassi.execution.direct.source.python_direct_source_xdto import get
+            return _TypedFieldReader(get, context, value)
     if kind is SourceManagers or kind is SourceConstants:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
@@ -300,7 +360,7 @@ def property_receiver(context, value, *, write=False, key=None):
         from yadinassi.execution.direct.python_direct_imports import ImportBoundary
         if isinstance(context, ImportBoundary):
             if write:
-                return _ModuleFieldWrite(context.bind_module_field(value, key))
+                return _BoundFieldWrite(context.bind_module_field(value, key))
             return _ModuleFieldRead(context, value)
     from yadinassi.execution.direct.python_direct_catalog_preparation import CatalogPreparationBoundary
     from yadinassi.execution.direct.python_direct_form_events import ProductEventBoundary
@@ -330,7 +390,7 @@ class _VerifiedDatabaseFields:
         self.write(value)
 
 
-class _SessionFields:
+class _TypedFieldReader:
     __slots__ = ('getter', 'context', 'value')
 
     def __init__(self, getter, context, value):
@@ -386,7 +446,7 @@ class _ModuleFieldRead:
         return self.context.read_module_field(self.module, key)
 
 
-class _ModuleFieldWrite:
+class _BoundFieldWrite:
     __slots__ = ('write',)
 
     def __init__(self, write):
