@@ -54,7 +54,7 @@ class NakedBoundaryIntegrationTests(unittest.TestCase):
         with self.assertRaises(BoundaryViolation):
             p.run({}, context=ctx)
         self.assertEqual(events, [1])
-        self.assertEqual(p.last_state['a'], [1])
+        self.assertEqual(list.copy(p.last_state['a']), [1])
         self.assertNotIn('s', p.last_state)
 
     def test_loop_budget_has_explicit_header_units(self):

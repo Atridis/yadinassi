@@ -357,9 +357,19 @@ class BSLValueTreeColumnCollection(BSLObject):
     def find(self,name):
         key=_text(name).casefold()
         return next((column for column in self.items if column.name.casefold()==key),None)
-    get_member = BSLValueTableColumnCollection.get_member
-    get_index = BSLValueTableColumnCollection.get_index
-    set_index = BSLValueTableColumnCollection.set_index
+    def get_member(self, name):
+        return self.get_index(name)
+
+    def get_index(self, index):
+        if type(index) is not str:
+            return self.get(index)
+        column = self.find(index)
+        if column is None:
+            raise ValueError(f"Колонка дерева не найдена: {index}")
+        return column
+
+    def set_index(self, index, value):
+        raise ValueError("Колонки дерева недоступны для замены")
 
     def __str__(self):
         return "КоллекцияКолонокДереваЗначений"
@@ -391,6 +401,7 @@ class BSLValueTreeColumnCollection(BSLObject):
 
     _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
     _bsl_value_add_column_defaults = _bsl_proc_add_column_defaults = add
+    _bsl_value_add_table_column_defaults = _bsl_proc_add_table_column_defaults = add
 
     def insert(self, index, name="", value_type=None, title="", width=Decimal(0)):
         position = _position(index, len(self.items), True)
@@ -414,6 +425,8 @@ class BSLValueTreeColumnCollection(BSLObject):
         for row in self.table._all_rows:
             row.cells[column] = default
         return column
+
+    _bsl_value_insert_table_column_defaults = _bsl_proc_insert_table_column_defaults = insert
 
     def delete(self, column):
         from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
@@ -556,6 +569,15 @@ class BSLValueTreeColumnCollection(BSLObject):
             raise IndexError("Сдвиг колонки дерева вне границ")
         if position >= 0 and destination < count and destination != position:
             self.items.insert(destination, self.items.pop(position))
+
+    def _bsl_proc_move(self, *arguments):
+        # The Python-facing model continues to require its measured Number
+        # representations; only generated BSL supplies ordinary int values.
+        return self.move(*map(_bsl_tree_number, arguments))
+
+    @property
+    def _bsl_value_move(self):
+        raise TypeError("Процедура не возвращает значение: Сдвинуть")
 
     def clear(self, *arguments):
         """Measured Linux Clear lifetime; validate before invalidating any object."""
@@ -913,6 +935,12 @@ class BSLValueTreeRowCollection(BSLObject):
         from .value_tree_sort import sort_rows
         sort_rows(self, arguments[0], arguments[1] if len(arguments) > 1 else False,
                   arguments[2] if len(arguments) > 2 else None)
+
+    _bsl_proc_sort = sort
+
+    @property
+    def _bsl_value_sort(self):
+        raise TypeError("Процедура не возвращает значение: Сортировать")
 
     def index_of(self, row):
         return self._index_of(row)
@@ -1603,6 +1631,8 @@ class BSLValueTree(BSLObject):
         """
         return self._copy(*args)
 
+    _bsl_value_copy = _bsl_proc_copy = copy
+
     def _copy(self, *args, admit=None):
         if args:
             raise TypeError("Слишком много параметров (Скопировать)")
@@ -1612,6 +1642,7 @@ class BSLValueTree(BSLObject):
                 or (entries := _registry_owned_entries(self._all_rows,self)) is None
                 or type(self.rows) is not BSLValueTreeRowCollection
                 or self.rows.tree is not self or self.rows.parent is not None
+                or self.rows._columns_clear_forward is not False
                 or type(self.rows.items) is not list):
             raise ValueError("ДеревоЗначений: неверный источник копирования")
         columns = self.columns.items
@@ -1660,6 +1691,7 @@ class BSLValueTree(BSLObject):
                     or type(row.cells) is not dict or len(row.cells) != len(columns)
                     or type(row.rows) is not BSLValueTreeRowCollection
                     or row.rows.tree is not self or row.rows.parent is not row
+                    or row.rows._columns_clear_forward is not False
                     or type(row.rows.items) is not list or len(row.rows.items) > _MAX_ROWS):
                 raise ValueError("ДеревоЗначений: неверная структура копирования")
             # Inspect key types/identity before any cell dictionary lookup: a

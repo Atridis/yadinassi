@@ -98,6 +98,18 @@ def _bound(boundary,value,*,require_value=False,argument_count=None,allow_refere
     return call
 
 
+class SourceGetReceiver:
+    """Bind just the source ValueStorage.Get operation, not other methods."""
+    __slots__ = ('_bsl_value_get',)
+
+    def __init__(self, boundary, value, argument_count):
+        self._bsl_value_get = _bound(boundary, value, argument_count=argument_count)
+
+    @property
+    def _bsl_proc_get(self):
+        return self._bsl_value_get
+
+
 def get(boundary,value,name):
     check(boundary,value)
     if type(name) is not str or name.casefold() not in ('get','получить'):

@@ -160,7 +160,10 @@ class CopyLocalSafetyTests(unittest.TestCase):
         def missing_registry(t):t._all_rows.clear()
         def duplicate_column(t):t.columns.items.append(t.columns.items[0])
         def missing_cell(t):t.rows.items[0].cells.clear()
-        for corrupt in (cycle,duplicate,wrong_parent,deleted,missing_registry,duplicate_column,missing_cell):
+        def detached_root(t):t.rows._columns_clear_forward=True
+        def detached_child(t):t.rows.items[0].rows._columns_clear_forward='delete'
+        for corrupt in (cycle,duplicate,wrong_parent,deleted,missing_registry,duplicate_column,
+                        missing_cell,detached_root,detached_child):
             tree=self.fixture();corrupt(tree)
             rows=tuple(tree.rows.items); columns=tuple(tree.columns.items); registry=dict(tree._all_rows)
             with self.subTest(corrupt=corrupt.__name__),self.assertRaises((ValueError,TypeError)):

@@ -207,7 +207,8 @@ def member_call(self, x, c, want_value):
                 'clear', 'count'))
             or (len(x.arguments) != 1 and operation in ('get', 'delete'))):
         # Preserve source storage rejection before evaluating invalid actuals.
-        receiver = call(attr(name('_C'), 'source_storage_call_receiver'), receiver, literal(operation))
+        receiver = call(attr(name('_C'), 'source_storage_call_receiver'), receiver,
+                        literal(operation), literal(len(x.arguments)))
     if self.catalog_budget and not x.arguments:
         # BeforeWrite's references read through its existing writer view;
         # its tabular section is the candidate buffer, not a root receiver.

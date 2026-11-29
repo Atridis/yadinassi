@@ -22,9 +22,9 @@ F=New FixedArray(A); B=New Array(F); B[0][0]=9; S.N=2;'''
                 elif route=='ast':vm.execute_program(parse(source))
                 else:vm.execute_prepared(vm.prepare(source))
                 b=vm.variables['b'];a=vm.variables['a'];f=vm.variables['f']
-                self.assertIs(type(b),list);self.assertIs(type(b[0]),list)
-                self.assertIsNot(b[0],b[1]);self.assertEqual(b[0],[9]);self.assertEqual(b[1],[7])
-                self.assertEqual(a[0],[7]);self.assertEqual(f.items[0].items,(7,))
+                self.assertIs(type(b),PlainArray);self.assertIs(type(b[0]),PlainArray)
+                self.assertIsNot(b[0],b[1]);self.assertEqual(list.copy(b[0]),[9]);self.assertEqual(list.copy(b[1]),[7])
+                self.assertEqual(list.copy(a[0]),[7]);self.assertEqual(f.items[0].items,(7,))
                 self.assertIs(b[2],a[2]);self.assertEqual(vm.execute('B[2].N'),2)
 
     def test_copy_budget_depth_cycle_and_corrupt_storage_before_publication(self):
@@ -41,7 +41,7 @@ F=New FixedArray(A); B=New Array(F); B[0][0]=9; S.N=2;'''
         child=object.__new__(BSLFixedArray);child.items=(1,)
         f.items=(child,child)
         with self.assertRaises(ValueError):bounded_array(f,max_slots=5)
-        self.assertEqual(bounded_array(f,max_slots=6),[[1],[1]])
+        self.assertEqual([list.copy(row) for row in bounded_array(f,max_slots=6)],[[1],[1]])
         with self.assertRaises(ValueError):bounded_array(f,max_dimensions=1)
 
     def test_exact_fixed_type_only_and_no_foreign_iteration(self):
@@ -71,17 +71,18 @@ F=New FixedArray(A); B=New Array(F); B[0][0]=9; S.N=2;'''
             vm.execute('A.Insert(0,9);');self.assertEqual(vm.execute('A.Count()'),2)
 
     def test_insert_uses_both_canonical_array_representations(self):
-        for constructor, kind in (('New Array', PlainArray), ('New Array(1)', list)):
+        """Sized and unsized constructors now share one native representation."""
+        for constructor, fill in (('New Array', 'A.Add(7);'), ('New Array(1)', 'A[0]=7;')):
             for prepared in (False, True):
-                with self.subTest(kind=kind, prepared=prepared):
+                with self.subTest(constructor=constructor, prepared=prepared):
                     vm=Interpreter(allow_extensions=True)
                     self.addCleanup(vm.close)
                     events=[]
                     vm.register_function('Position', lambda: events.append('position') or Decimal(0))
                     vm.register_function('Payload', lambda: events.append('payload') or 'first')
-                    vm.execute('A='+constructor+'; A[0]=7;' if kind is list else 'A='+constructor+'; A.Add(7);')
+                    vm.execute('A='+constructor+'; '+fill)
                     storage=vm.variables['a']
-                    self.assertIs(type(storage), kind)
+                    self.assertIs(type(storage), PlainArray)
                     def execute(source):
                         if prepared:
                             return vm.execute_prepared(vm.prepare(source))

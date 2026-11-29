@@ -58,7 +58,7 @@ class DirectCollectionContracts(unittest.TestCase):
     def test_insert_extends_with_undefined(self):
         vm = self.run_source('a=New Array;a.Insert(3,7);n=a.Count();')
         self.assertEqual(vm.variables['n'], Decimal(4))
-        self.assertEqual(vm.variables['a'], [None,None,None,Decimal(7)])
+        self.assertEqual(list.copy(vm.variables['a']), [None,None,None,Decimal(7)])
 
     def test_negative_constructor_size_rejected(self):
         vm = Interpreter()

@@ -41,5 +41,5 @@ class OwnedArgumentScalingTests(unittest.TestCase):
             text='A=New Array;A.Add(0);R=A.Get(A.Get(Touch(0)));Try A.Add(Touch(1),Touch(2));Except Caught=True;EndTry;'
             plan=compile_owned(parse(text),source_text=text,source_name='<native-selection>',source_scopes=source_scopes,source_dispatch=source_scopes)
             state=plan.run({},context=context)
-            self.assertEqual(state['r'],0);self.assertEqual(state['a'],[0]);self.assertTrue(state['caught'])
+            self.assertEqual(state['r'],0);self.assertEqual(list.copy(state['a']),[0]);self.assertTrue(state['caught'])
             self.assertEqual(effects,[Decimal(0),Decimal(1),Decimal(2)])

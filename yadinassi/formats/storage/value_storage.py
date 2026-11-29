@@ -486,6 +486,8 @@ class BSLValueStorage(BSLObject):
             raise SnapshotError("expected exact ValueStorage")
         return restore(_required_field(self, "_snapshot"))
 
+    _bsl_value_get = _bsl_proc_get = get
+
     def get_method(self, name):
         if name.casefold() in {"получить", "get"}:
             return HostFunction(name, lambda: BSLValueStorage.get(self))

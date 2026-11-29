@@ -10,6 +10,12 @@ from yadinassi.types.array_index import array_delete_offset, array_offset
 
 class PlainArray(list, DirectMethodNames):
     __slots__=()
+
+    @property
+    def items(self):
+        """The live storage view used by Python callers of BSLArray."""
+        return self
+
     def get(self,index):
         return list.__getitem__(self,array_offset(self,index,method=True))
     def set(self,index,value):

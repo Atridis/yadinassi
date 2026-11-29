@@ -43,8 +43,8 @@ class DirectServerTests(unittest.TestCase):
 Function S(Val X) X.A.Add(2); Return X; EndFunction
 A=New Array; A.Add(1); X=New Structure("A",A); R=S(X); R.A.Add(3);
 ''')
-        self.assertEqual(vm.variables['a'],[Decimal(1)])
-        self.assertEqual(vm.variables['r'].get('A'),[Decimal(1),Decimal(2),Decimal(3)])
+        self.assertEqual(list.copy(vm.variables['a']),[Decimal(1)])
+        self.assertEqual(list.copy(vm.variables['r'].get('A')),[Decimal(1),Decimal(2),Decimal(3)])
     def test_array_methods_work_on_both_sides_of_copy(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

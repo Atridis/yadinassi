@@ -36,7 +36,7 @@ class DirectForEachLoweringTests(unittest.TestCase):
         EndFunction
         Empty=F(New Array); X=New Array; X.Add(1); X.Add(2); Last=F(X);'''
         vm.execute(source)
-        self.assertEqual(vm.variables['empty'], [])
+        self.assertEqual(list.copy(vm.variables['empty']), [])
         self.assertEqual(vm.variables['last'], 2)
 
     def test_map_entries_are_live_and_structural_mutation_is_catchable(self):

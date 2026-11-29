@@ -83,8 +83,8 @@ class CleanEmitterEntryTests(unittest.TestCase):
         vm=Interpreter()
         self.addCleanup(vm.close)
         vm.execute('Args=New Array; Args.Add(3); R=New("Array",Args); S=New Array(3);')
-        self.assertEqual(vm.variables['r'],[None,None,None])
-        self.assertEqual(vm.variables['s'],vm.variables['r'])
+        self.assertEqual(list.copy(vm.variables['r']),[None,None,None])
+        self.assertEqual(list.copy(vm.variables['s']),list.copy(vm.variables['r']))
 
     def test_raise_options_keep_bsl_diagnostic(self):
         vm=Interpreter()
@@ -150,7 +150,7 @@ class CleanEmitterEntryTests(unittest.TestCase):
         self.assertIs(type(vm.variables['a'][0]), int)
         result=vm.execute('A')
         self.assertIs(result,vm.variables['a'])
-        self.assertEqual(result,[Decimal(7),True])
+        self.assertEqual(list.copy(result),[Decimal(7),True])
         self.assertIs(type(result[0]),Decimal)
         self.assertIs(result[1],True)
 
@@ -188,7 +188,7 @@ class CleanEmitterEntryTests(unittest.TestCase):
         ''')
         self.assertEqual([vm.variables[k] for k in ('got','found','limit','count')],
                          list(map(Decimal,(5,0,2,0))))
-        self.assertEqual(vm.variables['a'],[])
+        self.assertEqual(list.copy(vm.variables['a']),[])
 
     def test_map_mutations_and_count_use_native_backing_storage(self):
         vm=Interpreter()

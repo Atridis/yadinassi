@@ -95,7 +95,7 @@ r.Add(f.Get("{A}")); r.Add(f[other]); r.Add(m.Get(u));
                     vm.execute_prepared(vm.prepare(source))
                 else:
                     vm.execute(source)
-                self.assertEqual(vm.variables['r'], [2, 3, 2, 2, 3, 4, None])
+                self.assertEqual(list.copy(vm.variables['r']), [2, 3, 2, 2, 3, 4, None])
                 fixed = vm.variables['f']
                 self.assertIs(type(fixed), PlainFixedMap)
                 keys = [pair.key for pair in fixed]

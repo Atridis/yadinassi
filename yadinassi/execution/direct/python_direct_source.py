@@ -194,8 +194,10 @@ class SourceBoundary(ServicesBoundary,BoundaryContext):
     _source_fixed_constructor = staticmethod(fixed.construct_source)
     _source_storage_field = storage.storage_field
 
-    def source_storage_call_receiver(self, value, operation):
+    def source_storage_call_receiver(self, value, operation, argument_count):
         kind = type(value)
+        if operation == 'get' and stored_values.owns(value):
+            return stored_values.SourceGetReceiver(self, value, argument_count)
         if kind is storage.SourceDocumentSection:
             if operation in ('clear', 'count'):
                 value.authorize(storage.section_caller(value, self))

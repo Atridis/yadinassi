@@ -58,7 +58,7 @@ A=F();B=S();C=N();''')
         vm=Interpreter();vm.execute('''&AtClientAtServerNoContext
 Procedure Change(X,Val A) X=9;A[0]=7;Raise "dual-error";EndProcedure
 X=1;A=New Array;A.Add(2);Try Change(X,A);Except Caught=True;EndTry;''')
-        self.assertEqual(vm.variables['x'],9);self.assertEqual(vm.variables['a'],[7])
+        self.assertEqual(vm.variables['x'],9);self.assertEqual(list.copy(vm.variables['a']),[7])
 
     def test_no_module_globals_and_no_initializer(self):
         vm=Interpreter(compilation_profile='managed-thick-file', allow_extensions=True);effects=[];vm.register_function('Tick',lambda:effects.append(1))

@@ -20,7 +20,7 @@ class MethodArityTests(unittest.TestCase):
     def test_set_value_effect_precedes_bounds_error(self):
         vm=self.vm(allow_extensions=True);effects=[];vm.register_function('Host',lambda:effects.append('value') or 7)
         with self.assertRaises(BSLRuntimeError):vm.execute('a=New Array;a.Add(1);a.Set(2,Host());','set.bsl')
-        self.assertEqual(effects,['value']);self.assertEqual(vm.variables['a'],[1])
+        self.assertEqual(effects,['value']);self.assertEqual(list.copy(vm.variables['a']),[1])
 
     def test_missing_delete_argument_does_not_delete_undefined_key(self):
         vm=self.vm();vm.execute('m=New Map;m.Insert(Undefined,7);Try m.Delete();Except EndTry;r=m.Count();')

@@ -30,7 +30,7 @@ class DirectArrayElementAddressTests(unittest.TestCase):
         self.assertNotIn('_Member',calls)
         self.assertNotIn('_ReadBracket',calls)
         vm.execute_prepared(plan)
-        self.assertEqual(vm.variables['t'],[D(23)])
+        self.assertEqual(list.copy(vm.variables['t']),[D(23)])
         self.assertIs(type(vm.variables['t'][0]),int)
         self.assertEqual(vm.execute('T[0]'),D(23))
         vm.execute('X=2; Y=3; Rewrite(X, 5, Y);')
@@ -52,7 +52,7 @@ class DirectArrayElementAddressTests(unittest.TestCase):
         self.assertFalse(any(isinstance(node, ast.Attribute) and node.attr == '_check'
                              for node in ast.walk(loop)))
         vm.execute_prepared(plan)
-        self.assertEqual(vm.variables['t'],[D(8)])
+        self.assertEqual(list.copy(vm.variables['t']),[D(8)])
 
     def test_indexed_assignment_validates_after_rhs_and_truncates_positive_fraction(self):
         for index,rhs,expected in (('-1','1/0','Деление на ноль'),
@@ -64,11 +64,11 @@ class DirectArrayElementAddressTests(unittest.TestCase):
                         f'T=New Array; T.Add(5); T[{index}]={rhs}; Update(T[0]);')
                 with self.assertRaisesRegex(BSLRuntimeError,expected):
                     vm.execute_prepared(vm.prepare(source))
-                self.assertEqual(vm.variables['t'],[D(5)])
+                self.assertEqual(list.copy(vm.variables['t']),[D(5)])
         vm=self.vm()
         vm.execute_prepared(vm.prepare('Procedure Update(X) X=X+1; EndProcedure '
                                        'T=New Array; T.Add(5); T[0.5]=2; Update(T[0]);'))
-        self.assertEqual(vm.variables['t'],[D(3)])
+        self.assertEqual(list.copy(vm.variables['t']),[D(3)])
 
     def test_bad_address_precedes_later_actual_and_write_survives_error(self):
         for prepare in (False,True):
@@ -86,7 +86,7 @@ class DirectArrayElementAddressTests(unittest.TestCase):
                     with self.assertRaisesRegex(BSLRuntimeError,error):
                         if prepare:vm.execute_prepared(vm.prepare(source))
                         else:vm.execute(source)
-                    self.assertEqual(vm.variables['t'],[value])
+                    self.assertEqual(list.copy(vm.variables['t']),[value])
 
     def test_fractional_native_address_fails_before_next_actual(self):
         source = ('Procedure Change(X, Val Y) X=9; EndProcedure '

@@ -38,6 +38,17 @@ class _Budget:
 
 def _numeric(value, budget):
     # Exact types only: no conversion/equality/order hooks from host objects.
+    if type(value) is int:
+        bits = value.bit_length()
+        if bits <= 64:
+            # The comparison budget uses at most an upper bound on digits.
+            digits = (bits * 30103) // 100000 + 1
+            budget.charge(digits)
+            return value, digits
+        if bits > 4 * _MAX_SORT_NUMBER_DIGITS:
+            raise ValueError('Сортировка дерева: превышен предел разрядов Yadinassi')
+        _, digits = _numeric(Decimal(value), budget)
+        return value, digits
     if type(value) is not Decimal:
         raise TypeError('Сортировка дерева: поддерживаются только числовые ключи')
     if not value.is_finite() or abs(value.adjusted()) > _MAX_SORT_NUMBER_EXPONENT:

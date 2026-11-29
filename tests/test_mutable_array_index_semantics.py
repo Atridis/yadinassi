@@ -5,6 +5,7 @@ from contextlib import closing
 import unittest
 
 from yadinassi import Interpreter
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.errors import BSLRuntimeError
 
 
@@ -21,6 +22,15 @@ def run(vm, source, prepared):
 
 
 class MutableArrayIndexTests(unittest.TestCase):
+    def test_python_items_is_the_live_array_not_a_bsl_property(self):
+        with closing(Interpreter()) as vm:
+            vm.execute('A=New Array; A.Add(7);')
+            a=vm.variables['a']
+            self.assertIs(a.items, a)
+            self.assertEqual(a.items[0], 7)
+            with self.assertRaises(BoundaryViolation):
+                vm.execute('A.Items;')
+
     def test_upper_bound_bracket_keeps_bsl_catch_and_diagnostic(self):
         source = ('A=New Array; A.Add(7); I=A.Count(); '
                   'Try V=A[I]; Except E=ErrorDescription(); EndTry;')

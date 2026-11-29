@@ -24,6 +24,7 @@ def copy_table_defaults(value):
 
 def bind_collection_defaults(context, receiver, insert, count, positions, *, columns_only=False):
     from yadinassi.collections.plain_value_table_runtime import BSLValueTable, BSLValueTableColumnCollection
+    from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeColumnCollection
     from yadinassi.collections.value_lists import BSLValueList
     from ..direct_boundaries import BoundaryViolation
     from ..direct_collections import _host_omission_error
@@ -39,6 +40,12 @@ def bind_collection_defaults(context, receiver, insert, count, positions, *, col
             raise BoundaryViolation('invalid column collection owner')
         if table._bounded_slice_read:
             raise ValueError('bounded table slice is readonly')
+        method = receiver.insert if insert else receiver.add
+    elif kind is BSLValueTreeColumnCollection:
+        parameters = _COLUMN_PARAMETERS
+        table = receiver.table
+        if type(table) is not BSLValueTree or table.columns is not receiver:
+            raise BoundaryViolation('invalid tree column collection owner')
         method = receiver.insert if insert else receiver.add
     else:
         _host_omission_error()

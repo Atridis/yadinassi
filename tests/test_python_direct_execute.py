@@ -92,7 +92,7 @@ X=1;Execute("SetX(X);");''');self.assertEqual(v.variables['x'],9)
 
     def test_collection_aliases_and_facts_are_not_stale_after_execute(self):
         v=Interpreter();v.execute('A=New Array;A.Add(1);B=A;Execute("A.Clear();");Caught=False;Try R=B[0];Except Caught=True;EndTry;')
-        self.assertIs(v.variables['a'],v.variables['b']);self.assertEqual(v.variables['a'],[]);self.assertTrue(v.variables['caught'])
+        self.assertIs(v.variables['a'],v.variables['b']);self.assertEqual(list.copy(v.variables['a']),[]);self.assertTrue(v.variables['caught'])
 
     def test_unregistered_python_services_are_fail_closed(self):
         v=Interpreter()

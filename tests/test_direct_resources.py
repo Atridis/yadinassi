@@ -6,10 +6,14 @@ from yadinassi import Interpreter
 from yadinassi.types import values
 from yadinassi.types.values import BSLArray
 from yadinassi.execution.codegen import direct_resources as resources
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 
 
 def native_shape(value):
     return [native_shape(x) if isinstance(x,BSLArray) else x for x in value.items]
+
+def direct_shape(value):
+    return [direct_shape(x) if type(x) is PlainArray else x for x in value]
 
 class NakedResourcesTests(unittest.TestCase):
     def compare(self,dimensions,cap=40,depth=64):
@@ -17,7 +21,7 @@ class NakedResourcesTests(unittest.TestCase):
         with patch.object(values,'_MAX_ARRAY_CONSTRUCTION',cap),patch.object(values,'_MAX_ARRAY_DIMENSIONS',depth):
             for direct in (False,True):
                 try:
-                    value=resources.bounded_array(*dimensions) if direct else native_shape(BSLArray(*dimensions))
+                    value=direct_shape(resources.bounded_array(*dimensions)) if direct else native_shape(BSLArray(*dimensions))
                     outcomes.append(('ok',value))
                 except Exception as error:outcomes.append((type(error),str(error)))
         self.assertEqual(*outcomes)
@@ -35,7 +39,7 @@ class NakedResourcesTests(unittest.TestCase):
         self.assertIs(self.compare((D(2),D(3)),cap=9)[0],ValueError)
     def test_independent_nested_arrays(self):
         array=resources.bounded_array(D(2),D(2));array[0][0]=7
-        self.assertEqual(array,[[7,None],[None,None]])
+        self.assertEqual(direct_shape(array),[[7,None],[None,None]])
         self.assertIsNot(array[0],array[1])
     def test_dimension_limit(self):
         self.compare((D(1),)*64,cap=127)
@@ -65,4 +69,4 @@ class NakedResourcesTests(unittest.TestCase):
     def test_caps_are_read_from_shared_runtime_constants(self):
         with patch.object(values,'_MAX_ARRAY_CONSTRUCTION',1):
             with self.assertRaises(ValueError):resources.bounded_array(D(2))
-        self.assertEqual(resources.bounded_array(D(2)),[None,None])
+        self.assertEqual(list.copy(resources.bounded_array(D(2))),[None,None])

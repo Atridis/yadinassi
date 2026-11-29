@@ -9,6 +9,7 @@ from yadinassi.types.values import BSLArray, BSLType
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.syntax.parser import parse
 from yadinassi.execution.codegen.direct_structure import _DirectStructure
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.execution.direct.python_direct_plain_map import PlainMap as _TypedMap
 
 
@@ -25,14 +26,14 @@ class DirectDynamicNewTests(unittest.TestCase):
                     if route=='source':vm.execute(code)
                     elif route=='ast':vm.execute_program(parse(code))
                     else:vm.execute_prepared(vm.prepare(code))
-                self.assertIs(type(vm.variables['a']),list);self.assertEqual(vm.variables['a'],[None,None])
+                self.assertIs(type(vm.variables['a']),PlainArray);self.assertEqual(list.copy(vm.variables['a']),[None,None])
                 self.assertIs(type(vm.variables['s']),_DirectStructure)
                 self.assertIs(type(vm.variables['m']),_TypedMap)
 
     def test_type_and_string_aliases(self):
         vm=self.vm()
         for target in ('"aRrAy"','"мАсСиВ"','Type("Array")','Type("Массив")'):
-            self.assertIs(type(vm.execute('New('+target+')')),list)
+            self.assertIs(type(vm.execute('New('+target+')')),PlainArray)
         for target in ('Type("String")','" Array "','"Unknown"','Undefined','1','True'):
             with self.subTest(target=target),self.assertRaises(BSLError):vm.execute('New('+target+')')
 
@@ -52,9 +53,9 @@ class DirectDynamicNewTests(unittest.TestCase):
             def __str__(self):raise AssertionError('str')
             def __iter__(self):raise AssertionError('iter')
         vm=self.vm();vm.variables['hostile']=Hostile()
-        self.assertEqual(vm.execute('New("Array",hostile)'),[])
+        self.assertEqual(list.copy(vm.execute('New("Array",hostile)')),[])
         with self.assertRaises(BSLError):vm.execute('New(hostile)')
-        self.assertEqual(vm.execute('New("Array",New FixedArray(New Array(3)))'),[])
+        self.assertEqual(list.copy(vm.execute('New("Array",New FixedArray(New Array(3)))')),[])
         with self.assertRaises(BSLError):vm.execute('New("FixedArray",hostile)')
 
     def test_exact_argument_array_storage_and_budget_before_factory(self):
@@ -63,13 +64,13 @@ class DirectDynamicNewTests(unittest.TestCase):
             def __iter__(self):raise AssertionError('storage iterator')
         vm=self.vm();args=BSLArray();args.items=Hostile();vm.variables['args']=args
         with self.assertRaises(BoundaryViolation):vm.execute('New("Array",args)')
-        args.items=[];self.assertEqual(vm.execute('New("Array",args)'),[])
+        args.items=[];self.assertEqual(list.copy(vm.execute('New("Array",args)')),[])
         vm.variables['args']=[1,2]
         with patch.object(dynamic,'_MAX_ARGUMENTS',1):
             with self.assertRaisesRegex(BSLError,'предел аргументов'):vm.execute('New("Array",args)')
         class Child(list):
             def __iter__(self):raise AssertionError('subclass iterator')
-        vm.variables['args']=Child([1]);self.assertEqual(vm.execute('New("Array",args)'),[])
+        vm.variables['args']=Child([1]);self.assertEqual(list.copy(vm.execute('New("Array",args)')),[])
 
     def test_parameter_snapshot_is_shallow_and_identity_preserved(self):
         vm=self.vm();vm.execute('Args=New Array;Args.Add("Self");Args.Add(Args);S=New("Structure",Args);')
@@ -83,7 +84,7 @@ class DirectDynamicNewTests(unittest.TestCase):
                 self.assertEqual(vm.execute('TypeOf(New("'+name+'"))'),vm.execute('Type("'+name+'")'))
         vm.execute('A=New("Array");A.Add(7);Args=New Array;Args.Add(A);F=New("FixedArray",Args);Args[0]=F;B=New("Array",Args);B[0]=9;')
         self.assertEqual(vm.execute('F[0]'),7);self.assertEqual(vm.execute('B[0]'),9)
-        self.assertIs(type(vm.variables['b']),list)
+        self.assertIs(type(vm.variables['b']),PlainArray)
 
     def test_plain_value_list_reports_canonical_type(self):
         for prepared in (False,True):
@@ -124,11 +125,11 @@ class DirectDynamicNewTests(unittest.TestCase):
 
     def test_eval_execute_and_imported_factory(self):
         vm=self.vm();vm.execute('B=Undefined;Kind=Type("Array");A=Eval("New(Kind)");Execute("B=New(Kind);");')
-        self.assertIs(type(vm.variables['a']),list);self.assertIs(type(vm.variables['b']),list)
+        self.assertIs(type(vm.variables['a']),PlainArray);self.assertIs(type(vm.variables['b']),PlainArray)
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'Factory.bsl').write_text('Function Make(Val Kind) Export Return New(Kind);EndFunction',encoding='utf-8')
             value=vm.execute('// #Import Factory.bsl\nFactory.Make("Array")',str(root/'Main.bsl'))
-            self.assertIs(type(value),list)
+            self.assertIs(type(value),PlainArray)
 
 
     def test_runtime_source_coordinates_and_prepared_live_admission(self):
@@ -150,7 +151,7 @@ class DirectDynamicNewTests(unittest.TestCase):
         vm=self.vm();vm.variables['kind']=BSLType.ARRAY;effects=[]
         def getter(value):effects.append('getter');return 'Arbitrary'
         with patch.object(BSLType,'value',property(getter),create=True):
-            self.assertEqual(vm.execute('New(kind)'),[])
+            self.assertEqual(list.copy(vm.execute('New(kind)')),[])
         self.assertEqual(effects,[])
 
     def test_pre_lazy_argument_descriptor_patch_is_rejected(self):
@@ -177,12 +178,14 @@ class DirectDynamicCopyOrderTests(unittest.TestCase):
         from copy import copy, deepcopy
         from yadinassi.types.values import _DIRECT_COLLECTION_CLASS_ABI
         for cls,mro,fields in _DIRECT_COLLECTION_CLASS_ABI:
-            self.assertTrue(all('__slots__' not in vars(base) for base in mro))
+            slots = [(base, vars(base)['__slots__']) for base in mro if '__slots__' in vars(base)]
             value=BSLArray() if cls is BSLArray else object.__new__(cls)
             for copier in (copy,deepcopy):
                 copier(value)
                 self.assertEqual(len(vars(cls)),len(fields))
                 self.assertTrue(all(vars(cls).get(k) is v for k,v in fields))
+                for base, declaration in slots:
+                    self.assertIs(vars(base).get('__slots__'), declaration)
 
     def test_copied_argument_arrays_work_before_and_after_lazy_import(self):
         import subprocess,sys,textwrap
@@ -195,7 +198,7 @@ class DirectDynamicCopyOrderTests(unittest.TestCase):
             for copier in (copy,deepcopy):
                 args=BSLArray();args.items=[Decimal(2)]
                 vm.variables['args']=copier(args)
-                if vm.execute('New("Array",args)') != [None,None]:raise RuntimeError('shape')
+                if list.copy(vm.execute('New("Array",args)')) != [None,None]:raise RuntimeError('shape')
             vm.close()
         ''')
         result=subprocess.run([sys.executable,*(['-O'] if sys.flags.optimize else []),'-c',script],capture_output=True,text=True,timeout=30)

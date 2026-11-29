@@ -67,7 +67,7 @@ X=1;Try F(X,Change(X));Except Message("caught");EndTry;''')
                 if argument=='1' and forwarded:continue
                 call=('P' if forwarded else 'F')+'('+argument+');'
                 with self.subTest(call=call),self.assertRaises(BSLRuntimeError):vm.execute(call)
-                self.assertEqual(effects,[]);self.assertEqual(vm.variables['a'],[Decimal(1)])
+                self.assertEqual(effects,[]);self.assertEqual(list.copy(vm.variables['a']),[Decimal(1)])
                 self.assertEqual(vm.variables['s'].get('X'),1)
 
     def test_unmarked_host_reference_does_not_gain_copyback(self):
@@ -80,7 +80,7 @@ X=1;Try F(X,Change(X));Except Message("caught");EndTry;''')
         vm=Interpreter();vm.execute('''&AtServer
 Procedure Fail(X,A) X=9;A.Add(2);Raise "failed";EndProcedure
 X=1;A=New Array;A.Add(1);Try Fail(X,A);Except Caught=True;EndTry;''')
-        self.assertEqual((vm.variables['x'],vm.variables['a']),(1,[Decimal(1)]));self.assertTrue(vm.variables['caught'])
+        self.assertEqual((vm.variables['x'],list.copy(vm.variables['a'])),(1,[Decimal(1)]));self.assertTrue(vm.variables['caught'])
         self.assertEqual(vm.execution_context,'client')
 
     def test_output_validation_is_atomic_and_combines_budget(self):
@@ -130,7 +130,7 @@ X=1;A=New Array;A.Add(1);Try Fail(X,A);Except Caught=True;EndTry;''')
 Function F(A,B) A.Add(2);B=A;Return A;EndFunction
 A=New Array;A.Add(1);B=New Array;R=F(A,B);A.Add(3);''')
         a,b,r=(vm.variables[k] for k in ('a','b','r'))
-        self.assertEqual((a,b,r),([Decimal(1),Decimal(2),Decimal(3)],[Decimal(1),Decimal(2)],[Decimal(1),Decimal(2)]))
+        self.assertEqual(tuple(list.copy(x) for x in (a,b,r)),([Decimal(1),Decimal(2),Decimal(3)],[Decimal(1),Decimal(2)],[Decimal(1),Decimal(2)]))
         self.assertIsNot(a,b);self.assertIsNot(b,r)
 
     def test_optional_byref_default_has_no_caller_output(self):

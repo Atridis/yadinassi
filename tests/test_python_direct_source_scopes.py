@@ -137,7 +137,7 @@ class SourceQualifiedCallTests(unittest.TestCase):
         obj=object();context=MemberScopeContext(obj)
         plan=self.compile('A=New Array;A.Add(7);N=A.Count();',source_scopes=True)
         state={};plan.run(state,context=context)
-        self.assertEqual(state['a'],[7]);self.assertEqual(state['n'],1)
+        self.assertEqual(list.copy(state['a']),[7]);self.assertEqual(state['n'],1)
         self.assertEqual(context.calls,[])
 
     def test_default_host_lowering_has_no_source_member_hook(self):
