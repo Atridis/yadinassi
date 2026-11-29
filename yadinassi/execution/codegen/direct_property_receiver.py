@@ -36,6 +36,7 @@ from yadinassi.formats.xml.xdto_values import (
 )
 from yadinassi.numeric.round_modes import ROUND_MODES
 from yadinassi.streams.file_io import BSLFile, TEXT_ENCODINGS
+from yadinassi.streams.text_documents import BSLTextDocument
 from yadinassi.streams.binary_streams import (
     _Namespace as _StreamEnumNamespace, BSLBinaryDataBuffer, BSLStream, BSLMemoryStream, BSLFileStream,
 )
@@ -172,6 +173,13 @@ def property_receiver(context, value, *, write=False, key=None):
         return value
     if kind is BSLDataReader or kind is BSLDataWriter:
         return value
+    if kind is BSLTextDocument:
+        from yadinassi.execution.direct.python_direct_services import ServicesBoundary
+        if isinstance(context, ServicesBoundary):
+            from yadinassi.execution.direct.source import python_direct_source_resources as resources
+            if write:
+                return _BoundFieldWrite(context.resolve_set_member(value, key))
+            return _TypedFieldReader(resources.get, context, value)
     if kind is BSLDataHashing or kind is BSLBinaryDataBuffer:
         if write and (kind is BSLDataHashing or key.casefold() not in ('byteorder', 'порядокбайтов')):
             raise ValueError('Свойство недоступно для записи: ' + key)

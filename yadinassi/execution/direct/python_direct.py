@@ -491,6 +491,13 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
             if not args and key not in self._services and not key.startswith('new:'):
                 value=vm.variables.get(key)
                 if type(value) is HostFunction:
+                    from types import MethodType
+                    from yadinassi.streams.text_documents import BSLTextDocument
+                    if type(value.function) is MethodType and type(value.function.__self__) is BSLTextDocument:
+                        from .source.python_direct_source_resources import captured
+                        return captured(self,value,require_value=kwargs.get('require_value',False),
+                            argument_count=kwargs.get('argument_count'),
+                            allow_references=kwargs.get('allow_references',False))
                     return self.resolve_extension_value(
                         value,require_value=kwargs.get('require_value',False),
                         allow_references=kwargs.get('allow_references',False))

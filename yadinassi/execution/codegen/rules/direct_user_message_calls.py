@@ -1,13 +1,28 @@
-"""Only concrete UserMessage effects and their retained method values."""
+"""Concrete UserMessage effects and the supported retained operations."""
 from ..direct_python_ast import call, literal, name
 from yadinassi.execution.direct.python_direct_user_messages import bind_message_operation, bind_captured_message
+from yadinassi.types.values import HostFunction
+from types import MethodType
 
-HELPERS = {'_MessageOperation': bind_message_operation, '_CapturedUserMessage': bind_captured_message}
+def _bind_saved_operation(context, value, name, *, require_value=False, omitted=(), argument_count):
+    if type(value) is HostFunction and type(value.function) is MethodType:
+        from yadinassi.streams.text_documents import BSLTextDocument
+        if type(value.function.__self__) is BSLTextDocument:
+            from ..direct_collections import _host_omission_error
+            from yadinassi.execution.direct.source.python_direct_source_resources import captured
+            if omitted:
+                _host_omission_error()
+            return captured(context, value, require_value=require_value,
+                            argument_count=argument_count)
+    return bind_captured_message(context, value, name, require_value=require_value, omitted=omitted)
 
 
-def _effect(emit, helper, receiver, operation, arguments, want_value, omitted):
+HELPERS = {'_MessageOperation': bind_message_operation, '_BindSavedOperation': _bind_saved_operation}
+
+
+def _effect(emit, helper, receiver, operation, arguments, want_value, omitted, **contract):
     bound = call(helper, name('_C'), receiver, literal(operation),
-                 require_value=literal(want_value), omitted=literal(tuple(omitted)))
+                 require_value=literal(want_value), omitted=literal(tuple(omitted)), **contract)
     # Both concrete operations refuse holes before evaluating other actuals.
     return call(bound, *(emit.expr(arg) for arg in arguments)) if not omitted else call(bound)
 
@@ -22,7 +37,6 @@ def member(emit, receiver, operation, arguments, want_value, omitted):
 def stored(emit, key, display, arguments, want_value):
     if key in emit.plain_builtin_names:
         return None
-    # A stored message method is a narrow exception to unregistered calls:
-    # arbitrary Python callables still do not get an execution capability.
-    return _effect(emit, '_CapturedUserMessage', emit.var(key), display, arguments,
-                   want_value, emit.omissions(arguments))
+    # Only the two known saved host method families are callable by value.
+    return _effect(emit, '_BindSavedOperation', emit.var(key), display, arguments,
+                   want_value, emit.omissions(arguments), argument_count=literal(len(arguments)))

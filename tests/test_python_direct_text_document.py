@@ -1,5 +1,5 @@
 """Direct TextDocument uses finite canonical adapters, not generic host dispatch."""
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from decimal import Decimal
 from pathlib import Path
 import tempfile
@@ -116,3 +116,28 @@ R=S();''')
         calls=[];vm.register_function('Effect',lambda:calls.append('effect') or 'new')
         with self.assertRaises(BSLRuntimeError):vm.execute('R=Saved(Effect());')
         self.assertEqual(calls,[])
+
+    def test_saved_get_text_rejects_extra_actual_before_its_effect(self):
+        setup = '''Function Effect()
+    Message("argument evaluated"); Return 1;
+EndFunction
+D=New TextDocument; D.SetText("kept"); Saved=D.GetText; Line=D.GetLine;'''
+        source = '''Good=Saved(); Caught=False;
+Try R=Saved(Effect()); Except Caught=True; EndTry;
+After=D.GetText();'''
+        for extensions in (False, True):
+            for prepared in (False, True):
+                with self.subTest(extensions=extensions, prepared=prepared):
+                    output=[]
+                    with closing(Interpreter(output.append, allow_extensions=extensions)) as vm:
+                        vm.execute(setup)
+                        if prepared:
+                            vm.execute_prepared(vm.prepare(source))
+                        else:
+                            vm.execute(source)
+                        self.assertIs(vm.variables['caught'], True)
+                        self.assertEqual(vm.variables['good'], 'kept')
+                        self.assertEqual(vm.variables['after'], 'kept')
+                        self.assertEqual(output, [])
+                        self.assertEqual(vm.execute('Line(Effect());'), 'kept')
+                        self.assertEqual(output, ['argument evaluated'])
