@@ -219,6 +219,43 @@ class CatalogSectionTests(unittest.TestCase):
         self.assertNotEqual(saved.revision, revision)
         self.assertEqual(saved.tabular_sections, self.expected(notes=(note,)))
 
+    def test_bsl_write_persists_only_the_changed_section_from_an_owned_buffer(self):
+        from yadinassi import Interpreter
+        from yadinassi.db.database_context import SQLiteDBContext
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        draft = self.draft(self.expected(self.row(), notes=(TabularRow(uuid4(), ('keep unchanged',)),)))
+        self.create(draft)
+        db = SQLiteDBContext(self.path)
+        self.addCleanup(db.close)
+        vm = Interpreter(database_context=db)
+        self.addCleanup(vm.close)
+        manager = vm._catalogs.get_index('Products')
+        db_object = manager._get_object(manager._ref(draft.key.record_id))
+        vm.variables['a'] = db_object
+        trace = []
+        connect = db.backend._connect
+
+        def traced_connect(**kwargs):
+            connection = connect(**kwargs)
+            connection.set_trace_callback(trace.append)
+            return connection
+
+        other = Interpreter(database_context=db)
+        self.addCleanup(other.close)
+        other.variables['a'] = db_object
+        with patch.object(db.backend, '_connect', side_effect=traced_connect):
+            with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                other.execute('A.Write();')
+            self.assertEqual(trace, [])
+            vm.execute_prepared(vm.prepare('A.Lines.Clear(); A.Записать();'))
+        statements = [sql for sql in trace if sql.startswith(('DELETE', 'INSERT', 'UPDATE'))]
+        self.assertTrue(any(self.table(self.lines) in sql for sql in statements))
+        self.assertFalse(any(self.table(self.notes) in sql for sql in statements))
+        self.reopen()
+        self.assertEqual(self.read(draft.key).tabular_sections,
+                         self.expected(notes=draft.tabular_sections[1].rows))
+
     def test_explicit_empty_clears_all_rows_but_keeps_owner(self):
         draft = self.draft((self.section(self.row()),))
         revision = self.create(draft)

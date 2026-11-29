@@ -224,6 +224,21 @@ def reference_call(caller,receiver,name):
     return HostFunction(name,SourceDocumentCall(manager,'getobject',receiver.reference_uuid))
 
 
+def direct_source_reference_object(receiver):
+    """Load a canonical document reference through the current source frame."""
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+    from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
+
+    frame = _SOURCE_FRAME.get()
+    if frame is None or not is_source_reference(receiver):
+        raise BoundaryViolation('unregistered or foreign database receiver')
+    frame._check()
+    caller = frame.vm
+    manager = _reference_manager(caller, receiver)
+    _, store = store_for(manager, caller)
+    return load_object(caller, manager, store.document(manager.name), store, receiver.reference_uuid)
+
+
 class _ObjectInterpreter(_SourceInterpreter):
     def __init__(self,obj,app):
         super().__init__(app,family_owner=app.interpreter,compilation_profile=app.compilation_profile)

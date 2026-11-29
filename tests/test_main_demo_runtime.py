@@ -86,6 +86,8 @@ class MainDemoRuntimeTests(unittest.TestCase):
                         'D.Number="R1";D.Warehouse=W.Ref;D.State=Enums.States.Draft;')
         with patch('yadinassi.db.sqlite.sqlite_transactions._posting_port',
                    side_effect=AssertionError('storage port is not needed for membership')):
+            self.vm.execute('BeginTransaction();D.Write();RollbackTransaction();')
+            self.assertTrue(self.vm.variables['d'].is_new())
             self.vm.execute('D.Write();')
         document = self.vm.variables['d']
         self.assertFalse(document.is_new())
@@ -132,7 +134,7 @@ Q=New Query("SELECT SUM(Quantity) AS N FROM AccumulationRegister.Stock");S=Q.Exe
         from yadinassi.db.database_transactions import current
         self.vm.execute('Карточка=Справочники.Номенклатура.СоздатьЭлемент();')
         # Enter through the actual execution boundary, never host-only begin().
-        with self.assertRaises((BackendError, BSLRuntimeError)):
+        with self.assertRaisesRegex((BackendError, BSLRuntimeError), 'write refused'):
             self.vm.execute('НачатьТранзакцию();Карточка.Записать();')
         self.assertIsNone(current(self.context.backend))
         self.assertTrue(self.vm.variables['карточка'].is_new())

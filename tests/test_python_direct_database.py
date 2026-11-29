@@ -139,6 +139,32 @@ class DirectDatabaseTests(unittest.TestCase):
         self.assertEqual(self.vm.variables['b'].get_member('Description'),'Warehouse')
         self.assertFalse(self.vm.variables['b'].is_new())
 
+    def test_catalog_lookup_is_bilingual_and_only_issued_readers_can_load(self):
+        from dataclasses import replace
+
+        vm = self.vm
+        vm.execute('A=Catalogs.Склады.CreateItem(); A.Code="by-code"; A.Description="Warehouse"; A.Write();')
+        vm.execute_prepared(vm.prepare(
+            'R=Справочники.Склады.НайтиПоКоду("by-code"); O=R.ПолучитьОбъект(); '
+            'Missing=Catalogs.Склады.FindByCode("not-found").IsEmpty();'))
+        self.assertEqual(vm.variables['o'].get_member('Description'), 'Warehouse')
+        self.assertIs(vm.variables['missing'], True)
+        with patch.object(type(vm._catalogs.get_member('Склады')), '_read',
+                          side_effect=AssertionError('reference value opened a reader')):
+            plan = vm.prepare('A=R.UUID(); B=R.УникальныйИдентификатор(); C=R.Пустая();')
+            vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['a'].text, str(vm.variables['r'].reference_uuid))
+        self.assertEqual(vm.variables['b'].text, vm.variables['a'].text)
+        self.assertIs(vm.variables['c'], False)
+        other = self.interpreter()
+        other.variables['foreign'] = vm.variables['r']
+        with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+            other.execute('Foreign.GetObject()')
+        vm.variables['foreign'] = replace(
+            vm.variables['r'], get_object=lambda ref: self.fail('unissued object reader ran'))
+        with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+            vm.execute('Foreign.GetObject()')
+
     def test_foreign_receiver_and_backend_attributes_deny(self):
         self.vm.execute('A=Catalogs.Склады.CreateItem();')
         other=Interpreter(database_context=self.context);self.addCleanup(other.close)

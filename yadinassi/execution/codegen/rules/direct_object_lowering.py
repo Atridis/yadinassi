@@ -46,6 +46,12 @@ def field_assignment(emit, node, value):
 
 
 _ALIASES = {
+    'найтипокоду': 'findbycode', 'получитьобъект': 'getobject', 'пустая': 'isempty',
+    'уникальныйидентификатор': 'uuid',
+    'сообщить': 'message', 'установитьданные': 'setdata',
+    'установитьпараметр': 'setparameter', 'выполнить': 'execute',
+    'выбрать': 'select', 'следующий': 'next',
+    'записать': 'write',
     'пустаяссылка': 'emptyref', 'создатьэлемент': 'createitem',
     'создатьдокумент': 'createdocument',
     'количество': 'count', 'вграница': 'ubound', 'добавить': 'add',
@@ -104,6 +110,15 @@ def member_call(self, x, c, want_value):
         from .direct_member_omissions import lower_omissions
         return lower_omissions(self, c.object, x.arguments, omitted, prefix, operation)
     receiver = self.expr(c.object)
+    if self.catalog_budget and not x.arguments:
+        # BeforeWrite's references read through its existing writer view;
+        # its tabular section is the candidate buffer, not a root receiver.
+        if operation == 'getobject':
+            return call(attr(name('_C'), 'preparation_read_object'), receiver)
+        if operation == 'count':
+            return call(attr(name('_C'), 'preparation_count'), receiver)
+    if self.catalog_budget and operation == 'unloadcolumn' and len(x.arguments) == 1:
+        return call(attr(name('_C'), 'preparation_unload_column'), receiver, self.expr(x.arguments[0]))
     property_output = operation == 'property' and len(x.arguments) == 2
     if property_output:
         slot = self.temp()

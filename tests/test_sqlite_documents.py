@@ -71,6 +71,40 @@ class SQLiteDocumentTests(unittest.TestCase):
             for connection in connections:
                 connection.close()
 
+    def test_direct_plain_document_write_keeps_omission_and_owner(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        document = self.object()
+        backend = self.context.backend
+        vm = self.vm
+        with patch.object(backend, 'begin_document_write', wraps=backend.begin_document_write) as begin:
+            with self.assertRaises(BSLRuntimeError):
+                vm.execute('D.Write(Undefined);')
+            begin.assert_not_called()
+
+        self.assertTrue(document.is_new())
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM document_record'), [(0,)])
+        vm.execute_prepared(vm.prepare('D.Записать();'))
+        self.assertFalse(document.is_new())
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM document_record'), [(1,)])
+        reference = vm.execute('D.Ref')
+        read = vm.execute_prepared(vm.prepare('D.Ссылка.ПолучитьОбъект()'))
+        self.assertEqual(read._key, document._key)
+
+        other = Interpreter(database_context=self.context)
+        self.addCleanup(other.close)
+        other.set_variable('doc', document)
+        with patch.object(backend, 'begin_document_write', wraps=backend.begin_document_write) as begin:
+            with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                other.execute('Doc.Write();')
+            begin.assert_not_called()
+        other.set_variable('item', reference)
+        vm.set_variable('forged', replace(
+            reference, get_object=lambda ref: self.fail('unissued document reader ran')))
+        for caller, source in ((other, 'Item.GetObject()'), (vm, 'Forged.GetObject()')):
+            with self.subTest(source=source), self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                caller.execute(source)
+
     def test_document_preflight_checks_count_size_and_header_in_one_scan(self):
         self.vm.execute('D=Documents.Orders.CreateDocument();D.Date=Date(2026,11,9);D.Write();')
         backend = self.context.backend

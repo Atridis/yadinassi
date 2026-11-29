@@ -51,6 +51,7 @@ class ProductEventBoundary(CatalogPreparationBoundary):
         self._controls={id(value):value for value in controls}
         self._owned.update(self._controls)
         self._services['_direct_check_object']=HostFunction('_direct_check_object',lambda receiver,cancel:self.prepare_object(receiver,cancel,checking=True),reference_parameters=frozenset({1}),returns_value=False)
+        self._services['_direct_read_object']=HostFunction('_direct_read_object',self.preparation_read_object)
         for value in vm.variables.values():self._adopt(value)
         self._services['_direct_prepare_object']=HostFunction('_direct_prepare_object',self.prepare_object,reference_parameters=frozenset({1}),returns_value=False)
     def get_member(self,value,name):
@@ -114,10 +115,16 @@ def _event_plan(vm,program,source,product,owner):
     if product:
         # Transform only the already source-admitted object reference methods.
         for node in _nodes(owned):
-            if type(node) is ast.Call and type(node.callee) is ast.Attribute and node.callee.name.casefold() in ('подготовитьданныекзаписи','проверитьданные'):
-                receiver=node.callee.object
-                node.callee=ast.Name(node.callee.token,'_direct_check_object' if node.callee.name.casefold()=='проверитьданные' else '_direct_prepare_object')
-                node.arguments=[receiver,*node.arguments]
+            if type(node) is ast.Call and type(node.callee) is ast.Attribute:
+                operation = node.callee.name.casefold()
+                service = {'подготовитьданныекзаписи':'_direct_prepare_object',
+                           'проверитьданные':'_direct_check_object',
+                           'getobject':'_direct_read_object',
+                           'получитьобъект':'_direct_read_object'}.get(operation)
+                if service is not None:
+                    receiver=node.callee.object
+                    node.callee=ast.Name(node.callee.token,service)
+                    node.arguments=[receiver,*node.arguments]
     plan=compile_owned(owned,retain_generated=False,source_text=source,source_name=owned[0].token.source if owned else '<form-event>',
                  module_names=tuple(vm.variables),exports=True,
                  reference_names=tuple(key for key,value in vm.functions.items()

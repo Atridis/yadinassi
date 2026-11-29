@@ -74,6 +74,20 @@ class SourceDocumentRecordTests(unittest.TestCase):
     def test_bsl_cycle(self):
         _,out=self.run_app('O=Documents.Invoice.CreateDocument(); Message(O.IsNew()); O.Number="A"; O.Date=Date(2026,1,1); O.Write(); Message(O.IsNew()); P=O.Ref.GetObject(); Message(P.Number); Message(P.Posted); S=Documents.Invoice.Select(); Message(S.Next()); Message(S.Number);')
         self.assertEqual(out,['Да','Нет','A','Нет','Да','A'])
+    def test_load_local_document_reference(self):
+        identity = uuid4()
+        source = package(
+            f'R=Documents.Invoice.GetRef(New UUID("{identity}")); '
+            'P=R.GetObject(); Message("loaded");')
+        store = self.store(source)
+        store.write_document('Invoice', identity, 0, self.values())
+        store.close()
+        out = []
+        app = SourceApplication(source, existing_scratch_database=self.path,
+                                source_document_records=True, output=out.append)
+        self.addCleanup(app.close)
+        app.start()
+        self.assertEqual(out, ['loaded'])
     def test_bsl_direct_fields(self):
         _,out=self.run_app('O=Documents.Invoice.CreateDocument(); O.Number="A"; O.Date=Date(2026,1,1); O.Write(); Message(O.Ref.Number);')
         self.assertEqual(out,['A'])

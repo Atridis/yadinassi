@@ -282,6 +282,14 @@ class BSLDocumentManager(BSLObject):
 
     _bsl_proc_createdocument = _bsl_value_createdocument
 
+    def _require_standalone(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.execution.direct.python_direct_transactions import require_manager_family
+        if (type(self) is not BSLDocumentManager
+                or self._documents._managers.get(self._metadata._name.casefold()) is not self):
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        require_manager_family(self._catalogs, documents=self._documents)
+
     def find_by_number(self,number):
         if type(number) is not str: raise TypeError('Number requires String')
         view = self._view()
@@ -387,6 +395,14 @@ class BSLDocumentObject(BSLObject):
             self._values['posted'] = self._posting_previous
         self._posting_previous = None
         self._pending_write = None
+
+    def _bsl_proc_write(self, mode=_OMITTED):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        if type(self) is not BSLDocumentObject or type(self._manager) is not BSLDocumentManager:
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        self._manager._require_standalone()
+        self.write(mode)
+
     def write(self, mode=_OMITTED):
         posting = self._manager._documents.posting_runtime()
         if posting is not None: return posting.write(self, mode)
@@ -486,3 +502,5 @@ class BSLDocumentSelection(BSLObject):
 # Definition-time ABI for the direct live movement ownership traversal.
 _DIRECT_MOVEMENT_PARENT_CLASSES=tuple((cls,cls.__mro__,tuple(vars(cls).items()))
     for cls in dict.fromkeys(base for receiver in (BSLDocuments,BSLDocumentManager,BSLDocumentObject,) for base in receiver.__mro__))
+
+_DIRECT_DOCUMENT_OBJECT_READER = BSLDocumentManager._get_object

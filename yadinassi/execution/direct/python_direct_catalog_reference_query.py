@@ -18,9 +18,9 @@ def _field(node, query, names):
 
 
 class ReferenceQuery:
-    __slots__=('catalog', 'parameter', 'references')
+    __slots__=('catalog', 'parameter', 'references', 'boundary')
 
-    def __init__(self, text):
+    def __init__(self, text, *, boundary=None):
         if type(text) is not str:raise TypeError('catalog preparation: query text required')
         query=syntax.parse_query(text)
         if (type(query) is not syntax.Select or query.family!='catalog' or query.section is not None
@@ -38,6 +38,7 @@ class ReferenceQuery:
         self.catalog=query.catalog
         self.parameter=condition.values[0].name.casefold()
         self.references=None
+        self.boundary=boundary
 
     def set_parameter(self, name, values):
         if type(name) is not str or name.casefold()!=self.parameter or type(values) is not list:
@@ -45,6 +46,14 @@ class ReferenceQuery:
         if len(values)>_MAX_SECTION_ROWS:
             raise ValueError('catalog preparation: reference-array is too large')
         self.references=tuple(values)
+
+    _bsl_proc_setparameter = set_parameter
+
+    def _bsl_value_execute(self):
+        self.boundary._receiver(self)
+        return self.execute(self.boundary)
+
+    _bsl_proc_execute = _bsl_value_execute
 
     def execute(self, boundary):
         if self.references is None:raise ValueError('catalog preparation: query parameter required')
@@ -63,7 +72,7 @@ class ReferenceQuery:
                     or ref.value_type.metadata_uuid!=schema.identity or type(ref.reference_uuid) is not UUID):
                 raise TypeError('catalog preparation: same catalog reference required')
             if ref.reference_uuid.int:keys.append(ref.reference_uuid)
-        if not keys:return ReferenceResult(())
+        if not keys:return ReferenceResult((), boundary)
         # Explicit host-only validation historically owns its reads. Every
         # actual write, transaction savepoint and form/list caller supplies
         # its already-admitted view and acquires nothing here.
@@ -83,20 +92,21 @@ class ReferenceQuery:
                 raise BackendError('schema_changed')
             rows=_View._read_catalog_reference_marks(view,schema,tuple(keys))
             boundary._check()
-            return ReferenceResult(tuple((manager._ref(identity),marked) for identity,marked in rows))
+            return ReferenceResult(tuple((manager._ref(identity),marked) for identity,marked in rows), boundary)
         finally:
             if own:view.close()
 
 
 class ReferenceResult:
-    __slots__=('rows',)
-    def __init__(self,rows):self.rows=rows
-    def select(self):return ReferenceCursor(self.rows)
+    __slots__=('rows','boundary')
+    def __init__(self,rows,boundary=None):self.rows,self.boundary=rows,boundary
+    def select(self):return ReferenceCursor(self.rows,self.boundary)
+    _bsl_value_select = _bsl_proc_select = select
 
 
 class ReferenceCursor:
-    __slots__=('rows','position')
-    def __init__(self,rows):self.rows,self.position=rows,-1
+    __slots__=('rows','position','boundary')
+    def __init__(self,rows,boundary=None):self.rows,self.position,self.boundary=rows,-1,boundary
     def next(self):
         if self.position+1>=len(self.rows):return False
         self.position+=1
@@ -106,3 +116,8 @@ class ReferenceCursor:
         elif key in _MARK:index=1
         else:raise ValueError('catalog preparation: unavailable query column')
         return None if self.position<0 else self.rows[self.position][index]
+
+    _bsl_value_next = _bsl_proc_next = next
+
+    def __getitem__(self, key):
+        return self.field(key.casefold())

@@ -140,6 +140,10 @@ def property_receiver(context, value, *, write=False, key=None):
             if write:
                 return _ModuleFieldWrite(context.bind_module_field(value, key))
             return _ModuleFieldRead(context, value)
+    from yadinassi.execution.direct.python_direct_catalog_preparation import CatalogPreparationBoundary
+    from yadinassi.execution.direct.python_direct_form_events import ProductEventBoundary
+    if type(context) is CatalogPreparationBoundary or type(context) is ProductEventBoundary:
+        return context.preparation_properties(value, write=write)
     raise BoundaryViolation('direct property receiver is not integrated')
 
 class _StandaloneManagerField:

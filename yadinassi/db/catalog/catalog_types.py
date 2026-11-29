@@ -61,8 +61,43 @@ class BSLCatalogReference(BSLObject):
     def is_empty(self):
         return self.reference_uuid.int == 0
 
+    def _standalone_object_reader(self):
+        from types import MethodType
+        from yadinassi.db.catalog.catalogs import BSLCatalogManager, _DIRECT_CATALOG_OBJECT_READER
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        if type(self) is not BSLCatalogReference:
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        reader = self.get_object
+        if type(reader) is not MethodType:
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        manager = reader.__self__
+        if (type(manager) is not BSLCatalogManager or reader.__func__ is not _DIRECT_CATALOG_OBJECT_READER
+                or self.value_type is not manager._value_type or self.metadata is not manager._metadata):
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        manager._require_standalone()
+        return reader
+
+    def _bsl_value_getobject(self):
+        return self._standalone_object_reader()(self)
+
+    _bsl_proc_getobject = _bsl_value_getobject
+
+    def _bsl_value_isempty(self):
+        # A detached reference keeps its value identity, not a BSL DB API.
+        self._standalone_object_reader()
+        return self.is_empty()
+
+    _bsl_proc_isempty = _bsl_value_isempty
+
     def unique_identifier(self):
         return BSLUUID(str(self.reference_uuid))
+
+    def _bsl_value_uuid(self):
+        self._standalone_object_reader()
+        return self.unique_identifier()
+
+    _bsl_proc_uuid = _bsl_value_uuid
 
     def get_metadata(self):
         if self.metadata is None:

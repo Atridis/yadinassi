@@ -19,6 +19,37 @@ from yadinassi.application.user_messages import BSLUserMessage
 from yadinassi.db.catalog.catalog_backend import BackendError
 
 
+class _PreparationMessage(BSLUserMessage):
+    """BeforeWrite messages can only reach the handler's staged sink."""
+
+    def __init__(self, owner):
+        super().__init__(owner.vm.user_messages)
+        self._owner = owner
+
+    def __getitem__(self, name):
+        from yadinassi.db.catalog.catalog_object_preparation import _MESSAGE_FIELDS
+        if name.casefold() not in _MESSAGE_FIELDS:
+            raise ValueError('catalog preparation: unavailable message field')
+        return self.get_member(name)
+
+    def __setitem__(self, name, value):
+        from yadinassi.db.catalog.catalog_object_preparation import _MESSAGE_FIELDS
+        if name.casefold() not in _MESSAGE_FIELDS:
+            raise ValueError('catalog preparation: unavailable message field')
+        self.set_member(name, value)
+
+    def _bsl_proc_setdata(self, value):
+        self._owner._receiver(value)
+        self.set_data(value)
+
+    def _bsl_proc_message(self):
+        self._owner._check()
+        try:
+            self.message()
+        finally:
+            self._owner._check()
+
+
 class CatalogPreparationBoundary(BoundaryContext):
     def __init__(self, vm):
         super().__init__()
@@ -100,11 +131,15 @@ class CatalogPreparationBoundary(BoundaryContext):
         return _ForwardReference(Reference(lambda:self.external_get(name),lambda value:self.external_set(name,value)))
 
     def resolve_service(self,*args,**kwargs):
-        if args[0].casefold() in ('new:запрос','new:query'):
+        service = args[0].casefold()
+        if service == 'new:сообщениепользователю':
+            self._check()
+            return lambda: _PreparationMessage(self)
+        if service in ('new:запрос','new:query'):
             self._check()
             def construct(text):
                 self._check()
-                query=ReferenceQuery(text)
+                query=ReferenceQuery(text, boundary=self)
                 self._owned[id(query)]=query
                 return query
             return construct
@@ -122,8 +157,8 @@ class CatalogPreparationBoundary(BoundaryContext):
         if type(reference) is not BSLCatalogReference or reference.value_type.snapshot is not self.catalogs._metadata:
             raise TypeError('catalog preparation: same snapshot reference required')
         view=self.vm.write_view
-        if view is None:return self._adopt(reference.get_object(reference))
         manager=self.catalogs._manager_by_metadata_uuid(reference.value_type.metadata_uuid)
+        if view is None:return self._adopt(manager._get_object(reference))
         if (view.database_id != self.catalogs._metadata._database_id
                 or view.configuration_generation != self.catalogs._metadata._generation
                 or view.catalog_schema(manager._schema.identity) != manager._schema):
@@ -131,6 +166,49 @@ class CatalogPreparationBoundary(BoundaryContext):
         card=view.read_catalog(manager._key(reference.reference_uuid))
         if self._transaction_scope is not None:self._check()
         return None if card is None else self._adopt(BSLCatalogObject(manager,card))
+
+    def preparation_read_object(self, reference):
+        self._receiver(reference)
+        return self._read_object(reference)
+
+    def preparation_count(self, section):
+        if type(section) is list:
+            return len(section)
+        self._receiver(section)
+        if type(section) is BSLMap:
+            return section._bsl_value_count()
+        if type(section) is not BSLCatalogSection:
+            raise TypeError('catalog preparation: tabular section expected')
+        return BSLCatalogSection.count(section)
+
+    def preparation_unload_column(self, section, name):
+        self._receiver(section)
+        if type(section) is not BSLCatalogSection:
+            raise TypeError('catalog preparation: tabular section expected')
+        field = section._fields.get(name.casefold()) if type(name) is str else None
+        if field is None or field.kind != 'catalog_ref':
+            raise ValueError('catalog preparation: reference section column required')
+        references = []
+        for row in BSLCatalogSection.__iter__(section):
+            if type(row) is not BSLCatalogSectionRow or row._section is not section:
+                raise ValueError('catalog preparation: foreign section row')
+            references.append(BSLCatalogSectionRow.get_member(row, name))
+        return references
+
+    def preparation_properties(self, value, *, write):
+        kind = type(value)
+        if kind is BSLCatalogSectionRow and not write:
+            self._receiver(value._section)
+            self._adopt(value)
+        if ((kind is BSLCatalogObject or kind is BSLCatalogSectionRow)
+                and not write):
+            self._receiver(value)
+            return value
+        if kind is ReferenceCursor and not write and value.boundary is self:
+            return value
+        if kind is _PreparationMessage and value._owner is self:
+            return value
+        raise BoundaryViolation('direct property receiver is not integrated')
 
     def get_member(self,value,name):
         self._receiver(value)
@@ -169,19 +247,7 @@ class CatalogPreparationBoundary(BoundaryContext):
         key=name.casefold()
         kind=type(value)
         if kind is BSLCatalogSection and key in ('unloadcolumn','выгрузитьколонку'):
-            def unload_column(name):
-                self._receiver(value)
-                field=value._fields.get(name.casefold()) if type(name) is str else None
-                if field is None or field.kind!='catalog_ref':
-                    raise ValueError('catalog preparation: reference section column required')
-                references=[]
-                for row in BSLCatalogSection.__iter__(value):
-                    if type(row) is not BSLCatalogSectionRow or row._section is not value:
-                        raise ValueError('catalog preparation: foreign section row')
-                    references.append(BSLCatalogSectionRow.get_member(row,name))
-                self._receiver(value)
-                return references
-            return unload_column
+            return lambda name: self.preparation_unload_column(value, name)
         if kind in (ReferenceQuery, ReferenceResult, ReferenceCursor):
             if kind is ReferenceQuery and key in ('setparameter','установитьпараметр'):
                 method=value.set_parameter
@@ -210,9 +276,8 @@ class CatalogPreparationBoundary(BoundaryContext):
         if key not in _METHODS:raise ValueError('catalog preparation: unavailable method')
         if key in ('getobject','получитьобъект'):
             def get_object(*args):
-                self._receiver(value)
                 if args:raise TypeError('catalog preparation: GetObject takes no arguments')
-                return self._read_object(value)
+                return self.preparation_read_object(value)
             return get_object
         method=value.get_method(name)
         if type(method) is not HostFunction:raise TypeError('catalog preparation: canonical method required')

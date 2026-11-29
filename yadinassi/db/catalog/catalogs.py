@@ -346,6 +346,20 @@ class BSLCatalogManager(BSLObject):
     def find_by_code(self,code):
         if type(code) is not str:raise TypeError('String Code required')
         return self._find('code',code)
+    def _require_standalone(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.execution.direct.python_direct_transactions import require_manager_family
+        if (type(self) is not BSLCatalogManager
+                or self._catalogs._managers.get(self._metadata._name.casefold()) is not self):
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        require_manager_family(self._catalogs)
+
+    def _bsl_value_findbycode(self, code):
+        self._require_standalone()
+        return self.find_by_code(code)
+
+    _bsl_proc_findbycode = _bsl_value_findbycode
+
     def find_by_description(self,description,exact=_OMITTED):
         if type(description) is not str or exact is not True:raise ValueError('explicit exact String description lookup required')
         return self._find('description',description)
@@ -439,6 +453,12 @@ class BSLCatalogObject(BSLObject):
         self._write()
         return None
 
+    def _bsl_proc_write(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        if type(self) is not BSLCatalogObject:
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        self._write(direct=True)
+
     def _write_draft(self):
         m=self._manager
         sections=self._section_draft()
@@ -448,15 +468,22 @@ class BSLCatalogObject(BSLObject):
                             parent=(None if m._schema.hierarchy=='none' or self._values['parent'].is_empty() else m._key(self._values['parent'].reference_uuid)),
                             is_folder=self._values['isfolder'] if m._schema.hierarchy!='none' else False)
 
-    def _write(self, *, preparation=None):
+    def _write(self, *, preparation=None, direct=False):
         """Shared host writer. Preparation is never an exposed BSL argument."""
         if self._uncertain_write:
             raise BackendError('uncertain_commit')
         m=self._manager
+        if direct and type(m) is not BSLCatalogManager:
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('unregistered or foreign database receiver')
         from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
         sqlite_backend = type(m._backend) is SQLiteCatalogBackend
         from yadinassi.execution.direct.python_direct_transactions import check_current_root_if_present
-        check_current_root_if_present(m._backend)
+        owner = check_current_root_if_present(m._backend)
+        if direct and (owner is None or owner.catalogs is not m._catalogs
+                       or m._catalogs._managers.get(m._metadata._name.casefold()) is not m):
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('unregistered or foreign database receiver')
         caps=m._backend.capabilities()
         from yadinassi.db.database_transactions import current
         active = current(m._backend)
@@ -644,3 +671,6 @@ _DIRECT_MOVEMENT_PARENT_CLASSES=tuple((cls,cls.__mro__,tuple(vars(cls).items()))
 
 # Definition-time family identity/raw storage for direct transaction ingress.
 _DIRECT_CATALOG_FAMILY_ABI=(BSLCatalogs,next(vars(cls)["__dict__"] for cls in BSLCatalogs.__mro__ if "__dict__" in vars(cls)))
+
+# Only this concrete reader may be invoked by the direct reference operation.
+_DIRECT_CATALOG_OBJECT_READER = BSLCatalogManager._get_object

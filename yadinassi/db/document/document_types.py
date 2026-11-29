@@ -63,6 +63,28 @@ class BSLDocumentReference(BSLObject):
     def is_empty(self):
         return self.reference_uuid.int == 0
 
+    def _bsl_value_getobject(self):
+        from types import MethodType
+        from yadinassi.db.document.documents import BSLDocumentManager, _DIRECT_DOCUMENT_OBJECT_READER
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        if type(self) is not BSLDocumentReference:
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        reader = self.get_object
+        if reader is None and self.read_member is None:
+            from yadinassi.db.document.source_document_runtime import direct_source_reference_object
+            return direct_source_reference_object(self)
+        if type(reader) is not MethodType or reader.__func__ is not _DIRECT_DOCUMENT_OBJECT_READER:
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        manager = reader.__self__
+        if (type(manager) is not BSLDocumentManager or self.value_type is not manager._value_type
+                or self.metadata is not manager._metadata):
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        manager._require_standalone()
+        return reader(self)
+
+    _bsl_proc_getobject = _bsl_value_getobject
+
     def unique_identifier(self):
         return BSLUUID(str(self.reference_uuid))
 
