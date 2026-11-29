@@ -98,6 +98,21 @@ class SourceCatalogObject(BSLObject):
         if operation is None:raise ValueError('source object fields require interpreter access')
         return HostFunction(name,SourceCatalogCall(self,operation),returns_value=operation not in ('read','write'))
 
+    def _bsl_proc_write(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        write_object(record_caller(self), self)
+
+    def _bsl_proc_read(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        read_object(record_caller(self), self)
+
+    def _bsl_value_isnew(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        self.authorize(record_caller(self))
+        return self.revision == 0
+
+    _bsl_proc_isnew = _bsl_value_isnew
+
 
 class SourceCatalogSelection(BSLObject):
     def __init__(self,manager,rows):
@@ -139,8 +154,7 @@ class SourceCatalogCall:
         if self.operation=='create':return (create_object(caller,manager,definition))
         if self.operation=='select':return SourceCatalogSelection(manager,store.read_records(manager.name))
         if self.operation=='getobject':
-            identity,revision,fields=store.read_records(manager.name,self.identity)[0]
-            return (create_object(caller,manager,definition,identity,revision,fields))
+            return load_object(caller,manager,definition,store,self.identity)
         if self.operation=='next':
             receiver.index+=1
             return receiver.index<len(receiver.rows)
@@ -152,9 +166,7 @@ class SourceCatalogCall:
         if self.operation=='new':return receiver.revision==0
         if self.operation=='metadata':return app.references.definition('Catalog',manager.name)[2]
         if self.operation=='read':
-            identity,revision,fields=store.read_records(manager.name,receiver.identity)[0]
-            receiver.values,receiver.revision=fields,revision
-            return None
+            return read_object(caller,receiver)
         if self.operation=='write':
             write_object(caller,receiver)
             return None
@@ -162,6 +174,11 @@ class SourceCatalogCall:
 
 
 _NEUTRAL_REF_MEMBERS={'ref','ссылка','isempty','пустая','uuid','уникальныйидентификатор','metadata','метаданные'}
+
+
+def load_object(caller, manager, definition, store, identity):
+    identity, revision, fields = store.read_records(manager.name, identity)[0]
+    return create_object(caller, manager, definition, identity, revision, fields)
 
 
 def is_source_reference(value):
@@ -215,6 +232,25 @@ def reference_call(caller,receiver,name):
     if name.casefold() not in ('getobject','получитьобъект'):
         raise ValueError('unsupported source reference method: '+name)
     return HostFunction(name,SourceCatalogCall(manager,'getobject',receiver.reference_uuid))
+
+
+def direct_source_reference_owner(receiver):
+    """Admit a canonical catalog reference through the current source frame."""
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+    from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
+
+    frame = _SOURCE_FRAME.get()
+    if frame is None or not is_source_reference(receiver):
+        raise BoundaryViolation('unregistered or foreign database receiver')
+    frame._check()
+    caller = frame.vm
+    return caller, _reference_manager(caller, receiver)
+
+
+def direct_source_reference_object(receiver):
+    caller, manager = direct_source_reference_owner(receiver)
+    _, store = store_for(manager, caller)
+    return load_object(caller, manager, store.catalog(manager.name), store, receiver.reference_uuid)
 
 
 def find_reference(caller,manager,definition,operation,arguments):
@@ -305,6 +341,12 @@ def create_object(caller,manager,definition,identity=None,revision=0,values=None
     if values is not None:obj.values=dict(values)
     obj.revision=revision
     return obj
+
+
+def read_object(caller, obj):
+    _, store = obj.authorize(caller)
+    _, revision, fields = store.read_records(obj.manager.name, obj.identity)[0]
+    obj.values, obj.revision = fields, revision
 
 
 def write_object(caller,obj):

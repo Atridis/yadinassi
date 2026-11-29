@@ -10,8 +10,8 @@ from yadinassi.types.errors import BSLError
 class SourceCatalogQueryTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.path=Path(tmp.name)/'q.sqlite'
-    def run_body(self,body, *, rows=True, constants=False):
-        source=package(body)
+    def run_body(self,body, *, rows=True, constants=False, session_routines=''):
+        source=package(body, session_routines=session_routines)
         if constants:
             from test_source_constant_store import configuration
             from yadinassi.configuration.configuration_source import import_source
@@ -36,6 +36,21 @@ class SourceCatalogQueryTests(unittest.TestCase):
         _,out=self.query('SELECT COUNT(*) AS X FROM Catalog.Items',rows=False);self.assertEqual(out,['0'])
     def test_count(self):
         _,out=self.query('SELECT COUNT(*) AS X FROM Catalog.Items');self.assertEqual(out,['2'])
+    def test_direct_local_query_execute_and_package(self):
+        _, out = self.run_body(
+            'Q=New Query; Q.Текст="SELECT Code FROM Catalog.Items WHERE Code = &Value"; '
+            'Q.УстановитьПараметр("Value","missing"); Message(Q.Выполнить().IsEmpty()); '
+            'Q.SetParameter("Value","2"); Message(Q.Execute().IsEmpty()); '
+            'Message(Q.ВыполнитьПакет().Count());')
+        self.assertEqual(out, ['Да', 'Нет', '1'])
+    def test_direct_query_rejects_extra_actuals_before_effects(self):
+        _, out = self.run_body(
+            'Q=New Query("SELECT Code FROM Catalog.Items"); '
+            'Try Q.Execute(Effect()); Except Message("single"); EndTry; '
+            'Try Q.ВыполнитьПакет(Effect()); Except Message("batch"); EndTry; '
+            'Message(Q.Выполнить().IsEmpty()); Message(Q.ExecuteBatch().Count());',
+            session_routines='Function Effect() Message("effect"); Return True; EndFunction')
+        self.assertEqual(out, ['single', 'batch', 'Нет', '1'])
     def test_self_join(self):
         _,out=self.query('SELECT A.Description AS X FROM Catalog.Items AS A INNER JOIN Catalog.Items AS B ON A.Ref=B.Ref ORDER BY A.Code');self.assertEqual(out,['Alpha','Beta'])
     def test_union(self):

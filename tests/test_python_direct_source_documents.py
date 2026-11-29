@@ -50,6 +50,18 @@ class DirectSourceDocumentTests(unittest.TestCase):
         with self.no_vm(),self.assertRaisesRegex(BSLError,'posting unsupported'):app.start()
         self.assertEqual(out,[])
 
+    def test_direct_source_record_arity_has_no_argument_effect(self):
+        calls = ('C.Write', 'C.Read', 'C.IsNew', 'R.GetObject',
+                 'D.Write', 'D.Read', 'D.ЭтоНовый', 'V.ПолучитьОбъект')
+        body = 'C=Catalogs.Items.CreateItem(); C.Code="C"; C.Write(); D.Write(); R=C.Ref; V=D.Ref; '
+        body += ' '.join(f'Try {name}(Effect()); Except Message("{name}"); EndTry;'
+                         for name in calls)
+        body += ' Message(C.IsNew()); Message(D.ЭтоНовый());'
+        app, out = self.app(body, ' Function Effect() Message("effect"); Return True; EndFunction')
+        with self.no_vm():
+            app.start()
+        self.assertEqual(out, [*calls, 'Нет', 'Нет'])
+
     def test_saved_section_method_rechecks_invalidation(self):
         app,out=self.app('Add=D.Lines.Add; D.Write(); D.Read(); Try Add(); Except Message("stale method"); EndTry; Message(D.Lines.Count());')
         with self.no_vm():app.start()

@@ -98,6 +98,21 @@ class SourceDocumentObject(BSLObject):
         if operation is None:raise ValueError('source document fields require interpreter access')
         return HostFunction(name,SourceDocumentCall(self,operation),returns_value=operation not in ('read','write'))
 
+    def _bsl_proc_write(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        write_object(record_caller(self), self)
+
+    def _bsl_proc_read(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        read_object(record_caller(self), self)
+
+    def _bsl_value_isnew(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        self.authorize(record_caller(self))
+        return self.revision == 0
+
+    _bsl_proc_isnew = _bsl_value_isnew
+
 
 class SourceDocumentSelection(BSLObject):
     def __init__(self,manager,rows):
@@ -147,12 +162,7 @@ class SourceDocumentCall:
         if self.operation=='new':return receiver.revision==0
         if self.operation=='metadata':return app.references.definition('Document',manager.name)[2]
         if self.operation=='read':
-            if 'onread' in definition.write_blockers:raise ValueError('document OnRead lifecycle unsupported')
-            if definition.sections:
-                _,revision,fields,sections=store.read_document_bundle(manager.name,receiver.identity)
-                receiver.replace_sections(sections)
-            else:_,revision,fields=store.read_documents(manager.name,receiver.identity)[0]
-            receiver.values,receiver.revision=fields,revision;return None
+            return read_object(caller,receiver)
         if self.operation=='write':
             write_object(caller,receiver)
             return None
@@ -224,8 +234,8 @@ def reference_call(caller,receiver,name):
     return HostFunction(name,SourceDocumentCall(manager,'getobject',receiver.reference_uuid))
 
 
-def direct_source_reference_object(receiver):
-    """Load a canonical document reference through the current source frame."""
+def direct_source_reference_owner(receiver):
+    """Admit a canonical document reference through the current source frame."""
     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
     from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
 
@@ -234,7 +244,11 @@ def direct_source_reference_object(receiver):
         raise BoundaryViolation('unregistered or foreign database receiver')
     frame._check()
     caller = frame.vm
-    manager = _reference_manager(caller, receiver)
+    return caller, _reference_manager(caller, receiver)
+
+
+def direct_source_reference_object(receiver):
+    caller, manager = direct_source_reference_owner(receiver)
     _, store = store_for(manager, caller)
     return load_object(caller, manager, store.document(manager.name), store, receiver.reference_uuid)
 
@@ -297,6 +311,18 @@ def create_object(caller,manager,definition,identity=None,revision=0,values=None
     if sections is not None:obj.replace_sections(sections)
     obj.revision=revision
     return obj
+
+
+def read_object(caller, obj):
+    _, store = obj.authorize(caller)
+    if 'onread' in obj.definition.write_blockers:
+        raise ValueError('document OnRead lifecycle unsupported')
+    if obj.definition.sections:
+        _, revision, fields, sections = store.read_document_bundle(obj.manager.name, obj.identity)
+        obj.replace_sections(sections)
+    else:
+        _, revision, fields = store.read_documents(obj.manager.name, obj.identity)[0]
+    obj.values, obj.revision = fields, revision
 
 
 def write_object(caller,obj):

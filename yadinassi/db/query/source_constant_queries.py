@@ -4,6 +4,7 @@ No user text is SQL. Only explicitly referenced scalar constants are read; no
 invented catalog/register tables or guessed defaults are supplied.
 """
 from dataclasses import replace, fields, is_dataclass
+from decimal import Decimal
 from .queries import BSLQuery, _Column
 from yadinassi.types.values import HostFunction
 from . import query_parser as syntax
@@ -28,6 +29,44 @@ class SourceConstantQuery(BSLQuery):
 
     def execute_batch(self):
         raise ValueError('source constant query packages require actual interpreter caller')
+
+    def _direct_frame(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
+        from yadinassi.execution.direct.source.python_direct_source_query import owns
+
+        frame = _SOURCE_FRAME.get()
+        if type(self) is not SourceConstantQuery or frame is None or not owns(frame, self):
+            raise BoundaryViolation('foreign source query')
+        return frame
+
+    def _bsl_value_execute(self):
+        return self.read(self._direct_frame().vm)
+
+    _bsl_proc_execute = _bsl_value_execute
+
+    def _bsl_value_executebatch(self):
+        return self.read(self._direct_frame().vm, batch=True)
+
+    _bsl_proc_executebatch = _bsl_value_executebatch
+
+    def _bsl_proc_setparameter(self, name, value):
+        self._direct_frame()
+        self.set_parameter(name, Decimal(value) if type(value) is int else value)
+
+    def __getitem__(self, name):
+        self._direct_frame()
+        return super().__getitem__(name)
+
+    def __setitem__(self, name, value):
+        frame = self._direct_frame()
+        if name.casefold() in ('temptablesmanager', 'менеджервременныхтаблиц') and value is not None:
+            from .query_packages import BSLTempTablesManager
+            from yadinassi.execution.direct.source.python_direct_source_query import owns
+            if type(value) is not BSLTempTablesManager:
+                raise TypeError('TempTablesManager required')
+            owns(frame, value)
+        self.set_member(name, value)
 
     def read(self, caller, *, batch=False):
         statements = syntax.parse_package(self._text)

@@ -88,6 +88,10 @@ class SQLiteDocumentTests(unittest.TestCase):
         self.assertFalse(document.is_new())
         self.assertEqual(self.sql('SELECT COUNT(*) FROM document_record'), [(1,)])
         reference = vm.execute('D.Ref')
+        with patch.object(backend, 'begin_document_read', wraps=backend.begin_document_read) as begin:
+            self.assertFalse(vm.execute('D.Ссылка.Пустая()'))
+            self.assertEqual(vm.execute('D.Ref.UUID()'), reference.unique_identifier())
+            begin.assert_not_called()
         read = vm.execute_prepared(vm.prepare('D.Ссылка.ПолучитьОбъект()'))
         self.assertEqual(read._key, document._key)
 
@@ -101,7 +105,8 @@ class SQLiteDocumentTests(unittest.TestCase):
         other.set_variable('item', reference)
         vm.set_variable('forged', replace(
             reference, get_object=lambda ref: self.fail('unissued document reader ran')))
-        for caller, source in ((other, 'Item.GetObject()'), (vm, 'Forged.GetObject()')):
+        for caller, source in ((other, 'Item.GetObject()'), (vm, 'Forged.GetObject()'),
+                               (other, 'Item.IsEmpty()'), (vm, 'Forged.UUID()')):
             with self.subTest(source=source), self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
                 caller.execute(source)
 

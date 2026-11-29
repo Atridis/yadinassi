@@ -49,9 +49,10 @@ _ALIASES = {
     'найтипокоду': 'findbycode', 'получитьобъект': 'getobject', 'пустая': 'isempty',
     'уникальныйидентификатор': 'uuid',
     'сообщить': 'message', 'установитьданные': 'setdata',
-    'установитьпараметр': 'setparameter', 'выполнить': 'execute',
+    'установитьпараметр': 'setparameter', 'выполнить': 'execute', 'выполнитьпакет': 'executebatch',
     'выбрать': 'select', 'следующий': 'next',
-    'записать': 'write',
+    'пустой': 'isempty', 'выгрузить': 'unload',
+    'записать': 'write', 'этоновый': 'isnew',
     'пустаяссылка': 'emptyref', 'создатьэлемент': 'createitem',
     'создатьдокумент': 'createdocument',
     'количество': 'count', 'вграница': 'ubound', 'добавить': 'add',
@@ -110,6 +111,10 @@ def member_call(self, x, c, want_value):
         from .direct_member_omissions import lower_omissions
         return lower_omissions(self, c.object, x.arguments, omitted, prefix, operation)
     receiver = self.expr(c.object)
+    if self.source_dispatch and x.arguments and operation in (
+            'write', 'read', 'isnew', 'getobject', 'execute', 'executebatch'):
+        # Only zero-argument source storage contracts preflight supplied actuals.
+        receiver = call(attr(name('_C'), 'source_storage_call_receiver'), receiver, literal(operation))
     if self.catalog_budget and not x.arguments:
         # BeforeWrite's references read through its existing writer view;
         # its tabular section is the candidate buffer, not a root receiver.

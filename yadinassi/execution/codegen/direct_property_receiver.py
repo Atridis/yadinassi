@@ -25,6 +25,7 @@ from yadinassi.db.catalog.catalog_sections import BSLCatalogSectionRow
 from yadinassi.db.document.documents import BSLDocumentObject, BSLDocuments
 from yadinassi.db.document.document_lines import BSLDocumentLine
 from yadinassi.db.document.document_posting_values import DOCUMENT_WRITE_MODES
+from yadinassi.db.query.queries import BSLQuery, BSLQueryResultSelection
 from yadinassi.db.metadata.enumerations import BSLEnumerations, BSLEnumManager
 from yadinassi.execution.direct.python_direct_database import CatalogBoundary
 from yadinassi.configuration.source_manager_modules import SourceManagers
@@ -128,6 +129,11 @@ def property_receiver(context, value, *, write=False, key=None):
             and getattr(context, '_known_method_db', False) and context.policy is None):
         value._section._require_direct_owner()
         return value
+    if kind is BSLQueryResultSelection and not write and getattr(context, '_known_method_db', False):
+        return value
+    if kind is BSLQuery and getattr(context, '_known_method_db', False):
+        value._require_standalone()
+        return value
     if ((value is DOCUMENT_WRITE_MODES or kind is BSLEnumerations or kind is BSLEnumManager)
             and getattr(context, '_known_method_db', False) and context.policy is None):
         context._catalog_owner(value, verify=False)
@@ -144,6 +150,11 @@ def property_receiver(context, value, *, write=False, key=None):
     from yadinassi.execution.direct.python_direct_form_events import ProductEventBoundary
     if type(context) is CatalogPreparationBoundary or type(context) is ProductEventBoundary:
         return context.preparation_properties(value, write=write)
+    source_field = getattr(context, '_source_storage_field', None)
+    if source_field is not None:
+        record = source_field(value)
+        if record is not None:
+            return record
     raise BoundaryViolation('direct property receiver is not integrated')
 
 class _StandaloneManagerField:

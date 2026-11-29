@@ -209,6 +209,15 @@ class MembershipTests(unittest.TestCase):
         self.vm.execute('A=New Array;A.Add(10);A.Add(30);Q=New Query("SELECT Code FROM Catalog.Products WHERE Amount IN &List ORDER BY Code");Q.SetParameter("List",A);S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;')
         self.assertEqual(self.output,['1','3'])
 
+    def test_plain_array_registration_keeps_live_buffer_until_snapshot(self):
+        values = self.vm.execute('A=New Array; A.Add(10); A')
+        query = self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &V', [('V', values)])
+        self.assertIs(query._parameters['v'], values)
+        self.vm.execute('A[0]=30;')
+        self.assertEqual(query.execute()._rows, (('3',),))
+        self.assertEqual(values[0], 30)
+        self.assertIs(type(values[0]), int)
+
     def test_external_source_nested_in_membership(self):
         self.vm.execute('T=New ValueTable;T.Columns.Add("N",New TypeDescription("Number",New NumberQualifiers(12,2)));R=T.Add();R.N=20;Q=New Query("SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT N FROM &Input)");Q.SetParameter("Input",T);S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;')
         self.assertEqual(self.output,['2'])
@@ -225,16 +234,19 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(len(self.rows('SELECT Code FROM Catalog.Products')),3)
 
     def test_parameter_lists_are_frozen_for_entire_package(self):
-        values=array(Decimal(10))
-        q=self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &V ORDER BY Code; SELECT Code FROM Catalog.Products WHERE Amount IN &V ORDER BY Code',[('V',values)])
         from yadinassi.db.sqlite.sqlite_catalog import _View
         original=_View.scan_catalog_values
-        def scan(view,*args,**kwargs):
-            values.items[:]=[Decimal(30)]
-            return original(view,*args,**kwargs)
-        with patch.object(_View,'scan_catalog_values',scan):
-            output=q.execute_batch()
-        self.assertEqual([x._rows for x in output.items],[(('1',),),(('1',),)])
+        direct = self.vm.execute('A=New Array; A.Add(10); A')
+        for values, items, replacement in ((direct, direct, 30), (array(Decimal(10)), None, Decimal(30))):
+            with self.subTest(kind=type(values).__name__):
+                buffer = values.items if items is None else items
+                q=self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &V ORDER BY Code; SELECT Code FROM Catalog.Products WHERE Amount IN &V ORDER BY Code',[('V',values)])
+                def scan(view,*args,**kwargs):
+                    buffer[:]=[replacement]
+                    return original(view,*args,**kwargs)
+                with patch.object(_View,'scan_catalog_values',scan):
+                    output=q.execute_batch()
+                self.assertEqual([x._rows for x in output.items],[(('1',),),(('1',),)])
 
     def test_grammar_limits_and_closed_shapes(self):
         for text in (

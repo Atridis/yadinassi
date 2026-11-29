@@ -193,6 +193,28 @@ def _compile(owner,program,*,exports=False,layout=(),_extra_externals=(),_callab
 
 class SourceBoundary(ServicesBoundary,BoundaryContext):
     _source_fixed_constructor = staticmethod(fixed.construct_source)
+    _source_storage_field = storage.storage_field
+
+    def source_storage_call_receiver(self, value, operation):
+        kind = type(value)
+        if operation in ('write', 'read', 'isnew') and kind in (
+                storage.SourceDocumentObject, storage.SourceCatalogObject):
+            storage.record_caller(value, self)
+            if kind is storage.SourceDocumentObject:
+                raise TypeError('source document methods accept no arguments; posting unsupported')
+            raise TypeError('source catalog method supports no arguments in this profile')
+        if operation == 'getobject' and kind in (storage.BSLCatalogReference, storage.BSLDocumentReference):
+            if kind is storage.BSLCatalogReference:
+                from yadinassi.db.catalog.source_catalog_runtime import is_source_reference
+            else:
+                from yadinassi.db.document.source_document_runtime import is_source_reference
+            if is_source_reference(value):
+                storage.check(self, value)
+                raise TypeError('GetObject takes no arguments')
+        if operation in ('execute', 'executebatch') and kind is storage.SourceConstantQuery:
+            query.owns(self, value)
+            raise TypeError('Query.Execute takes no arguments')
+        return value
 
     def __init__(self,owner,plan):
         # The boundary dispatches through the existing live registry. Do not

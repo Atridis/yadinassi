@@ -79,13 +79,16 @@ class BSLCatalogReference(BSLObject):
         return reader
 
     def _bsl_value_getobject(self):
+        if type(self) is BSLCatalogReference and self.get_object is None and self.read_member is None:
+            from yadinassi.db.catalog.source_catalog_runtime import direct_source_reference_object
+            return direct_source_reference_object(self)
         return self._standalone_object_reader()(self)
 
     _bsl_proc_getobject = _bsl_value_getobject
 
     def _bsl_value_isempty(self):
         # A detached reference keeps its value identity, not a BSL DB API.
-        self._standalone_object_reader()
+        self._require_reference_owner()
         return self.is_empty()
 
     _bsl_proc_isempty = _bsl_value_isempty
@@ -94,10 +97,17 @@ class BSLCatalogReference(BSLObject):
         return BSLUUID(str(self.reference_uuid))
 
     def _bsl_value_uuid(self):
-        self._standalone_object_reader()
+        self._require_reference_owner()
         return self.unique_identifier()
 
     _bsl_proc_uuid = _bsl_value_uuid
+
+    def _require_reference_owner(self):
+        if type(self) is BSLCatalogReference and self.get_object is None and self.read_member is None:
+            from yadinassi.db.catalog.source_catalog_runtime import direct_source_reference_owner
+            direct_source_reference_owner(self)
+        else:
+            self._standalone_object_reader()
 
     def get_metadata(self):
         if self.metadata is None:

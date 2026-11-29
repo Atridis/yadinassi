@@ -275,7 +275,47 @@ class BSLQuery(BSLObject):
                 raise TypeError('NULL query parameters require the explicit inventory enum profile')
             self._parameters[key] = value
             return
-        self._parameters[key] = value if (type(value) is BSLValueTable or type(value) is BSLArray or type(value) is BSLFixedArray or type(value) is list) else _parameter_value(value)
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+        self._parameters[key] = value if type(value) in (BSLValueTable, BSLArray, BSLFixedArray, list, PlainArray) else _parameter_value(value)
+
+    def _require_standalone(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.execution.direct.python_direct_transactions import require_manager_family
+        if type(self) is not BSLQuery:
+            raise BoundaryViolation('unregistered or foreign query receiver')
+        require_manager_family(self._catalogs, documents=self._documents)
+
+    def _bsl_proc_setparameter(self, name, value):
+        self._require_standalone()
+        self.set_parameter(name, Decimal(value) if type(value) is int else value)
+
+    def _bsl_value_execute(self):
+        self._require_standalone()
+        manager = self._temp_tables_manager
+        if manager is not None:
+            self._require_temp_manager(manager)
+        return self.execute()
+
+    _bsl_proc_execute = _bsl_value_execute
+
+    def __getitem__(self, name):
+        key = name.casefold()
+        if key in ('text', 'текст'):
+            return self._text
+        if key in ('temptablesmanager', 'менеджервременныхтаблиц'):
+            return self._temp_tables_manager
+        raise ValueError('Query property not found: '+name)
+
+    def _require_temp_manager(self, manager):
+        from .query_packages import BSLTempTablesManager
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        if type(manager) is not BSLTempTablesManager or manager._owner is not self._catalogs._metadata:
+            raise BoundaryViolation('unregistered or foreign temporary-table manager')
+
+    def __setitem__(self, name, value):
+        if name.casefold() in ('temptablesmanager', 'менеджервременныхтаблиц') and value is not None:
+            self._require_temp_manager(value)
+        self.set_member(name, value)
 
     def execute_batch(self):
         from yadinassi.configuration.demos.inventory_enum_runtime import query_owner
@@ -418,6 +458,13 @@ class BSLQueryResult(BSLObject):
     def select(self):
         return BSLQueryResultSelection(self)
 
+    _bsl_value_select = _bsl_proc_select = select
+
+    def _bsl_value_isempty(self):
+        return not self._rows
+
+    _bsl_proc_isempty = _bsl_value_isempty
+
     def unload(self):
         # Refuse the whole operation before creating an incorrectly untyped
         # dynamic column. Scalar descriptions derive from the admitted schema.
@@ -428,6 +475,8 @@ class BSLQueryResult(BSLObject):
         descriptions = tuple(_query_nullable_description(_description(column))
                              for column in self._columns)
         return materialize(self._columns, descriptions, self._rows)
+
+    _bsl_value_unload = _bsl_proc_unload = unload
 
 
 # Definition-time target for a posting boundary's detached-table publication.
@@ -453,16 +502,24 @@ class BSLQueryResultSelection(BSLObject):
         self._position += 1
         return True
 
-    def get_member(self, name):
+    _bsl_value_next = _bsl_proc_next = next
+
+    def __getitem__(self, name):
+        key = name.casefold()
         for index, column in enumerate(self._result._columns):
-            if (column.name.casefold() == name.casefold() or
+            if (column.name.casefold() == key or
                     (not column.explicit_alias and column.field == 'code'
-                     and name.casefold() in ('code', 'код'))):
+                     and key in ('code', 'код'))):
                 # Native Query24: Undefined before positioning, retained last
                 # row after exhaustion (including another false Next call).
                 if self._position < 0:
                     return None
                 return self._result._rows[self._position][index]
+        raise ValueError('Query result column not found: '+name)
+
+    def get_member(self, name):
+        if name.casefold() not in ('next', 'следующий'):
+            return self[name]
         return self.get_method(name)
 
     def get_method(self, name):

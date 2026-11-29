@@ -64,18 +64,21 @@ class _BoundHierarchy:
 
 def snapshot_parameters(parameters):
     """Freeze admitted list buffers before any package source is opened."""
+    from yadinassi.execution.direct.python_direct_plain_array import PlainArray
     from yadinassi.types.values import BSLArray, BSLFixedArray
     from .queries import _parameter_value, _MAX_CELLS, _MAX_RESULT_TEXT
     result, cells, text = dict(parameters), 0, 0
     for name, value in parameters.items():
-        if type(value) not in (BSLArray, BSLFixedArray, list): continue
-        items = value if type(value) is list else value.items
-        if (type(items) is not list and type(items) is not tuple) or len(items) > syntax.MAX_ROWS:
+        kind = type(value)
+        if kind not in (BSLArray, BSLFixedArray, list, PlainArray): continue
+        unboxed = kind is list or kind is PlainArray
+        items = value if unboxed else value.items
+        if type(items) not in (list, PlainArray, tuple) or len(items) > syntax.MAX_ROWS:
             raise ValueError('Query parameter list limit exceeded')
         # Only the native list representation carries unboxed BSL integers.
         # Normalize the checked immutable snapshot without mutating the input.
         frozen = (tuple(Decimal(item) if type(item) is int else item for item in items)
-                  if type(value) is list else tuple(items))
+                  if unboxed else tuple(items))
         cells += len(frozen)
         for item in frozen:
             if item is not NULL: _parameter_value(item)

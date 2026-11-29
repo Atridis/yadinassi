@@ -9,6 +9,7 @@ from yadinassi.db.metadata.source_references import SourceReferenceManager, Sour
 from yadinassi.db.catalog.source_catalog_runtime import SourceCatalogObject, SourceCatalogSelection, SourceCatalogCall
 from yadinassi.db.catalog.catalog_types import BSLCatalogReference
 from yadinassi.db.document.document_types import BSLDocumentReference
+from yadinassi.db.query.source_constant_queries import SourceConstantQuery
 from yadinassi.db.document.source_document_runtime import SourceDocumentObject, SourceDocumentSelection, SourceDocumentCall
 from yadinassi.db.document.source_document_sections import SourceDocumentSection, SourceDocumentRow, SourceDocumentSectionCall
 
@@ -50,6 +51,72 @@ class NamespaceField:
 
     def __getitem__(self, name):
         return get(self.boundary, self.receiver, name)
+
+
+class RecordField:
+    """Dot fields on owned source records; no general member resolution."""
+
+    __slots__ = ('boundary', 'receiver')
+
+    def __init__(self, boundary, receiver):
+        self.boundary = boundary
+        self.receiver = receiver
+
+    def _binding(self, name):
+        if name.startswith('_'):
+            raise BoundaryViolation('private source storage member')
+        boundary, value = self.boundary, self.receiver
+        kind = type(value)
+        if kind is BSLCatalogReference:
+            boundary._check()
+            from yadinassi.db.catalog import source_catalog_runtime as reference
+            return boundary.vm, value, reference
+        if kind is BSLDocumentReference:
+            boundary._check()
+            from yadinassi.db.document import source_document_runtime as reference
+            return boundary.vm, value, reference
+        return record_caller(value, boundary), value, None
+
+    def __getitem__(self, name):
+        caller, value, reference = self._binding(name)
+        if reference is not None:
+            if name.casefold() in reference._NEUTRAL_REF_MEMBERS:
+                reference._reference_manager(caller, value)
+            return reference.reference_member(caller, value, name)
+        return type(value).property_read(value, caller, name)
+
+    def __setitem__(self, name, item):
+        caller, value, reference = self._binding(name)
+        if reference is not None:
+            return reference.readonly_reference(caller, value, name, item)
+        return type(value).property_write(value, caller, name, item)
+
+
+def storage_field(boundary, value):
+    if type(value) in (SourceCatalogObject, SourceDocumentObject,
+                       BSLCatalogReference, BSLDocumentReference):
+        return RecordField(boundary, value)
+    if type(value) is SourceConstantQuery:
+        return value
+    return None
+
+
+def record_caller(value, boundary=None):
+    if boundary is None:
+        from yadinassi.execution.direct.python_direct_source import _SOURCE_FRAME
+        boundary = _SOURCE_FRAME.get()
+    kind = type(value)
+    if (boundary is None or kind not in (SourceCatalogObject, SourceDocumentObject)
+            or type(value.manager) is not SourceReferenceManager or value.manager._app() is not boundary.app):
+        raise BoundaryViolation('foreign source record')
+    boundary._check()
+    if value.interpreter is not None:
+        if kind is SourceCatalogObject:
+            from .python_direct_source_catalog import check_object
+        else:
+            from .python_direct_source_document import check_object
+        check_object(value, boundary.vm)
+    return boundary.vm
 
 
 def check(boundary,value):

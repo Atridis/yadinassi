@@ -63,7 +63,7 @@ class BSLDocumentReference(BSLObject):
     def is_empty(self):
         return self.reference_uuid.int == 0
 
-    def _bsl_value_getobject(self):
+    def _standalone_object_reader(self):
         from types import MethodType
         from yadinassi.db.document.documents import BSLDocumentManager, _DIRECT_DOCUMENT_OBJECT_READER
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
@@ -71,9 +71,6 @@ class BSLDocumentReference(BSLObject):
         if type(self) is not BSLDocumentReference:
             raise BoundaryViolation('unregistered or foreign database receiver')
         reader = self.get_object
-        if reader is None and self.read_member is None:
-            from yadinassi.db.document.source_document_runtime import direct_source_reference_object
-            return direct_source_reference_object(self)
         if type(reader) is not MethodType or reader.__func__ is not _DIRECT_DOCUMENT_OBJECT_READER:
             raise BoundaryViolation('unregistered or foreign database receiver')
         manager = reader.__self__
@@ -81,9 +78,34 @@ class BSLDocumentReference(BSLObject):
                 or self.metadata is not manager._metadata):
             raise BoundaryViolation('unregistered or foreign database receiver')
         manager._require_standalone()
-        return reader(self)
+        return reader
+
+    def _bsl_value_getobject(self):
+        if type(self) is BSLDocumentReference and self.get_object is None and self.read_member is None:
+            from yadinassi.db.document.source_document_runtime import direct_source_reference_object
+            return direct_source_reference_object(self)
+        return self._standalone_object_reader()(self)
 
     _bsl_proc_getobject = _bsl_value_getobject
+
+    def _require_reference_owner(self):
+        if type(self) is BSLDocumentReference and self.get_object is None and self.read_member is None:
+            from yadinassi.db.document.source_document_runtime import direct_source_reference_owner
+            direct_source_reference_owner(self)
+        else:
+            self._standalone_object_reader()
+
+    def _bsl_value_isempty(self):
+        self._require_reference_owner()
+        return self.is_empty()
+
+    _bsl_proc_isempty = _bsl_value_isempty
+
+    def _bsl_value_uuid(self):
+        self._require_reference_owner()
+        return self.unique_identifier()
+
+    _bsl_proc_uuid = _bsl_value_uuid
 
     def unique_identifier(self):
         return BSLUUID(str(self.reference_uuid))

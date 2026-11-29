@@ -28,8 +28,28 @@ class CountPushdownTests(unittest.TestCase):
         with patch.object(relational_queries._Plan,'load',side_effect=AssertionError('materialization')):actual=self.query()
         self.assertEqual(actual._rows,((Decimal(3),),));self.assertEqual(actual._rows,expected._rows)
         self.assertEqual(actual._columns,expected._columns)
-        self.vm.execute('Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Products");S=Q.Execute().Select();S.Next();Message(S.N);')
+        program = 'Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Products");S=Q.Execute().Select();S.Next();Message(S.N);'
+        plan = self.vm.prepare(program)
+        trace = []
+        connection = self.context.backend._read_handle.connection
+        connection.set_trace_callback(trace.append)
+        try:
+            with patch.object(relational_queries._Plan, 'load', side_effect=AssertionError('materialization')):
+                self.vm.execute_prepared(plan)
+        finally:
+            connection.set_trace_callback(None)
         self.assertEqual(self.output,['3'])
+        self.assertEqual(len(trace), 1, trace)
+        self.assertTrue(trace[0].startswith('SELECT COUNT(*) '), trace)
+
+        from yadinassi import Interpreter
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        other = Interpreter(database_context=self.context)
+        self.addCleanup(other.close)
+        other.set_variable('q', self.vm.variables['q'])
+        with patch.object(queries.BSLQuery, 'execute', side_effect=AssertionError('foreign query executed')):
+            with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                other.execute('Q.Execute()')
     def test_empty_and_duplicate_payload_values(self):
         table=self.table();self.sql('UPDATE '+table+' SET description=?',('same',))
         self.assertEqual(self.query()._rows,((Decimal(3),),))
