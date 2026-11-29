@@ -62,6 +62,30 @@ class BSLEnumManager(BSLObject):
         if key in self._named: return self._named[key]
         return super().get_member(name)
 
+    __getitem__ = get_member
+
+    def _bsl_value_count(self):
+        from yadinassi.execution.direct.python_direct_transactions import require_enum_manager
+        require_enum_manager(self)
+        return self.count()
+
+    _bsl_proc_count = _bsl_value_count
+
+    def _bsl_value_get(self, index):
+        from yadinassi.execution.direct.python_direct_transactions import require_enum_manager
+        require_enum_manager(self)
+        return self.get(index)
+
+    _bsl_proc_get = _bsl_value_get
+
+    def _bsl_value_indexof(self, value):
+        from yadinassi.execution.direct.python_direct_transactions import require_enum_manager
+        require_enum_manager(self)
+        return self.index_of(value)
+
+    _bsl_proc_indexof = _bsl_value_indexof
+
+
     def get_method(self,name):
         fn={'count':self.count,'количество':self.count,'get':self.get,'получить':self.get,
             'indexof':self.index_of,'индекс':self.index_of,'emptyref':lambda:self._empty,
@@ -96,7 +120,14 @@ class BSLEnumerations(BSLObject):
         if type(name) is not str: raise TypeError('enumeration name requires String')
         return self.get_member(name)
 
+    __getitem__ = get_index
+
     def set_index(self,name,value): raise ValueError('enumerations are read-only')
+
+    def _owns_manager(self, value):
+        return (type(value) is BSLEnumManager
+                and value._value_type.snapshot is self.metadata
+                and self._managers.get(value._value_type.name.casefold()) is value)
 
     def resolve_type(self,name):
         if type(name) is not str: return None

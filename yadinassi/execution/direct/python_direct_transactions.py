@@ -124,6 +124,16 @@ def require_manager_family(catalogs, *, documents=None):
     owner.check_catalog_family()
 
 
+def require_enum_manager(value):
+    owner = _ROOT_OWNER.get()
+    if type(owner) is not _Owner:
+        raise BoundaryViolation('unregistered or foreign database receiver')
+    owner.check_origin()
+    enums = owner.vm._metadata._enumerations
+    if enums is None or not enums._owns_manager(value):
+        raise BoundaryViolation('unregistered or foreign database receiver')
+
+
 def require_preparation_origin(backend,*,expected=None):
     owner=_ROOT_OWNER.get()
     if owner is None and expected is None:raise BackendError("unsupported")

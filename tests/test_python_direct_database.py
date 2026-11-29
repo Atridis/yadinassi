@@ -309,6 +309,61 @@ Procedure ReplaceRef(R) R=Undefined; EndProcedure''')
         self.assertIs(self.vm.variables['mode'],DocumentWriteMode.POSTING)
         self.assertTrue(self.vm.variables['d'].is_new())
 
+    def test_standalone_enum_and_mode_fields_are_readonly_and_rebound(self):
+        from yadinassi.db.document.document_posting_values import DocumentWriteMode
+        from yadinassi.db.metadata.enumerations import BSLEnumManager
+
+        source = ('E = Enums.Units; Value = Перечисления.Units.Piece; '
+                  'R = E.Piece; Mode = РежимЗаписиДокумента.Проведение;')
+        plan = self.vm.prepare(source)
+        for vm in (self.vm, self.interpreter()):
+            vm.execute(source)
+            vm.execute_prepared(plan)
+            self.assertIs(vm.variables['value'], vm.variables['r'])
+            self.assertIs(vm.variables['mode'], DocumentWriteMode.POSTING)
+            for target in ('Enums.Units', 'E.Piece', 'DocumentWriteMode.Posting'):
+                with self.subTest(target=target), self.assertRaisesRegex(BSLRuntimeError, 'read-only'):
+                    vm.execute(f'{target} = Undefined;')
+            with self.assertRaises(BSLRuntimeError):
+                vm.execute('Secret = E._values;')
+            live = vm.variables['e']
+            vm.variables['unissued'] = BSLEnumManager(live._metadata, live._value_type.snapshot)
+            with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                vm.execute('X = Unissued.Piece;')
+
+    def test_standalone_enum_collection_operations_preserve_identity_and_order(self):
+        from yadinassi.db.metadata.enumerations import BSLEnumManager
+
+        source = (
+            'E = Enums.Units; N = E.Количество(); P = E.Get(0); '
+            'Q = E[1]; I = E.Индекс(E.Pack); Out = New Array; '
+            'For Each V In E Do Out.Add(V); EndDo;')
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                vm = self.vm
+                if prepared:
+                    vm.execute_prepared(vm.prepare(source))
+                else:
+                    vm.execute(source)
+                values = vm.variables
+                self.assertEqual((values['n'], values['i']), (2, 1))
+                self.assertIs(values['p'], values['e'].get_member('Piece'))
+                self.assertIs(values['q'], values['e'].get_member('Pack'))
+                self.assertIs(values['out'][0], values['p'])
+                self.assertIs(values['out'][1], values['q'])
+                self.assertEqual(len(values['out']), 2)
+        other = self.interpreter()
+        other.execute('Foreign = Enums.Units.Piece;')
+        vm.variables['foreign'] = other.variables['foreign']
+        with self.assertRaisesRegex(BSLRuntimeError, 'another type or application'):
+            vm.execute('E.IndexOf(Foreign)')
+        live = vm.variables['e']
+        vm.variables['unissued'] = BSLEnumManager(live._metadata, live._value_type.snapshot)
+        for text in ('Unissued.Count()', 'Unissued.Get(0)', 'Unissued[0]',
+                     'For Each V In Unissued Do EndDo;'):
+            with self.subTest(text=text), self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                vm.execute(text)
+
     def test_foreign_document_receiver_denied(self):
         self.vm.execute('D=Documents.Receipt.CreateDocument();')
         other=Interpreter(database_context=self.context);self.addCleanup(other.close)

@@ -31,6 +31,8 @@ class _DocumentWriteModes(BSLObject):
         return super().get_member(name)
 
 
+    __getitem__ = get_member
+
 DOCUMENT_WRITE_MODES = _DocumentWriteModes()
 MAX_BUFFER_BYTES = 16 * 1024 * 1024
 

@@ -204,10 +204,13 @@ class CatalogBoundary:
         elif kind is BSLEnumerations:
             if value is self.vm._metadata._enumerations:return
             owner=None
-        elif kind is BSLEnumManager or kind is BSLEnumReference:
-            enum_type=value._value_type if kind is BSLEnumManager else value.value_type
+        elif kind is BSLEnumManager:
             enums=self.vm._metadata._enumerations
-            if enums is not None and enum_type.snapshot is enums.metadata:return
+            if enums is not None and enums._owns_manager(value):return
+            owner=None
+        elif kind is BSLEnumReference:
+            enums=self.vm._metadata._enumerations
+            if enums is not None and value.value_type.snapshot is enums.metadata:return
             owner=None
         elif kind is BSLQuery: owner=value._catalogs
         elif kind is BSLTempTablesManager:
@@ -619,7 +622,7 @@ class CatalogBoundary:
         elif name=='__setitem__':
             function=value.set if type(value) in (BSLFixedArray, BSLMap, BSLFixedMap, BSLFixedStructure) else lambda index,new:value.set_index(index,new)
         elif name=='__iter__':
-            if type(value) not in (BSLArray, BSLFixedArray, BSLStructure, BSLFixedStructure, BSLMap, BSLFixedMap, BSLValueList, BSLCollectionIndex, BSLCollectionIndexes, BSLInformationRegisterRecordSet, BSLCatalogSection, BSLDocumentLines, BSLBinaryDataBuffer) and id(value) not in ITERABLE_IDS and not any(type(value) is kind for kind in _DOM_LISTS):
+            if type(value) not in (BSLArray, BSLFixedArray, BSLStructure, BSLFixedStructure, BSLMap, BSLFixedMap, BSLValueList, BSLCollectionIndex, BSLCollectionIndexes, BSLInformationRegisterRecordSet, BSLCatalogSection, BSLDocumentLines, BSLBinaryDataBuffer, BSLEnumManager) and id(value) not in ITERABLE_IDS and not any(type(value) is kind for kind in _DOM_LISTS):
                 raise BoundaryViolation('direct database iterator not connected')
             function=lambda:iter(value)
         else:
