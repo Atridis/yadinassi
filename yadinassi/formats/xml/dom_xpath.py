@@ -1,4 +1,5 @@
 """Measured default DOM XPath iterator and namespace resolver, in process only."""
+from yadinassi.execution.direct.python_direct_xml_ownership import detached_event_slot
 from .dom_nodes import BSLDOMDocument, _node, K
 from yadinassi.streams.file_io import _FileMethods, _methods
 from .xml_writer import _name, _text, _XML_URI
@@ -35,6 +36,11 @@ class BSLDOMXPathResult(_FileMethods):
     def iterate_next(self):
         if self._index == len(self._nodes): return None
         result = self._nodes[self._index]; self._index += 1; return result
+
+
+    __getitem__ = get_member
+    _bsl_value_iteratenext = _bsl_proc_iteratenext = detached_event_slot(iterate_next)
+    _bsl_value_next = _bsl_proc_next = _bsl_value_iteratenext
 
 
 def evaluate_xpath(document, expression, context, resolver):

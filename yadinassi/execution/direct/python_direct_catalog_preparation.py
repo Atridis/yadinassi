@@ -50,6 +50,19 @@ class _PreparationMessage(BSLUserMessage):
             self._owner._check()
 
 
+class _PreparationFieldReader:
+    __slots__ = ('boundary', 'receiver')
+
+    def __init__(self, boundary, receiver):
+        self.boundary, self.receiver = boundary, receiver
+
+    def __getitem__(self, key):
+        value = self.receiver[key]
+        if type(value) is BSLCatalogReference or type(value) is BSLCatalogSection:
+            return self.boundary._adopt(value)
+        return value
+
+
 class CatalogPreparationBoundary(BoundaryContext):
     def __init__(self, vm):
         super().__init__()
@@ -203,7 +216,7 @@ class CatalogPreparationBoundary(BoundaryContext):
         if ((kind is BSLCatalogObject or kind is BSLCatalogSectionRow)
                 and not write):
             self._receiver(value)
-            return value
+            return _PreparationFieldReader(self, value)
         if kind is ReferenceCursor and not write and value.boundary is self:
             return value
         if kind is _PreparationMessage and value._owner is self:

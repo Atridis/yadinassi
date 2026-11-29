@@ -21,6 +21,8 @@ from yadinassi.formats.json.json_processing import (
 )
 from yadinassi.formats.json.json_dates import BSLJSONSerializerSettings, JSON_DATE_FORMATS, JSON_DATE_WRITING_VARIANTS
 from yadinassi.formats.regex.regex_functions import BSLRegexGroup, BSLRegexResult
+from yadinassi.formats.xml.dom_nodes import DOM_NODE_FIELD_IDS, DOM_NODE_TYPES
+from yadinassi.formats.xml.dom_xpath import BSLDOMXPathResult
 from yadinassi.formats.xml.xml_io import BSLXMLReader, XML_NODE_TYPES
 from yadinassi.formats.xml.xml_writer import BSLXMLWriter
 from yadinassi.formats.xml.xml_processing import XML_STRING_PROCESSING
@@ -117,6 +119,15 @@ _QUALIFIER_PROPERTY_TYPES = frozenset(map(id, (
 )))
 
 
+def _explicit_sqlite_extension(context):
+    # Attached SQLite stays attached when the caller deliberately enables
+    # Python extensions. The admitted native classes still own their operations.
+    return (isinstance(context, CatalogBoundary)
+            and getattr(context, '_register_root', None) is not None
+            and getattr(context, '_direct_transaction_owner', None) is not None
+            and context.vm.allow_extensions)
+
+
 def property_receiver(context, value, *, write=False, key=None):
     kind = type(value)
     if value is None or value is NULL:
@@ -135,6 +146,11 @@ def property_receiver(context, value, *, write=False, key=None):
             else:
                 from yadinassi.execution.direct.source.python_direct_source_xdto_json import get
             return _TypedFieldReader(get, context, value)
+    if id(kind) in DOM_NODE_FIELD_IDS or kind is BSLDOMXPathResult or value is DOM_NODE_TYPES:
+        if isinstance(context, CatalogBoundary) and context.policy is None and context.vm.database_context is None:
+            if write and (kind is BSLDOMXPathResult or value is DOM_NODE_TYPES):
+                raise ValueError('Результат XPath доступен только для чтения')
+            return value
     if kind is BSLXMLReader:
         if getattr(context, '_verify_context', True):
             context._check()
@@ -171,8 +187,12 @@ def property_receiver(context, value, *, write=False, key=None):
         return value
     if value is XML_STRING_PROCESSING:
         raise ValueError('XML string processing exposes no properties: ' + (key or ''))
-    if value is XML_NODE_TYPES and not write and getattr(context, '_verify_context', True) is False:
-        return value
+    if value is XML_NODE_TYPES and not write:
+        if getattr(context, '_verify_context', True) is False:
+            return value
+        if (isinstance(context, CatalogBoundary) and context.policy is None
+                and context.vm.allow_extensions and context.vm.database_context is None):
+            return value
     if value is CHARS or kind is _DirectStructure or kind is BSLKeyAndValue:
         return value
     if kind is BSLRegexGroup or kind is BSLRegexResult or kind is BSLSearchDirections:
@@ -245,6 +265,13 @@ def property_receiver(context, value, *, write=False, key=None):
                     context._enums().check(value)
                 raise ValueError('metadata is read-only')
             return _ConfigurationDeclaration(context, value)
+    if kind is BSLEnumerations or kind is BSLEnumManager:
+        if (isinstance(context, CatalogBoundary) and context.policy is None
+                and context.vm.database_context is not None):
+            context._catalog_owner(value, verify=False)
+            if write:
+                raise ValueError('enumerations are read-only')
+            return value
     if kind is BSLUserMessage:
         from yadinassi.execution.direct import python_direct_user_messages as messages
         from yadinassi.execution.direct.python_direct_services import ServicesBoundary
@@ -273,6 +300,27 @@ def property_receiver(context, value, *, write=False, key=None):
                 return _BoundFieldWrite(set_member(context, value, key))
             from yadinassi.execution.direct.source.python_direct_source_xdto import get
             return _TypedFieldReader(get, context, value)
+        if kind is BSLXDTODataObject:
+            from yadinassi.formats.xml.xdto_io import is_file_factory
+            if is_file_factory(value._factory):
+                return value
+        if not write:
+            from yadinassi.formats.xml.xdto_io import is_file_factory
+            from yadinassi.formats.xml.xdto_values import file_metadata_field
+            if value is XML_FORMS:
+                return _TypedFieldReader(file_metadata_field, None, value)
+            if kind is BSLXDTOFactory:
+                owner = value
+            elif kind is BSLXDTOValueType or kind is BSLXDTOObjectType or kind is BSLXDTODataValue:
+                owner = value._factory
+            elif kind is BSLXDTOProperty:
+                owner = value._type._factory
+            elif kind is BSLXDTOPackage:
+                owner = getattr(value, '_file_owner', None)
+            else:
+                owner = None
+            if is_file_factory(owner):
+                return _TypedFieldReader(file_metadata_field, None, value)
     if kind is SourceManagers or kind is SourceConstants:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
@@ -312,17 +360,20 @@ def property_receiver(context, value, *, write=False, key=None):
             raise ValueError('Поля выборки недоступны для записи')
         return value
     if ((kind is BSLCatalogReference or kind is BSLDocumentReference)
-            and getattr(context, '_known_method_db', False) and context.policy is None):
+            and context.policy is None
+            and (getattr(context, '_known_method_db', False) or _explicit_sqlite_extension(context))):
         if write:
             value._require_reference_owner()
             raise ValueError('Поля ссылки недоступны для записи')
         return value
-    if ((kind is BSLCatalogObject or kind is BSLDocumentObject)
-            and getattr(context, '_known_method_db', False) and context.policy is None):
-        context._catalog_owner(value, verify=False)
-        return value
+    if (kind is BSLCatalogObject or kind is BSLDocumentObject) and context.policy is None:
+        fast = getattr(context, '_known_method_db', False)
+        if fast or _explicit_sqlite_extension(context):
+            context._catalog_owner(value, verify=not fast)
+            return value
     if ((kind is BSLCatalogSectionRow or kind is BSLDocumentLine)
-            and getattr(context, '_known_method_db', False) and context.policy is None):
+            and context.policy is None
+            and (getattr(context, '_known_method_db', False) or _explicit_sqlite_extension(context))):
         value._section._require_direct_owner()
         return value
     if kind is BSLQueryResultSelection and not write and getattr(context, '_known_method_db', False):
@@ -364,6 +415,11 @@ def property_receiver(context, value, *, write=False, key=None):
             return _ModuleFieldRead(context, value)
     from yadinassi.execution.direct.python_direct_catalog_preparation import CatalogPreparationBoundary
     from yadinassi.execution.direct.python_direct_form_events import ProductEventBoundary
+    if type(context) is ProductEventBoundary:
+        if write and value is context.receiver:
+            return _BoundFieldWrite(context.resolve_set_member(value, key))
+        if not write and context._controls.get(id(value)) is value:
+            return _TypedFieldReader(ProductEventBoundary.get_member, context, value)
     if type(context) is CatalogPreparationBoundary or type(context) is ProductEventBoundary:
         return context.preparation_properties(value, write=write)
     source_field = getattr(context, '_source_storage_field', None)

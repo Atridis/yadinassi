@@ -8,6 +8,7 @@ from decimal import Decimal
 from enum import Enum
 from yadinassi.types.values import BSLObject
 from yadinassi.streams.file_io import _FileMethods, _methods
+from yadinassi.execution.direct.python_direct_xml_ownership import detached_event_slot
 from .xml_writer import _text, _name, _XML_URI, _XMLNS_URI
 
 MAX_NODES = 10000
@@ -62,6 +63,9 @@ class _NodeTypes(BSLObject):
             if name.casefold() in (x.casefold() for x in value.value): return value
         return super().get_member(name)
 
+    __getitem__ = get_member
+
+
 DOM_NODE_TYPES = _NodeTypes()
 K = BSLDOMNodeType
 
@@ -91,6 +95,9 @@ class BSLDOMNodeList(_FileMethods):
         return items[index] if index < len(items) else None
     def __iter__(self): return iter(tuple(self._items()))
     def __getitem__(self, index): return self.item(index)
+
+    _bsl_value_count = _bsl_proc_count = detached_event_slot(count)
+    _bsl_value_item = _bsl_proc_item = detached_event_slot(item)
 
 
 class BSLDOMElementList(BSLDOMNodeList):
@@ -128,6 +135,10 @@ class BSLDOMAttributeMap(BSLDOMNodeList):
         attr = self.get_named_item(*args)
         if attr is None: raise ValueError('DOM: атрибут не найден')
         return self._node.remove_attribute_node(attr)
+
+    _bsl_value_setnameditem = _bsl_proc_setnameditem = detached_event_slot(set_named_item)
+    _bsl_value_getnameditem = _bsl_proc_getnameditem = detached_event_slot(get_named_item)
+    _bsl_value_removenameditem = _bsl_proc_removenameditem = detached_event_slot(remove_named_item)
 
 
 class _DOMNode(_FileMethods):
@@ -177,6 +188,12 @@ class _DOMNode(_FileMethods):
         if key in ('textcontent', 'текстовоесодержимое'): return self.text_content()
         if key in ('baseuri', 'базовыйuri'): return ''
         return super().get_member(name)
+    def __getitem__(self, name):
+        return self.get_member(name)
+
+    def __setitem__(self, name, value):
+        self.set_member(name, value)
+
     def set_member(self, name, value):
         key = name.casefold()
         if key in ('nodevalue', 'значениеузла') and self._kind in _DATA_KINDS:
@@ -315,6 +332,20 @@ class _DOMNode(_FileMethods):
         return next((p for p,u in self._scope().items() if p and u == uri), '')
     def is_default_namespace(self, uri): return self.lookup_namespace_uri('') == _text(uri)
 
+    _bsl_value_appendchild = _bsl_proc_appendchild = detached_event_slot(append_child)
+    _bsl_value_issamenode = _bsl_proc_issamenode = detached_event_slot(is_same_node)
+
+    _bsl_value_haschildnodes = _bsl_proc_haschildnodes = detached_event_slot(has_child_nodes)
+    _bsl_value_hasattributes = _bsl_proc_hasattributes = detached_event_slot(has_attributes)
+    _bsl_value_insertbefore = _bsl_proc_insertbefore = detached_event_slot(insert_before)
+    _bsl_value_replacechild = _bsl_proc_replacechild = detached_event_slot(replace_child)
+    _bsl_value_removechild = _bsl_proc_removechild = detached_event_slot(remove_child)
+    _bsl_proc_normalize = detached_event_slot(normalize)
+    _bsl_value_lookupnamespaceuri = _bsl_proc_lookupnamespaceuri = detached_event_slot(lookup_namespace_uri)
+    _bsl_value_lookupprefix = _bsl_proc_lookupprefix = detached_event_slot(lookup_prefix)
+    _bsl_value_clonenode = _bsl_proc_clonenode = detached_event_slot(clone_node)
+    _bsl_value_isequalnode = _bsl_proc_isequalnode = detached_event_slot(is_equal_node)
+
 
 class BSLDOMElement(_DOMNode):
     _methods = dict(_DOMNode._methods, **_methods(
@@ -383,6 +414,16 @@ class BSLDOMElement(_DOMNode):
         prefix=_text(prefix);attr=self.get_attribute_node('xmlns:'+prefix if prefix else 'xmlns')
         if attr is not None and attr._uri==_XMLNS_URI:self.remove_attribute_node(attr)
 
+    _bsl_value_getattribute = _bsl_proc_getattribute = detached_event_slot(get_attribute)
+    _bsl_proc_setattribute = detached_event_slot(set_attribute)
+    _bsl_value_setnamespacemapping = _bsl_proc_setnamespacemapping = detached_event_slot(set_namespace_mapping)
+
+    _bsl_value_hasattribute = _bsl_proc_hasattribute = detached_event_slot(has_attribute)
+    _bsl_proc_removeattribute = detached_event_slot(remove_attribute)
+    _bsl_value_getattributenode = _bsl_proc_getattributenode = detached_event_slot(get_attribute_node)
+    _bsl_value_setattributenode = _bsl_proc_setattributenode = detached_event_slot(set_attribute_node)
+    _bsl_value_removeattributenode = _bsl_proc_removeattributenode = detached_event_slot(remove_attribute_node)
+    _bsl_value_getelementbytagname = _bsl_proc_getelementbytagname = detached_event_slot(get_elements)
 
 
 class BSLDOMAttribute(_DOMNode):
@@ -428,6 +469,13 @@ class _CharacterData(_DOMNode):
         if size>2*MAX_UNITS:raise ValueError('DOM: превышен предел текста')
         self._set_data((raw[:a]+value.encode('utf-16-le')+raw[b:]).decode('utf-16-le'))
 
+    _bsl_proc_appenddata = detached_event_slot(append_data)
+    _bsl_proc_insertdata = detached_event_slot(insert_data)
+    _bsl_proc_deletedata = detached_event_slot(delete_data)
+    _bsl_proc_replacedata = detached_event_slot(replace_data)
+    _bsl_value_substringdata = _bsl_proc_substringdata = detached_event_slot(substring_data)
+
+
 class BSLDOMText(_CharacterData):
     _methods=dict(_CharacterData._methods, **_methods(('split_text',True,'SplitText РазделитьТекст')))
     def get_member(self,name):
@@ -446,6 +494,9 @@ class BSLDOMText(_CharacterData):
         if self._parent is not None:
             rows=self._parent._children;rows.insert(rows.index(self)+1,new);new._parent=self._parent
         self._data=left;return None
+
+    _bsl_value_splittext = _bsl_proc_splittext = detached_event_slot(split_text)
+
 
 class BSLDOMCDATASection(_CharacterData): pass
 class BSLDOMComment(_CharacterData): pass
@@ -488,6 +539,10 @@ class BSLDOMDocument(_DOMNode):
         from .dom_xpath import evaluate_xpath
         return evaluate_xpath(self, expression, context, resolver)
     def create_element(self,*args):return _make(self,K.ELEMENT,*_named(args))
+    _bsl_value_evaluatexpathexpression = _bsl_proc_evaluatexpathexpression = detached_event_slot(evaluate_xpath_expression)
+    _bsl_value_createelement = _bsl_proc_createelement = detached_event_slot(create_element)
+    _bsl_value_createitem = _bsl_proc_createitem = _bsl_value_createelement  # СоздатьЭлемент
+
     def create_attribute(self,*args):return _make(self,K.ATTRIBUTE,*_named(args))
     def create_text_node(self,value):return _make(self,K.TEXT,data=_text(value))
     def create_comment(self,value):return _make(self,K.COMMENT,data=_text(value))
@@ -500,9 +555,19 @@ class BSLDOMDocument(_DOMNode):
         return _copy_into(node,self,deep)
     def get_elements(self,*args):return BSLDOMElementList(self,args)
 
+    _bsl_value_createtextnode = _bsl_proc_createtextnode = detached_event_slot(create_text_node)
+    _bsl_value_createcdatasection = _bsl_proc_createcdatasection = detached_event_slot(create_cdata_section)
+    _bsl_value_createcomment = _bsl_proc_createcomment = detached_event_slot(create_comment)
+    _bsl_value_createprocessinginstruction = _bsl_proc_createprocessinginstruction = detached_event_slot(create_processing_instruction)
+    _bsl_value_createdocumentfragment = _bsl_proc_createdocumentfragment = detached_event_slot(create_document_fragment)
+    _bsl_value_createattribute = _bsl_proc_createattribute = detached_event_slot(create_attribute)
+    _bsl_value_importnode = _bsl_proc_importnode = detached_event_slot(import_node)
+    _bsl_value_getelementbytagname = _bsl_proc_getelementbytagname = detached_event_slot(get_elements)
+
 
 _NODE_CLASSES=(BSLDOMDocument,BSLDOMElement,BSLDOMAttribute,BSLDOMText,BSLDOMCDATASection,BSLDOMComment,BSLDOMProcessingInstruction,BSLDOMDocumentFragment)
 _CLASS_BY_KIND=dict(zip((K.DOCUMENT,K.ELEMENT,K.ATTRIBUTE,K.TEXT,K.CDATA,K.COMMENT,K.PI,K.FRAGMENT),_NODE_CLASSES))
+DOM_NODE_FIELD_IDS = frozenset(map(id, _NODE_CLASSES))
 _TYPE_NAMES=dict(zip(_NODE_CLASSES,('ДокументDOM','ЭлементDOM','АтрибутDOM','ТекстDOM','СекцияCDATADOM','КомментарийDOM','ИнструкцияОбработкиDOM','ФрагментДокументаDOM')))
 _DATA_KINDS=(K.TEXT,K.CDATA,K.COMMENT,K.PI,K.ATTRIBUTE)
 _DEFAULT_NAMES={K.TEXT:'#text',K.CDATA:'#cdata-section',K.COMMENT:'#comment',K.FRAGMENT:'#document-fragment'}

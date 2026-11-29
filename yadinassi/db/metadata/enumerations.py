@@ -86,6 +86,13 @@ class BSLEnumManager(BSLObject):
     _bsl_proc_indexof = _bsl_value_indexof
 
 
+    def _bsl_value_emptyref(self):
+        from yadinassi.execution.direct.python_direct_transactions import require_enum_manager
+        require_enum_manager(self)
+        return self._empty
+
+    _bsl_proc_emptyref = _bsl_value_emptyref
+
     def get_method(self,name):
         fn={'count':self.count,'количество':self.count,'get':self.get,'получить':self.get,
             'indexof':self.index_of,'индекс':self.index_of,'emptyref':lambda:self._empty,

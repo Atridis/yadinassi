@@ -2,6 +2,7 @@
 import copy
 from functools import wraps
 from enum import Enum
+from weakref import WeakSet
 from .xdto_values import *
 from .xdto_schema import load_schemas,_xml_tree,MAX_SCHEMA_BYTES
 from yadinassi.streams.file_io import _FileMethods,_methods
@@ -40,6 +41,27 @@ def _allocation_transaction(method):
     return run
 
 
+_FILE_FACTORIES = WeakSet()
+
+
+def is_file_factory(factory):
+    return type(factory) is BSLXDTOFactory and factory in _FILE_FACTORIES
+
+
+def _file_factory_slot(method, source=None, *, value=False):
+    @property
+    def bind(factory):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation, SOURCE_FRAME
+        if SOURCE_FRAME.get() is not None:
+            if source is not None:
+                from yadinassi.execution.direct.source.python_direct_source_xdto import bind_native_method
+                return bind_native_method(factory, source, require_value=value)
+        elif is_file_factory(factory):
+            return method.__get__(factory)
+        raise BoundaryViolation('XDTO method requires the owning factory boundary')
+    return bind
+
+
 class BSLXDTOFactory(_FileMethods):
     _methods=_methods(('type',True,'Type Тип'),('create',True,'Create Создать'),
         ('read_xml',True,'ReadXML ПрочитатьXML'),('write_xml',False,'WriteXML ЗаписатьXML'),
@@ -75,6 +97,11 @@ class BSLXDTOFactory(_FileMethods):
             return BSLXDTODataObject(kind)
         if len(args)!=1:raise TypeError('XDTO: требуется значение')
         return BSLXDTODataValue(kind,args[0])
+    _bsl_value_type = _file_factory_slot(type, 'type', value=True)
+    _bsl_proc_type = _file_factory_slot(type, 'type')
+    _bsl_value_create = _file_factory_slot(create, 'create', value=True)
+    _bsl_proc_create = _file_factory_slot(create, 'create')
+
     def _value(self,value):
         if not (type(value) is BSLXDTODataObject or type(value) is BSLXDTODataValue) or value._factory is not self:raise TypeError('XDTO: ожидается значение этой фабрики')
         return value
@@ -253,8 +280,48 @@ class BSLXDTOFactory(_FileMethods):
         reader.__dict__.update(staged.__dict__);return result
 
 
+    def _read_file_factory_xml(self, reader, kind=None):
+        _reject_live_codec(reader)
+        return self.read_xml(reader, kind)
+
+    def _write_file_factory_xml(self, writer, value, *options):
+        _reject_live_codec(writer)
+        return self.write_xml(writer, value, *options)
+
+    def _read_file_factory_json(self, reader, kind=None):
+        _reject_live_codec(reader)
+        return self.read_json(reader, kind)
+
+    def _write_file_factory_json(self, writer, value, type_assignment=None):
+        _reject_live_codec(writer)
+        return self.write_json(writer, value, type_assignment)
+
+    _bsl_value_readxml = _bsl_proc_readxml = _file_factory_slot(_read_file_factory_xml)
+    _bsl_proc_writexml = _file_factory_slot(_write_file_factory_xml)
+    _bsl_value_readjson = _bsl_proc_readjson = _file_factory_slot(_read_file_factory_json)
+    _bsl_proc_writejson = _file_factory_slot(_write_file_factory_json)
+
+
+def _reject_live_codec(codec):
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+    from yadinassi.execution.direct.python_direct_xml_ownership import reject_source_owned
+    reject_source_owned(codec)
+    if ((type(codec) is BSLXMLWriter and codec._stream is not None)
+            or (type(codec) is BSLJSONWriter and codec._file is not None)):
+        raise BoundaryViolation('XDTO file factory requires a detached string writer')
+
+
 def create_xdto_factory(paths,packages=None):
-    factory=BSLXDTOFactory();load_schemas(factory,paths,packages);return factory
+    factory=BSLXDTOFactory()
+    load_schemas(factory,paths,packages)
+    factory._packages._file_owner = factory
+    for package in factory._packages:
+        package._file_owner = package._roots._file_owner = factory
+        for kind in package:
+            if type(kind) is BSLXDTOObjectType:
+                kind._properties._file_owner = factory
+    _FILE_FACTORIES.add(factory)
+    return factory
 
 
 # Definition-time admission data for the source-only scalar XDTO boundary.

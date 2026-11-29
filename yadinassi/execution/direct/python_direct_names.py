@@ -21,6 +21,7 @@ from yadinassi.types.type_qualifiers import (ALLOWED_SIGNS, ALLOWED_LENGTHS, DAT
     BSLAllowedSign, BSLAllowedLength, BSLDateFractions)
 from yadinassi.types.values import BSLType
 from yadinassi.types.error_info import ERROR_CATEGORIES
+from yadinassi.formats.xml.xdto_io import XML_FORMS
 from yadinassi.formats.json.json_dates import JSON_DATE_FORMATS, JSON_DATE_WRITING_VARIANTS
 from yadinassi.formats.json.json_processing import JSON_LINE_BREAKS, JSON_VALUE_TYPES
 
@@ -42,6 +43,7 @@ NAMES = MappingProxyType({
         (("dialogreturncode", "кодвозвратадиалога"), DIALOG_RETURN_CODES),
         (("xmlnodetype", "типузлаxml"), XML_NODE_TYPES),
         (("xmlspace", "пробельныесимволыxml"), XML_SPACES),
+        (("xmlform", "формаxml"), XML_FORMS),
         (XML_CLEANUP_ALIASES, XML_STRING_PROCESSING),
         (("xmlvalidationtype", "типпроверкиxml"), XML_VALIDATION_TYPES),
         (CHARS_ALIASES, CHARS),

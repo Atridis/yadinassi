@@ -1,5 +1,6 @@
 """DOM adapters for the existing bounded XML reader/writer, not new file authority."""
 import copy
+from yadinassi.execution.direct.python_direct_xml_ownership import detached_event_slot, reject_source_owned
 from yadinassi.streams.file_io import _FileMethods, _methods
 from .xml_io import BSLXMLReader, T
 from .xml_writer import BSLXMLWriter, BSLXMLWriterSettings, _XMLNS_URI
@@ -54,6 +55,13 @@ class BSLDOMBuilder(_FileMethods):
         except BaseException:
             reader._position, reader._attribute, reader._current = saved
             raise
+
+
+    def _read_detached(self, reader):
+        reject_source_owned(reader)
+        return self.read(reader)
+
+    _bsl_value_read = _bsl_proc_read = detached_event_slot(_read_detached)
 
 
 def _serialize(node, inherited_default=''):
@@ -118,3 +126,13 @@ class BSLDOMWriter(_FileMethods):
         staged.write_raw(text)
         stream = writer._stream
         writer.__dict__.update(staged.__dict__); writer._stream = stream
+
+    def _write_detached(self, node, writer):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.streams.text_streams import is_direct_sink
+        reject_source_owned(writer)
+        if type(writer) is BSLXMLWriter and writer._stream is not None and not is_direct_sink(writer, writer._stream):
+            raise BoundaryViolation('DOM writer sink requires its owning I/O boundary')
+        return self.write(node, writer)
+
+    _bsl_proc_write = detached_event_slot(_write_detached)
