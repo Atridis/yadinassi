@@ -19,6 +19,11 @@ class SourceCatalogModuleTests(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.path=Path(tmp.name)/'objects.sqlite'
     def run_body(self,module,body):
         out=[];app=SourceApplication(source(module,body),scratch_database=self.path,source_catalog_records=True,output=out.append);self.addCleanup(app.close);app.start();return app,out
+    def test_object_metadata_direct_in_both_languages(self):
+        _, out = self.run_body('', CREATE +
+            'Message(O.Metadata().Name); Message(O.Метаданные().Name); O.Metadata();')
+        self.assertEqual(out, ['Items', 'Items'])
+
     def test_beforewrite_persists_fields(self):
         _,out=self.run_body('Procedure BeforeWrite(Cancel) Description="before"; EndProcedure',CREATE+'O.Write(); Message(O.Ref.GetObject().Description);')
         self.assertEqual(out,['before'])

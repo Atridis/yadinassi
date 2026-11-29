@@ -73,3 +73,23 @@ class ValueTreeIntegerPositionsTests(unittest.TestCase):
                     else:
                         vm.execute(source)
                     self.assertEqual(vm.variables['r'], expected)
+
+    def test_tree_insert_uses_the_concrete_row_and_column_models(self):
+        setup = 'T=New ValueTree; C=T.Columns.Add("N"); A=T.Rows.Add(); A.N=7; '
+        cases = (
+            ('C2=T.Columns.Insert(0,"K"); R=T.Columns.Get(0).Name;', 'K', '_bsl_value_insert'),
+            ('B=T.Строки.Вставить(0); B.N=3; R=T.Rows.Get(0).N;', 3, '_bsl_value_insert'),
+        )
+        for code, expected, method in cases:
+            for prepared in (False, True):
+                with self.subTest(code=code, prepared=prepared):
+                    vm = Interpreter()
+                    self.addCleanup(vm.close)
+                    source = setup + code
+                    if prepared:
+                        plan = vm.prepare(source)
+                        self.assertIn('.' + method + '(', plan._plan.generated_source)
+                        vm.execute_prepared(plan)
+                    else:
+                        vm.execute(source)
+                    self.assertEqual(vm.variables['r'], expected)

@@ -233,6 +233,10 @@ def property_receiver(context, value, *, write=False, key=None):
         if isinstance(context, FormBoundary):
             context._check()
             return value
+    if kind is BSLFixedStructure and not write:
+        from yadinassi.execution.direct.python_direct_forms import FormBoundary
+        if isinstance(context, FormBoundary) and value is context.session._parameters:
+            return value
     if (kind is BSLStructure or kind is BSLFixedStructure) and isinstance(context, CatalogBoundary):
         if context.vm.allow_extensions and context.vm.database_context is None and context.policy is None:
             context._catalog_owner(value)

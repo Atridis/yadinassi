@@ -113,6 +113,16 @@ class SourceCatalogObject(BSLObject):
 
     _bsl_proc_isnew = _bsl_value_isnew
 
+    def _metadata(self, caller):
+        app, _ = self.authorize(caller)
+        return app.references.definition('Catalog', self.manager.name)[2]
+
+    def _bsl_value_metadata(self):
+        from yadinassi.execution.direct.source.python_direct_source_storage import record_caller
+        return self._metadata(record_caller(self))
+
+    _bsl_proc_metadata = _bsl_value_metadata
+
 
 class SourceCatalogSelection(BSLObject):
     def __init__(self,manager,rows):
@@ -184,9 +194,9 @@ class SourceCatalogCall:
             return receiver._next_row()
         if self.operation=='object':
             return receiver._current_object(caller, definition)
+        if self.operation=='metadata':return receiver._metadata(caller)
         receiver.authorize(caller)
         if self.operation=='new':return receiver.revision==0
-        if self.operation=='metadata':return app.references.definition('Catalog',manager.name)[2]
         if self.operation=='read':
             return read_object(caller,receiver)
         if self.operation=='write':

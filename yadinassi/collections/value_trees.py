@@ -426,6 +426,7 @@ class BSLValueTreeColumnCollection(BSLObject):
             row.cells[column] = default
         return column
 
+    _bsl_value_insert = _bsl_proc_insert = insert
     _bsl_value_insert_table_column_defaults = _bsl_proc_insert_table_column_defaults = insert
 
     def delete(self, column):
@@ -891,6 +892,8 @@ class BSLValueTreeRowCollection(BSLObject):
         self.items.insert(position, row)
         self.tree._all_rows[row] = None
         return row
+
+    _bsl_value_insert = _bsl_proc_insert = insert
 
     def move(self, row, offset):
         """Reorder this receiver only; validate everything before the single move."""

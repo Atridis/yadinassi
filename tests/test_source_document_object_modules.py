@@ -15,6 +15,11 @@ class SourceDocumentModuleTests(unittest.TestCase):
     setUp=document.SourceDocumentRecordTests.setUp
     def run_body(self,module,body='',sections=False):
         out=[];app=SourceApplication(package(module,body,sections),scratch_database=self.path,source_document_sections=sections,source_document_records=not sections,output=out.append);self.addCleanup(app.close);app.start();return app,out
+    def test_object_metadata_direct_in_both_languages(self):
+        _, out = self.run_body('', CREATE +
+            'Message(D.Metadata().Name); Message(D.Метаданные().Name); D.Metadata();')
+        self.assertEqual(out, ['Invoice', 'Invoice'])
+
     def test_initializer(self):
         _,out=self.run_body('Number="INIT";','D=Documents.Invoice.CreateDocument(); Message(D.Number);');self.assertEqual(out,['INIT'])
     def test_date_constructor_initializer_and_export_ru_en(self):
