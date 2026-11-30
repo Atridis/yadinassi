@@ -39,6 +39,22 @@ class DirectFixedReceiverFindTests(unittest.TestCase):
         vm.execute('G=New FixedArray(New Array);F=G;')
         vm.execute_prepared(plan);self.assertEqual(vm.variables['r'],0);self.assertIsNone(vm.variables['q'])
 
+    def test_explicit_find_capture_leaves_ordinary_array_calls_direct(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('A=New Array; A.Add(3); A.Add(4); F=New FixedArray(A);')
+        plan = vm.prepare('Saved=F.Найти; R=Saved(4); N=F.Find(3); M=A.Find(4);')
+        generated = plan._plan.generated_source
+        self.assertIn('f._bsl_value_find(3)', generated)
+        self.assertIn('a._bsl_value_find(4)', generated)
+        with patch.object(type(vm.variables['a']), '__iter__',
+                          side_effect=AssertionError('Array.Find must read the list directly')):
+            vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[key] for key in ('r', 'n', 'm')], [1, 0, 1])
+        vm.execute('F=New FixedArray(New Array);')
+        self.assertEqual(vm.execute('Saved(4)'), 1)
+        self.assertIsNone(vm.execute('F.Find(4)'))
+
     def test_direct_payload_cycles_and_foreign_elements_no_hooks(self):
         vm=Interpreter();vm.execute(SETUP);seen=[]
         class Evil:

@@ -16,6 +16,13 @@ def owns(value,name):
     return type(value) is _FIXED and type(name) is str and name.casefold() in ('find','найти')
 
 
+def capture(boundary, receiver, spelling):
+    if not owns(receiver, spelling):
+        raise ValueError('Поле объекта не обнаружено: ' + spelling)
+    _check(boundary, receiver)
+    return HostFunction(spelling, MethodType(_FIND, receiver))
+
+
 def _check(boundary,value):
     if boundary._verify_context:boundary._check()
     for cls,mro,entries in _ABI:

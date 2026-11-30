@@ -1,7 +1,7 @@
 """Concrete UserMessage effects and the supported retained operations."""
 from ..direct_python_ast import call, literal, name
 from yadinassi.execution.direct.python_direct_user_messages import bind_message_operation, bind_captured_message
-from yadinassi.types.values import HostFunction
+from yadinassi.types.values import BSLFixedArray, HostFunction
 from types import MethodType
 
 def _bind_saved_operation(context, value, name, *, require_value=False, omitted=(), argument_count):
@@ -18,6 +18,14 @@ def _bind_saved_operation(context, value, name, *, require_value=False, omitted=
         if type(value.function.__self__) is PlainArray:
             from yadinassi.execution.direct.python_direct_plain_array import bind_array_method
             return bind_array_method(context, value, require_value=require_value, omitted=omitted)
+        if type(value.function.__self__) is BSLFixedArray:
+            from ..direct_collections import _host_omission_error
+            from yadinassi.execution.direct.python_direct_fixed_find import captured
+            if omitted:
+                _host_omission_error()
+            bound = captured(context, value, require_value=require_value)
+            if bound is not None:
+                return bound
     return bind_captured_message(context, value, name, require_value=require_value, omitted=omitted)
 
 

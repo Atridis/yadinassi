@@ -41,7 +41,7 @@ class PlainArray(list, DirectMethodNames):
 
     def _bsl_proc_find(self,value):
         if type(value) in (int,Decimal):
-            for index,item in enumerate(self):
+            for index,item in enumerate(list.__iter__(self)):
                 if type(item) in (int,Decimal) and item==value:
                     return index
             return None

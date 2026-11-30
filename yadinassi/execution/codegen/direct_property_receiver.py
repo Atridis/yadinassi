@@ -146,6 +146,9 @@ def property_receiver(context, value, *, write=False, key=None):
     if kind is PlainArray and not write:
         from yadinassi.execution.direct.python_direct_plain_array import capture_array_method
         return _TypedFieldReader(capture_array_method, context, value)
+    if kind is BSLFixedArray and not write:
+        from yadinassi.execution.direct.python_direct_fixed_find import capture
+        return _TypedFieldReader(capture, context, value)
     if kind is PlainMap or kind is Promise:
         raise ValueError('Поле объекта не обнаружено')
     if kind is CallbackDescription:
