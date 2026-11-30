@@ -10,6 +10,12 @@ _COLUMN_PARAMETERS = ('name', 'value_type', 'title', 'width')
 _LIST_PARAMETERS = ('value', 'presentation', 'check')
 
 
+def _unpack_group(node):
+    while type(node) is b.Group:
+        node = node.expression
+    return node
+
+
 def invalid_file_arguments():
     raise TypeError('Пропуск обязательного аргумента или неверное количество аргументов OpenFile')
 
@@ -100,9 +106,11 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation, *, re
         return call(target, emit.expr(arguments[0]), title=emit.expr(arguments[2]),
                     width=emit.expr(arguments[3]))
     # Table Columns.Add/Insert defaults come from the concrete Python method.
-    root = receiver
-    while type(root) is b.Group:
-        root = root.expression
+    root = _unpack_group(receiver)
+    owner = _unpack_group(root.object) if type(root) is b.Attribute else None
+    stored_receiver = type(root) is b.Name or (
+        type(owner) is b.Name and not emit.owned and emit.implicit_self(owner.name.casefold())
+    )
     if (operation in ('add', 'insert') and type(root) is b.Attribute
             and root.name.casefold() in ('columns', 'колонки')):
         parameters = _COLUMN_PARAMETERS
@@ -130,7 +138,7 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation, *, re
         return call(attr(receiver_expr(), prefix + 'fillvalues_table_defaults'), emit.expr(arguments[0]))
     # Native table projections select columns while leaving rows at default.
     if operation == 'copy' and len(arguments) == 2 and tuple(omitted) == (0,):
-        if type(receiver) is not b.Name:
+        if not stored_receiver:
             return call('_InvalidOmissions')
         target = attr(receiver_expr(), prefix + 'copy_columns_only')
         return call(target, columns=emit.expr(arguments[1]))
@@ -181,14 +189,15 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation, *, re
         if tuple(omitted) == tuple(range(count, len(arguments))):
             target = attr(receiver_expr(), prefix + 'openstream_defaults')
             return call(target, *(emit.expr(arg) for arg in arguments[:count]))
-    # A named receiver can be either a ValueList or an alias of Columns.
-    if type(root) is not b.Name or operation not in ('add', 'insert'):
+    # A named or directly exported value can be a ValueList or a Columns alias.
+    # A factory call is still rejected before evaluating the receiver.
+    if not stored_receiver or operation not in ('add', 'insert'):
         return call('_InvalidOmissions')
     insert = operation == 'insert'
     if (insert and 0 in omitted) or len(arguments) > len(_COLUMN_PARAMETERS) + insert:
         return call('_InvalidOmissions')
     positions = tuple(i for i in range(len(arguments)) if i not in omitted)
-    if (not insert and positions == (0, 2) and type(arguments[2]) is b.Literal
+    if (type(root) is b.Name and not insert and positions == (0, 2) and type(arguments[2]) is b.Literal
             and type(arguments[2].value) is bool):
         # A Boolean in the third slot here can be ValueList.Check, not
         # ValueTableColumn.Title. Keep that native signature direct.

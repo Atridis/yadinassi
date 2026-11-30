@@ -242,6 +242,9 @@ def property_receiver(context, value, *, write=False, key=None):
             context._check()
             return value
     if kind is BSLFixedStructure and not write:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            return value
         from yadinassi.execution.direct.python_direct_forms import FormBoundary
         if isinstance(context, FormBoundary) and value is context.session._parameters:
             return value
@@ -251,9 +254,15 @@ def property_receiver(context, value, *, write=False, key=None):
             return value
     # Explicit Python embedding can use the same concrete immutable metadata
     # values. No other verified mode receives an additional property protocol.
-    if id(kind) in _QUALIFIER_PROPERTY_TYPES:
+    if kind is BSLTypeDescription or id(kind) in _QUALIFIER_PROPERTY_TYPES:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            if write:
+                raise ValueError('source type qualifiers are read-only')
+            return value
         vm = getattr(context, 'vm', None)
-        if vm is not None and vm.allow_extensions and vm.database_context is None:
+        if (kind is not BSLTypeDescription and vm is not None
+                and vm.allow_extensions and vm.database_context is None):
             context._check()
             return value
     if value is QUESTION_DIALOG_MODES or value is DIALOG_RETURN_CODES:
