@@ -14,6 +14,10 @@ def _bind_saved_operation(context, value, name, *, require_value=False, omitted=
                 _host_omission_error()
             return captured(context, value, require_value=require_value,
                             argument_count=argument_count)
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+        if type(value.function.__self__) is PlainArray:
+            from yadinassi.execution.direct.python_direct_plain_array import bind_array_method
+            return bind_array_method(context, value, require_value=require_value, omitted=omitted)
     return bind_captured_message(context, value, name, require_value=require_value, omitted=omitted)
 
 
@@ -37,6 +41,6 @@ def member(emit, receiver, operation, arguments, want_value, omitted, *, receive
 def stored(emit, key, display, arguments, want_value):
     if key in emit.plain_builtin_names:
         return None
-    # Only the two known saved host method families are callable by value.
+    # Only explicit retained method families are callable by value.
     return _effect(emit, '_BindSavedOperation', emit.var(key), display, arguments,
                    want_value, emit.omissions(arguments), argument_count=literal(len(arguments)))

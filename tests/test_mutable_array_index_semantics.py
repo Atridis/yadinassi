@@ -103,6 +103,24 @@ class MutableArrayIndexTests(unittest.TestCase):
                 self.assertEqual(vm.execute('Previous[1]'), 42)
                 self.assertEqual(vm.execute('A.Count()'), 0)
 
+    def test_saved_bilingual_array_methods_keep_procedure_and_receiver_contract(self):
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared), closing(Interpreter()) as vm:
+                run(vm, 'A=New Array; A.Add(7); Read=A.Получить; Write=A.Установить; '
+                    'Search=A.Найти; Old=A; A=New Array; '
+                    'Var Calls; Calls=0; '
+                    'Function Arg() Calls=Calls+1; Return 8; EndFunction; '
+                    'Try B=Write(0,Arg()); Except Rejected=True; EndTry; '
+                    'Write(0,9); Result=Read(0); Position=Search(9);', prepared)
+                self.assertTrue(vm.variables['rejected'])
+                self.assertEqual(vm.variables['calls'],0)
+                self.assertEqual(vm.variables['result'],9)
+                self.assertEqual(vm.variables['position'],0)
+                self.assertEqual(len(vm.variables['a']),0)
+                self.assertEqual(vm.variables['old'][0],9)
+                with self.assertRaises(BoundaryViolation):
+                    run(vm, 'H=A.Append;', prepared)
+
     def test_native_subscript_syntax_and_checked_live_indices(self):
         with closing(Interpreter()) as vm:
             plan = vm.prepare('A=New Array;A.Add(7);A.Add(9); S=0; '

@@ -57,3 +57,40 @@ class PlainArray(list, DirectMethodNames):
 
 
 _DIRECT_PLAIN_ARRAY_TYPE = PlainArray
+
+
+# Capture only explicit array method values; ordinary calls remain direct.
+_GET, _SET, _FIND = PlainArray.get, PlainArray.set, PlainArray._bsl_value_find
+_METHODS = {
+    'get': _GET, 'получить': _GET,
+    'set': _SET, 'установить': _SET,
+    'find': _FIND, 'найти': _FIND,
+}
+
+
+def capture_array_method(_context, value, spelling):
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+    from types import MethodType
+    from yadinassi.types.values import HostFunction
+    from .python_direct_captured_values import register
+
+    method = _METHODS.get(spelling.casefold())
+    if method is None:
+        raise BoundaryViolation('direct property receiver is not integrated')
+    return register(HostFunction(spelling, MethodType(method, value), returns_value=method is not _SET))
+
+
+def bind_array_method(context, value, *, require_value, omitted):
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+    from yadinassi.execution.codegen.direct_collections import _host_omission_error
+    from .python_direct_captured_values import resolve
+
+    if omitted:
+        _host_omission_error()
+    method = value.function.__func__
+    bound = resolve(context, value, require_value=require_value) if (
+        method is _GET or method is _SET or method is _FIND) else None
+    if bound is None:
+        raise BoundaryViolation('array method was not captured by the interpreter')
+    return bound

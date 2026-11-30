@@ -12,6 +12,7 @@ from yadinassi.application.session_parameters import BSLSessionParameters
 from yadinassi.application.user_messages import BSLUserMessage
 from yadinassi.forms.form_dialogs import QUESTION_DIALOG_MODES, DIALOG_RETURN_CODES
 from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap, PlainMap
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.temporal.dates import BSLDate
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
 from yadinassi.collections.structures import BSLFixedStructure, BSLKeyAndValue, BSLStructure
@@ -142,6 +143,9 @@ def property_receiver(context, value, *, write=False, key=None):
         raise ValueError("Значение не является значением объектного типа")
     if kind is int or kind is Decimal or kind is bool or kind is str or kind is BSLDate:
         raise TypeError("Значение не имеет методов или свойств")
+    if kind is PlainArray and not write:
+        from yadinassi.execution.direct.python_direct_plain_array import capture_array_method
+        return _TypedFieldReader(capture_array_method, context, value)
     if kind is PlainMap or kind is Promise:
         raise ValueError('Поле объекта не обнаружено')
     if kind is CallbackDescription:
