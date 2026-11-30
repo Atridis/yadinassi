@@ -402,6 +402,12 @@ class BSLValueTreeColumnCollection(BSLObject):
             raise TypeError("Ожидается колонка дерева")
         return Decimal(next((i for i, c in enumerate(self.items) if c is column), -1))
 
+    def _bsl_value_indexof(self, column):
+        from yadinassi.execution.direct.python_direct_value_tree import column_index
+        return column_index(self, column)
+
+    _bsl_proc_indexof = _bsl_value_indexof
+
     def add(self, name="", value_type=None, title="", width=Decimal(0)):
         return self.insert(len(self.items), name, value_type, title, width)
 
@@ -972,9 +978,12 @@ class BSLValueTreeRowCollection(BSLObject):
     def index_of(self, row):
         return self._index_of(row)
 
-    _bsl_value_indexof = _bsl_proc_indexof = index_of
+    def _bsl_value_indexof(self, row):
+        return self._index_of(row, direct=True)
 
-    def _index_of(self, row, *, admit=None):
+    _bsl_proc_indexof = _bsl_value_indexof
+
+    def _index_of(self, row, *, admit=None, direct=False):
         self._live()
         if type(row) is not BSLValueTreeRow:
             raise TypeError("Ожидается строка дерева")
@@ -982,6 +991,9 @@ class BSLValueTreeRowCollection(BSLObject):
             if item is row:
                 if admit is not None:
                     admit(row)
+                elif direct:
+                    from yadinassi.execution.direct.python_direct_value_tree import require_indexed_row
+                    require_indexed_row(self, row)
                 return Decimal(i)
         return Decimal(-1)
 

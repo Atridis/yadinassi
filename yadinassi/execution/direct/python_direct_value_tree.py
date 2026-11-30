@@ -458,7 +458,7 @@ def _named_column(root,columns,name,*,missing=_READ_UNAVAILABLE):
     raise ValueError(f'Колонка не найдена: {name}')
 
 
-def find_column(collection, name):
+def _direct_columns(collection):
     root = _structural_fields(collection, _COLUMNS)['table']
     if type(root) is not _TREE:
         raise BoundaryViolation('foreign ValueTree root')
@@ -466,8 +466,42 @@ def find_column(collection, name):
     origin(root, (state['columns'], state['rows'], state['_all_rows']))
     if state['columns'] is not collection:
         raise BoundaryViolation('foreign ValueTree column collection')
-    match = _named_column(root, _column_items(root, collection), name, missing=None)
+    return root, _column_items(root, collection)
+
+
+def find_column(collection, name):
+    root, items = _direct_columns(collection)
+    match = _named_column(root, items, name, missing=None)
     return None if match is None else _read_column_item(root, match)
+
+
+def column_index(collection, column):
+    if type(column) is not _COLUMN:
+        raise TypeError('Ожидается колонка дерева')
+    root, items = _direct_columns(collection)
+    for position, item in enumerate(items):
+        if item is column:
+            _read_column_item(root, item)
+            return Decimal(position)
+    return Decimal(-1)
+
+
+def require_indexed_row(collection, row):
+    # The index does not read payload or any other row.
+    data = _structural_fields(row, _ROW)
+    receiver = _structural_fields(collection, _ROWS)
+    root, parent = receiver['tree'], receiver['parent']
+    if (type(root) is not _TREE or data['tree'] is not root or data['parent'] is not parent
+            or data['collection'] is not collection or data['_deleted'] is not False):
+        raise BoundaryViolation('ValueTree indexed row is not attached to collection')
+    origin(collection, (root, parent))
+    origin(row, (root, collection, parent, data['rows']))
+    root_data = _structural_fields(root, _TREE)
+    origin(root, (root_data['columns'], root_data['rows'], root_data['_all_rows']))
+    entries = model._registry_owned_entries(root_data['_all_rows'], root)
+    registered = None if entries is None else entries.get(id(row))
+    if type(registered) is not ReferenceType or registered() is not row:
+        raise BoundaryViolation('ValueTree indexed row is not registered')
 
 
 def _row_cells(state,data):

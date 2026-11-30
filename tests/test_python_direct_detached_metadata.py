@@ -20,6 +20,13 @@ class DetachedMetadataTests(unittest.TestCase):
         self.out=[];self.vm=Interpreter(output=self.out.append, allow_extensions=True);self.addCleanup(self.vm.close)
         self.root=SourceMetadataRoot(import_source(files()));self.vm.variables['md']=self.root
     def run_bsl(self,text):return self.vm.execute(text)
+
+    def test_root_fields_and_nested_child_in_prepared_code(self):
+        plan = self.vm.prepare('ConfigName = md.Имя; ChildName = md.Подсистемы.Features.Name;')
+        self.vm.execute_prepared(plan)
+        self.assertEqual(self.vm.variables['configname'], 'Demo')
+        self.assertEqual(self.vm.variables['childname'], 'Features')
+
     def test_original_iteration_index_and_nested_get(self):
         self.assertEqual(self.run_bsl('n=0;For Each s In md.Subsystems Do n=n+1;EndDo;n'),Decimal(2))
         self.assertEqual(self.run_bsl('md.CommonModules["Helpers"].Name'),'Helpers')

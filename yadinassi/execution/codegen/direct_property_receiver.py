@@ -475,6 +475,12 @@ def property_receiver(context, value, *, write=False, key=None):
             if write:
                 raise ValueError('source NoContext metadata is read-only')
             return _TypedFieldReader(NoContextBoundary.get_member, context, value)
+        if (kind is SourceMetadataRoot or kind is SourceMetadataObject or kind is _DeclaredMetadataCollection):
+            from yadinassi.execution.direct.python_direct_detached_metadata import DetachedMetadataBoundary
+            if isinstance(context, DetachedMetadataBoundary) and context.vm.database_context is None:
+                if write:
+                    raise ValueError('detached metadata is read-only')
+                return _TypedFieldReader(DetachedMetadataBoundary.get_member, context, value)
     if id(kind) in LIVE_METADATA_TYPES:
         if _explicit_sqlite_extension(context) and context.policy is None:
             from yadinassi.execution.direct import python_direct_live_metadata as live
