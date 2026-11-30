@@ -27,7 +27,12 @@ _REQUIRED_POSITIONS = {
     'strfind': 2, 'стрнайти': 2,               # test_str_find_extended
     'readjson': 1, 'прочитатьjson': 1,         # test_json_conversion
     'writejson': 2, 'записатьjson': 2,         # test_json_conversion
+    'format': 1, 'формат': 1,                 # test_format_numbers_runtime
+    'nstr': 1, 'нстр': 1,                     # test_nstr
+    'int': 1, 'цел': 1,                       # test_numeric_helpers
 }
+_NO_HOLES = frozenset(('date', 'дата', 'message', 'сообщить',
+                       'min', 'мин', 'max', 'макс'))
 
 
 def lower(emit, key, arguments, want_value):
@@ -42,7 +47,7 @@ def lower(emit, key, arguments, want_value):
         return call('_UnregisteredXMLCleanup', literal(key))
     # Dates reject omitted components (native date.construct.omitted).
     # Message rejects holes before any actual can write to the output.
-    required = (len(arguments) if key in ('date', 'дата', 'message', 'сообщить')
+    required = (len(arguments) if key in _NO_HOLES
                 else _REQUIRED_POSITIONS.get(key))
     if required is not None and any(type(arg) is bsl.OmittedArgument for arg in arguments[:required]):
         return call('_InvalidOmissions')

@@ -56,6 +56,17 @@ class LocalStructureCellsTests(unittest.TestCase):
         self.assertEqual(vm.variables['trace'],'ran')
         self.assertEqual(vm.variables['obj']._items,{})
 
+    def test_restored_structure_mutation_is_direct_without_affecting_fixed_structure(self):
+        vm = self.vm()
+        vm.execute(SETUP)
+        vm.execute('Obj.Удалить("ABC"); Obj.Insert("X", 2); Frozen=New FixedStructure(Obj);')
+        self.assertEqual(vm.execute('Obj.Count()'), 1)
+        vm.execute_prepared(vm.prepare('Obj.Очистить();'))
+        self.assertEqual(vm.execute('Obj.Count()'), 0)
+        with self.assertRaises(BSLError):
+            vm.execute('Frozen.Clear();')
+        self.assertEqual(vm.execute('Frozen.X'), 2)
+
     def test_binding_does_not_read_an_unused_property(self):
         vm=self.vm()
         vm.execute(SETUP)

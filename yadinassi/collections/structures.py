@@ -147,6 +147,8 @@ class BSLStructure(_StructureBase):
             self._version += 1
 
     _bsl_proc_insert = insert
+    _bsl_proc_delete = delete
+    _bsl_proc_clear = clear
 
     def get_method(self, name: str) -> object:
         methods = {
