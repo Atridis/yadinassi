@@ -27,8 +27,10 @@ class TypePresentationTests(unittest.TestCase):
         self.addCleanup(vm.close)
         vm.register_function('Left',lambda:events.append('left') or 'Тип: ')
         vm.register_function('Right',lambda:events.append('right') or BSLType.MAP)
-        vm.execute('Message(Type("Number"));Message(String(Type("Type")));'
-                   'Message(Left()+Right());')
+        plan = vm.prepare('Message(Type("Number"));Message(String(Type("Type")));'
+                          'Message(Left()+Right());')
+        self.assertNotIn('_String(', plan._plan.generated_source)
+        vm.execute_prepared(plan)
         self.assertEqual(output,['Число','Тип','Тип: Соответствие'])
         self.assertEqual(events,['left','right'])
 

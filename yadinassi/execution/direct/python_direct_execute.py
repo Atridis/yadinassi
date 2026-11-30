@@ -50,9 +50,12 @@ class FragmentScope:
         if self.ordinary:
             from .python_direct_database import DATABASE_ROOT_NAMES, METADATA_NAMES, NAMES
             vm=self.context.vm
-            if (name in METADATA_NAMES or name in DATABASE_ROOT_NAMES
-                    or (vm.database_context is not None and name in NAMES)):
+            if name in METADATA_NAMES or (vm.database_context is not None and name in NAMES):
                 return self.context.external_get(name)
+            if name in DATABASE_ROOT_NAMES:
+                # Same missing-root behavior as an ordinary BSL name read.
+                # A detached interpreter must not expose its internal placeholder.
+                return self.context.missing_value(name)
         missing(name)
     def __setitem__(self,name,value):
         if name in self.bindings:self._set(self.bindings[name],value)

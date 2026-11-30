@@ -168,6 +168,16 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation, *, re
             and tuple(omitted) == (2,)):
         target = attr(receiver_expr(), prefix + 'setstring_schema_default')
         return call(target, emit.expr(arguments[0]), emit.expr(arguments[1]))
+    # TextDocument.Read/Write(Path, , Separator) reuse the actual Python defaults.
+    # Other Read/Write receivers do not expose these concrete slots.
+    if (prefix == '_bsl_proc_' and operation in ('read', 'write')
+            and type(_unpack_group(receiver)) is b.Name
+            and 2 <= len(arguments) <= 3 and 0 not in omitted):
+        parameters = ('filename', 'encoding', 'separator')
+        target = attr(receiver_expr(), prefix + operation + '_text_defaults')
+        return call(target, **{key: emit.expr(argument)
+                               for i, (key, argument) in enumerate(zip(parameters, arguments))
+                               if i not in omitted})
     # Stream readers use their own trailing defaults; writers share the
     # specific omitted-encoding / explicit AddBOM form on their own slot.
     if (prefix == '_bsl_proc_' and operation == 'openstream' and type(receiver) is b.Name

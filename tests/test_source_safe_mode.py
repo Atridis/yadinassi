@@ -1,4 +1,6 @@
 """Source-only safe counters and execution boundaries, not native captures."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from test_configuration_source_runtime import source
@@ -88,6 +90,28 @@ Main(); Message(SafeMode());''')
         self.assertEqual(output, ['denied'])
         vm.execute('External();')
         self.assertEqual(effects, ['effect'])
+
+    def test_text_document_io_uses_existing_safe_mode_boundary(self):
+        _, vm, output = self.vm()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'text.txt'
+            path.write_bytes(b'original')
+            filename = str(path).replace('"', '""')
+            vm.execute(f'''Procedure Main()
+D=New TextDocument;
+D.SetText("changed");
+SetSafeMode(True);
+Try D.Write("{filename}"); Except Message("write denied"); EndTry;
+Try D.Read("{filename}", , ""); Except Message("read denied"); EndTry;
+Message(D.GetText());
+EndProcedure
+Main();''')
+            self.assertEqual(output, ['write denied', 'read denied', 'changed'])
+            self.assertEqual(path.read_bytes(), b'original')
+            vm.execute(f'D=New TextDocument; D.Read("{filename}", , ""); Message(D.GetText()); '
+                       f'D.SetText("allowed"); D.Write("{filename}", , "");')
+            self.assertEqual(output[-1], 'original')
+            self.assertEqual(path.read_bytes().decode('utf-8-sig'), 'allowed')
 
     def test_guard_context_does_not_leak_outside_execution(self):
         _, vm, _ = self.vm()

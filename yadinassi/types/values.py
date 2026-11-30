@@ -230,6 +230,12 @@ class BSLType(Enum):
             return "Элемент списка значений"
         return "Не определено" if self is BSLType.UNDEFINED else self.value
 
+    def __radd__(self, left):
+        if type(left) is not str:
+            return NotImplemented
+        from yadinassi.execution.codegen.direct_scalar_semantics import concatenate
+        return concatenate(left, self)
+
 
 # Freeze canonical presentation (including unmeasured cases) before lazy direct
 # imports can observe public Enum property or method replacements.

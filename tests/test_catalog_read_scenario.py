@@ -1,4 +1,5 @@
 """Logical catalog read/write scenario on an owned SQLite application database."""
+from contextlib import closing
 from pathlib import Path
 import tempfile,unittest
 from yadinassi import Interpreter, BSLRuntimeError
@@ -113,6 +114,17 @@ Message(M.FindByDescription("Second",True)=M.FindByCode("20"));Message(M.FindByC
         standalone.execute('Execute("If False Then X=Documents.Unknown; EndIf;");')
         with self.assertRaisesRegex(BSLRuntimeError,'db required'):
             standalone.execute('Eval("Documents.Unknown");')
+
+    def test_detached_dynamic_root_error_is_catchable_without_hiding_bound_names(self):
+        with closing(Interpreter()) as vm:
+            for root in ('Catalogs', 'Документы', 'InformationRegisters'):
+                with self.subTest(root=root):
+                    vm.execute(f'Caught=False; Try Eval("{root}.Name"); '
+                               'Except Caught=True; EndTry;')
+                    self.assertIs(vm.variables['caught'], True)
+                    vm.execute(f'{root}=New Structure("Name", "local"); '
+                               f'R=Eval("{root}.Name");')
+                    self.assertEqual(vm.variables['r'], "local")
 
     def test_foreign_database_reference_rejected(self):
         other=SQLiteDBContext.create(Path(self.temp.name)/'other.sqlite',import_configuration(configuration_files()))
