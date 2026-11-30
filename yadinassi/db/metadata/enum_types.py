@@ -44,6 +44,17 @@ class BSLEnumReference(BSLObject):
 
     _bsl_value_isempty = _bsl_proc_isempty = is_empty
 
+    def _bsl_value_metadata(self):
+        from yadinassi.execution.codegen.direct_boundaries import SOURCE_FRAME, BoundaryViolation
+        from yadinassi.execution.direct.source import python_direct_source_enums as enums
+        frame = SOURCE_FRAME.get()
+        if frame is None:
+            raise BoundaryViolation('enumeration reference has no source owner')
+        enums.check(frame, self)
+        return self.metadata
+
+    _bsl_proc_metadata = _bsl_value_metadata
+
     def get_member(self,name):
         key=name.casefold()
         if key in ('ref','ссылка'): return self

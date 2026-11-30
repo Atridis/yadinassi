@@ -35,6 +35,7 @@ from yadinassi.formats.xml.xdto_values import (
     BSLXDTOList, BSLXDTOProperty, BSLXDTOPropertyCollection, BSLXDTOPackageCollection, BSLXDTOPackage,
 )
 from yadinassi.numeric.round_modes import ROUND_MODES
+from yadinassi.formats.storage.value_storage import BSLValueStorage
 from yadinassi.streams.file_io import BSLFile, TEXT_ENCODINGS
 from yadinassi.streams.text_documents import BSLTextDocument
 from yadinassi.streams.binary_streams import (
@@ -54,6 +55,7 @@ from yadinassi.runtime import _Module
 from yadinassi.db.document.document_posting_values import BSLRecorderCollection, BSLRecorderSet, BSLRecorderRow
 from yadinassi.db.registers.accumulation_posting_values import BSLAccumulationCollection, BSLAccumulationSet, BSLAccumulationRow, ACCUMULATION_RECORD_TYPES
 from yadinassi.configuration.configuration_source_metadata import SourceMetadataRoot, SourceMetadataObject
+from yadinassi.db.metadata.source_references import SourceReferenceManager
 from yadinassi.configuration.metadata import _DeclaredMetadataCollection
 from yadinassi.configuration.source_metadata_properties import SourceObjectProperties, _SCRIPT_VARIANT, _COMPATIBILITY
 from yadinassi.db.catalog.catalogs import BSLCatalogObject, BSLCatalogs, BSLCatalogSelection
@@ -287,6 +289,11 @@ def property_receiver(context, value, *, write=False, key=None):
                     context._enums().check(value)
                 raise ValueError('metadata is read-only')
             return _ConfigurationDeclaration(context, value)
+    if kind is EnumMetadata and SOURCE_FRAME.get() is context:
+        from yadinassi.execution.direct.source import python_direct_source_enums as enums
+        if write:
+            raise ValueError('enumeration metadata is read-only')
+        return _TypedFieldReader(enums.get, context, value)
     if kind is BSLEnumerations or kind is BSLEnumManager:
         if SOURCE_FRAME.get() is context:
             root = context.app.enumerations
@@ -357,6 +364,16 @@ def property_receiver(context, value, *, write=False, key=None):
                 owner = None
             if is_file_factory(owner):
                 return _TypedFieldReader(file_metadata_field, None, value)
+    if kind is SourceReferenceManager and not write:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            from yadinassi.execution.direct.source import python_direct_source_storage as storage
+            return _TypedFieldReader(storage.get, context, value)
+    if kind is BSLValueStorage and not write:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            from yadinassi.execution.direct.source import python_direct_source_value_storage as stored
+            return _TypedFieldReader(stored.get, context, value)
     if kind is BSLQueryResultSelection and not write:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
@@ -434,9 +451,12 @@ def property_receiver(context, value, *, write=False, key=None):
         return value
     if kind is BSLQueryResultSelection and not write and getattr(context, '_known_method_db', False):
         return value
-    if kind is BSLQuery and getattr(context, '_known_method_db', False):
-        value._require_standalone()
-        return value
+    if kind is BSLQuery:
+        if getattr(context, '_known_method_db', False):
+            value._require_standalone()
+            return value
+        if _explicit_sqlite_extension(context) and context.policy is None:
+            return _VerifiedDatabaseFields(context, value, key if write else None)
     if (kind is SourceMetadataRoot or kind is SourceMetadataObject or kind is _DeclaredMetadataCollection
             or kind is SourceObjectProperties or value is _SCRIPT_VARIANT or value is _COMPATIBILITY):
         if getattr(context, '_source_storage_field', None) is not None:
@@ -449,6 +469,13 @@ def property_receiver(context, value, *, write=False, key=None):
                 raise ValueError('source NoContext metadata is read-only')
             return _TypedFieldReader(NoContextBoundary.get_member, context, value)
     if id(kind) in LIVE_METADATA_TYPES:
+        if _explicit_sqlite_extension(context) and context.policy is None:
+            from yadinassi.execution.direct import python_direct_live_metadata as live
+            if write:
+                return _BoundFieldWrite(live.LiveMetadataBoundary.resolve_set_member(context, value, key))
+            # Saved methods are rebound to the next activation by the
+            # live metadata boundary, not closed over this execution.
+            return _TypedFieldReader(live._read, context, value)
         if getattr(context, '_known_method_db', False) and context.policy is None:
             if write:
                 require_live_metadata(value)

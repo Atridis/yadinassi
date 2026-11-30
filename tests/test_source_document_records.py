@@ -93,6 +93,12 @@ class SourceDocumentRecordTests(unittest.TestCase):
         self.assertEqual(out,['A'])
     def test_bsl_posted_readonly(self):
         with self.assertRaises(BSLError):self.run_app('O=Documents.Invoice.CreateDocument(); O.Posted=True;')
+    def test_reference_metadata_is_neutral_in_safe_mode(self):
+        _, out = self.run_app(
+            'R=Documents.Invoice.EmptyRef(); SetSafeMode(True); '
+            'Message(R.Metadata().Name); Message(R.Метаданные().Name);')
+        self.assertEqual(out, ['Invoice', 'Invoice'])
+
     def test_bsl_safe_mode(self):
         with self.assertRaises(BSLError):self.run_app('SetSafeMode(True); O=Documents.Invoice.CreateDocument();')
     def test_bsl_ref_readonly(self):

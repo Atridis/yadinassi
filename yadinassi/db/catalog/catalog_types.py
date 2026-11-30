@@ -126,6 +126,12 @@ class BSLCatalogReference(BSLObject):
             raise ValueError('catalog reference metadata is unavailable')
         return self.metadata
 
+    def _bsl_value_metadata(self):
+        self._require_reference_owner()
+        return self.get_metadata()
+
+    _bsl_proc_metadata = _bsl_value_metadata
+
     def get_member(self, name):
         key = name.casefold()
         if key in ('ref', 'ссылка'):

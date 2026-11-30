@@ -6,6 +6,12 @@ from .enum_types import BSLEnumType, BSLEnumReference
 from yadinassi.configuration.metadata import _MetadataObject, _DeclaredMetadataCollection
 
 
+_MANAGER_METHODS = frozenset((
+    'count', 'количество', 'get', 'получить', 'indexof', 'индекс',
+    'emptyref', 'пустаяссылка', 'metadata', 'метаданные',
+))
+
+
 class EnumValueMetadata(_MetadataObject):
     def __init__(self, definition, owner):
         self._definition=definition;self._owner=owner;self._name=definition.name
@@ -62,7 +68,17 @@ class BSLEnumManager(BSLObject):
         if key in self._named: return self._named[key]
         return super().get_member(name)
 
-    __getitem__ = get_member
+    def __getitem__(self, name):
+        key = name.casefold()
+        if key in self._named:
+            return self._named[key]
+        if key in _MANAGER_METHODS:
+            from yadinassi.execution.codegen.direct_boundaries import SOURCE_FRAME
+            frame = SOURCE_FRAME.get()
+            if frame is not None:
+                from yadinassi.execution.direct.source import python_direct_source_enums as enums
+                return enums.get(frame, self, name)
+        return super().get_member(name)
 
     def _bsl_value_count(self):
         from yadinassi.execution.direct.python_direct_transactions import require_enum_manager
@@ -92,6 +108,13 @@ class BSLEnumManager(BSLObject):
         return self._empty
 
     _bsl_proc_emptyref = _bsl_value_emptyref
+
+    def _bsl_value_metadata(self):
+        from yadinassi.execution.direct.python_direct_transactions import require_enum_manager
+        require_enum_manager(self)
+        return self._metadata
+
+    _bsl_proc_metadata = _bsl_value_metadata
 
     def get_method(self,name):
         fn={'count':self.count,'количество':self.count,'get':self.get,'получить':self.get,

@@ -29,6 +29,12 @@ class DirectSourceValueStorage(unittest.TestCase):
         self.assertEqual(vm.execute('S=New ХранилищеЗначения("value"); F=S.Получить; F();'),'value')
         self.assertEqual(vm.execute('S.Get();'),'value')
 
+    def test_saved_get_keeps_source_scalar_boundary(self):
+        owner = self.app().interpreter
+        owner.execute('S=New ValueStorage(New Structure("Value",2)); F=S.Get;')
+        with self.assertRaisesRegex(BSLError, 'scalar snapshots only'):
+            owner.execute('F();')
+
     def test_list_structure_snapshot_independent_gets(self):
         vm=self.app().interpreter
         vm.execute('A=New Array; A.Add(1); S=New ValueStorage(New Structure("Items",A)); A.Add(2);')

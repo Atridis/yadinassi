@@ -17,6 +17,16 @@ class SourceEnumsNoVM(NoVM,runtime.SourceEnumerationRuntimeTests):
         self.assertEqual(out,['2','Status','Status','Status'])
 
 
+    def test_saved_bilingual_enum_methods_do_not_change_bracket_lookup(self):
+        _, out = self.run_source(
+            'M=Перечисления.Status; F=M.Количество; G=M.Получить; '
+            'Message(F()); Message(G(0)=M.Active); '
+            'Message(M.Метаданные().Имя); '
+            'Try X=M["Count"]; Except Message("not a value"); EndTry;'
+        )
+        self.assertEqual(out, ['2', 'Да', 'Status', 'not a value'])
+
+
 class SourceEnumConstantsNoVM(NoVM,constants.EnumConstantsTests):
     pass
 
