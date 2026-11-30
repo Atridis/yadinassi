@@ -12,7 +12,10 @@ def lower(emit, key, arguments, want_value):
     lowered = direct_named_routine_call.lower(emit, key, arguments, want_value)
     if lowered is not None:
         return lowered
-    for rule in (direct_call_exceptions, direct_notification_call, direct_optional_builtin_calls):
+    lowered = direct_call_exceptions.lower(emit, key, arguments, want_value)
+    if lowered is not None:
+        return lowered
+    for rule in (direct_notification_call, direct_optional_builtin_calls):
         lowered = rule.lower(emit, key, arguments)
         if lowered is not None:
             return lowered

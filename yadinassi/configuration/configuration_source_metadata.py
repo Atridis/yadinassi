@@ -13,7 +13,7 @@ _SOURCE_METADATA_COLLECTIONS = WeakKeyDictionary()
 
 from .configuration_source import ConfigurationSource, SourceMetadata, _identity
 from .configuration_xml import MD, XR, XSI
-from .metadata import _MetadataObject, _DeclaredMetadataCollection
+from .metadata import _NamedMetadataObject, _DeclaredMetadataCollection
 from yadinassi.types.values import HostFunction
 
 # XML family, directory/English collection, Russian collection, full-name label.
@@ -132,7 +132,7 @@ def require_source_metadata(value):
     boundary._check()
 
 
-class SourceMetadataObject(_MetadataObject):
+class SourceMetadataObject(_NamedMetadataObject):
     def __init__(self, root, entry, parent=None):
         self._root, self._entry, self._parent = root, entry, parent
         self._name = entry.name

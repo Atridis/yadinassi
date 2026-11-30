@@ -4,6 +4,7 @@ Unported receivers fail closed. Do not fall back to context-wide member
 resolution or invoke an arbitrary Python receiver's protocol.
 """
 from decimal import Decimal
+from yadinassi.application.async_runtime import Promise
 from yadinassi.application.direct_callbacks import CallbackDescription, read as read_callback_field
 from yadinassi.application.source_system_info import SourceSystemInfo
 from yadinassi.application.source_host_session import SourceHostSession
@@ -75,6 +76,7 @@ from yadinassi.execution.direct.python_direct_live_metadata import (
 )
 from yadinassi.db.registers.information_registers import BSLInformationRegisters
 from yadinassi.configuration.source_manager_modules import SourceManagers
+from yadinassi.db.source_transactions import _current as _source_transaction
 from yadinassi.db.metadata.source_constants_runtime import SourceConstants, SourceConstantSet
 from yadinassi.types.type_qualifiers import (
     BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
@@ -140,7 +142,7 @@ def property_receiver(context, value, *, write=False, key=None):
         raise ValueError("Значение не является значением объектного типа")
     if kind is int or kind is Decimal or kind is bool or kind is str or kind is BSLDate:
         raise TypeError("Значение не имеет методов или свойств")
-    if kind is PlainMap:
+    if kind is PlainMap or kind is Promise:
         raise ValueError('Поле объекта не обнаружено')
     if kind is CallbackDescription:
         return _CallbackFields(value)
@@ -381,14 +383,19 @@ def property_receiver(context, value, *, write=False, key=None):
             # outer frame. Selection columns are read through that boundary.
             from yadinassi.execution.direct.source import python_direct_source_query as query
             return _TypedFieldReader(query.get_member, context, value)
-    if SOURCE_FRAME.get() is context:
+    source_frame = SOURCE_FRAME.get() is context
+    if source_frame or _source_transaction.get() is not None:
         from yadinassi.db.metadata.source_constant_managers import SourceConstantValueManager
-        from yadinassi.db.query.source_constant_queries import SourceConstantQuery
         if kind is SourceConstantValueManager or kind is SourceConstantSet:
-            from yadinassi.execution.direct.source import python_direct_source_storage as storage
-            if write:
-                return _BoundFieldWrite(storage.set_member(context, value, key))
-            return _TypedFieldReader(storage.get, context, value)
+            from yadinassi.execution.direct.source import python_direct_source_constants as constants
+            # An initializer owns its entered boundary, not the caller's frame.
+            if source_frame or (kind is SourceConstantValueManager and type(context) is constants.SourceConstantBoundary):
+                from yadinassi.execution.direct.source import python_direct_source_storage as storage
+                if write:
+                    return _BoundFieldWrite(storage.set_member(context, value, key))
+                return _TypedFieldReader(storage.get, context, value)
+    if source_frame:
+        from yadinassi.db.query.source_constant_queries import SourceConstantQuery
         if kind is SourceConstantQuery or kind is BSLQueryResultSelection or kind is BSLValueTableRow:
             from yadinassi.execution.direct.source import python_direct_source_query as query
             if write:

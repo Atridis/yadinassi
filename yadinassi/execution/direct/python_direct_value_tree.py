@@ -443,7 +443,7 @@ def _column_items(root,collection):
     return items
 
 
-def _named_column(root,columns,name):
+def _named_column(root,columns,name,*,missing=_READ_UNAVAILABLE):
     limit=vars(_NAME_LIMIT_MODULE).get('_MAX_TEXT')
     if type(limit) is not int or not 0<limit<=_MAX_NAME_TEXT:
         raise BoundaryViolation('ValueTree name quota changed')
@@ -453,7 +453,21 @@ def _named_column(root,columns,name):
         data=_column_state(root,column);spelling=data['name']
         if type(spelling) is not str:raise BoundaryViolation('ValueTree column name changed')
         if spelling.casefold()==key:return column
+    if missing is not _READ_UNAVAILABLE:
+        return missing
     raise ValueError(f'Колонка не найдена: {name}')
+
+
+def find_column(collection, name):
+    root = _structural_fields(collection, _COLUMNS)['table']
+    if type(root) is not _TREE:
+        raise BoundaryViolation('foreign ValueTree root')
+    state = _structural_fields(root, _TREE)
+    origin(root, (state['columns'], state['rows'], state['_all_rows']))
+    if state['columns'] is not collection:
+        raise BoundaryViolation('foreign ValueTree column collection')
+    match = _named_column(root, _column_items(root, collection), name, missing=None)
+    return None if match is None else _read_column_item(root, match)
 
 
 def _row_cells(state,data):

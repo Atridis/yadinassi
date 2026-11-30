@@ -171,11 +171,14 @@ class PropertyValuesTests(unittest.TestCase):
     def test_procedure_is_not_expression_and_arguments_not_evaluated(self):
         self.vm.execute('Var count; count = 0; Function Touch() count = count + 1; '
                         'Return New Structure(); EndFunction; saved = 7;')
-        for text in ('saved = FillPropertyValues(Touch(), source);',
-                     'Message(FillPropertyValues(target, source));',
-                     'Eval("FillPropertyValues(target, source)");'):
-            with self.assertRaisesRegex(BSLError, 'не возвращает значение'):
-                self.vm.execute(text)
+        for name in ('FillPropertyValues', 'ЗаполнитьЗначенияСвойств'):
+            for text in (f'saved = {name}(Touch(), source);',
+                         f'Message({name}(target, source));',
+                         f'Eval("{name}(target, source)");'):
+                with self.subTest(text=text), self.assertRaisesRegex(BSLError, 'не возвращает значение'):
+                    self.vm.execute(text)
+            with self.subTest(name=name), self.assertRaises(BSLError):
+                self.vm.execute(f'{name}(, Touch());')
         self.assertEqual(self.vm.execute('count'), Decimal(0))
         self.assertEqual(self.vm.execute('saved'), Decimal(7))
         self.assertEqual(self.vm.execute('target.Имя'), 'старое')

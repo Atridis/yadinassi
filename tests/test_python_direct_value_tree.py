@@ -195,6 +195,23 @@ class DirectValueTreeTests(unittest.TestCase):
                 vm.execute(f'T.Rows.{method}(ChangeCells())')
         self.assertIs(tree.rows.items[0],row)
 
+    def test_columns_find_through_row_owner_uses_only_column_schema(self):
+        vm = self.vm()
+        tree, _ = self.setup_tree(vm)
+        column = tree.columns.items[0]
+        unrelated = tree.rows.add()
+        unrelated.cells = {}
+        plan = vm.prepare('Found = R.Owner().Columns.Найти("nAmE"); '
+                          'Missing = T.Columns.Find("missing");')
+        with patch.object(trees.BSLValueTree, '_clear_graph',
+                          side_effect=AssertionError('column lookup visited rows')):
+            vm.execute_prepared(plan)
+        self.assertIs(vm.variables['found'], column)
+        self.assertIsNone(vm.variables['missing'])
+        column._deleted = True
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('T.Columns.Find("Name");')
+
     def test_prepared_positional_metadata_reads_do_not_walk_row_graph(self):
         import sys
         vm=self.vm();tree,row=self.setup_tree(vm)

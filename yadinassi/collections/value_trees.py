@@ -357,6 +357,12 @@ class BSLValueTreeColumnCollection(BSLObject):
     def find(self,name):
         key=_text(name).casefold()
         return next((column for column in self.items if column.name.casefold()==key),None)
+    def _bsl_value_find(self, name):
+        from yadinassi.execution.direct.python_direct_value_tree import find_column
+        return find_column(self, _text(name))
+
+    _bsl_proc_find = _bsl_value_find
+
     def get_member(self, name):
         return self.get_index(name)
 

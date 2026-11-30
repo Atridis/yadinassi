@@ -66,6 +66,10 @@ class _MetadataObject(BSLObject):
         self._require_standalone()
         raise ValueError('metadata is read-only')
 
+
+class _NamedMetadataObject(_MetadataObject):
+    """Only named metadata items expose the FullName operation."""
+
     @property
     def _bsl_value_fullname(self):
         self._require_standalone()
@@ -175,7 +179,7 @@ class _DeclaredMetadataCollection(MetadataObjectCollection):
         if len(self._items) != len(items): raise ValueError('ambiguous metadata name')
 
 
-class BSLAttributeMetadata(_MetadataObject):
+class BSLAttributeMetadata(_NamedMetadataObject):
     def __init__(self, owner, field, family='Реквизит'):
         self._owner, self._field, self._family = owner, field, family
         self._name = field.name
@@ -200,7 +204,7 @@ class BSLAttributeMetadata(_MetadataObject):
         return super().get_member(name)
 
 
-class BSLTabularSectionMetadata(_MetadataObject):
+class BSLTabularSectionMetadata(_NamedMetadataObject):
     def __init__(self, owner, schema):
         self._owner, self._schema, self._root = owner, schema, owner._root
         self._name = schema.name
@@ -298,7 +302,7 @@ def _field_description(field, root):
     return _scalar_description(field.kind, field.qualifiers)
 
 
-class BSLCatalogMetadata(_MetadataObject):
+class BSLCatalogMetadata(_NamedMetadataObject):
     def __init__(self, name: str, metadata_uuid=None):
         self._name = name
         self._metadata_uuid = metadata_uuid
@@ -554,7 +558,7 @@ class BSLMetadata(_MetadataObject):
         return super().get_member(name)
 
 
-class BSLCommonModuleMetadata(_MetadataObject):
+class BSLCommonModuleMetadata(_NamedMetadataObject):
     def __init__(self, definition):
         self._definition = definition
         self._name = definition.name

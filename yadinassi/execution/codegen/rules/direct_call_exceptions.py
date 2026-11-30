@@ -30,7 +30,7 @@ _REQUIRED_POSITIONS = {
 }
 
 
-def lower(emit, key, arguments):
+def lower(emit, key, arguments, want_value):
     """Return an explicit operation, or None for an ordinary Python call."""
     # test_direct_namespace_rejections_are_catchable_without_calling_arguments:
     # this field-only namespace rejects a call while binding its target.
@@ -53,6 +53,11 @@ def lower(emit, key, arguments):
             return call('_InvalidEvalCall')
         return call('_DynamicEval', emit.expr(arguments[0]), *emit.fragment_arguments())
     if key in ('fillpropertyvalues', 'заполнитьзначениясвойств'):
+        # A procedure used as a value must not evaluate any actual.
+        if want_value:
+            return call('_ProcedureValue', literal(key))
+        if any(type(arg) is bsl.OmittedArgument for arg in arguments[:2]):
+            return call('_InvalidOmissions')
         # test_python_direct_fill_structure: language-native structures and
         # detached rows must use the same copy semantics as boxed structures.
         actuals = (literal(None) if type(arg) is bsl.OmittedArgument else emit.expr(arg)
