@@ -2,7 +2,7 @@
 import ast as p
 from yadinassi.execution.direct.python_direct_names import CHARS_ALIASES
 from yadinassi.syntax import ast as b
-from ..direct_python_ast import arguments, attr, call, literal, name
+from ..direct_python_ast import _node, arguments, attr, call, literal, name
 
 
 SELF_NAMES = frozenset(('thisobject', 'этотобъект'))
@@ -32,9 +32,10 @@ def reference(self,arg):
         getter,setter=self.address(key)
         return call('_LexicalRef',name(getter),name(setter))
     if type(arg) is b.Index:
-        return call(call('_BindIndexRef',name('_C'),self.expr(arg.object)),self.expr(arg.index))
+        bind=_node(call('_BindIndexRef',name('_C'),self.expr(arg.object)),arg.token)
+        return _node(call(bind,self.expr(arg.index)),arg.token)
     if type(arg) is b.Attribute:
-        return call('_FieldRef',name('_C'),self.expr(arg.object),literal(arg.name))
+        return _node(call('_FieldRef',name('_C'),self.expr(arg.object),literal(arg.name)),arg.token)
     return call('_Cell',self.expr(arg))
 
 
@@ -67,9 +68,9 @@ def slot_actual(self, arg):
                            orelse=name('_S')),literal(key)
         return call('_ReferencePair',self.reference(arg))
     if type(arg) is b.Index:
-        return call('_IndexPair',name('_C'),self.expr(arg.object),self.expr(arg.index))
+        return _node(call('_IndexPair',name('_C'),self.expr(arg.object),self.expr(arg.index)),arg.token)
     if type(arg) is b.Attribute:
-        return call('_FieldPair',name('_C'),self.expr(arg.object),literal(arg.name))
+        return _node(call('_FieldPair',name('_C'),self.expr(arg.object),literal(arg.name)),arg.token)
     return p.List(elts=[self.expr(arg)],ctx=p.Load()),literal(0)
 
 

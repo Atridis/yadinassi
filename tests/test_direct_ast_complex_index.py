@@ -7,6 +7,7 @@ from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.execution.codegen.direct_emitter import Emit
 from yadinassi.syntax import ast as bsl
 from yadinassi.syntax.parser import parse
+from yadinassi.types.errors import BSLRuntimeError
 
 class ComplexIndexTests(unittest.TestCase):
     def test_dynamic_byref_scalar_rejects_before_index_in_both_index_shapes(self):
@@ -95,5 +96,25 @@ class ComplexIndexTests(unittest.TestCase):
             vm.functions['capture'].reference_parameters=frozenset({0}) if byref else frozenset()
             with self.assertRaises(Exception) as caught:vm.execute('Capture(A[1/0]);','child.bsl')
             self.assertIn('child.bsl:1:',str(caught.exception));vm.close()
+
+    def test_multiline_actual_errors_point_to_the_operation(self):
+        cases = (
+            ('Procedure P(X) X=2; EndProcedure\nA=New Array; P(\n A[99]\n);', 3, 'Индекс'),
+            ('Procedure P(X) X=2; EndProcedure\nA=New Structure; P(\n A.Absent\n);', 3, 'Свойство'),
+            ('Procedure P(X) X=2; EndProcedure\nA=New Array; P(\n A[\n 1/0]\n);', 4, 'Деление на ноль'),
+        )
+        for prepared in (False, True):
+            for source, line, error in cases:
+                with self.subTest(prepared=prepared, source=source):
+                    vm = Interpreter()
+                    try:
+                        with self.assertRaisesRegex(BSLRuntimeError, error) as caught:
+                            if prepared:
+                                vm.execute_prepared(vm.prepare(source, 'lvalue.bsl'))
+                            else:
+                                vm.execute(source, 'lvalue.bsl')
+                        self.assertIn(f'lvalue.bsl:{line}:', str(caught.exception))
+                    finally:
+                        vm.close()
 
 if __name__=='__main__':unittest.main()

@@ -175,15 +175,15 @@ def actual_address(self,arg,test,*,captured_host=False):
         return p.IfExp(test=test,body=address,orelse=self.expr(arg))
     if type(plain) is b.Index:
         owned=self.meter_loops or self.source_dispatch or self.configuration_dispatch
-        bind=call('_IndexedActual',name('_C'),test,self.expr(plain.object),literal(owned))
-        return call(bind,self.expr(plain.index))
+        bind=_node(call('_IndexedActual',name('_C'),test,self.expr(plain.object),literal(owned)),plain.token)
+        return _node(call(bind,self.expr(plain.index)),plain.token)
     if type(plain) is b.Attribute:
         if self.import_path(plain) is not None:
             # An import namespace is not an object value. Both the live
             # borrow and the value read use its declared export path.
             address = call('_HostRef', self.reference(plain), name('_C'))
             return p.IfExp(test=test, body=address, orelse=self.expr(plain))
-        return call('_MemberActual',name('_C'),test,self.expr(plain.object),literal(plain.name))
+        return _node(call('_MemberActual',name('_C'),test,self.expr(plain.object),literal(plain.name)),plain.token)
     if captured_host:return self.expr(arg)
     convert=p.IfExp(test=test,body=name('_CellActual'),orelse=name('_Unchanged'))
     return call(convert,self.expr(arg))
