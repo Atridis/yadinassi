@@ -54,6 +54,17 @@ class OrdinarySubscriptTests(unittest.TestCase):
             self.assertEqual(vm.execute_prepared(plan), 91)
             self.assertEqual(output, ['key'])
 
+    def test_python_dict_iteration_lends_live_payload_without_copying(self):
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                payload = []
+                vm.variables['mapping'] = {'original': payload}
+                plan = vm.prepare('For Each Pair In Mapping Do '
+                                  'K=Pair.Ключ; V=Pair.Value; EndDo;')
+                vm.execute_prepared(plan)
+                self.assertEqual(vm.variables['k'], 'original')
+                self.assertIs(vm.variables['v'], payload)
+
     def test_write_keeps_captured_receiver_and_defers_index_validation(self):
         for prepared in (False, True):
             output = []

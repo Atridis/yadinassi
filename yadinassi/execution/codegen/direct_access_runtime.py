@@ -2,7 +2,7 @@
 from decimal import Decimal
 
 from yadinassi.collections.maps import BSLMap, BSLFixedMap
-from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
+from yadinassi.collections.structures import BSLStructure, BSLFixedStructure, BSLKeyAndValue
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap, PlainMap
 from yadinassi.temporal.dates import BSLDate, _DIRECT_EQUALITY_DATE_STATE
@@ -133,11 +133,15 @@ def bsl_iterable(context, iterable):
         return iterable.bsl_entries()
     if kind is PlainFixedMap:
         return PlainFixedMap.__iter__(iterable)
+    if kind is dict:
+        # Host dictionaries already use BSL lookup at the bracket boundary.
+        # A BSL loop over that same storage observes pairs, not Python keys.
+        return (BSLKeyAndValue(key, value) for key, value in dict.items(iterable))
     if issubclass(kind,BSLObject):
         return context.resolve_member(iterable,'__iter__')()
     # Exact Python values retain their existing data/error behavior. A
     # foreign object must not run __iter__ or the sequence-protocol fallback.
-    if any(kind is native for native in (tuple,dict,str,bytes,bytearray,range,
+    if any(kind is native for native in (bytes,bytearray,range,
                                          set,frozenset,type(None),bool,int,Decimal,float)):
         return iterable
     # Inspect slots without invoking user metaclass attributes. For passive
