@@ -169,7 +169,7 @@ def actual_address(self,arg,test,*,captured_host=False):
                 and not (self.current_module and key in SELF_NAMES)
                 and not (key in CHARS_ALIASES and key not in self.module_declarations)):
             # A Python caller can supply an existing Reference in its module slot.
-            address=call('_LiveHostRef',name('_S'),literal(key))
+            address=call('_LiveHostRef',name('_S'),literal(plain.name))
         else:
             address=call('_HostRef',self.reference(arg),name('_C'))
         return p.IfExp(test=test,body=address,orelse=self.expr(arg))

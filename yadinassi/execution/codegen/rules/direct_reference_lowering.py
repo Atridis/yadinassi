@@ -27,7 +27,7 @@ def reference(self,arg):
                 return call(attr(name('_C'),'character_namespace_reference'),literal(key))
             if self.outside_routine_scope(key):
                 return call('_MissingSlot',literal(arg.name))
-            return call('_VarRef',name('_S'),literal(key))
+            return call('_VarRef',name('_S'),literal(arg.name))
         # Python lifts only explicitly borrowed locals into closure cells.
         getter,setter=self.address(key)
         return call('_LexicalRef',name(getter),name(setter))
