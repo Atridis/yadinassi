@@ -86,6 +86,20 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation, *, re
     def receiver_expr():
         return emit.expr(receiver) if receiver_ast is None else receiver_ast
 
+    # The HTTP methods own their own defaults; no argument mapping for other
+    # types' Get or unrelated calls.
+    if prefix == '_bsl_proc_' and operation == 'setbodyfromstring' and len(arguments) == 3 and tuple(omitted) == (1,):
+        target = attr(receiver_expr(), prefix + 'setbodyfromstring_bom')
+        return call(target, emit.expr(arguments[0]), bom=emit.expr(arguments[2]))
+    if (prefix == '_bsl_proc_' and operation == 'set' and 2 < len(arguments) <= 6
+            and omitted[0] >= 2):
+        return call(attr(receiver_expr(), prefix + 'set_proxy_defaults'),
+                    *(literal(None) if i in omitted else emit.expr(arg) for i, arg in enumerate(arguments)))
+    if operation in ('get', 'post', 'callhttpmethod'):
+        required = 2 if operation == 'callhttpmethod' else 1
+        if len(arguments) == required + 1 and tuple(omitted) == (required,):
+            return call(attr(receiver_expr(), prefix + operation + '_default_output'),
+                        *(emit.expr(item) for item in arguments[:required]))
     if prefix == '_bsl_proc_' and operation == 'openfile':
         count = len(arguments)
         if omitted[0] == 0 or count > 4:

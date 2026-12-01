@@ -3,6 +3,7 @@
 Archive input and all expanded content are validated before extraction writes.
 Only explicit BSL streams are accepted; no arbitrary host file-like adapters.
 """
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 import fnmatch
@@ -250,6 +251,19 @@ def _scan_files(base, pattern, recursive):
     return sorted(matches)
 
 
+@dataclass(frozen=True, slots=True)
+class _DirectZIPMethod:
+    """A concrete ZIP method in generated Python, with its existing owner."""
+    name: str
+    require_value: bool = False
+
+    def __get__(self, instance, owner):
+        if instance is None:
+            return self
+        from yadinassi.execution.direct.python_direct_zip_reader import direct_method
+        return direct_method(instance, self.name, self.require_value)
+
+
 class BSLZipFileEntry(_FileMethods):
     def __init__(self, owner, info): self._owner, self._info = owner, info
     def __str__(self): return 'ЭлементZipФайла'
@@ -292,6 +306,10 @@ class BSLZipFileEntries(_FileMethods):
         for item in self._entries:
             if item._info.filename == name: return item
         return None
+    _bsl_value_get = _bsl_proc_get = _DirectZIPMethod('get', True)
+    _bsl_value_count = _bsl_proc_count = _DirectZIPMethod('count', True)
+    _bsl_value_find = _bsl_proc_find = _DirectZIPMethod('find', True)
+
     _methods = _methods(('get', True, 'Get Получить'), ('count', True, 'Count Количество'),
                         ('find', True, 'Find Найти'))
 
@@ -394,6 +412,11 @@ class BSLZipFileReader(_FileMethods):
         self._extract((item,), path, restore)
     @_zip_errors
     def extract_all(self, path, restore=None): self._extract(self._items._entries, path, restore)
+    _bsl_proc_open = _bsl_proc_open_defaults = _DirectZIPMethod('open')
+    _bsl_proc_close = _DirectZIPMethod('close')
+    _bsl_proc_extract = _DirectZIPMethod('extract')
+    _bsl_proc_extractall = _DirectZIPMethod('extractall')
+
     _methods = _methods(('open', False, 'Open Открыть'), ('close', False, 'Close Закрыть'),
                         ('extract', False, 'Extract Извлечь'), ('extract_all', False, 'ExtractAll ИзвлечьВсе'))
 
@@ -511,6 +534,11 @@ class BSLZipFileWriter(_FileMethods):
     # encodings, duplicate-name native renaming and OS attributes are unsupported.
     # !todo Stream cursor/ownership defaults and source-close/view lifetime need
     # the ordinary native batch; do not infer ownership from host zipfile.
+    _bsl_proc_open = _bsl_proc_open_defaults = _DirectZIPMethod('open')
+    _bsl_proc_add = _DirectZIPMethod('add')
+    _bsl_proc_write = _DirectZIPMethod('write')
+    _bsl_value_getbinarydata = _bsl_proc_getbinarydata = _DirectZIPMethod('getbinarydata', True)
+
     _methods = _methods(('open', False, 'Open Открыть'), ('add', False, 'Add Добавить'),
                         ('write', False, 'Write Записать'), ('get_binary_data', True, 'GetBinaryData ПолучитьДвоичныеДанные'))
 

@@ -216,6 +216,16 @@ Message(C.Port); Message(C.IsSecure); Message(Tls.СертификатКлиен
             second.execute('Tls=New OpenSSLSecureConnection(,Ca);')
         self.assertEqual(first.execute('P.Port("http")'), 0)
 
+    def test_connection_cannot_adopt_settings_from_another_interpreter(self):
+        owner, other = Interpreter(), Interpreter()
+        self.addCleanup(other.close)
+        self.addCleanup(owner.close)
+        owner.execute('P=New InternetProxy;')
+        other.variables['p'] = owner.variables['p']
+        with self.assertRaises(BoundaryViolation):
+            other.execute('C=New HTTPConnection("example.invalid",,,,P);')
+        self.assertNotIn('c', other.variables)
+
     def test_proxy_procedure_expression_and_required_holes_guard_side_effects(self):
         vm = Interpreter(lambda _: None, allow_extensions=True); vm.execute('P=New InternetProxy(False);')
         calls = []; vm.register_function('Effect', lambda: calls.append(1) or 'http')

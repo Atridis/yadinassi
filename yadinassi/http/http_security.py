@@ -161,6 +161,14 @@ class ProxySettings:
     password: str
 
 
+def _direct_proxy_method(name, returns_value=False):
+    @property
+    def bind(receiver):
+        from yadinassi.execution.direct.python_direct_http_security import direct_proxy_method
+        return direct_proxy_method(receiver, name, returns_value)
+    return bind
+
+
 class BSLInternetProxy(_FileMethods):
     def __init__(self, default_proxy=None):
         if default_proxy is not None and default_proxy is not False:
@@ -207,6 +215,13 @@ class BSLInternetProxy(_FileMethods):
     def use_os_authentication(self, protocol):
         self._protocol(protocol)
         return False
+
+    _bsl_proc_set = _bsl_proc_set_proxy_defaults = _direct_proxy_method('set')
+    _bsl_value_server = _bsl_proc_server = _direct_proxy_method('server', True)
+    _bsl_value_port = _bsl_proc_port = _direct_proxy_method('port', True)
+    _bsl_value_user = _bsl_proc_user = _direct_proxy_method('user', True)
+    _bsl_value_password = _bsl_proc_password = _direct_proxy_method('password', True)
+    _bsl_value_useosauthentication = _bsl_proc_useosauthentication = _direct_proxy_method('useosauthentication', True)
 
     _methods = _methods(
         ('set', False, 'Set Установить'),

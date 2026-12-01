@@ -85,6 +85,13 @@ class BSLTempTablesManager(BSLObject):
                 return self.close
             raise BoundaryViolation('unregistered or foreign source temporary-table manager')
         owner = _ROOT_OWNER.get()
+        if owner is None and type(self) is BSLTempTablesManager:
+            from yadinassi.execution.codegen.native_targets import current_resource_owner
+            from yadinassi.runtime import Interpreter
+            plain = current_resource_owner()
+            if (type(plain) is Interpreter and plain.database_context is None
+                    and plain._configuration_runtime is None and self._owner is plain._catalogs._metadata):
+                return BSLTempTablesManager.close.__get__(self, BSLTempTablesManager)
         if (type(self) is not BSLTempTablesManager or type(owner) is not _Owner
                 or self._owner is not owner.catalog_metadata):
             raise BoundaryViolation('unregistered or foreign temporary-table manager')

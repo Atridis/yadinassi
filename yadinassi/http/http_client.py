@@ -118,6 +118,34 @@ def _charset(headers):
     return 'utf-8'
 
 
+def _bsl_http_effect(method, *, file_only=False):
+    @property
+    def bind(receiver):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        kind = type(receiver)
+        if kind is not BSLHTTPConnection and kind is not BSLHTTPRequest:
+            raise BoundaryViolation('HTTP effect requires a canonical receiver')
+        if file_only and receiver._file_handle is None:
+            return method.__get__(receiver, BSLHTTPRequest)
+        from yadinassi.execution.codegen.native_targets import current_resource_boundary
+        context = current_resource_boundary()
+        if context is None:
+            raise BoundaryViolation('HTTP effect requires active direct execution')
+        context._check_effect()
+
+        def invoke(*args, **kwargs):
+            if current_resource_boundary() is not context:
+                raise BoundaryViolation('HTTP execution owner changed')
+            context._check_effect()
+            try:
+                return method(receiver, *args, **kwargs)
+            finally:
+                context._check_effect()
+
+        return invoke
+    return bind
+
+
 class BSLHTTPRequest(_FileMethods):
     def __init__(self, resource_address='', headers=None):
         self._address = _text(resource_address)
@@ -211,6 +239,14 @@ class BSLHTTPRequest(_FileMethods):
             self._file_handle.seek(0)
             return _body(self._file_handle.read(MAX_BODY + 1))
         return None if self._body is None else _body(bytes(self._body))
+    __getitem__, __setitem__ = get_member, set_member
+    _bsl_proc_setbodyfromstring = _bsl_proc_setbodyfromstring_bom = set_body_from_string
+    _bsl_proc_setbodyfrombinarydata = set_body_from_binary_data
+    _bsl_proc_setbodyfilename = _bsl_http_effect(set_body_file_name)
+    _bsl_value_getbodyfilename = _bsl_proc_getbodyfilename = get_body_file_name
+    _bsl_value_getbodyasstring = _bsl_proc_getbodyasstring = _bsl_http_effect(get_body_as_string, file_only=True)
+    _bsl_value_getbodyasbinarydata = _bsl_proc_getbodyasbinarydata = _bsl_http_effect(get_body_as_binary_data, file_only=True)
+    _bsl_value_getbodyasstream = _bsl_proc_getbodyasstream = _bsl_http_effect(get_body_as_stream, file_only=True)
     _methods = _methods(
         ('set_body_from_string', False, 'SetBodyFromString УстановитьТелоИзСтроки'),
         ('set_body_from_binary_data', False, 'SetBodyFromBinaryData УстановитьТелоИзДвоичныхДанных'),
@@ -244,6 +280,11 @@ class BSLHTTPResponse(_FileMethods):
     def get_body_as_stream(self):
         if self._file is not None: return None
         return binary_data_stream(BSLBinaryData.from_bytes(self._body))
+    __getitem__ = get_member
+    _bsl_value_getbodyfilename = _bsl_proc_getbodyfilename = get_body_file_name
+    _bsl_value_getbodyasstring = _bsl_proc_getbodyasstring = get_body_as_string
+    _bsl_value_getbodyasbinarydata = _bsl_proc_getbodyasbinarydata = get_body_as_binary_data
+    _bsl_value_getbodyasstream = _bsl_proc_getbodyasstream = get_body_as_stream
     _methods = _methods(
         ('get_body_file_name', True, 'GetBodyFileName ПолучитьИмяФайлаТела'),
         ('get_body_as_string', True, 'GetBodyAsString ПолучитьТелоКакСтроку'),
@@ -466,6 +507,17 @@ class BSLHTTPConnection(_FileMethods):
     def patch(self, request): return self.call_http_method('PATCH',request)
     def delete(self, request): return self.call_http_method('DELETE',request)
     def head(self, request): return self.call_http_method('HEAD',request)
+    __getitem__ = get_member
+    _bsl_value_callhttpmethod = _bsl_proc_callhttpmethod = _bsl_http_effect(call_http_method)
+    _bsl_value_get = _bsl_proc_get = _bsl_http_effect(get)
+    _bsl_value_post = _bsl_proc_post = _bsl_http_effect(post)
+    _bsl_value_put = _bsl_proc_put = _bsl_http_effect(put)
+    _bsl_value_patch = _bsl_proc_patch = _bsl_http_effect(patch)
+    _bsl_value_delete = _bsl_proc_delete = _bsl_http_effect(delete)
+    _bsl_value_head = _bsl_proc_head = _bsl_http_effect(head)
+    _bsl_value_get_default_output = _bsl_proc_get_default_output = _bsl_value_get
+    _bsl_value_post_default_output = _bsl_proc_post_default_output = _bsl_value_post
+    _bsl_value_callhttpmethod_default_output = _bsl_proc_callhttpmethod_default_output = _bsl_value_callhttpmethod
     _methods = _methods(
         ('call_http_method',True,'CallHTTPMethod ВызватьHTTPМетод'),
         ('get',True,'Get Получить'),('post',True,'Post ОтправитьДляОбработки'),

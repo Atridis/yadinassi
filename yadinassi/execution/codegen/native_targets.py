@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from threading import get_ident
 
 
 WINDOWS_8_3_27_2342 = "windows-8.3.27.2342"
@@ -21,6 +22,8 @@ class _TargetScope:
     name: str
     parent: "_TargetScope | None"
     active: bool = True
+    resource_owner: tuple | None = None
+    resource_boundary: object = None
 
 
 _current_scope: ContextVar[_TargetScope | None] = ContextVar(
@@ -46,13 +49,43 @@ def current_native_target() -> str:
     return scope.name if scope is not None else WINDOWS_8_3_27_2342
 
 
+def _resource_owner(scope):
+    # An ambient compatibility target is not an authorization.
+    if scope is None or not scope.active or scope.resource_owner is None:
+        return None
+    owner, generation, thread = scope.resource_owner
+    if (thread != get_ident() or owner._family_generation != generation
+            or owner._family_owner._family_generation != generation
+            or owner._family_closed or owner._family_released
+            or owner._family_owner._family_closed or not owner._direct_active):
+        return None
+    return owner
+
+
+def current_resource_owner():
+    """The exact active execution, never an inherited compatibility target."""
+    return _resource_owner(_current_scope.get())
+
+
+def current_resource_boundary():
+    scope = _current_scope.get()
+    owner = _resource_owner(scope)
+    if owner is None:
+        return None
+    boundary = scope.resource_boundary
+    return boundary if boundary is not None and boundary.vm is owner else None
+
+
 @contextmanager
-def target_context(name: str) -> Iterator[None]:
+def target_context(name: str, *, _resource_owner=None) -> Iterator[_TargetScope]:
     """Temporarily select a target, restoring the caller on every exit path."""
     scope = _TargetScope(validate_native_target(name), _current_scope.get())
+    if _resource_owner is not None:
+        scope.resource_owner = _resource_owner, _resource_owner._family_generation, get_ident()
     token = _current_scope.set(scope)
     try:
-        yield
+        yield scope
     finally:
         scope.active = False
+        scope.resource_owner = scope.resource_boundary = None
         _current_scope.reset(token)

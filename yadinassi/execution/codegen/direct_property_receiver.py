@@ -40,6 +40,9 @@ from yadinassi.numeric.round_modes import ROUND_MODES
 from yadinassi.formats.storage.value_storage import BSLValueStorage
 from yadinassi.streams.file_io import BSLFile, TEXT_ENCODINGS
 from yadinassi.streams.text_documents import BSLTextDocument
+from yadinassi.execution.direct.python_direct_http_security import TYPE_IDS as _HTTP_SETTING_TYPES
+from yadinassi.http.http_client import BSLHTTPRequest, BSLHTTPResponse, BSLHTTPConnection, BYTE_ORDER_MARK_USE
+from yadinassi.streams.zip_archives import BSLZipFileReader, BSLZipFileWriter, BSLZipFileEntries, BSLZipFileEntry
 from yadinassi.streams.binary_streams import (
     _Namespace as _StreamEnumNamespace, BSLBinaryDataBuffer, BSLStream, BSLMemoryStream, BSLFileStream,
 )
@@ -122,6 +125,9 @@ _LOCAL_PROPERTY_TYPES = frozenset(map(id, (
     BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
     BSLNumberQualifiers, BSLStringQualifiers, BSLDateQualifiers, BSLBinaryDataQualifiers,
 )))
+
+_ZIP_PROPERTY_TYPES = frozenset(map(id, (BSLZipFileReader, BSLZipFileWriter, BSLZipFileEntries, BSLZipFileEntry)))
+
 
 _QUALIFIER_PROPERTY_TYPES = frozenset(map(id, (
     BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
@@ -335,6 +341,22 @@ def property_receiver(context, value, *, write=False, key=None):
         from yadinassi.execution.direct.python_direct_forms import FormBoundary
         if isinstance(context, (ServicesBoundary, FormBoundary)):
             return messages.Fields(context, value, key if write else None)
+    if id(kind) in _HTTP_SETTING_TYPES:
+        if write:
+            raise ValueError('HTTP settings field is read-only')
+        from yadinassi.execution.direct.python_direct_http_security import get
+        return _TypedFieldReader(get, context, value)
+    if kind is BSLHTTPRequest:
+        return value
+    if kind is BSLHTTPResponse or kind is BSLHTTPConnection or value is BYTE_ORDER_MARK_USE:
+        if write:
+            raise ValueError('HTTP field is read-only')
+        return value
+    if id(kind) in _ZIP_PROPERTY_TYPES:
+        if write:
+            raise ValueError('ZIP fields are read-only')
+        from yadinassi.execution.direct.python_direct_zip_reader import get
+        return _TypedFieldReader(get, context, value)
     if kind is SourceExtensions or kind is SourceExtensionSources:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):

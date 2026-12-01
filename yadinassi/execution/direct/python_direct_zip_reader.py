@@ -23,6 +23,7 @@ _STREAM_BINDINGS = binary_streams._DIRECT_ZIP_STREAM_BINDINGS
 _STATE_CLASS, _READ_CLASS, _MEMORY_CLASS = (record[0] for record in _STREAM_ABI)
 _BINARY_CLASS = _BINARY_ABI[-1][0]
 _OPEN_MEMORY = dict(_STREAM_BINDINGS)['binary_data_stream']
+_OPEN_BINARY = _BINARY_CLASS.open_stream_for_read
 _OPEN_MEMORY_CODE = binary_streams._DIRECT_ZIP_OPEN_MEMORY_CODE
 _BYTEARRAY = binary_streams._DIRECT_ZIP_BYTEARRAY
 _HOST_CLASS, _HOST_MRO, _HOST_FIELDS = _DIRECT_COLLECTION_CLASS_ABI[-1]
@@ -250,6 +251,19 @@ def producer(boundary, name, factory, expected, *, allow_references=False):
     return create
 
 
+def open_direct_binary_stream(value):
+    # Detached BinaryData opens normally and never gains ZIP borrowing
+    # authority. Only an already enrolled file-backed object needs a scope.
+    if _entry(_STREAMS, value) is not None:
+        from yadinassi.execution.codegen.native_targets import current_resource_boundary
+        boundary = current_resource_boundary()
+        if boundary is not None:
+            owned = resolve_binary_stream(boundary, value, 'openstreamforread')
+            if owned is not None:
+                return owned()
+    return _OPEN_BINARY(value)
+
+
 def resolve_binary_stream(boundary, value, name):
     if type(value) is not _BINARY_CLASS or name.casefold() not in _READ_ALIASES:
         return None
@@ -370,6 +384,14 @@ def get(boundary, value, name):
     if type(value) is BSLZipFileWriter:
         raise ValueError('Поле объекта не обнаружено: ' + name)
     return _publish(boundary, _READ[id(type(value))](value, name))
+
+
+def direct_method(value, name, require_value):
+    from yadinassi.execution.codegen.native_targets import current_resource_boundary
+    boundary = current_resource_boundary()
+    if boundary is None:
+        raise BoundaryViolation('ZIP method requires an active standalone interpreter')
+    return resolve(boundary, value, name, require_value=require_value)
 
 
 def resolve(boundary, value, name, *, syntax=False, require_value=False, omitted=()):

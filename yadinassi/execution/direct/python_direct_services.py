@@ -547,6 +547,8 @@ class ServicesBoundary:
                     if self._verify_context or external:self._check_effect()
                     if factory.function is not expected:
                         raise BoundaryViolation('canonical constructor changed during argument evaluation')
+                    if expected is BSLHTTPConnection and len(values) > 4:
+                        http_security.check_connection_options(self, values)
                     try:return original(*values)
                     finally:
                         if external:self._check_effect()

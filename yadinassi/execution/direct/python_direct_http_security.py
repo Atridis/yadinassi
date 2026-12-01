@@ -114,6 +114,20 @@ def get(boundary, value, name):
     return result
 
 
+def direct_proxy_method(value, name, returns_value):
+    from yadinassi.execution.codegen.native_targets import current_resource_boundary
+    boundary = current_resource_boundary()
+    if boundary is None:
+        raise BoundaryViolation('HTTP settings require active standalone execution')
+    return resolve(boundary, value, name, require_value=returns_value)
+
+
+def check_connection_options(boundary, values):
+    for index, kind in ((4, _PROXY), (6, _TLS)):
+        if index < len(values) and type(values[index]) is kind:
+            _owned(values[index], _standalone(boundary))
+
+
 def resolve(boundary, value, name, *, require_value=False, omitted=()):
     family = _standalone(boundary)
     boundary._check_effect()

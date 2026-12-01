@@ -328,7 +328,8 @@ def execute(vm,program,*,source_text=None,source_name=None,_prepared=None):
         if database is not None:vm._transaction_activation_allowed=False
         vm._direct_active=True
         try:
-            with target_context(vm.native_target), localcontext() as decimal_context:
+            with (target_context(vm.native_target, _resource_owner=vm) as execution,
+                  localcontext() as decimal_context):
                 decimal_context.prec=38
                 from .python_direct_imports import initialize, record_exports
                 incoming=program if _prepared is None else ()
@@ -350,6 +351,7 @@ def execute(vm,program,*,source_text=None,source_name=None,_prepared=None):
                         context=make_boundary(vm,_transaction_owner=owner,_async_guard=root_guard(vm))
                     else:
                         context=make_boundary(vm,_transaction_owner=owner)
+                    execution.resource_boundary = context
                     if pump:
                         from .python_direct_async import inline_root
                         result=inline_root(vm,plan,context)
