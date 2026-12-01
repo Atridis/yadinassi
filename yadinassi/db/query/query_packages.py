@@ -76,7 +76,7 @@ class BSLTempTablesManager(BSLObject):
     @property
     def _bsl_proc_close(self):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation, SOURCE_FRAME
-        from yadinassi.execution.direct.python_direct_transactions import _ROOT_OWNER, _Owner
+        from yadinassi.execution.direct.python_direct_transactions import _STORAGE_OWNER, _Owner, _StorageActivation
         frame = SOURCE_FRAME.get()
         if frame is not None:
             from yadinassi.execution.direct.source.python_direct_source_query import owns
@@ -84,7 +84,7 @@ class BSLTempTablesManager(BSLObject):
                     and self._owner is frame.app.interpreter._catalogs._metadata and owns(frame, self)):
                 return self.close
             raise BoundaryViolation('unregistered or foreign source temporary-table manager')
-        owner = _ROOT_OWNER.get()
+        owner = _STORAGE_OWNER.get()
         if owner is None and type(self) is BSLTempTablesManager:
             from yadinassi.execution.codegen.native_targets import current_resource_owner
             from yadinassi.runtime import Interpreter
@@ -92,7 +92,8 @@ class BSLTempTablesManager(BSLObject):
             if (type(plain) is Interpreter and plain.database_context is None
                     and plain._configuration_runtime is None and self._owner is plain._catalogs._metadata):
                 return BSLTempTablesManager.close.__get__(self, BSLTempTablesManager)
-        if (type(self) is not BSLTempTablesManager or type(owner) is not _Owner
+        if (type(self) is not BSLTempTablesManager or
+                (type(owner) is not _Owner and type(owner) is not _StorageActivation)
                 or self._owner is not owner.catalog_metadata):
             raise BoundaryViolation('unregistered or foreign temporary-table manager')
         owner.check_origin()

@@ -41,7 +41,7 @@ def _admit_vm(vm,*,_transaction_owner=None,_async_entry=False,_async_guard=None)
     if safe_mode._CURRENT.get() is not None or source_transactions._current.get() is not None:
         _reject('application safe-mode/transaction contexts are not integrated')
     from .python_direct_transactions import check as check_transaction
-    check_transaction(_transaction_owner,vm.database_context)
+    check_transaction(_transaction_owner,vm.database_context,admit_idle_host=True)
     if (vm._configuration_runtime is not None
             or (vm._family_owner is not vm and not _owned_import_child(vm)) or vm.locals is not None
             or not vm._has_module_context or vm.execution_context!='client'):

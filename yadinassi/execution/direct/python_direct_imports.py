@@ -747,12 +747,21 @@ class ImportBoundary:
             active=getattr(child,'_direct_active',False);child._direct_active=True
             try:
                 context.enter()
+                storage = None
                 try:
+                    if (root := context._direct_transaction_owner) is not None:
+                        from .python_direct_transactions import enter_storage
+                        storage = enter_storage(context, root)
                     function=resolve(context,name,require_value=require_value,allow_references=True,argument_count=len(args),local_omissions=local_omissions)
                     return function(*args)
                 finally:
-                    try:validate()
-                    finally:context.leave()
+                    try:
+                        if storage is not None:
+                            from .python_direct_transactions import leave_storage
+                            leave_storage(storage)
+                        validate()
+                    finally:
+                        context.leave()
             finally:
                 context.revoke()
                 child._direct_active=active;context._routine_exports.clear()

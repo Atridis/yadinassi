@@ -7,6 +7,7 @@ from yadinassi.configuration.configuration_modules import MODULE_RUNTIME
 from yadinassi.configuration.configuration_runtime import ConfigurationApplication
 from yadinassi.configuration.configuration_xml import import_configuration
 from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.values import HostFunction
 from configuration_runtime_fixture import module_files, SERVER
 import test_catalog_queries as catalog_fixtures
@@ -14,6 +15,7 @@ import test_catalog_queries as catalog_fixtures
 
 BODY = '''
 Ref = Catalogs.Categories.FindByCode("01");
+If Ref.Description <> "target" Then Raise "reference read owner"; EndIf;
 If TypeOf(Ref) <> Type("CatalogRef.Categories") Then Raise "type owner"; EndIf;
 If ТипЗнч(Ref) <> Тип("СправочникСсылка.Categories") Then Raise "alias owner"; EndIf;
 Q = New Query("SELECT Ref FROM Catalog.Categories WHERE Ref=&Target");
@@ -62,6 +64,15 @@ class RuntimeContextBindingTests(unittest.TestCase):
                 self.vm.execute('&' + directive + '\nFunction Check()\n' + BODY + '\nEndFunction')
                 self.assertTrue(self.vm.execute('Check()'))
                 self.assertEqual(self.vm.execution_context, 'client')
+
+    def test_sqlite_server_storage_without_enabling_python_extensions(self):
+        from contextlib import closing
+
+        with closing(Interpreter(database_context=self.context)) as plain:
+            plain.execute('&AtServerNoContext\nFunction Check()\n' + BODY + '\nEndFunction')
+            self.assertIs(plain.execute('Check()'), True)
+            self.assertIs(plain.execute_prepared(plain.prepare('Check()')), True)
+            self.assertEqual(plain.execution_context, 'client')
 
     def test_imported_server_activation_does_not_keep_ancestor_binding(self):
         path = Path(self.temp.name) / 'Gateway.bsl'
@@ -115,8 +126,24 @@ class RuntimeContextBindingTests(unittest.TestCase):
         independent = Interpreter(database_context=self.context)
         self.addCleanup(independent.close)
         child.variables['foreign'] = independent.execute('New TempTablesManager')
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(BoundaryViolation, 'foreign temporary-table manager'):
             child.execute('Q=New Query("SELECT Ref FROM Catalog.Categories");Q.TempTablesManager=Foreign;Q.Execute();')
+
+    def test_nested_other_interpreter_does_not_borrow_active_sqlite_managers(self):
+        from contextlib import closing
+
+        self.vm.execute('Saved=Catalogs.Categories;')
+        with closing(Interpreter()) as unrelated:
+            unrelated.variables['foreign'] = self.vm.variables['saved']
+
+            def nested():
+                with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                    unrelated.execute('Foreign.FindByCode("01");')
+                return True
+
+            self.vm.register_function('TryUnrelated', nested)
+            self.assertIs(self.vm.execute('TryUnrelated()'), True)
+            self.assertFalse(self.vm.execute('Catalogs.Categories.FindByCode("01").IsEmpty()'))
 
     def test_same_family_reference_flows_through_assignment_fill_and_query(self):
         child = self.load()

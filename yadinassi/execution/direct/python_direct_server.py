@@ -93,10 +93,21 @@ class ServerBoundary(ServicesBoundary,CatalogBoundary,BoundaryContext):
         if self.vm.execution_context==side:self._handled_errors=parent._handled_errors
         self.database=self.vm.database_context
         self._register_root=getattr(parent,'_register_root',None)
+        self._storage_root=getattr(parent,'_storage_root',getattr(parent,'_direct_transaction_owner',None))
+        self._storage_activation=None
         self._routine_exports={};self.state={}
         self.module_context=module_context
+    def enter(self):
+        super().enter()
+        if self._storage_root is not None:
+            from .python_direct_transactions import enter_storage
+            self._storage_activation=enter_storage(self,self._storage_root)
     def leave(self):
         self._live_metadata_active=False
+        if self._storage_activation is not None:
+            from .python_direct_transactions import leave_storage
+            leave_storage(self._storage_activation)
+            self._storage_activation=None
         return super().leave()
 
     def current_module(self):

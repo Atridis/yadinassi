@@ -466,6 +466,13 @@ def property_receiver(context, value, *, write=False, key=None):
         if write:
             raise ValueError('Вид движения доступен только для чтения')
         return value
+    if (kind is BSLCatalogObject or kind is BSLDocumentObject
+            or kind is BSLQuery or kind is BSLQueryResultSelection):
+        # Logical server crossings already established their exact database
+        # activation. No new authority goes to ordinary detached values.
+        if isinstance(context, CatalogBoundary) and getattr(context, '_storage_activation', None) is not None:
+            context._catalog_owner(value)
+            return value
     if (kind is BSLDocumentObject or kind is BSLDocumentLines or kind is BSLDocumentLine
             or kind is BSLQueryResultSelection or kind is BSLTypeDescription or kind is BSLValueTable or kind is BSLValueTableColumn or kind is BSLValueTableRow
             or kind is BSLValueTableColumnCollection):
@@ -489,7 +496,9 @@ def property_receiver(context, value, *, write=False, key=None):
         return value
     if ((kind is BSLCatalogReference or kind is BSLDocumentReference)
             and context.policy is None
-            and (getattr(context, '_known_method_db', False) or _explicit_sqlite_extension(context))):
+            and (getattr(context, '_known_method_db', False)
+                 or getattr(context, '_storage_activation', None) is not None
+                 or _explicit_sqlite_extension(context))):
         if write:
             value._require_reference_owner()
             raise ValueError('Поля ссылки недоступны для записи')

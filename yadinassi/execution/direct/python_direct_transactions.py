@@ -9,6 +9,7 @@ from yadinassi.types.values import HostFunction
 from yadinassi.db import database_transactions as tx
 
 _ROOT_OWNER=ContextVar('direct_transaction_root_owner',default=None)
+_STORAGE_OWNER=ContextVar('direct_storage_owner',default=None)
 
 class _Owner:
     __slots__=('backend','token','scope','active','allowed','thread','vm','origin_token','database','scheduler','family','generation','vm_generation','profile','context_stack','module_stack','catalogs','catalog_metadata','catalog_dict','information_registers')
@@ -79,13 +80,86 @@ class _Owner:
         finally:self.scope=None;self.token=None
         if changed:raise error
 
+
+class _StorageActivation:
+    """An already admitted import or logical crossing owns its own managers."""
+    __slots__ = ('context', 'root', 'vm', 'catalogs', 'catalog_metadata',
+                 'database', 'family', 'generation', 'thread', 'active', 'origin_token')
+
+    def __init__(self, context, root):
+        vm = context.vm
+        self.context, self.root, self.vm = context, root, vm
+        self.database, self.family = vm.database_context, vm._family_owner
+        self.generation, self.thread = vm._family_generation, _thread_id()
+        self.catalogs, self.catalog_metadata = vm._catalogs, vm._catalogs._metadata
+        self.active = True
+
+    def check_origin(self):
+        if (not self.active or _ROOT_OWNER.get() is not self.root
+                or self.thread != _thread_id() or self.vm._direct_active is not True
+                or self.vm._family_released or self.vm._family_owner is not self.family
+                or self.vm._family_generation != self.generation
+                or self.family is not self.root.family
+                or self.family._family_generation != self.generation
+                or self.vm.database_context is not self.database
+                or self.database is not self.root.database):
+            raise BoundaryViolation('direct storage activation changed')
+        try:
+            _STORAGE_OWNER.reset(self.origin_token)
+        except (ValueError, RuntimeError):
+            raise BoundaryViolation('direct storage execution context changed') from None
+        self.origin_token = _STORAGE_OWNER.set(self)
+        self.root.check(self.database.backend)
+        self.context._check_effect()
+
+    def check_catalog_family(self):
+        if self.vm._catalogs is not self.catalogs or self.catalogs._metadata is not self.catalog_metadata:
+            raise BoundaryViolation('direct storage catalog family changed')
+
+
+def enter_storage(context, root):
+    if type(root) is not _Owner or _ROOT_OWNER.get() is not root:
+        raise BoundaryViolation('invalid direct storage parent activation')
+    activation = _StorageActivation(context, root)
+    activation.origin_token = _STORAGE_OWNER.set(activation)
+    return activation
+
+
+def leave_storage(activation):
+    activation.active = False
+    try:
+        _STORAGE_OWNER.reset(activation.origin_token)
+    finally:
+        # A copied context can keep the expired token, not its interpreter.
+        activation.context = activation.root = activation.vm = None
+        activation.catalogs = activation.catalog_metadata = None
+        activation.database = activation.family = activation.origin_token = None
+
+
 @contextmanager
 def execution(vm):
     database=vm.database_context
     if database is None:
-        yield None;return
+        if _ROOT_OWNER.get() is None and tx._execution.get() is None:
+            yield None
+            return
+        # Reentrant, independently owned Python executions never inherit the
+        # database activation of the callback that invoked them.
+        root_token = _ROOT_OWNER.set(None)
+        storage_token = _STORAGE_OWNER.set(None)
+        previous_execution = tx._execution.set(None)
+        previous_backend = tx._execution_backend.set(None)
+        try:
+            yield None
+        finally:
+            tx._execution_backend.reset(previous_backend)
+            tx._execution.reset(previous_execution)
+            _STORAGE_OWNER.reset(storage_token)
+            _ROOT_OWNER.reset(root_token)
+        return
     owner=_Owner(database.backend,getattr(vm,'_transaction_activation_allowed',True) and tx._admission_allowed.get(),vm)
     owner.origin_token=_ROOT_OWNER.set(owner)
+    storage_token = _STORAGE_OWNER.set(owner)
     # Admission is narrowed for the whole activation, but no global execution
     # token is installed until canonical BeginTransaction actually runs.
     with tx.admission(owner.allowed):
@@ -96,11 +170,22 @@ def execution(vm):
         else:owner.close()
         finally:
             owner.active=False
+            _STORAGE_OWNER.reset(storage_token)
             _ROOT_OWNER.reset(owner.origin_token)
 
-def check(owner,database):
+def check(owner,database, *, admit_idle_host=False):
     if owner is None:
-        if tx._execution.get() is not None or tx._execution_backend.get() is not None:raise BoundaryViolation('foreign transaction execution owner')
+        token, backend = tx._execution.get(), tx._execution_backend.get()
+        if token is not None or backend is not None:
+            if not admit_idle_host or database is not None or type(token) is not object:
+                raise BoundaryViolation('foreign transaction execution owner')
+            from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
+            if type(backend) is not SQLiteCatalogBackend:
+                raise BoundaryViolation('foreign transaction execution owner')
+            # An idle host scope is not a transaction. Never hide an existing
+            # journal behind the separate interpreter's database-free scope.
+            if tx.current(backend) is not None:
+                raise BackendError('unsupported')
     elif type(owner) is not _Owner or database is None:
         raise BoundaryViolation('invalid direct transaction execution owner')
     else:owner.check(database.backend)
@@ -115,9 +200,10 @@ def check_current_root_if_present(backend):
     return owner
 
 def require_manager_family(catalogs, *, documents=None):
-    """Authorize standalone storage entry, never a source-owned manager."""
-    owner = _ROOT_OWNER.get()
-    if type(owner) is not _Owner or owner.catalogs is not catalogs:
+    """Authorize only the managers issued to the active SQLite boundary."""
+    owner = _STORAGE_OWNER.get()
+    if ((type(owner) is not _Owner and type(owner) is not _StorageActivation)
+            or owner.catalogs is not catalogs):
         raise BoundaryViolation('unregistered or foreign database receiver')
     if documents is not None and owner.vm._documents is not documents:
         raise BoundaryViolation('unregistered or foreign database receiver')
@@ -126,8 +212,8 @@ def require_manager_family(catalogs, *, documents=None):
 
 
 def require_enum_manager(value):
-    owner = _ROOT_OWNER.get()
-    if type(owner) is not _Owner:
+    owner = _STORAGE_OWNER.get()
+    if type(owner) is not _Owner and type(owner) is not _StorageActivation:
         from yadinassi.execution.codegen.direct_boundaries import SOURCE_FRAME
         frame = SOURCE_FRAME.get()
         if frame is not None and frame.app.enumerations._owns_manager(value):
