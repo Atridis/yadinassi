@@ -97,6 +97,16 @@ A=PutToTempStorage(B,New UUID); V.Add("not sent"); A''')
         self.assertEqual(self.execute(app,f'GetFromTempStorage("{server}").Items.Count()'),2)
         self.assertEqual(self.execute(app,f'ServerAPI.NestedCount("{server}")'),2)
 
+    def test_client_bridge_copies_native_integer_arrays_without_losing_methods(self):
+        app = self.app()
+        address = self.execute(app, """A=New Array; A.Add(4);
+Packet=New Structure("Items",A); Address=PutToTempStorage(Packet,New UUID);
+A.Add(5); Address;""")
+        self.execute(app, f'Copy=GetFromTempStorage("{address}"); Copy.Items.Add(6);')
+        self.assertEqual(self.execute(app, 'Copy.Items.Get(1)'), 6)
+        self.assertEqual(self.execute(app, f'GetFromTempStorage("{address}").Items.Count()'), 1)
+        self.assertEqual(self.execute(app, f'ServerAPI.Get("{address}").Items.Get(0)'), 4)
+
     def test_client_uuid_only_and_wrong_arity_denies_before_actuals(self):
         app=self.app();self.execute(app,'Function Touch() Raise "wrong-side-effect"; EndFunction')
         for wrong in ('PutToTempStorage(Touch())','GetFromTempStorage(Touch(),Touch())'):

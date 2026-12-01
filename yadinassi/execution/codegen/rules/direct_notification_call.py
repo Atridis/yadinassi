@@ -17,7 +17,8 @@ def lower(emit, key, arguments):
 
 
 def lower_reference(emit, key):
-    if not emit.host_extensions or emit.owned or key not in NAMES or key in emit.persistent_services:
+    if (emit.owned or key not in NAMES or key in emit.routines
+            or key in emit.persistent_services or key in emit.server_services):
         return None
     import ast as p
     # A supplied module value remains a variable, not a captured builtin.

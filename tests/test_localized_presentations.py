@@ -31,6 +31,16 @@ class LocalizedPresentationTests(unittest.TestCase):
         self._replay('number-in-words', '433a8ee21a7fb9d33d981556c1d90ec36e0af9a81a911e650c75a4d7ad2bb73f',
                      '443c903ccea6670936ed3f83c1b58c7bb5012e38e8ea13a9157636a5bb84bb98', 29)
 
+    def test_native_integer_input_retains_numeric_format_and_magnitude_bounds(self):
+        for value in (0, 1, -2, 999_999_999, -999_999_999):
+            with self.subTest(value=value):
+                self.assertEqual(number_in_words(value, 2), number_in_words(Decimal(value), Decimal(2)))
+        for value in (10**9, -(10**9), 10**5000):
+            with self.assertRaises(ValueError):
+                number_in_words(value)
+        with self.assertRaises(TypeError):
+            number_in_words(True)
+
     def test_period_presentation_exact_native_capture(self):
         self._replay('period-presentation', '15d1986a4e9c08d2b0e76fd09f3ed6b6d4a8f0a91364119e1edcb6673ddb3e57',
                      'e2c9d78f8a192528ac16160dcfed88e51e72a556f3bb47f66bbb52b6001a90bd', 28)

@@ -23,7 +23,14 @@ class SourceSessionCrossingSecurity(unittest.TestCase):
         owner.output=capture
         owner.execute('&AtServer\nFunction Read() Message("server");A=New Array;A.Add(1);Return A;EndFunction')
         first=owner.execute('Read();');second=owner.execute('Read();')
-        self.assertEqual(first,second);self.assertIsNot(first,second)
+        # BSL arrays compare by identity. Check the payload independently
+        # while requiring fresh concrete arrays on both returns.
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+        self.assertIs(type(first), PlainArray)
+        self.assertIs(type(second), PlainArray)
+        self.assertEqual(list(first), [1])
+        self.assertEqual(list(second), [1])
+        self.assertIsNot(first, second)
         self.assertEqual(owner.variables,{});self.assertEqual(_ACTIVE.get(),())
         self.assertEqual(owner._context_stack,['client']);self.assertEqual(owner.execution_context,'client')
         for fresh in seen:

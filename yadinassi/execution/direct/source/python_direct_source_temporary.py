@@ -21,7 +21,7 @@ def _copy_to_server(vm, marker, operation, values, check_client):
             raise ValueError('client temporary storage requires an explicit UUID owner')
         # Transport the bounded UUID scalar only in the owner slot; do not
         # broaden the generic server packet or copy opaque client objects.
-        packet = transfer([value, _UUID_TEXT.__get__(owner, BSLUUID)])
+        packet = transfer([value, _UUID_TEXT.__get__(owner, BSLUUID)], native_numbers=True)
     else:
         packet = transfer(list(values))
     check_client()
@@ -51,7 +51,7 @@ def _copy_to_server(vm, marker, operation, values, check_client):
                         packet[1] = owner
                     result = marker.invoke(server, packet)
                     check_owner(server)
-                    return transfer([result])[0]
+                    return transfer([result], native_numbers=True)[0]
             finally:
                 module_stack.pop()
         finally:

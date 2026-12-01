@@ -1,10 +1,17 @@
 """Concrete UserMessage effects and the supported retained operations."""
 from ..direct_python_ast import call, literal, name
 from yadinassi.execution.direct.python_direct_user_messages import bind_message_operation, bind_captured_message
+from yadinassi.execution.direct.python_direct_callback import CapturedRunCallback, resolve_captured
 from yadinassi.types.values import BSLFixedArray, HostFunction
 from types import MethodType
 
 def _bind_saved_operation(context, value, name, *, require_value=False, omitted=(), argument_count):
+    if type(value) is CapturedRunCallback:
+        bound = resolve_captured(context, value, argument_count=argument_count)
+        if omitted:
+            from ..direct_collections import _host_omission_error
+            _host_omission_error()
+        return bound
     if type(value) is HostFunction and type(value.function) is MethodType:
         from yadinassi.streams.text_documents import BSLTextDocument
         if type(value.function.__self__) is BSLTextDocument:

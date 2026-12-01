@@ -264,8 +264,8 @@ def property_receiver(context, value, *, write=False, key=None):
                 raise ValueError('source type qualifiers are read-only')
             return value
         vm = getattr(context, 'vm', None)
-        if (kind is not BSLTypeDescription and vm is not None
-                and vm.allow_extensions and vm.database_context is None):
+        if (vm is not None and vm.allow_extensions and vm.database_context is None
+                and (kind is not BSLTypeDescription or not write)):
             context._check()
             return value
     if value is QUESTION_DIALOG_MODES or value is DIALOG_RETURN_CODES:
@@ -288,7 +288,9 @@ def property_receiver(context, value, *, write=False, key=None):
         if tree.owns(value) and tree._ordinary_read(context):
             return tree.TreeProperties(context, value, write=write)
     from yadinassi.execution.direct.python_direct_names import OPAQUE_ENUM_IDS
-    if id(value) in OPAQUE_ENUM_IDS and getattr(context, '_verify_context', True) is False:
+    if id(value) in OPAQUE_ENUM_IDS:
+        if getattr(context, '_verify_context', True):
+            context._check()
         raise ValueError('У значения перечисления нет свойств')
     # Fixed arrays and maps have no dot properties; bracket entries and
     # concrete methods are separate. Do not admit any Python attribute read.

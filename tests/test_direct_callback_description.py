@@ -89,6 +89,18 @@ Kind=TypeOf(C);Text=String(C);'''
         with self.assertRaises(BSLError):
             vm.execute('ValueToStringInternal(Dispatch);')
 
+    def test_capture_name_still_respects_module_bindings_without_extensions(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('Dispatch=ВыполнитьОбработкуОповещения;')
+        vm.execute('RunCallback=17; ВыполнитьОбработкуОповещения=23;')
+        vm.execute_prepared(vm.prepare('R=RunCallback; S=ВыполнитьОбработкуОповещения;'))
+        self.assertEqual((vm.variables['r'], vm.variables['s']), (17, 23))
+        other = Interpreter()
+        self.addCleanup(other.close)
+        with self.assertRaises(BSLError):
+            other.execute('Function RunCallback(Val X) Return X; EndFunction R=RunCallback;')
+
     def test_captured_alias_checks_arity_before_arguments(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

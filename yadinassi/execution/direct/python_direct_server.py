@@ -17,9 +17,8 @@ from .python_direct_plain_array import _DIRECT_PLAIN_ARRAY_TYPE as _PlainArray
 
 def transfer(value, *, standalone_arrays=False, native_numbers=False):
     """Copy the bounded direct Array/Structure envelope, preserving no aliases."""
-    # The standalone compiler may publish either representation of an Array.
-    # Both carry only detached list contents, with no ownership or host protocol.
-    array_kind = _PlainArray if standalone_arrays else list
+    # Both standalone and source code can produce canonical native arrays.
+    # Neither concrete representation requires a host collection protocol.
     # A packet of immutable scalars needs a fresh envelope, not a recursive copier.
     # Include the envelope itself in the same 10,000-node budget as the slow path.
     if type(value) is list and len(value)<10000:
@@ -41,7 +40,7 @@ def transfer(value, *, standalone_arrays=False, native_numbers=False):
         kind=type(item)
         if item is None or item is NULL or kind is str or kind is bool or kind is Decimal:return item
         if (standalone_arrays or native_numbers) and kind is int:return Decimal(item)
-        direct_array=kind is list or kind is array_kind
+        direct_array=kind is list or kind is _PlainArray
         if not direct_array and kind is not _DirectStructure and kind is not BSLArray and kind is not BSLStructure:
             if kind is _PacketDate:return Interpreter._copy_context_packet([item])[0]
             raise TypeError("Межконтекстная передача поддерживает скаляры, Массив и Структуру")
@@ -51,7 +50,7 @@ def transfer(value, *, standalone_arrays=False, native_numbers=False):
             if direct_array:
                 kids = (copy(child,depth+1) for child in list.__iter__(item))
                 # The outer list is a Python argument packet, not a BSL Array.
-                return _PlainArray(kids) if standalone_arrays and depth else list(kids)
+                return _PlainArray(kids) if kind is _PlainArray or (standalone_arrays and depth) else list(kids)
             if kind is BSLArray:
                 result=BSLArray();result.items=[copy(child,depth+1) for child in item.items]
                 return result

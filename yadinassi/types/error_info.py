@@ -39,8 +39,7 @@ class BSLErrorCategories(BSLObject):
         value = _MEMBERS.get(name.casefold())
         return super().get_member(name) if value is None else value
 
-    def __getitem__(self, name):
-        return _MEMBERS[name.casefold()]
+    __getitem__ = get_member
 
 
 ERROR_CATEGORIES = BSLErrorCategories()

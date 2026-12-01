@@ -8,6 +8,7 @@ import sys
 
 _MAX_UNITS = 4096
 _MAX_DIGITS = 9
+_MAX_INTEGER = 10 ** _MAX_DIGITS - 1
 
 _RU_ONES = ('', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять')
 _RU_FEM = ('', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять')
@@ -32,7 +33,8 @@ def _bounded(text):
 
 
 def _spec(value):
-    if type(value) is Decimal and value.is_finite():
+    kind = type(value)
+    if kind is int or (kind is Decimal and value.is_finite()):
         # Native observed numeric second argument; broader finite values are a
         # bounded local generalization, not additional native evidence.
         value = ''
@@ -133,7 +135,12 @@ def _words(number, locale, feminine=False):
 
 
 def _parts(value):
-    if type(value) is not Decimal or not value.is_finite():
+    kind = type(value)
+    if kind is int:
+        if not -_MAX_INTEGER <= value <= _MAX_INTEGER:
+            _unsupported()
+        return value < 0, abs(value), 0
+    if kind is not Decimal or not value.is_finite():
         raise TypeError('ЧислоПрописью: ожидается конечное число')
     # Check the coefficient allocation before as_tuple can expand it.
     if (sys.implementation.name != 'cpython' or Decimal.__sizeof__ is object.__sizeof__
