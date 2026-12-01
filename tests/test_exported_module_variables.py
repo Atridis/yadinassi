@@ -361,6 +361,13 @@ class ImportedExportedVariableTests(unittest.TestCase):
             with self.subTest(code=code), self.assertRaises(BSLError):
                 self.vm.execute(code)
 
+    def test_exported_array_uses_native_operations_in_both_languages(self):
+        self.execute('// #Import Side.bsl\nSide.Items.Вставить(0,7); '
+                     'Side.Items.Set(0,8); Side.Items.Добавить(9);')
+        self.assertEqual(self.vm.execute('Side.Items.Количество()'), 3)
+        self.assertEqual(self.vm.execute('Side.Items.Получить(0)'), 8)
+        self.assertEqual(self.vm.execute('Side.Items.Найти(9)'), 2)
+
     def test_imported_data_chain_binds_the_receiver_before_argument_effects(self):
         self.write('Package/Collections.bsl', '''
 Var Box Export; L=New Array; Box=New Structure("Items",L);

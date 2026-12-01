@@ -95,9 +95,8 @@ def bind_array_method(context, value, *, require_value, omitted):
         raise BoundaryViolation('array method was not captured by the interpreter')
     return bound
 
-# Taken from the same class used by plain generated ._bsl_* calls, not
-# arbitrary Python attribute lookup on a live application's exported value.
-_SOURCE_ARRAY_METHODS = {
+# Native operations used when an exported Array crosses a module boundary.
+_EXPORTED_ARRAY_METHODS = {
     'count': (PlainArray._bsl_value_count, 0, 0, True),
     'ubound': (PlainArray._bsl_value_ubound, 0, 0, True),
     'get': (PlainArray._bsl_value_get, 1, 1, True),
@@ -110,12 +109,11 @@ _SOURCE_ARRAY_METHODS = {
 }
 
 
-def bind_source_array(boundary, value, spelling, *, require_value, allow_references, argument_count):
+def bind_exported_array(value, spelling, *, require_value, argument_count):
     from yadinassi.execution.codegen.rules.direct_object_lowering import _ALIASES
-    from yadinassi.types.values import HostFunction
 
     operation = spelling.casefold()
-    entry = _SOURCE_ARRAY_METHODS.get(_ALIASES.get(operation, operation))
+    entry = _EXPORTED_ARRAY_METHODS.get(_ALIASES.get(operation, operation))
     if entry is None:
         raise ValueError('Метод объекта не обнаружен: ' + spelling)
     method, minimum, maximum, returns_value = entry
@@ -123,6 +121,14 @@ def bind_source_array(boundary, value, spelling, *, require_value, allow_referen
         raise TypeError('Процедура не возвращает значение: ' + spelling)
     if argument_count is not None and not minimum <= argument_count <= maximum:
         raise TypeError('Неверное количество аргументов: ' + spelling)
+    return method.__get__(value, PlainArray), returns_value
+
+
+def bind_source_array(boundary, value, spelling, *, require_value, allow_references, argument_count):
+    from yadinassi.types.values import HostFunction
+
+    method, returns_value = bind_exported_array(value, spelling, require_value=require_value,
+                                                argument_count=argument_count)
     return boundary.resolve_callable(
-        HostFunction(spelling, method.__get__(value, PlainArray), returns_value=returns_value),
+        HostFunction(spelling, method, returns_value=returns_value),
         require_value=require_value, allow_references=allow_references)

@@ -4,6 +4,7 @@ from decimal import Decimal
 from yadinassi.types.array_index import array_offset
 from yadinassi.collections.plain_value_list import PlainValueList, _DIRECT_PLAIN_METHODS
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+from .python_direct_plain_array import PlainArray, bind_exported_array
 
 
 _ADD,_INSERT,_GET,_COUNT=_DIRECT_PLAIN_METHODS
@@ -64,6 +65,11 @@ def bind_plain_list(value,name,omitted=(),argument_count=None):
 def bind(value,name,argument_count,omitted,require_value):
     if type(value) is PlainValueList:
         return bind_plain_list(value,name,omitted,argument_count)
+    if type(value) is PlainArray:
+        if omitted:
+            raise TypeError('Неверное количество аргументов: '+name)
+        return bind_exported_array(value, name, require_value=require_value,
+                                   argument_count=argument_count)[0]
     if type(value) is not list:return None
     # Array methods already use these exact native operations in ordinary
     # codegen. Do not look up arbitrary Python attributes on export values.

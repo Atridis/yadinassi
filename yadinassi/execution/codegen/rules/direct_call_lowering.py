@@ -178,6 +178,11 @@ def actual_address(self,arg,test,*,captured_host=False):
         bind=call('_IndexedActual',name('_C'),test,self.expr(plain.object),literal(owned))
         return call(bind,self.expr(plain.index))
     if type(plain) is b.Attribute:
+        if self.import_path(plain) is not None:
+            # An import namespace is not an object value. Both the live
+            # borrow and the value read use its declared export path.
+            address = call('_HostRef', self.reference(plain), name('_C'))
+            return p.IfExp(test=test, body=address, orelse=self.expr(plain))
         return call('_MemberActual',name('_C'),test,self.expr(plain.object),literal(plain.name))
     if captured_host:return self.expr(arg)
     convert=p.IfExp(test=test,body=name('_CellActual'),orelse=name('_Unchanged'))
