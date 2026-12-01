@@ -47,6 +47,9 @@ class CapturedExtensionPolicyTests(unittest.TestCase):
         original=vm.variables['saved'];vm.variables['forged']=HostFunction(original.name,original.function)
         with self.assertRaises(BoundaryViolation):vm.execute('Forged();')
         self.assertEqual(vm.execute('Saved()'),0)
+        vm.execute('A.Add(7); CountAlias=A.Количество;')
+        self.assertEqual(vm.execute('Saved()'),1)
+        self.assertEqual(vm.execute('CountAlias()'),1)
 
     def test_array_closure_code_mutation_denied(self):
         vm=Interpreter();vm.execute('A=New Array;Saved=A.Count;')

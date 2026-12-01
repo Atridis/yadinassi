@@ -135,13 +135,6 @@ def bind_message_operation(context, value, operation, *, require_value=False, om
     raise AttributeError('Метод объекта не обнаружен: ' + operation)
 
 
-def bind_captured_message(context, value, name, *, require_value=False, omitted=()):
-    bound = captured(context, value, require_value=require_value, omitted=omitted)
-    if bound is None:
-        raise TypeError('Значение не является функцией: ' + name)
-    return bound
-
-
 class Fields:
     __slots__ = ('context', 'value', 'write')
 

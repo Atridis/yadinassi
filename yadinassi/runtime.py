@@ -111,6 +111,25 @@ class _Module:
     def __repr__(self) -> str:
         return "<module receiver>"
 
+    def __getattr__(self, slot):
+        if slot.startswith('_bsl_value_'):
+            name, require_value = slot[11:], True
+        elif slot.startswith('_bsl_proc_'):
+            name, require_value = slot[10:], False
+        else:
+            raise AttributeError(slot)
+        # A computed module receiver uses the same export lease as an import.
+        # No ordinary object or native method goes through this path.
+        from .execution.codegen.native_targets import current_resource_boundary
+        from .execution.direct.python_direct_imports import ImportBoundary
+        boundary = current_resource_boundary()
+        if not isinstance(boundary, ImportBoundary):
+            raise AttributeError(slot)
+        if not boundary.vm._has_module_context:
+            raise ValueError('Подпрограмма без контекста не может вызывать контекстную подпрограмму')
+        return boundary.resolve_public_module_call(
+            self, name, require_value=require_value, argument_count=None)
+
     def get_member(self, name: str) -> object:
         key = name.casefold()
         if not self.ready or key not in self.interpreter.exported_variables:

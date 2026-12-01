@@ -75,7 +75,12 @@ def capture_array_method(_context, value, spelling):
     from yadinassi.types.values import HostFunction
     from .python_direct_captured_values import register
 
-    method = _METHODS.get(spelling.casefold())
+    key = spelling.casefold()
+    if key in ('count', 'количество'):
+        def count():
+            return list.__len__(value)
+        return register(HostFunction(spelling, count))
+    method = _METHODS.get(key)
     if method is None:
         raise BoundaryViolation('direct property receiver is not integrated')
     return register(HostFunction(spelling, MethodType(method, value), returns_value=method is not _SET))

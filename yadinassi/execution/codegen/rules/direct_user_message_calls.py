@@ -1,6 +1,6 @@
 """Concrete UserMessage effects and the supported retained operations."""
 from ..direct_python_ast import call, literal, name
-from yadinassi.execution.direct.python_direct_user_messages import bind_message_operation, bind_captured_message
+from yadinassi.execution.direct.python_direct_user_messages import bind_message_operation, captured as captured_message
 from yadinassi.execution.direct.python_direct_callback import CapturedRunCallback, resolve_captured
 from yadinassi.types.values import BSLFixedArray, HostFunction
 from types import MethodType
@@ -33,7 +33,17 @@ def _bind_saved_operation(context, value, name, *, require_value=False, omitted=
             bound = captured(context, value, require_value=require_value)
             if bound is not None:
                 return bound
-    return bind_captured_message(context, value, name, require_value=require_value, omitted=omitted)
+    bound = captured_message(context, value, require_value=require_value, omitted=omitted)
+    if bound is not None:
+        return bound
+    if type(value) is HostFunction and getattr(context, '_restrict_python_extensions', False):
+        if omitted:
+            from ..direct_collections import _host_omission_error
+            _host_omission_error()
+        # A call through a stored method must carry its runtime provenance.
+        # Unrelated Python wrappers still cannot be invoked without opt-in.
+        return context.resolve_extension_value(value, require_value=require_value)
+    raise TypeError('Значение не является функцией: ' + name)
 
 
 HELPERS = {'_MessageOperation': bind_message_operation, '_BindSavedOperation': _bind_saved_operation}

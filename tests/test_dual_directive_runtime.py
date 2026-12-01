@@ -395,6 +395,8 @@ Function NoContext(Val Which) Return D(Which); EndFunction
 &AtClientAtServerNoContext
 Function D(Val Receiver) Return Receiver.C(Effect()); EndFunction
 ''')
+        self.vm.execute('M=ThisObject;')
+        self.assertEqual(self.vm.execute('M.C(7)'), Decimal(7))
         with self.assertRaisesRegex(BSLError, 'не может вызывать контекстную'):
             self.vm.execute('D(ThisObject)')
         self.assertEqual(calls, [])
