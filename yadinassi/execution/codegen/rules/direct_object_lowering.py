@@ -109,7 +109,6 @@ _ALIASES = {
     'тип': 'type', 'фабрика': 'factory', 'свойства': 'properties', 'владеющеесвойство': 'owningproperty',
     'установлено': 'isset', 'получитьсписок': 'getlist', 'получитьxdto': 'getxdto',
     'проверить': 'validate', 'сбросить': 'unset', 'этопотомок': 'isdescendant',
-    'удалитьнедопустимыесимволыxml': 'deletedisallowedxmlcharacters',
     'получитьтекст': 'gettext', 'количествострок': 'linecount', 'получитьстроку': 'getline',
     'установитьтекст': 'settext', 'добавитьстроку': 'addline',
     'вставитьстроку': 'insertline', 'заменитьстроку': 'replaceline', 'удалитьстроку': 'deleteline',

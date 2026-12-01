@@ -4,6 +4,7 @@ Unported receivers fail closed. Do not fall back to context-wide member
 resolution or invoke an arbitrary Python receiver's protocol.
 """
 from decimal import Decimal
+from weakref import ReferenceType
 from yadinassi.application.async_runtime import Promise
 from yadinassi.application.direct_callbacks import CallbackDescription, read as read_callback_field
 from yadinassi.application.source_system_info import SourceSystemInfo
@@ -258,6 +259,13 @@ def property_receiver(context, value, *, write=False, key=None):
         from yadinassi.execution.direct.python_direct_forms import FormBoundary
         if isinstance(context, FormBoundary):
             context._check()
+            return value
+        if (not write and isinstance(context, CatalogBoundary) and context.policy is None
+                and context.vm.allow_extensions and context.vm.database_context is None
+                and type(value._owner_ref) is ReferenceType):
+            # Passive item data remains readable after the list is freed.
+            # Lending an address still goes through the live-owner protocol.
+            context._check_effect()
             return value
     if kind is BSLFixedStructure and not write:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary

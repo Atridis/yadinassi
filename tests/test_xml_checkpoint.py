@@ -184,14 +184,14 @@ class XMLCheckpointTests(unittest.TestCase):
         plain = Interpreter()
         self.addCleanup(plain.close)
         plain.execute(helpers())
-        self.assertEqual(plain.execute('КодыXML(УправляющиеXML())'),
+        self.assertEqual(list(plain.execute('КодыXML(УправляющиеXML())')),
                          [Decimal(n) for n in (0, 1, 8, 9, 10, 11, 12, 13, 14, 31,
                                               32, 127, 132, 133, 134, 159, 160)])
-        self.assertEqual(plain.execute('КодыXML(ГраницыXML())'),
+        self.assertEqual(list(plain.execute('КодыXML(ГраницыXML())')),
                          [Decimal(n) for n in (55295, 55357, 56832, 57344, 64976,
                                               65533, 65534, 65535, 55296, 65, 56320)])
-        self.assertEqual(plain.execute('КодыXML("")'), [])
-        self.assertEqual(plain.execute('КодыXML("😀")'), [Decimal(55357), Decimal(56832)])
+        self.assertEqual(list(plain.execute('КодыXML("")')), [])
+        self.assertEqual(list(plain.execute('КодыXML("😀")')), [Decimal(55357), Decimal(56832)])
 
         output, calls_seen = [], []
         vm = Interpreter(output=output.append, allow_extensions=True)

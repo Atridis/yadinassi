@@ -79,7 +79,7 @@ class DirectPlainValueListTests(unittest.TestCase):
                    'Caught=0; Try L[Arg("index")]=Arg("value"); Except Caught=Caught+1; EndTry; '
                    'Try Execute("L[0]=7;"); Except Caught=Caught+1; EndTry; '
                    'Try L[0]=New ValueList; Except Caught=Caught+1; EndTry;')
-        self.assertEqual(vm.variables['calls'],['index','value'])
+        self.assertEqual(list(vm.variables['calls']),['index','value'])
         self.assertEqual(vm.variables['caught'],D(3))
         self.assertEqual(vm.execute('L.Count()'),1)
         self.assertIs(vm.execute('L.Get(0)'),vm.variables['first'])

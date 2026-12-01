@@ -70,6 +70,9 @@ class BSLXMLStringProcessingManager(BSLObject):
         return delete_disallowed_xml_characters(text, version)
 
     _bsl_proc_deletedisallowedxmlcharacters = _bsl_value_deletedisallowedxmlcharacters
+    # Alias belongs to this manager, not to arbitrary module exports.
+    _bsl_value_удалитьнедопустимыесимволыxml = _bsl_value_deletedisallowedxmlcharacters
+    _bsl_proc_удалитьнедопустимыесимволыxml = _bsl_value_deletedisallowedxmlcharacters
 
     def get_member(self, name: str) -> object:
         if name.casefold() in ("удалитьнедопустимыесимволыxml", "deletedisallowedxmlcharacters"):

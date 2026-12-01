@@ -18,6 +18,7 @@ import gc
 import hashlib
 from pathlib import Path
 import unittest
+import weakref
 
 from tests.native_observations import extract_payload, read_observation
 from yadinassi import BSLError, Interpreter
@@ -525,6 +526,7 @@ class ValueListReferenceBoundaryTests(unittest.TestCase):
                 vm = Interpreter(output.append, allow_extensions=True)
                 vm.execute('owner = New ValueList; item = owner.Add(10);')
                 item = vm.variables['item']
+                owner_ref = weakref.ref(vm.variables['owner'])
 
                 def release_owner():
                     vm.variables.pop('owner')
@@ -536,7 +538,8 @@ class ValueListReferenceBoundaryTests(unittest.TestCase):
                 with self.assertRaises(BSLError):
                     vm.execute('Change(item.Value);')
                 self.assertEqual(output, ['entered'])
-                self.assertIsNone(item._membership.owner())
+                self.assertIsNone(owner_ref())
+                self.assertIs(vm.variables['item'], item)
                 self.assertEqual(vm.execute("item.Value"), D(10))
                 self.assertIsNone(vm.locals)
 

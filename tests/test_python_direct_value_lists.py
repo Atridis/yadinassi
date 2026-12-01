@@ -63,11 +63,14 @@ class DirectValueListTests(unittest.TestCase):
 
     def test_mutated_owner_rechecked_after_arguments(self):
         vm=Interpreter(allow_extensions=True);vm.execute('L=New ValueList;I=L.Add(1);')
+        self.assertEqual(vm.execute('I.Value'), Decimal(1))
         def mutate():
             vm.variables['i']._owner_ref=lambda:object()
             return Decimal(4)
         vm.register_function('Mutate',mutate)
         with self.assertRaises(BoundaryViolation):vm.execute('I.Value=Mutate();')
+        mutate()
+        with self.assertRaises(BoundaryViolation):vm.execute('I.Value;')
         self.assertEqual(vm.variables['l'].get(Decimal(0)).value,Decimal(1))
 
     def test_nonconstructible_item_and_readonly_index(self):
