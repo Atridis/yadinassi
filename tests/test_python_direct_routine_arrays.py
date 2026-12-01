@@ -41,7 +41,7 @@ class RoutineArrayTests(TestCase):
         vm.functions['replace'].reference_parameters=frozenset({0})
         try:
             with self.assertRaises((Exception,BoundaryViolation)):vm.execute(code)
-            self.assertEqual(seen,[[]]);self.assertNotIn('r',vm.variables)
+            self.assertEqual(len(seen),1);self.assertEqual(list(seen[0]),[]);self.assertNotIn('r',vm.variables)
         finally:vm.close()
     def test_unknown_val_bounds_and_authority_are_not_assumed_pure(self):
         code='Function F(Val n) a=New Array;For i=0 To n Do a.Add(i);EndDo;Return a.Count();EndFunction r=F(3);'

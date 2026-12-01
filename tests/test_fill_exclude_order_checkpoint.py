@@ -149,7 +149,7 @@ class FillExcludeOrderCheckpointTests(unittest.TestCase):
             ('missing', 'first', 'last', 'copy'),
         )
 
-        def observe_and_mutate(target, source, include, exclude):
+        def observe_and_mutate(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             self.assertEqual(exclude, 'Missing')
             self.assertEqual(tuple(name.casefold() for name, _ in source.items()),
@@ -169,8 +169,10 @@ class FillExcludeOrderCheckpointTests(unittest.TestCase):
         observer = ''.join(f'Сообщить({name});\n' for name in LOCALS)
         probe = PRESENTATION + self.helper + outer + self.body + 'ПроверитьПозициюИсключения("first");\n' + observer
         rows = []
-        with patch('yadinassi.runtime.fill_property_values', observe_and_mutate):
-            Interpreter(rows.append).execute(probe)
+        with patch('yadinassi.execution.direct.python_direct_fill.fill', observe_and_mutate):
+            vm = Interpreter(rows.append)
+            self.addCleanup(vm.close)
+            vm.execute(probe)
         self.assertEqual(len(retained), 3)
         self.assertEqual(rows[-5:], [f'outer-{index}' for index in range(5)])
         for row in rows[:3]:
@@ -179,12 +181,12 @@ class FillExcludeOrderCheckpointTests(unittest.TestCase):
 
     def test_three_synthetic_policies_are_distinguished_without_native_expectations(self):
         # Deliberately synthetic alternatives, not assertions about 1C's internals.
-        def upfront_validation(target, source, include, exclude):
+        def upfront_validation(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             self.assertEqual(exclude, 'Missing')
             raise ValueError('synthetic missing target property')
 
-        def copy_then_validate(target, source, include, exclude):
+        def copy_then_validate(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             self.assertEqual(exclude, 'Missing')
             for name, _ in tuple(target.items()):
@@ -192,7 +194,7 @@ class FillExcludeOrderCheckpointTests(unittest.TestCase):
                     target[name] = source[name]
             raise ValueError('synthetic missing target property')
 
-        def source_insertion_order_traversal(target, source, include, exclude):
+        def source_insertion_order_traversal(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             self.assertEqual(exclude, 'Missing')
             for name, value in source.items():
@@ -205,8 +207,10 @@ class FillExcludeOrderCheckpointTests(unittest.TestCase):
         results = []
         for policy in (upfront_validation, copy_then_validate, source_insertion_order_traversal):
             rows = []
-            with patch('yadinassi.runtime.fill_property_values', policy):
-                Interpreter(rows.append).execute(probe)
+            with patch('yadinassi.execution.direct.python_direct_fill.fill', policy):
+                vm = Interpreter(rows.append)
+                self.addCleanup(vm.close)
+                vm.execute(probe)
             self.assertEqual(tuple(row.split(':', 1)[0] for row in rows), LABELS + (LAST_LABEL,))
             results.append(rows)
         self.assertEqual(len({tuple(rows) for rows in results}), 3)

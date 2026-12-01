@@ -60,12 +60,12 @@ class FillExcludeCheckpointTests(unittest.TestCase):
 
     def test_observer_distinguishes_ignored_names_and_partial_failure(self):
         # Competing synthetic policies test observation power, not 1C semantics.
-        def ignored(target, source, include, exclude):
+        def ignored(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             for name, _ in tuple(target.items()):
                 if name in source and name not in exclude.split(','):
                     target[name] = source[name]
-        def partial(target, source, include, exclude):
+        def partial(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             target['copy'] = source['copy']
             raise ValueError('synthetic failure')
@@ -75,8 +75,10 @@ class FillExcludeCheckpointTests(unittest.TestCase):
         results = []
         for policy in (ignored, partial):
             rows = []
-            with patch('yadinassi.runtime.fill_property_values', policy):
-                Interpreter(rows.append).execute(source)
+            with patch('yadinassi.execution.direct.python_direct_fill.fill', policy):
+                vm = Interpreter(rows.append)
+                self.addCleanup(vm.close)
+                vm.execute(source)
             self.assertEqual(len(rows), 11)
             results.append(rows)
         self.assertIn('[ok;{"N",10};{"N",20};{"N",30}', results[0][0])

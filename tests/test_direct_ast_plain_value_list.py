@@ -171,11 +171,11 @@ class DirectPlainValueListTests(unittest.TestCase):
                 self.assertEqual(vm.execute('L.Count()'),2)
                 self.assertIs(vm.execute('L.Get(0)'),vm.variables['first'])
                 self.assertEqual(vm.execute('L.Get(0).Check'),False)
-        self.assertEqual(vm.variables['seen'],['receiver']*7)
+        self.assertEqual(list(vm.variables['seen']),['receiver']*7)
         vm.execute('Receiver().SortByValue(); Added=Receiver().Add(3);')
         self.assertEqual(vm.execute('L.Get(0).Value'),D(1))
         self.assertIs(vm.execute('L.Get(2)'),vm.variables['added'])
-        self.assertEqual(vm.variables['seen'],['receiver']*9)
+        self.assertEqual(list(vm.variables['seen']),['receiver']*9)
 
     def test_hostile_index_and_equality_do_not_gain_callbacks(self):
         vm=self.vm();seen=[]

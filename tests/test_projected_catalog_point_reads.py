@@ -115,8 +115,8 @@ class CatalogPointProjectionTests(unittest.TestCase):
                     While S.Next() Do Captured.Add(S.Description); EndDo;
                     While D.Next() Do Alias.Add(D.Caption); EndDo;
                 ''')
-                self.assertEqual(self.vm.variables['captured'], ['Before1', 'Before2'])
-                self.assertEqual(self.vm.variables['alias'], ['Before1', 'Before2'])
+                self.assertEqual(list(self.vm.variables['captured']), ['Before1', 'Before2'])
+                self.assertEqual(list(self.vm.variables['alias']), ['Before1', 'Before2'])
                 self.assertEqual(trace, [])
 
                 self.vm.execute('''
@@ -128,7 +128,7 @@ class CatalogPointProjectionTests(unittest.TestCase):
                 ''')
         finally:
             backend._read_handle.connection.set_trace_callback(None)
-        self.assertEqual(self.vm.variables['current'], ['After1', 'After1', 'After2', 'After2'])
+        self.assertEqual(list(self.vm.variables['current']), ['After1', 'After1', 'After2', 'After2'])
         points = [sql for sql in data_reads() if sql.startswith('SELECT record_id,"description" ')]
         self.assertEqual(len(points), 4, trace)
         self.assertEqual(points[0], points[1])

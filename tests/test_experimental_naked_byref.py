@@ -50,7 +50,9 @@ class DirectByrefContracts(unittest.TestCase):
         self.assertIs(vm.variables['out'],ref)
 
     def test_value_collection_alias_and_rebinding(self):
-        self.check_source('Procedure F(Val a) a.Add(9);a=New Array;EndProcedure x=New Array;x.Add(1);F(x);', ['x'], [[1, 9]])
+        vm=Interpreter();self.addCleanup(vm.close)
+        vm.execute('Procedure F(Val a) a.Add(9);a=New Array;EndProcedure x=New Array;x.Add(1);F(x);')
+        self.assertEqual(list(vm.variables['x']), [1, 9])
 
     def test_loop_counter_can_be_reference(self):
         self.check_source('Procedure F(x) x=x+1;EndProcedure s=0;For i=1 To 5 Do F(i);s=s+i;EndDo;', ['s', 'i'], [12, 7])
