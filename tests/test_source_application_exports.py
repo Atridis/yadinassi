@@ -42,6 +42,14 @@ class SourceApplicationExportsTests(unittest.TestCase):
                           'Procedure Run() Export Shared.Add(1); EndProcedure')
         self.assertEqual(out,['1'])
 
+    def test_shared_array_operations_keep_bilingual_names_and_live_state(self):
+        _, out = self.run_app(
+            'Var Shared Export; Procedure OnStart() Shared=New Array; '
+            'Helpers.Run(); Message(Shared.Count()); Message(Shared.Get(0)); EndProcedure',
+            'Procedure Run() Export Shared.Добавить(4); Shared.Вставить(0,3); '
+            'Shared.Установить(0,8); EndProcedure')
+        self.assertEqual(out, ['2', '8'])
+
     def test_private_variable_not_exposed(self):
         with self.assertRaises(BSLError):
             self.run_app('Var Shared;\nProcedure OnStart() Shared=1; Helpers.Run(); EndProcedure',

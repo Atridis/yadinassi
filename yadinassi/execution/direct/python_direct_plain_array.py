@@ -94,3 +94,35 @@ def bind_array_method(context, value, *, require_value, omitted):
     if bound is None:
         raise BoundaryViolation('array method was not captured by the interpreter')
     return bound
+
+# Taken from the same class used by plain generated ._bsl_* calls, not
+# arbitrary Python attribute lookup on a live application's exported value.
+_SOURCE_ARRAY_METHODS = {
+    'count': (PlainArray._bsl_value_count, 0, 0, True),
+    'ubound': (PlainArray._bsl_value_ubound, 0, 0, True),
+    'get': (PlainArray._bsl_value_get, 1, 1, True),
+    'find': (PlainArray._bsl_value_find, 1, 1, True),
+    'add': (PlainArray._bsl_proc_add, 0, 1, False),
+    'clear': (PlainArray._bsl_proc_clear, 0, 0, False),
+    'insert': (PlainArray._bsl_proc_insert, 1, 2, False),
+    'delete': (PlainArray._bsl_proc_delete, 1, 1, False),
+    'set': (PlainArray._bsl_proc_set, 2, 2, False),
+}
+
+
+def bind_source_array(boundary, value, spelling, *, require_value, allow_references, argument_count):
+    from yadinassi.execution.codegen.rules.direct_object_lowering import _ALIASES
+    from yadinassi.types.values import HostFunction
+
+    operation = spelling.casefold()
+    entry = _SOURCE_ARRAY_METHODS.get(_ALIASES.get(operation, operation))
+    if entry is None:
+        raise ValueError('Метод объекта не обнаружен: ' + spelling)
+    method, minimum, maximum, returns_value = entry
+    if require_value and not returns_value:
+        raise TypeError('Процедура не возвращает значение: ' + spelling)
+    if argument_count is not None and not minimum <= argument_count <= maximum:
+        raise TypeError('Неверное количество аргументов: ' + spelling)
+    return boundary.resolve_callable(
+        HostFunction(spelling, method.__get__(value, PlainArray), returns_value=returns_value),
+        require_value=require_value, allow_references=allow_references)

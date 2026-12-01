@@ -36,6 +36,17 @@ class SourceConstantModuleLifecycleTests(unittest.TestCase):
         app=self.app('M=Constants.Text.CreateValueManager();M.Counter=5;If M.GetCounter()<>5 Then Raise "bad";EndIf;', 'Var Counter Export; Function GetCounter() Export Return Counter;EndFunction Counter=1;')
         app.start()
 
+    def test_declared_export_does_not_intercept_array_or_compile_unused_manager(self):
+        app = self.app(
+            'M=Constants.Text.CreateValueManager(); A=New Array; A.Add(1); '
+            'X=0; If M.Count(X,,5)<>9 Or X<>4 Or A.Count()<>1 Then Raise "binding"; EndIf;',
+            'Function Count(X, Val Start=4, Val EndValue=2) Export '
+            'X=Start; Return Start+EndValue; EndFunction',
+            {'Constants/Flag/Ext/ValueManagerModule.bsl':
+             b'Procedure Invalid() Export X=; EndProcedure'})
+        app.start()
+        self.assertEqual(self.count(), 0)
+
     def test_manager_properties_byref_preserve_typed_value(self):
         body='M=Constants.Text.CreateValueManager();M.Value="initial";Change(M.Value);M.Write();'
         app=self.app(body,'')

@@ -11,7 +11,7 @@ from yadinassi.syntax import ast
 from yadinassi.types.errors import BSLError
 
 
-def exported_names(content, path, side, compilation_profile):
+def exported_names(content, path, side, compilation_profile, *, common=True):
     tokens = Lexer(content.decode('utf-8-sig'), '<configuration:' + path + '>',
                    execution_context=side, compilation_profile=compilation_profile).tokens()
     output = []; index = 0; count = 0
@@ -54,7 +54,7 @@ def exported_names(content, path, side, compilation_profile):
         else:
             fail(token, 'Source global declaration: unterminated routine')
     program = Parser(output).parse()
-    if any(type(node) is not ast.Routine for node in program):
+    if common and any(type(node) is not ast.Routine for node in program):
         raise ValueError('Source global declarations: common modules contain only routines')
     # Async server declarations still fail when their module is selected.
-    return tuple(routine.name for routine in program if routine.exported)
+    return tuple(node.name for node in program if type(node) is ast.Routine and node.exported)

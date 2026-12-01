@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from .configuration_source import ConfigurationSource
 from .configuration_xml import MD
 from .source_instances import SourceInstances
-from yadinassi.types.errors import BSLRuntimeError
+from yadinassi.types.errors import BSLError, BSLRuntimeError
 from yadinassi.runtime import Interpreter
 from yadinassi.collections.structures import BSLStructure
 from yadinassi.syntax import ast
@@ -233,8 +233,30 @@ class SourceApplication:
             for definition in getattr(self.constant_store, family, {}).values()
             for name in definition.exported_methods
         )
+        self._constant_module_exports = None
         self._session_owner = None
         self._session_handler = None
+
+    def record_module_exports(self):
+        """Index declared exports; never start or compile an unused value manager."""
+        if self._constant_module_exports is None:
+            from .source_global_declarations import exported_names
+            from yadinassi.db.metadata.source_constant_managers import _STANDARD_METHODS
+            names = set()
+            for definition in getattr(self.constant_store, 'definitions', ()):
+                path = 'Constants/' + definition.name + '/Ext/ValueManagerModule.bsl'
+                content = self.files.get(path)
+                if not content or not content.strip():
+                    continue
+                try:
+                    names.update(name.casefold() for name in exported_names(
+                        content, path, 'server', self.compilation_profile, common=False))
+                except (BSLError, ValueError):
+                    # Creating this manager still compiles its full module and
+                    # reports the error then, as it does without any export call.
+                    continue
+            self._constant_module_exports = self._record_module_exports | (names - _STANDARD_METHODS)
+        return self._constant_module_exports
 
     @property
     def compilation_profile(self):

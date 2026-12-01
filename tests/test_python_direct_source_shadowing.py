@@ -13,6 +13,14 @@ class SourceShadowingTests(unittest.TestCase):
     def test_read_before_write_and_false_branch(self):
         _,out=self.run_app(managers.configuration('Message(Catalogs.Items.Answer());If False Then Catalogs=8;EndIf;Message(Catalogs.Items.Answer());Catalogs=7;Message(Catalogs);'))
         self.assertEqual(out,['42','42','7'])
+    def test_shadow_changes_named_and_indexed_receiver_after_assignment(self):
+        _, out = self.run_app(managers.configuration(
+            'Message(Справочники.Items.Count()); Message(Справочники["Items"].Count()); '
+            'Справочники=New Structure("Items",New Array); Справочники.Items.Add(1); '
+            'Message(Справочники.Items.Count()); Message(Справочники["Items"].Count());',
+            body='Function Count() Export Return 42; EndFunction'))
+        self.assertEqual(out, ['42', '42', '1', '1'])
+
     def test_bilingual_and_loop_targets(self):
         for name in ('Catalogs','Справочники','Documents','Документы','Reports','Отчеты'):
             _,out=self.run_app(managers.configuration('For '+name+'=1 To 2 Do Message('+name+');EndDo;'))

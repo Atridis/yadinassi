@@ -1,4 +1,6 @@
 """Names owned by a compiled BSL routine module, not the builtin resolver."""
+import ast as p
+
 from yadinassi.execution.direct.python_direct_routines import bind_omissions, resolve
 from yadinassi.syntax import ast as b
 from ..direct_python_ast import attr, call, literal, name
@@ -80,3 +82,23 @@ def lower_indexed_manager_export(emit, receiver, member, arguments, omitted, wan
                  require_value=literal(want_value), argument_count=literal(len(arguments)),
                  allow_references=literal(True))
     return emit.bound_call(bound, arguments, omitted, references=True)
+
+def lower_shadowed_manager_export(emit, receiver, member, arguments, omitted, want_value, local):
+    if not emit.source_dispatch or not emit.shadows or type(receiver) not in (b.Attribute, b.Index):
+        return None
+    owner = ungroup(receiver.object)
+    if type(owner) is not b.Name or (key := owner.name.casefold()) not in emit.shadows:
+        return None
+    from yadinassi.configuration.source_manager_modules import MANAGER_NAMES
+    if key not in MANAGER_NAMES:
+        return None
+    # Before a first assignment (including one skipped by a false branch)
+    # this is the declared source namespace. After assignment the ordinary
+    # receiver owns the operation. No adapter is installed on that receiver.
+    bound = call(attr(name('_C'), 'resolve_source_member'), emit.expr(receiver), literal(member),
+                 require_value=literal(want_value), argument_count=literal(len(arguments)),
+                 allow_references=literal(True))
+    return p.IfExp(
+        test=p.Compare(left=emit.var(key), ops=[p.Is()], comparators=[name('_Unset')]),
+        body=emit.bound_call(bound, arguments, omitted, references=True, crossing=True, shapes=True),
+        orelse=local())

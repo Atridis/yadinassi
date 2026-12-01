@@ -2,8 +2,9 @@
 from types import GeneratorType
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.values import HostFunction, InterpreterCall
+from yadinassi.syntax.ast import Routine
 from yadinassi.db.metadata.source_constants_runtime import SourceConstants, SourceConstant, SourceConstantSet, ConstantCall, ConstantSetCall
-from yadinassi.db.metadata.source_constant_managers import SourceConstantValueManager, ValueManagerCall
+from yadinassi.db.metadata.source_constant_managers import SourceConstantValueManager, ValueManagerCall, _ValueInterpreter
 from yadinassi.configuration.source_manager_modules import SourceManagers, MANAGER_NAMES
 from yadinassi.db.metadata.source_references import SourceReferenceManager, SourceReferenceCall
 from yadinassi.db.catalog.source_catalog_runtime import SourceCatalogObject, SourceCatalogSelection, SourceCatalogCall
@@ -229,6 +230,20 @@ def set_member(boundary,value,name):
 
 def bind_declared_record_export(boundary, value, name, require_value, argument_count):
     kind = type(value)
+    if kind is SourceConstantValueManager:
+        if value.interpreter is None:
+            return None
+        if type(value.interpreter) is not _ValueInterpreter or type(value.interpreter.server_routines) is not dict:
+            raise BoundaryViolation('noncanonical source constant routine registry')
+        routine = value.interpreter.server_routines.get(name)
+        if type(routine) is not Routine or routine.exported is not True:
+            return None
+        if type(value.owner) is not SourceConstants or value.owner._application() is not boundary.app:
+            raise BoundaryViolation('foreign source constant manager')
+        SourceConstantValueManager.authorize(value, boundary.vm)
+        from .python_direct_source_constants import bind_export
+        return bind_export(boundary, value, name, require_value=require_value,
+                           argument_count=argument_count, allow_references=True)
     if kind not in (SourceCatalogObject, SourceDocumentObject) or name not in value.definition.exported_methods:
         return None
     if kind is SourceCatalogObject:

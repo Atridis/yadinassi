@@ -187,6 +187,12 @@ def member_call(self, x, c, want_value):
                 and self.external(declaration.name.casefold())):
             bound = call(attr(name('_C'), 'bind_declaration_call'), self.expr(c.object), literal(c.name))
             return call(bound, *(self.expr(arg) for arg in x.arguments))
+    if self.shadows:
+        shadow = direct_named_routine_call.lower_shadowed_manager_export(
+            self, root, c.name, x.arguments, omitted, want_value,
+            lambda: _concrete_member_call(self, x, c, want_value, omitted))
+        if shadow is not None:
+            return shadow
     folded = c.name.casefold()
     if folded in self.record_module_exports:
         # Only names declared Export in this source configuration get a bind.

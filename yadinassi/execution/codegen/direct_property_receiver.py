@@ -77,6 +77,7 @@ from yadinassi.execution.direct.python_direct_live_metadata import (
 )
 from yadinassi.db.registers.information_registers import BSLInformationRegisters
 from yadinassi.configuration.source_manager_modules import SourceManagers
+from yadinassi.configuration.source_extensions import SourceExtensions, SourceExtensionSources
 from yadinassi.db.source_transactions import _current as _source_transaction
 from yadinassi.db.metadata.source_constants_runtime import SourceConstants, SourceConstantSet
 from yadinassi.types.type_qualifiers import (
@@ -334,6 +335,13 @@ def property_receiver(context, value, *, write=False, key=None):
         from yadinassi.execution.direct.python_direct_forms import FormBoundary
         if isinstance(context, (ServicesBoundary, FormBoundary)):
             return messages.Fields(context, value, key if write else None)
+    if kind is SourceExtensions or kind is SourceExtensionSources:
+        from yadinassi.execution.direct.python_direct_source import SourceBoundary
+        if isinstance(context, SourceBoundary):
+            if write:
+                raise ValueError('source extension declarations are read-only')
+            from yadinassi.execution.direct.source.python_direct_source_extensions import get
+            return _TypedFieldReader(get, context, value)
     if kind is SourceSystemInfo or kind is SourceHostSession:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):

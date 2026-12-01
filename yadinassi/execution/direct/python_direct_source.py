@@ -12,6 +12,7 @@ from yadinassi.execution.codegen.direct_errors import convert_error
 from .python_direct import _snapshot, _nodes
 from .python_direct_services import ServicesBoundary
 from . import python_direct_fixed as fixed
+from .python_direct_plain_array import PlainArray, bind_source_array
 from yadinassi.syntax import ast
 from yadinassi.configuration.source_instances import instance_keys
 from yadinassi.types.values import HostFunction, Reference
@@ -172,7 +173,7 @@ def _compile(owner,program,*,exports=False,layout=(),_extra_externals=(),_callab
         module_names=tuple(layout),external_names=tuple(dict.fromkeys((*_external_names(owner,names|set(layout)),*_extra_externals))),
         exports=exports,source_scopes=True,source_dispatch=True,meter_loops=_meter_loops,shadowable_externals=shadowable,
         scalar_routines=getattr(owner,'_direct_source_scalar_reuse',False),
-        record_module_exports=owner.application._record_module_exports)
+        record_module_exports=owner.application.record_module_exports())
     native={'array','массив','structure','структура','map','соответствие','uuid','уникальныйидентификатор'}
     plan._source_scalar_reuse=getattr(owner,'_direct_source_scalar_reuse',False)
     plan._source_layout=frozenset(layout)
@@ -696,6 +697,11 @@ class SourceBoundary(ServicesBoundary,BoundaryContext):
                     argument_count=argument_count,allow_references=allow_references)
             return self._routine(owner,routine,qualified=True,require_value=require_value,
                 argument_count=argument_count,allow_references=allow_references)
+        # An application export is a live variable, not necessarily a module.
+        # Its Arrays retain the same concrete operations as a local Array.
+        if type(value) is PlainArray:
+            return bind_source_array(self, value, name, require_value=require_value,
+                allow_references=allow_references, argument_count=argument_count)
         if xdto_json.owns(value):return xdto_json.resolve(self,value,name,require_value=require_value,argument_count=argument_count,allow_references=allow_references)
         if xdto_xml.owns(value):return xdto_xml.resolve(self,value,name,require_value=require_value,argument_count=argument_count,allow_references=allow_references)
         if xdto.owns(value):return xdto.resolve(self,value,name,require_value=require_value,argument_count=argument_count,allow_references=allow_references)
