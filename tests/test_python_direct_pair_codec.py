@@ -12,6 +12,14 @@ from yadinassi.syntax.parser import parse
 from tests import test_serialization_native as native
 
 class DirectPairCodecTests(unittest.TestCase):
+    def test_native_pairs_encode_integer_payload_without_widening_host_containers(self):
+        pair = BSLKeyAndValue("Ключ", 7)
+        payload = serialization.value_to_string_internal(pair)
+        self.assertEqual(payload, serialization.value_to_string_internal(
+            BSLKeyAndValue("Ключ", Decimal(7))))
+        with self.assertRaises(TypeError):
+            serialization.value_to_string_internal(BSLKeyAndValue("Ключ", [7]))
+
     def test_native_pair_payload_routes_and_roundtrip_no_vm(self):
         native.NativeEvidenceTests.setUpClass(); evidence=native.NativeEvidenceTests()
         for kind,constructor,key in [('structure','New Structure("Ключ",7)','Ключ'),('map','New Map','ключ')]:

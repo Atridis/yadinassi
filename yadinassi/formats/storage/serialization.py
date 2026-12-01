@@ -454,7 +454,7 @@ class _Writer:
                     if direct_pair is not None:
                         self.pair(direct_pair[0], direct_pair[1], depth)
                     else:
-                        self.pair(value.key, value.value, depth)
+                        self.pair(value.key, value.value, depth, native_numbers=True)
                 else:
                     items = direct_items if direct_items is not None else value.items if kind in _ARRAYS else value._items.values()
                     count = len(items) if entry_count is None else entry_count
