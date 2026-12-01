@@ -44,7 +44,7 @@ class DirectASTCanonicalConstructorTests(unittest.TestCase):
         self.assertEqual(self.events,[]);self.assertNotIn('t',vm.variables)
 
     def test_prepared_value_list_checks_reached_binding_before_arguments(self):
-        for alias in ('ValueList', 'СписокЗначений'):
+        for alias in ('ValueList', 'СписокЗначений', 'TypeDescription'):
             for replace in ('before_run', 'earlier_statement', 'during_argument'):
                 with self.subTest(alias=alias, replace=replace):
                     vm = self.vm()
@@ -55,6 +55,7 @@ class DirectASTCanonicalConstructorTests(unittest.TestCase):
                     def rebind():
                         self.events.append('rebind')
                         vm.register_type(alias, replacement)
+                        return 'String'
 
                     vm.register_function('Rebind', rebind)
                     prefix = 'Rebind();' if replace == 'earlier_statement' else ''

@@ -19,7 +19,7 @@ def remember(reference, owner, read, write):
 
 
 class LendScope:
-    __slots__ = ('owner', 'stack', 'prefix', 'thread', 'scheduler', 'generation', 'state', 'active')
+    __slots__ = ('owner', 'stack', 'prefix', 'thread', 'scheduler', 'generation', 'state', 'active', 'lent')
 
     def __init__(self, owner):
         vm = owner.vm
@@ -31,6 +31,7 @@ class LendScope:
         self.generation = vm._family_generation
         self.state = vm.variables
         self.active = True
+        self.lent = False
 
     def check(self, owner):
         vm = owner.vm
@@ -49,6 +50,7 @@ class LendScope:
         if (type(address) is not _Address or address.owner is not self.owner
                 or address.get is not reference.get or address.set is not reference.set):
             return reference
+        self.lent = True
 
         def read():
             return address.read(self)

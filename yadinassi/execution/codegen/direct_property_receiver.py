@@ -580,6 +580,9 @@ def property_receiver(context, value, *, write=False, key=None):
         return value
     if kind is _Module:
         from yadinassi.execution.direct.python_direct_imports import ImportBoundary
+        from yadinassi.execution.direct.python_direct_server import ServerBoundary
+        if type(context) is ServerBoundary:
+            context.require_module_storage()
         if isinstance(context, ImportBoundary):
             if write:
                 return _BoundFieldWrite(context.bind_module_field(value, key))

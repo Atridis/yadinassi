@@ -210,37 +210,52 @@ State=40;
                 calls = []
                 vm.register_function('Only', lambda value: calls.append('host'))
                 vm.register_function('Effect', lambda: calls.append('effect'))
-                vm.execute('#If ' + side + ' Then\n' + DUAL +
+                declarations = '#If ' + side + ' Then\n' + DUAL + (
                     'Function Only(Val X) Return X; EndFunction\n#EndIf\n'
                     '&AtServer\nFunction ContextServer() Return Only(Effect()); EndFunction\n'
                     '&AtServerNoContext\nFunction DetachedServer() Return Only(Effect()); EndFunction')
+                if side == 'Server':
+                    vm.execute_prepared(vm.prepare(declarations))
+                else:
+                    vm.execute(declarations)
                 callers = ('ContextServer()', 'DetachedServer()') if side == 'Client' else ('Only(Effect())',)
                 for caller in callers:
                     with self.assertRaisesRegex(BSLError, 'недоступна на стороне'):
                         vm.execute(caller)
                 self.assertEqual(calls, [])
-                self.assertIn('only', vm._dual_routine_names)
+                published = vm._direct_routine_modules['only']
+                self.assertIn('only', published.dual_names)
+                self.assertEqual('only' in published.dual_client_names, side == 'Client')
+                self.assertEqual('only' in published.server_names, side == 'Server')
                 self.assertEqual(vm._module_context_stack, [True])
                 vm.close()
 
     def test_family_replacement_removes_stale_opposite_side_and_tombstone(self):
         self.vm.execute(DUAL + 'Function F() Return 1; EndFunction')
-        self.assertIn('f', self.vm.routines)
-        self.assertIn('f', self.vm.server_routines)
+        self.vm.execute('&AtServerNoContext\nFunction ServerF() Return F(); EndFunction')
+        self.assertEqual(self.vm.execute('F()'), Decimal(1))
+        self.assertEqual(self.vm.execute('ServerF()'), Decimal(1))
         self.vm.execute('#If Server Then\n' + DUAL + 'Function F() Return 2; EndFunction\n#EndIf')
-        self.assertNotIn('f', self.vm.routines)
-        self.assertIn('f', self.vm.server_routines)
-        self.assertIn('f', self.vm._dual_routine_names)
+        published = self.vm._direct_routine_modules['f']
+        self.assertNotIn('f', published.dual_client_names)
+        self.assertIn('f', published.server_names)
+        self.assertIn('f', published.dual_names)
         with self.assertRaisesRegex(BSLError, 'недоступна на стороне'):
             self.vm.execute('F()')
+        self.assertEqual(self.vm.execute('ServerF()'), Decimal(2))
         self.vm.execute('Function F() Return 3; EndFunction')
         self.assertEqual(self.vm.execute('F()'), Decimal(3))
-        self.assertNotIn('f', self.vm.server_routines)
-        self.assertNotIn('f', self.vm._dual_routine_names)
+        published = self.vm._direct_routine_modules['f']
+        self.assertNotIn('f', published.server_names)
+        self.assertNotIn('f', published.dual_names)
+        with self.assertRaises(BSLError):
+            self.vm.execute('ServerF()')
         self.vm.execute(DUAL + 'Function F() Return 4; EndFunction')
         self.assertEqual(self.vm.execute('F()'), Decimal(4))
-        self.assertEqual(set(self.vm.routines), {'f'})
-        self.assertEqual(set(self.vm.server_routines), {'f'})
+        self.assertEqual(self.vm.execute('ServerF()'), Decimal(4))
+        published = self.vm._direct_routine_modules['f']
+        self.assertEqual(published.dual_client_names, {'f'})
+        self.assertEqual(published.server_names, {'f'})
 
     def test_all_incoming_groups_validate_before_any_replacement_or_effect(self):
         self.vm.execute(DUAL + """Function F()

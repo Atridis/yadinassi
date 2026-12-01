@@ -16,6 +16,13 @@ from yadinassi.types.values import HostFunction
 class PythonDirectUnsupported(ValueError):
     """A direct-backend contract is unavailable, before source effects."""
 
+    def __init__(self, message, *, token=None):
+        self.message = message
+        if token is not None:
+            self.source, self.line, self.column = token.source, token.line, token.column
+            message = f'{self.source}:{self.line}:{self.column}: {message}'
+        super().__init__(message)
+
 
 def _nodes(value):
     if isinstance(value,ast.Node):
@@ -104,14 +111,20 @@ def _source_facts(program,*,allow_async=False):
     groups={}
     for node in routine_nodes:groups.setdefault(node.name.casefold(),[]).append(node)
     for group in groups.values():
-        if any(node.is_dual for node in group):
-            if (len(group)!=2 or not all(node.is_dual and not node.module_context for node in group)
-                    or {node.execution_context for node in group}!={'client','server'}
-                    or len({(node.token.source,node.token.line,node.token.column,node.token.kind) for node in group})!=1):
+        if any(node.is_dual is not False for node in group):
+            # Preprocessing may retain only one side of a dual declaration.
+            # That name still belongs to the declaration on both sides.
+            if (not all(node.is_dual is True and node.module_context is False for node in group)
+                    or len(group)>2
+                    or len(group)==1 and vars(group[0]).get('_dual_single_side') is not True
+                    or len(group)==2 and (
+                        any('_dual_single_side' in vars(node) for node in group)
+                        or {node.execution_context for node in group}!={'client','server'}
+                        or len({(node.token.source,node.token.line,node.token.column,node.token.kind) for node in group})!=1)):
                 _reject('dual routines require one client and one server declaration')
             def signature(node):
                 return (node.is_function,[(p.name.casefold(),p.by_value,p.default) for p in node.parameters])
-            if signature(group[0])!=signature(group[1]):_reject('dual routine signatures differ')
+            if len(group)==2 and signature(group[0])!=signature(group[1]):_reject('dual routine signatures differ')
         elif len(group)!=1:_reject('duplicate routine declarations')
     return nodes,routines,frozenset(constructors),frozenset(calls)
 
@@ -221,7 +234,10 @@ def _snapshot(value, *, supplied=False):
                 transfers.add(id(item))
             if kind is literal and not (item.value is NULL or id(type(item.value)) in scalars):
                 _reject('prepared AST literals require immutable parser values')
-            return kind(**{field.name: copy_node(getattr(item, field.name)) for field in fields(item)})
+            node = kind(**{field.name: copy_node(getattr(item, field.name)) for field in fields(item)})
+            if kind is ast.Routine and vars(item).get('_dual_single_side') is True:
+                node._dual_single_side = True
+            return node
         _reject('prepared AST contains unsupported host payloads')
 
     return copy_node(value)

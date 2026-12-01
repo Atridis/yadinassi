@@ -601,6 +601,17 @@ def parse(text: str, source: str = "<строка>", *,
         tokens = Lexer(text, source, execution_context=profile,
                        compilation_profile=compilation_profile).tokens()
         dual.extend(Parser(tokens, profile).parse())
+    dual = [node for node in dual if isinstance(node, ast.Routine) and node.is_dual]
+    if dual:
+        by_position = {}
+        for node in dual:
+            token = node.token
+            by_position.setdefault((token.line, token.column), []).append(node)
+        for family in by_position.values():
+            if len(family) == 1:
+                # Only the preprocessor may produce a lone variant. Keep its
+                # provenance off the ordinary Routine schema.
+                family[0]._dual_single_side = True
     return [node for node in client if not (
         isinstance(node, (ast.Routine, ast.Var)) and node.execution_context == "server"
     )] + [node for node in server if (
@@ -608,7 +619,7 @@ def parse(text: str, source: str = "<строка>", *,
         isinstance(node, (ast.Routine, ast.Var)) and node.execution_context == "server"
     )] + [node for node in nocontext if (
         isinstance(node, ast.Routine) and not node.module_context
-    )] + [node for node in dual if isinstance(node, ast.Routine) and node.is_dual]
+    )] + dual
 
 
 def parse_expression(text: str, source: str = "<Вычислить>") -> ast.Node:

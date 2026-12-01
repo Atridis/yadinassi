@@ -8,6 +8,7 @@ from types import MethodType
 from yadinassi.execution.codegen.direct_boundaries import BoundaryContext, BoundaryViolation
 from .python_direct_database import CatalogBoundary
 from .python_direct_services import ServicesBoundary
+from yadinassi.runtime import _Module
 from yadinassi.types.values import HostFunction, Reference, NULL
 from yadinassi.temporal.dates import BSLDate as _PacketDate
 from yadinassi.execution.codegen.direct_collections import _Cell, _OMITTED_REF
@@ -113,6 +114,18 @@ class ServerBoundary(ServicesBoundary,CatalogBoundary,BoundaryContext):
     def current_module(self):
         if self.module_context:return self.vm._self_module
         return super().current_module()
+
+    def require_module_storage(self):
+        if not self.module_context:
+            lend = getattr(self, '_module_reference_lend', None)
+            if lend is not None and lend.lent:
+                raise BoundaryViolation('unregistered or foreign database receiver')
+            raise ValueError('Хранилище модуля недоступно в подпрограмме без контекста')
+
+    def reference_member(self, value, name):
+        if type(value) is _Module:
+            self.require_module_storage()
+        return super().reference_member(value, name)
 
     def _check_role(self):
         vm=self.vm
@@ -351,6 +364,7 @@ def resolve_dual_client(parent,module,name,*,require_value,allow_references):
                 bound=tuple(_ForwardReference(value if lend is None else lend.wrap(value))
                             if i in references and type(value) is Reference else value
                             for i,value in enumerate(arguments))
+                context._module_reference_lend = lend
                 try:
                     try:return exports[name](*bound)
                     except Exception as error:

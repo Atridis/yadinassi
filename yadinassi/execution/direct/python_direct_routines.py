@@ -29,6 +29,7 @@ class RoutineModule:
     local_function_exports: frozenset = frozenset()
     async_names: frozenset = frozenset()
     optional_before_required: dict | None = None
+    dual_client_names: frozenset = frozenset()
 
 
 def prepare(vm, program, plan, *, retain_generated=True):
@@ -90,7 +91,8 @@ def prepare(vm, program, plan, *, retain_generated=True):
             external_names=external_names,
             exports=True,retain_generated=retain_generated,reference_names=reference_names)
     dual=[node for node in declarations if type(node) is ast.Routine and node.is_dual and node.execution_context=='client']
-    dual_names=frozenset(node.name.casefold() for node in dual)
+    dual_client_names=frozenset(node.name.casefold() for node in dual)
+    dual_names=dual_client_names | frozenset(node.name.casefold() for node in nocontext if node.is_dual)
     dual_plan=None
     if dual:
         dual_plan=compile_server(dual,source_text=plan.source_text,source_name=plan.source_name,
@@ -107,7 +109,8 @@ def prepare(vm, program, plan, *, retain_generated=True):
         and node.module_context)
     return RoutineModule(exports,signatures,_contract(vm),frozenset(vm.module_names)|declared,
                          constructors,calls-names,server_plan,server_names,server_layout,
-                         initializer_plan,initializer_constructors,initializer_calls,nocontext_plan,nocontext_names,dual_plan,dual_names,local_function_exports,async_names,optional_before_required)
+                         initializer_plan,initializer_constructors,initializer_calls,nocontext_plan,nocontext_names,dual_plan,dual_names,local_function_exports,async_names,optional_before_required,
+                         dual_client_names=dual_client_names)
 
 
 def validate_calls(vm, calls, seen=None, *, registry=None, layout=None, initializers=None):
@@ -175,11 +178,17 @@ def resolve(context, name, *, require_value=False, allow_references=False, argum
     module=getattr(vm,'_direct_routine_modules',{}).get(name)
     if module is None:return None
     validate_calls(vm,(name,))
+    dual = name in module.dual_names
+    server = getattr(context,'_server_side',False)
+    if dual:
+        available = module.server_names if server else module.dual_client_names
+        if name not in available:
+            raise ValueError('Подпрограмма недоступна на стороне ' + ('сервера' if server else 'клиента') + ': ' + name)
     returns_value,minimum,maximum,references=module.signatures[name]
     if argument_count is not None and not minimum<=argument_count<=maximum:
         from yadinassi.execution.codegen.direct_collections import _argument_count_error
         _argument_count_error(name,maximum,argument_count)
-    if name in module.dual_names and not getattr(context,'_server_side',False):
+    if dual and not server:
         from .python_direct_server import resolve_dual_client
         return resolve_dual_client(context,module,name,require_value=require_value,allow_references=allow_references)
     if name in module.server_names:
@@ -193,7 +202,7 @@ def resolve(context, name, *, require_value=False, allow_references=False, argum
         from .python_direct_server import resolve_server
         return resolve_server(context,module,name,require_value=require_value,allow_references=allow_references,
                               allow_omissions=crossing_omissions,non_name_actuals=non_name_actuals)
-    if getattr(context,'_server_side',False) or getattr(context,'module_context',True) is False:
+    if server or getattr(context,'module_context',True) is False:
         raise TypeError('Вызов клиентской подпрограммы с сервера запрещён')
     def invoke(*arguments):
         # Rebind code to current state/services/boundary, never retain an old VM

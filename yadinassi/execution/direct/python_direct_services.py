@@ -545,7 +545,8 @@ class ServicesBoundary:
                                 or (expected in _FILE_OR_BORROWED_STREAM_CONSTRUCTORS
                                     and values and values[0] is not None)))
                     if self._verify_context or external:self._check_effect()
-                    if factory.function is not expected:
+                    if (factory.function is not expected
+                            or values and self.vm.allow_extensions and self.vm.types.get(key[4:]) is not factory):
                         raise BoundaryViolation('canonical constructor changed during argument evaluation')
                     if expected is BSLHTTPConnection and len(values) > 4:
                         http_security.check_connection_options(self, values)

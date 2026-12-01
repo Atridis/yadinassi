@@ -25,7 +25,8 @@ def lower(self, x, want_value):
         if (self.constructor_profile is not None and key not in _NATIVE_CONSTRUCTORS
                 and key not in self.constructor_profile and key not in self.ordinary_constructors
                 and key not in self.tree_constructors):
-            raise PythonDirectUnsupported(f'constructor {x.name}; unavailable in this execution profile')
+            raise PythonDirectUnsupported(
+                f'constructor {x.name}; unavailable in this execution profile', token=x.token)
         if key in self.bound_constructors:return self.service_call('new:'+key,x.arguments,want_value)
         if key in ('array','массив','map','соответствие'):
             if self.omissions(x.arguments):
