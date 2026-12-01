@@ -144,6 +144,32 @@ class DirectValueTreeTests(unittest.TestCase):
             vm.execute('T.Rows.Find(RemoveMembership(),"Name")')
         self.assertIs(tree.rows.items[0],row)
 
+    def test_embedded_tree_checks_actual_argument_effect_without_wrapping_plain_find(self):
+        plain = self.vm()
+        self.setup_tree(plain)
+        prepared = plain.prepare('R=T.Rows.Find("one", "Name");')
+        code = prepared._plan.generated_source
+        self.assertIn('._bsl_value_find(', code)
+        self.assertNotIn('_BindEmbeddedRowsOperation', code)
+        plain.execute_prepared(prepared)
+        self.assertIsNotNone(plain.variables['r'])
+
+        vm = self.vm(allow_extensions=True)
+        tree, row = self.setup_tree(vm)
+        calls = []
+
+        def change_storage():
+            calls.append(True)
+            tree._all_rows.pop(row)
+            return 'one'
+
+        vm.register_function('ChangeStorage', change_storage)
+        prepared = vm.prepare('Result=T.Rows.Find(ChangeStorage(), "Name");')
+        with self.assertRaises(BoundaryViolation):
+            vm.execute_prepared(prepared)
+        self.assertEqual(calls, [True])
+        self.assertNotIn('result', vm.variables)
+
     def test_find_rechecks_activation_after_arguments(self):
         vm=self.vm(allow_extensions=True);self.setup_tree(vm)
         vm.register_function('Close',lambda:vm.close() or 'one')

@@ -190,11 +190,19 @@ class BSLCatalogSection(BSLObject):
         if manager_type is BSLCatalogManager:
             require_manager_family(manager._catalogs)
         else:
+            if owner._posting_active is not None:
+                from yadinassi.execution.direct.posting_activation import ACTIVE_POSTING
+                posting = ACTIVE_POSTING.get()
+                if posting is None or posting.document is not owner:
+                    raise BoundaryViolation('unbound posting receiver')
+                posting._receiver(self)
+                return posting
             require_manager_family(manager._catalogs, documents=manager._documents)
 
     def _bsl_value_add(self):
-        self._require_direct_owner()
-        return self.add()
+        posting = self._require_direct_owner()
+        row = self.add()
+        return row if posting is None else posting._adopt(row, self)
 
     _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = _bsl_value_add
 
@@ -208,8 +216,9 @@ class BSLCatalogSection(BSLObject):
         return self._rows[_direct_index(index, len(self._rows))]
 
     def _bsl_value_get(self, index):
-        self._require_direct_owner()
-        return self._read_bsl_index(index)
+        posting = self._require_direct_owner()
+        row = self._read_bsl_index(index)
+        return row if posting is None else posting._adopt(row, self)
 
     _bsl_proc_get = _bsl_value_get
 

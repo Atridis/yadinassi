@@ -9,15 +9,15 @@ class NativeMethodsTests(DirectSourceAssertions,unittest.TestCase):
             ('A=New Array;A.Insert(0);R=A[0];A=0;', {'expected': {'a': 0, 'r': None}}),
             ('M=New Map;M.Insert("a",1);M.Delete("a");M.Delete("absent");R=M.Count();M=0;', {'expected': {'m': 0, 'r': 0}}),
             ('S=New Structure;S.Insert("a");R=S.a;S.Delete("a");S=0;', {'expected': {'r': None, 's': 0}}),
-            ('A=New Array;A.Get(Touch(),Touch());', dict(error='Get ожидает', touches=2)),
-            ('A=New Array;A.Add(Touch(),Touch());', dict(error='Add ожидает', touches=2)),
-            ('A=New Array;A.UBound(Touch());', dict(error='UBound ожидает', touches=1)),
-            ('A=New Array;A.Find();', dict(error='Find ожидает', touches=0)),
-            ('A=New Array;A.Delete(Touch(),Touch());', dict(error='Delete ожидает', touches=2)),
-            ('M=New Map;M.Get(Touch(),Touch());', dict(error='Get ожидает', touches=2)),
-            ('M=New Map;M.Find(Touch());', dict(error='Метод соответствия не найден: Find', touches=0)),
-            ('M=New Map;M.Add(Touch(),Touch());', dict(error='Метод соответствия не найден: Add', touches=0)),
-            ('R=SearchDirection.Get(Touch());', dict(error='Метод объекта не обнаружен: Get', touches=0)),
+            ('A=New Array;A.Get(Touch(),Touch());', dict(error='takes 2 positional arguments but 3 were given', touches=2)),
+            ('A=New Array;A.Add(Touch(),Touch());', dict(error='takes from 1 to 2 positional arguments but 3 were given', touches=2)),
+            ('A=New Array;A.UBound(Touch());', dict(error='takes 1 positional argument but 2 were given', touches=1)),
+            ('A=New Array;A.Find();', dict(error="missing 1 required positional argument: 'value'", touches=0)),
+            ('A=New Array;A.Delete(Touch(),Touch());', dict(error='takes 2 positional arguments but 3 were given', touches=2)),
+            ('M=New Map;M.Get(Touch(),Touch());', dict(error='takes 2 positional arguments but 3 were given', touches=2)),
+            ('M=New Map;M.Find(Touch());', dict(error='Метод или свойство не найдено: find', touches=0)),
+            ('M=New Map;M.Add(Touch(),Touch());', dict(error='Метод или свойство не найдено: add', touches=0)),
+            ('R=SearchDirection.Get(Touch());', dict(error='Метод объекта не обнаружен: get', touches=0)),
         ):
             with self.subTest(source=source):self.check_source(source,**checks)
 
@@ -25,7 +25,7 @@ class NativeMethodsTests(DirectSourceAssertions,unittest.TestCase):
         from contextlib import closing
         from yadinassi import Interpreter
 
-        for method in ('Find', 'Добавить'):
+        for method, canonical in (('Find', 'find'), ('Добавить', 'add')):
             for prepared in (False, True):
                 with self.subTest(method=method, prepared=prepared), closing(Interpreter()) as vm:
                     source = (
@@ -38,7 +38,7 @@ class NativeMethodsTests(DirectSourceAssertions,unittest.TestCase):
                         vm.execute_prepared(vm.prepare(source))
                     else:
                         vm.execute(source)
-                    self.assertIn('Метод соответствия не найден: '+method, vm.variables['problem'])
+                    self.assertIn('Метод или свойство не найдено: '+canonical, vm.variables['problem'])
                     self.assertEqual((vm.variables['calls'], vm.variables['n'], vm.variables['v']), (0, 1, 1))
 
     def test_invalid_arity_drops_arguments_before_handler(self):

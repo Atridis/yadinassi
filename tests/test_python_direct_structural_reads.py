@@ -98,16 +98,20 @@ class StructuralReadTests(unittest.TestCase):
                 vm.execute(f'Caught=False;Try V={expression};Except Caught=True;EndTry;')
                 self.assertIs(vm.variables['caught'],True)
         hosted=self.vm(allow_extensions=True)
+        plain=vm.prepare('T.Rows.Get(0);')
+        self.assertIn('._bsl_proc_get(',plain._plan.generated_source)
+        self.assertNotIn('_BindEmbeddedRowsOperation',plain._plan.generated_source)
         hosted.execute('T=New ValueTree;T.Columns.Add("X");T.Rows.Add().X=1;')
         tree=hosted.variables['t']; original=value_trees.BSLValueTreeRowCollection.get; events=[]
         def mutate():
+            events.append('argument')
             value_trees.BSLValueTreeRowCollection.get=lambda *_: events.append('mutant')
             return 0
         hosted.register_function('Mutate',mutate)
         try:
             with self.assertRaises(BoundaryViolation):hosted.execute('T.Rows.Get(Mutate()).X;')
         finally:value_trees.BSLValueTreeRowCollection.get=original
-        self.assertEqual(events,[]);self.assertEqual(len(tree.rows.items),1)
+        self.assertEqual(events,['argument']);self.assertEqual(len(tree.rows.items),1)
 
     def test_tree_position_preserves_retained_column_clear_and_delete_forwarding(self):
         vm=self.vm(native_target=LINUX_8_3_27_1508)

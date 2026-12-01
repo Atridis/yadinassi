@@ -15,6 +15,10 @@ from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap, Pl
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.temporal.dates import BSLDate
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
+from yadinassi.collections.value_trees import (
+    BSLValueTree, BSLValueTreeColumn, BSLValueTreeColumnCollection,
+    BSLValueTreeRow, BSLValueTreeRowCollection,
+)
 from yadinassi.collections.structures import BSLFixedStructure, BSLKeyAndValue, BSLStructure
 from yadinassi.collections.value_tables import (BSLValueTable, BSLValueTableColumn,
     BSLValueTableColumnCollection, BSLValueTableRow)
@@ -127,6 +131,10 @@ _LOCAL_PROPERTY_TYPES = frozenset(map(id, (
 )))
 
 _ZIP_PROPERTY_TYPES = frozenset(map(id, (BSLZipFileReader, BSLZipFileWriter, BSLZipFileEntries, BSLZipFileEntry)))
+_TREE_PROPERTY_TYPES = frozenset(map(id, (
+    BSLValueTree, BSLValueTreeColumn, BSLValueTreeColumnCollection,
+    BSLValueTreeRow, BSLValueTreeRowCollection,
+)))
 
 
 _QUALIFIER_PROPERTY_TYPES = frozenset(map(id, (
@@ -290,9 +298,9 @@ def property_receiver(context, value, *, write=False, key=None):
                 raise ValueError('Свойство недоступно для записи: ' + key)
             raise ValueError('Поле объекта не обнаружено: ' + key)
         return _ValueListDefaultProperties(value.value_type)
-    if getattr(context, '_known_method_local', False) and context.policy is None:
+    if id(kind) in _TREE_PROPERTY_TYPES and context.policy is None:
         from yadinassi.execution.direct import python_direct_value_tree as tree
-        if tree.owns(value) and tree._ordinary_read(context):
+        if tree.accepts_properties(context):
             return tree.TreeProperties(context, value, write=write)
     from yadinassi.execution.direct.python_direct_names import OPAQUE_ENUM_IDS
     if id(value) in OPAQUE_ENUM_IDS:
@@ -459,8 +467,8 @@ def property_receiver(context, value, *, write=False, key=None):
         return _StandaloneManagerField(context, value, write=write)
     if id(kind) in _MOVEMENT_TYPES:
         from yadinassi.execution.direct.python_direct_movements import MovementFields
-        from yadinassi.execution.direct.python_direct_posting import PostingBoundary
-        if isinstance(context, CatalogBoundary) or type(context) is PostingBoundary:
+        from yadinassi.execution.direct.posting_activation import ACTIVE_POSTING
+        if isinstance(context, CatalogBoundary) or ACTIVE_POSTING.get() is context:
             return MovementFields(context, value, write=write)
     if value is ACCUMULATION_RECORD_TYPES:
         if write:
@@ -539,8 +547,13 @@ def property_receiver(context, value, *, write=False, key=None):
                     raise ValueError('detached metadata is read-only')
                 return _TypedFieldReader(DetachedMetadataBoundary.get_member, context, value)
     if id(kind) in LIVE_METADATA_TYPES:
+        from yadinassi.execution.direct import python_direct_live_metadata as live
+        if live.nested_storage(context):
+            if write:
+                require_live_metadata(value)
+                raise ValueError('metadata is read-only')
+            return value
         if _explicit_sqlite_extension(context) and context.policy is None:
-            from yadinassi.execution.direct import python_direct_live_metadata as live
             if write:
                 return _BoundFieldWrite(live.LiveMetadataBoundary.resolve_set_member(context, value, key))
             # Saved methods are rebound to the next activation by the

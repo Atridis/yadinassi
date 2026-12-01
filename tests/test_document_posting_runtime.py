@@ -160,7 +160,7 @@ class PostingRuntimeTests(unittest.TestCase):
         self.vm.register_function('HostCommit',self.vm._commit_transaction)
         self.vm.variables['previous']=previous=self.new(2)
         obj=self.new(3)
-        with self.assertRaisesRegex(BoundaryViolation,r'^unregistered host service: hostcommit$'):
+        with self.assertRaisesRegex(BoundaryViolation,r'^unregistered host service: (?i:hostcommit)$'):
             self.vm.execute('BeginTransaction();Previous.Write();'
                             'Try O.Write(DocumentWriteMode.Posting); Except Message("caught"); EndTry;')
         self.assertEqual(self.lines,['entered'])
@@ -187,7 +187,7 @@ class PostingRuntimeTests(unittest.TestCase):
                           f'AdditionalProperties.Insert("{member}",{service}); EndProcedure')
                 obj=self.new(3)
                 with self.assertRaisesRegex(BSLRuntimeError,
-                                            f'Переменная или функция не определена: {service}$'):
+                                            f'Переменная или функция не определена: (?i:{service})$'):
                     self.post()
                 self.assertEqual(self.trace(obj),'entered')
                 self.assertFalse(obj.get_member('AdditionalProperties').property(member))

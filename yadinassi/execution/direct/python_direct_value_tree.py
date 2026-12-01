@@ -359,6 +359,23 @@ def _ordinary_read(boundary):
             and not boundary._verify_context and boundary.policy is None)
 
 
+def accepts_properties(boundary):
+    if not isinstance(boundary, ValueTreeBoundary):
+        return False
+    return (_ordinary_read(boundary)
+            or (boundary.vm.allow_extensions and boundary.vm.database_context is None))
+
+
+def bind_embedded_rows_operation(boundary, receiver, operation, want_value):
+    # Only explicitly embedded callers can run host Python while evaluating
+    # an argument. The row operation then uses its existing exact model lease.
+    if (type(receiver) is _ROWS and isinstance(boundary, ValueTreeBoundary)
+            and boundary.vm.allow_extensions and boundary.vm.database_context is None
+            and boundary.policy is None):
+        return boundary._tree_method(receiver, operation, require_value=want_value)
+    return None
+
+
 def _read_methods(kind,*names):
     current=vars(kind);methods=_READ_METHODS[kind]
     slots=current.get('__slotnames__')

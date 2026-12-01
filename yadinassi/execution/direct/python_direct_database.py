@@ -573,6 +573,8 @@ class CatalogBoundary:
             return self.resolve_callable(HostFunction(name,delete_disallowed_xml_characters))
         if (receiver_kind := id(type(value))) in _OWNED_SYNTAX:
             adapter = _OWNED_SYNTAX[receiver_kind]
+            if adapter is live_metadata and live_metadata.nested_storage(self):
+                return live_metadata.standalone_index(value, name)
             if adapter is not live_metadata or live_metadata.server_receiver(self):
                 return adapter.resolve(self,value,name,syntax=True)
         if type(value) is BSLBinaryData:

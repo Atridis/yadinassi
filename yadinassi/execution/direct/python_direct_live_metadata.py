@@ -29,8 +29,8 @@ _COLLECTIONS=(native.BSLCatalogMetadataCollection,native.BSLDocumentMetadataColl
 
 def require_standalone(value):
     """Resolve only the issued metadata ancestry in the ordinary SQLite activation."""
-    from .python_direct_transactions import _ROOT_OWNER, _Owner
-    owner = _ROOT_OWNER.get()
+    from .python_direct_transactions import _STORAGE_OWNER, _Owner, _StorageActivation
+    owner = _STORAGE_OWNER.get()
     kind = type(value)
     if owner is None and kind is native._DeclaredMetadataCollection:
         from yadinassi.configuration.configuration_source_metadata import _SOURCE_METADATA_COLLECTIONS, require_source_metadata
@@ -43,12 +43,17 @@ def require_standalone(value):
         if unconfigured:
             from yadinassi.db.database_context import require_database_context
             require_database_context()
-    if (type(owner) is not _Owner or not owner.active or owner.vm.allow_extensions
-            or owner.vm._direct_active is not True or owner.vm.database_context is not owner.database
-            or owner.vm.execution_context != 'client'
-            or id(type(value)) not in TYPE_IDS):
+    if type(owner) is _StorageActivation and owner.active and not owner.vm.allow_extensions:
+        owner.check_origin()
+        owner.check_catalog_family()
+    elif (type(owner) is not _Owner or not owner.active or owner.vm.allow_extensions
+          or owner.vm._direct_active is not True or owner.vm.database_context is not owner.database
+          or owner.vm.execution_context != 'client'):
         raise BoundaryViolation('foreign live metadata receiver')
     root = owner.vm._metadata
+    if (id(kind) not in TYPE_IDS or type(root) is not native.BSLMetadata
+            or root._catalogs is not owner.catalog_metadata):
+        raise BoundaryViolation('foreign live metadata receiver')
     current = value
     for _ in range(12):
         if current is root and type(root) is native.BSLMetadata:
@@ -74,6 +79,13 @@ def require_standalone(value):
             break
         current = parent
     raise BoundaryViolation('foreign live metadata receiver')
+
+
+def nested_storage(boundary):
+    from .python_direct_transactions import _STORAGE_OWNER, _StorageActivation
+    scope = _STORAGE_OWNER.get()
+    return (type(scope) is _StorageActivation and scope.active and scope.context is boundary
+            and not scope.vm.allow_extensions and boundary.policy is None)
 
 
 def standalone_index(value, operation):

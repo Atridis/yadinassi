@@ -262,6 +262,14 @@ def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
     if operation in ('openstream', 'openfile'):
         method = operation + '_io'
     bound = attr(receiver, prefix + method)
+    if self.host_extensions and x.arguments and operation in ('find', 'get', 'insert'):
+        # An embedded Python argument can mutate a ValueTree's row model before
+        # these calls. Normal BSL still invokes the concrete slot directly.
+        embedded = self.temp()
+        binding = call('_BindEmbeddedRowsOperation', name('_C'),
+                       p.NamedExpr(target=name(embedded, True), value=receiver),
+                       literal(operation), literal(want_value))
+        bound = p.BoolOp(op=p.Or(), values=[binding, attr(name(embedded), prefix + method)])
     if property_output:
         native = call('_OwnsPropertyOutput', name(slot))
         return call(bound, self.expr(x.arguments[0]), self.actual_address(x.arguments[1], native))

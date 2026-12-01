@@ -298,6 +298,23 @@ class MetadataGraphTests(unittest.TestCase):
         vm.execute('&AtServerNoContext\nFunction Check() D=Metadata.Catalogs.Products.Attributes.Category.Type; Return D.ContainsType(Type("CatalogRef.Categories")); EndFunction')
         self.assertTrue(vm.execute('Check()'))
 
+    def test_server_metadata_does_not_revalidate_the_graph_on_each_access(self):
+        vm, _ = self.runtime()
+        vm.execute("""&AtServerNoContext
+Function Check()
+    Items = Metadata.Catalogs;
+    Return Items[0].Name + ":" + Items.Get(1).Name;
+EndFunction
+&AtServerNoContext
+Function ReturnCollection()
+    Return Metadata.Catalogs;
+EndFunction""")
+        with patch('yadinassi.execution.direct.python_direct_live_metadata.check',
+                   side_effect=AssertionError('unexpected full metadata proof')):
+            self.assertEqual(vm.execute('Check()'), 'Categories:Products')
+            with self.assertRaisesRegex(BSLRuntimeError, 'Межконтекстная передача'):
+                vm.execute('ReturnCollection()')
+
     def test_server_can_read_but_not_transfer_live_metadata(self):
         vm,_=self.runtime()
         vm.execute("""

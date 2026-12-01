@@ -36,6 +36,7 @@ from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.execution.direct.python_direct_numbers import _NEGATIVE_ZERO, divide, remainder, public_number
 from yadinassi.execution.direct.python_direct_dynamic_new import construct
 from yadinassi.execution.direct.python_direct_error_info import raise_arity_error, raise_error
+from yadinassi.execution.direct.python_direct_value_tree import bind_embedded_rows_operation
 
 
 def source_shapes(bound, named):
@@ -104,6 +105,7 @@ _OP.update(_WriteBracket=write_bracket,_ReadBracket=read_bracket)
 _OP.update(direct_user_message_calls.HELPERS)
 _OP.update(direct_member_omissions.ARITY_HELPERS)
 _OP.update(direct_member_omissions.OMISSION_HELPERS)
+_OP['_BindEmbeddedRowsOperation'] = bind_embedded_rows_operation
 
 
 def bind(template,state):

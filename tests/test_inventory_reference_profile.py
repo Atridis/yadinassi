@@ -192,6 +192,31 @@ EndProcedure
                 self.assertEqual(vm.variables['d'].get_member('Lines').count(), 0)
                 self.assertEqual(vm.variables['d'].get_member('Notes')._stored_rows(), notes_before)
 
+    def test_before_write_can_set_fields_on_added_and_reached_rows(self):
+        files = source()
+        files[MODULE] += b"""
+Procedure BeforeWrite(Cancel, WriteMode, PostingMode)
+    If Number = "update" Then
+        Added = Lines.Add();
+        Existing = Lines.Get(0);
+        Added.Product = Existing.Product;
+        Added.Quantity = 7;
+        Existing.Amount = 9;
+    EndIf;
+EndProcedure
+"""
+        with closing(SQLiteDBContext.create_inventory(self.path.with_name('rows.sqlite'), imported(files))) as context:
+            with closing(Interpreter(database_context=context, output=lambda text: None)) as vm:
+                vm.execute('P=Catalogs.Products.CreateItem(); P.Code="1"; P.Write();'
+                           'W=Catalogs.Warehouses.CreateItem(); W.Code="1"; W.Write();'
+                           'D=Documents.Receipt.CreateDocument(); D.Number="update"; D.Date=Date(2024,1,1);'
+                           'D.Warehouse=W.Ref; L=D.Lines.Add(); L.Product=P.Ref; L.Quantity=1; L.Amount=2;'
+                           'D.Write(); D=D.Ref.GetObject();')
+                self.assertEqual(vm.execute('D.Lines.Count()'), 2)
+                self.assertEqual(vm.execute('D.Lines[0].Amount'), 9)
+                self.assertEqual(vm.execute('D.Lines[1].Quantity'), 7)
+                self.assertTrue(vm.execute('(D.Lines[1].Product = P.Ref)'))
+
     def test_distinct_format_and_reopen(self):
         self.assertEqual((self.backend.format_version,self.backend.storage_version),(15,7))
         with closing(SQLiteCatalogBackend(self.path)) as backend:

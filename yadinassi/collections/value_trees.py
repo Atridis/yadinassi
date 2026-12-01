@@ -383,7 +383,14 @@ class BSLValueTreeColumnCollection(BSLObject):
     def get(self, index):
         return self.items[_position(index, len(self.items))]
 
-    _bsl_value_get = _bsl_proc_get = get
+    def _bsl_value_get(self, index):
+        column = BSLValueTreeColumnCollection.get(self, index)
+        if type(column) is not BSLValueTreeColumn or column.table is not self.table:
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('foreign ValueTree column')
+        return column
+
+    _bsl_proc_get = _bsl_value_get
 
     def count(self):
         return Decimal(len(self.items))
@@ -893,8 +900,16 @@ class BSLValueTreeRowCollection(BSLObject):
         return self.items[_position(index, len(self.items))]
 
     _bsl_value_count = _bsl_proc_count = count
-    _bsl_value_get = _bsl_proc_get = get
     get_index = get
+
+    def _bsl_value_get(self, index):
+        row = BSLValueTreeRowCollection.get(self, index)
+        if type(row) is not BSLValueTreeRow or row.tree is not self.tree:
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('foreign ValueTree row')
+        return row
+
+    _bsl_proc_get = _bsl_value_get
 
     def set_index(self, index, value):
         raise ValueError("Строки дерева недоступны для замены")
@@ -1077,6 +1092,9 @@ class BSLValueTreeRowCollection(BSLObject):
             if admit is not None:
                 admit(collection, len(pending) - 1, row)
             if type(row) is not BSLValueTreeRow or row.tree is not self.tree or row.collection is not collection:
+                if direct:
+                    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+                    raise BoundaryViolation('foreign ValueTree search row')
                 raise ValueError("Строка не принадлежит коллекции поиска дерева")
             row._live()
             if direct:

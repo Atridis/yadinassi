@@ -358,8 +358,8 @@ class MovementFields:
             self._admit()
 
     def _admit(self):
-        from .python_direct_posting import PostingBoundary
-        if type(self.context) is PostingBoundary:
+        from .posting_activation import ACTIVE_POSTING
+        if ACTIVE_POSTING.get() is self.context:
             self.context._receiver(self.value)
         elif getattr(self.context, '_known_method_db', False):
             _standalone_movement(self.value)
@@ -367,8 +367,8 @@ class MovementFields:
             check(self.context, self.value)
 
     def __getitem__(self, name):
-        from .python_direct_posting import PostingBoundary
-        if type(self.context) is PostingBoundary:
+        from .posting_activation import ACTIVE_POSTING
+        if ACTIVE_POSTING.get() is self.context:
             return self.context.get_member(self.value, name)
         self._admit()
         return self.value.get_member(name)

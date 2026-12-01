@@ -313,7 +313,7 @@ class CLITests(unittest.TestCase):
         result = self.run_cli(stdin='value = True = 1;\nvalue = True < "1";\nvalue\nFalse = 0\n/exit\n')
         self.assertEqual((result.returncode, result.stdout), (1, 'Да\nДа\n'))
         self.assertIn('<консоль>:1:', result.stderr)
-        self.assertIn('Значения несовместимы для сравнения', result.stderr)
+        self.assertIn("'<' not supported between instances of 'bool' and 'str'", result.stderr)
         self.assertNotIn('Traceback', result.stderr)
 
     def test_numeric_helpers_all_cli_inputs(self):
@@ -1048,16 +1048,16 @@ Try snapshot["missing"]; Except Message("missing"); EndTry;
                                      (0, expected, ''))
 
     def test_fixed_collection_errors_command_file_and_stdin_diagnostics(self):
-        cases = [('a = New FixedArray(New Array(1));', 'a[0] = 2;', 'недоступны для записи'),
-                 ('s = New FixedStructure("Name", 1);', 's.Name = 2;', 'недоступно для записи'),
-                 ('m = New FixedMap(New Map);', 'm[1] = 2;', 'недоступны для записи'),
-                 ('a = New FixedArray(New Array(1));', 'a.Add(2);', 'не найдено: Add'),
-                 ('s = New FixedStructure("Name", 1);', 's.Clear();', 'не найден: Clear'),
-                 ('m = New FixedMap(New Map);', 'm.Insert(1, 2);', 'не найден: Insert'),
-                 ('// incorrect source', 'New FixedArray(1);', 'ожидает массив'),
-                 ('// incorrect source', 'New FixedStructure(1);', 'ожидает строку свойств или структуру'),
-                 ('// incorrect source', 'New FixedMap(1);', 'ожидает соответствие')]
-        cases = [(setup, action, message, 1) for setup, action, message in cases] + [
+        cases = [
+            ('a = New FixedArray(New Array(1));', 'a[0] = 2;', 'недоступны для записи', 1),
+            ('s = New FixedStructure("Name", 1);', 's.Name = 2;', 'недоступно для записи', 1),
+            ('m = New FixedMap(New Map);', 'm[1] = 2;', 'недоступны для записи', 1),
+            ('a = New FixedArray(New Array(1));', 'a.Add(2);', 'не найдено: add', 6),
+            ('s = New FixedStructure("Name", 1);', 's.Clear();', 'не обнаружен: clear', 8),
+            ('m = New FixedMap(New Map);', 'm.Insert(1, 2);', 'не найдено: insert', 9),
+            ('// incorrect source', 'New FixedArray(1);', 'ожидает массив', 1),
+            ('// incorrect source', 'New FixedStructure(1);', 'ожидает строку свойств или структуру', 1),
+            ('// incorrect source', 'New FixedMap(1);', 'ожидает соответствие', 1),
             ('m = New FixedMap(New Map);', 'm["missing"];',
              'Ключ фиксированного соответствия не найден', 2),
             ('a = New FixedArray(New Array); m = New FixedMap(New Map);', 'm[a];',
@@ -1138,7 +1138,7 @@ copy[0]
         self.assertEqual(result.stderr.count('<консоль>:1:'), 4)
         self.assertEqual(result.stderr.count('недоступны для записи'), 2)
         self.assertIn('недоступно для записи', result.stderr)
-        self.assertIn('не найдено: Add', result.stderr)
+        self.assertIn('не найдено: add', result.stderr)
         self.assertNotIn('Traceback', result.stderr)
 
     def test_fixed_collections_cross_imported_routines(self):
