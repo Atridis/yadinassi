@@ -7,6 +7,34 @@ from .python_direct_numbers import public_number
 def NativeCell(value=_UNSET_REF):return [value]
 
 
+def call_with_host_lends(function, positions, arguments):
+    from yadinassi.types.values import Reference
+
+    active = True
+
+    def lend(reference):
+        def read():
+            if not active:
+                raise BoundaryViolation('host reference lend expired')
+            return reference.get()
+
+        def write(value):
+            if not active:
+                raise BoundaryViolation('host reference lend expired')
+            reference.set(value)
+
+        return Reference(read, write)
+
+    try:
+        # Lexical/name slots are borrowed, not owned by the Python recipient.
+        # Explicit table and resource addresses keep their own owner lifetime.
+        return function(*(lend(arg) if (i in positions and type(arg) is Reference
+                                        and getattr(arg, '_direct_name_sink', False) is True)
+                          else public_number(arg) for i, arg in enumerate(arguments)))
+    finally:
+        active = False
+
+
 def check_local_reference(context, vm, generation):
     # This is an address lease, not an ambient context audit.
     context._check_lease()

@@ -132,8 +132,16 @@ class BoundaryContext:
                 and getattr(function, '_public_number_arguments', False) is True):
             from yadinassi.execution.direct.python_direct_numbers import public_number
 
-            def call_function(*args):
-                return function(*map(public_number,args))
+            references = function.reference_parameters
+            if references:
+                from yadinassi.execution.direct.python_direct_cells import call_with_host_lends
+                def call_function(*args):
+                    if function.reference_parameters is not references:
+                        raise BoundaryViolation('registered reference signature changed')
+                    return call_with_host_lends(function, references, args)
+            else:
+                def call_function(*args):
+                    return function(*map(public_number,args))
 
         def invoke(*args):
             self._before('call',key)

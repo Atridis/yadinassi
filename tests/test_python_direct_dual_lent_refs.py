@@ -202,7 +202,12 @@ class DualLentReferencesTests(unittest.TestCase):
             kept.append(ref)
         self.capture(vm,observe)
         vm.execute('Function Caller() X=4; Capture(X); Return X; EndFunction')
-        self.assertEqual(vm.execute('Caller()'),6)
+        def after_call():
+            with self.assertRaises(BoundaryViolation):
+                kept[0].set(99)
+        vm.register_function('AfterCall', after_call, returns_value=False)
+        vm.execute('R=Caller(); AfterCall();')
+        self.assertEqual(vm.variables['r'],6)
         self.assertEqual(len(kept),1)
         with self.assertRaises(BoundaryViolation):kept[0].get()
         self.restored(vm)

@@ -95,9 +95,17 @@ def prepare(vm, program, plan, *, retain_generated=True):
     dual_names=dual_client_names | frozenset(node.name.casefold() for node in nocontext if node.is_dual)
     dual_plan=None
     if dual:
+        dual_references = reference_names
+        if vm.allow_extensions:
+            dual_references = reference_names | {
+                key for key, service in vm.functions.items()
+                if key in calls and type(service) is HostFunction
+                and getattr(service, '_public_number_arguments', False) is True
+                and service.reference_parameters
+            }
         dual_plan=compile_server(dual,source_text=plan.source_text,source_name=plan.source_name,
             external_names=external_names,
-            exports=True,retain_generated=retain_generated,reference_names=reference_names)
+            exports=True,retain_generated=retain_generated,reference_names=dual_references)
     initializer_plan=None;initializer_constructors=initializer_calls=frozenset()
     if initializer_body:
         _,_,initializer_constructors,initializer_calls=_source_facts(initializer_body)

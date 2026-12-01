@@ -470,7 +470,14 @@ class BSLCollectionIndexes(BSLObject):
         return self._add_positions(tuple(schema.offset(name) for part in names.split(',')
                                          if (name := part.strip())))
 
-    _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
+    def _bsl_value_add(self, names=None, *, _add=add):
+        table = self.table
+        if type(table) is not BSLValueTable or table.indexes is not self or table._bounded_slice_read is not False:
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('unregistered or read-only table index collection')
+        return _add(self, names)
+
+    _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = _bsl_value_add
     def _positions(self, columns, positions):
         if type(columns) is not tuple:
             raise ValueError('invalid index columns')

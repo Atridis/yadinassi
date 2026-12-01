@@ -35,9 +35,14 @@ class DirectTableIndexTests(unittest.TestCase):
 
     def test_bound_receiver_rechecked_after_arguments(self):
         vm=Interpreter(allow_extensions=True);vm.execute('T=New ValueTable;T.Columns.Add("Key");I=T.Indexes;')
-        def mutate():vm.variables['i'].table=object();return 'Key'
+        effects=[]
+        def mutate():
+            effects.append('argument')
+            vm.variables['i'].table=object()
+            return 'Key'
         vm.register_function('Mutate',mutate)
         with self.assertRaises(BoundaryViolation):vm.execute('I.Add(Mutate());')
+        self.assertEqual(effects,['argument'])
         self.assertEqual(vm.variables['t'].indexes.items,[])
 
     def test_budget_failure_is_atomic(self):

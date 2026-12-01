@@ -601,6 +601,8 @@ def property_receiver(context, value, *, write=False, key=None):
     if type(context) is CatalogPreparationBoundary or type(context) is ProductEventBoundary:
         return context.preparation_properties(value, write=write)
     from yadinassi.collections import plain_value_table_runtime as table
+    if kind is table.BSLCollectionIndex or kind is table.BSLCollectionIndexes:
+        raise ValueError('Поле объекта не обнаружено')
     if kind in (table.BSLValueTable, table.BSLValueTableColumn,
                 table.BSLValueTableColumnCollection, table.BSLValueTableRow):
         return value
