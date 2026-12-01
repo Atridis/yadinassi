@@ -192,8 +192,7 @@ def _compile(vm,program,nodes,source_text,source_name,*,_exports=False):
     attached = vm.database_context is not None
     return compile_module(vm,program,nodes,source_text,source_name,_exports=_exports,
                           external_names=NAMES if attached else (),
-                          standalone_metadata=() if attached else METADATA_NAMES,
-                          constructor_profile=(vm.types if vm.allow_extensions else vm._builtin_types))
+                          standalone_metadata=() if attached else METADATA_NAMES)
 
 
 def _extension_source_audit(vm):

@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import patch
 from yadinassi import Interpreter
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+from yadinassi.execution.codegen.direct_collections import UnsupportedNakedSyntax
 
 class DirectEvalTests(unittest.TestCase):
     def test_source_ast_prepared_live_locals_and_module(self):
@@ -26,6 +27,23 @@ class DirectEvalTests(unittest.TestCase):
             except Exception:pass
             else:self.fail('invalid expression accepted')
             self.assertEqual(effects,[])
+
+    def test_static_constructor_admission_precedes_fragment_effects(self):
+        for extensions in (False, True):
+            for source in (
+                    'Eval("Before() + New UnknownFixtureType")',
+                    'Execute("I=1; New UnknownFixtureType;")'):
+                with self.subTest(extensions=extensions, source=source):
+                    messages = []
+                    vm = Interpreter(messages.append, allow_extensions=extensions)
+                    try:
+                        vm.execute('Function Before() Message("effect"); Return 1; EndFunction I=0;')
+                        with self.assertRaisesRegex(UnsupportedNakedSyntax, 'UnknownFixtureType'):
+                            vm.execute(source)
+                        self.assertEqual(vm.variables['i'], 0)
+                        self.assertEqual(messages, [])
+                    finally:
+                        vm.close()
 
     def test_custom_override_and_argument_mutation(self):
         vm=Interpreter(allow_extensions=True);vm.register_function('Eval',lambda text:'custom')

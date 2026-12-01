@@ -533,6 +533,10 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     compiler.scalar_routines=scalar_routines
     compiler.shadowable=frozenset(shadowable_externals)
     compiler.value_services=frozenset(value_services)
+    if constructor_profile is None and vm is not None:
+        # Root code and its Eval/Execute fragments use the same static names.
+        # Reject an unknown New before any earlier fragment statement can run.
+        constructor_profile=vm.types if vm.allow_extensions else vm._builtin_types
     if constructor_profile is not None:
         compiler.constructor_profile=(constructor_profile if type(constructor_profile) is dict
                                       else frozenset(constructor_profile))
