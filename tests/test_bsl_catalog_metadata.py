@@ -10,6 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from yadinassi import Interpreter, BSLRuntimeError
+from yadinassi.execution.direct import python_direct_live_metadata as live
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.configuration.configuration_diagnostics import ImportRefusal
 from yadinassi.configuration.configuration_xml import import_configuration
@@ -127,7 +128,8 @@ class CatalogMetadataRuntimeTests(unittest.TestCase):
                                 'Return Metadata.Catalogs = Метаданные.Справочники; EndFunction\n'
                                 + directive + 'Function ReadName() '
                                 'Return Metadata.Catalogs[0].Name; EndFunction')
-                self.assertTrue(missing.execute('Lazy()'))
+                with patch.object(live, 'check', side_effect=AssertionError('only comparing namespaces')):
+                    self.assertTrue(missing.execute('Lazy()'))
                 with self.assertRaisesRegex(BSLRuntimeError, 'db required'):
                     missing.execute('ReadName()')
 

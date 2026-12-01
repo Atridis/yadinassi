@@ -100,7 +100,10 @@ def standalone_index(value, operation):
 
 
 def owns_unconfigured(boundary, value):
-    if (not getattr(boundary, '_known_method_local', False) or boundary.policy is not None
+    # Embedded logical calls use the same no-database namespace shells as
+    # their caller. Merely reading one does not open or inspect a database.
+    if (boundary.policy is not None
+            or not (getattr(boundary, '_known_method_local', False) or _logical_receiver(boundary))
             or boundary.vm.database_context is not None):
         return False
     root = boundary.vm._metadata
@@ -319,10 +322,12 @@ def _bind(boundary,value,name):
     return call
 
 
-def server_receiver(boundary):
+def _logical_receiver(boundary):
     from .python_direct_server import ServerBoundary, _LOGICAL_METADATA
-    return (type(boundary) is ServerBoundary and boundary._server_side
-            and boundary._logical_metadata is _LOGICAL_METADATA)
+    return type(boundary) is ServerBoundary and boundary._logical_metadata is _LOGICAL_METADATA
+
+def server_receiver(boundary):
+    return _logical_receiver(boundary) and boundary._server_side
 
 def get(boundary,value,name):
     result=_read(boundary,value,name)

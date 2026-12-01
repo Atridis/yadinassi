@@ -118,11 +118,14 @@ class DetachedMetadataTests(unittest.TestCase):
         self.assertEqual(calls,[])
     def test_callback_mutation_denied_before_method_body(self):
         collection=self.run_bsl('md.Subsystems')
+        effects=[]
         def mutate():
+            effects.append('argument')
             collection._items={}
             return Decimal(0)
         self.vm.functions['mutate']=HostFunction('Mutate',mutate)
         with self.assertRaises(DENIED):self.run_bsl('md.Subsystems.Get(Mutate())')
+        self.assertEqual(effects,['argument'])
     def test_noncanonical_lookup_hooks_never_called(self):
         calls=[]
         with patch.object(SourceMetadataObject,'_collection',lambda *args:calls.append('called')):

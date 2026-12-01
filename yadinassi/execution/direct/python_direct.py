@@ -405,9 +405,26 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
             from .python_direct_text_calls import implementation as text_implementation
             entries=vm._builtin_functions
             missing=(None,None)
-            return tuple(text_implementation(codec_implementation(bit_implementation(implementation(
+            targets=tuple(text_implementation(codec_implementation(bit_implementation(implementation(
                 plain_diagnostic_implementation(self,key,entries.get(key,missing))))))
                 for key in names)
+            if (_parent_check is None or vm.output is print
+                    or not any(key in ('message', 'сообщить') for key in names)):
+                return targets
+
+            def checked_output(target):
+                # Only the caller-supplied Python sink can reenter or close
+                # its interpreter. Pure imported execution stays unchecked.
+                def emit(value):
+                    self._check_effect()
+                    try:
+                        return target(value)
+                    finally:
+                        self._check_effect()
+                return emit
+
+            return tuple(checked_output(target) if key in ('message', 'сообщить') else target
+                         for key,target in zip(names,targets))
 
         def current_module(self):
             return vm._self_module

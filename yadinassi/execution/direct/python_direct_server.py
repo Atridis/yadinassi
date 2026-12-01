@@ -336,7 +336,7 @@ def resolve_dual_client(parent,module,name,*,require_value,allow_references):
     references=module.signatures[name][3]
     def invoke(*arguments):
         parent._check_effect()
-        context=ServerBoundary(parent,module_context=False,side='client')
+        context=ServerBoundary(parent,module_context=False,side='client',_logical_metadata=_LOGICAL_METADATA)
         stack=vm._module_context_stack
         lend=None
         if references:

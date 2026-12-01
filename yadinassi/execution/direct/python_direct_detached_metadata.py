@@ -1,4 +1,5 @@
 """Detached source metadata is a finite read-only capability, never a DB grant."""
+from contextvars import ContextVar
 from weakref import WeakKeyDictionary,ref
 from decimal import Decimal
 from uuid import UUID
@@ -17,6 +18,7 @@ _ADMISSION_BINDINGS=source._DIRECT_DETACHED_METADATA_ADMISSION_BINDINGS
 _ADMISSION_CLASSES=source._DIRECT_DETACHED_METADATA_ADMISSION_CLASSES
 _ADMISSION_MODULES=source._DIRECT_DETACHED_METADATA_ADMISSION_MODULES
 _STATES=WeakKeyDictionary();_ROOTS=WeakKeyDictionary()
+_ACTIVE_ACCESS = ContextVar('detached_metadata_access', default=None)
 class _Seal:
     def __init__(self):self.fingerprint=None;self.keepalive=()
 
@@ -203,7 +205,21 @@ def _check(boundary,value):
         fingerprint,receivers,_=_graph(root)
         if fingerprint!=seal.fingerprint:raise BoundaryViolation('detached metadata cached graph changed')
     if not any(obj is value for obj in receivers):raise BoundaryViolation('detached metadata receiver revoked')
+    if boundary._detached_access_token is None:
+        boundary._detached_access_token = _ACTIVE_ACCESS.set(boundary)
     return root
+
+
+def bind_snapshot_method(value, method):
+    """Bind a read on an already published detached collection, not a source app."""
+    from yadinassi.execution.codegen.direct_boundaries import SOURCE_FRAME
+    from .python_direct_transactions import _STORAGE_OWNER
+    if SOURCE_FRAME.get() is not None or _STORAGE_OWNER.get() is not None:
+        return None
+    boundary = _ACTIVE_ACCESS.get()
+    if boundary is None:
+        return None
+    return boundary.resolve_member(value, method)
 
 
 def _lookup(boundary,value,operation):
@@ -226,8 +242,14 @@ def _lookup(boundary,value,operation):
 class DetachedMetadataBoundary:
     def enter(self):
         super().enter();self._detached_metadata_epoch=object();self._detached_metadata_active=True
+        self._detached_access_token = None
     def leave(self):
-        self._detached_metadata_active=False;return super().leave()
+        self._detached_metadata_active=False
+        token = self._detached_access_token
+        if token is not None:
+            _ACTIVE_ACCESS.reset(token)
+            self._detached_access_token = None
+        return super().leave()
     def get_member(self,value,name):
         if not _owns(value):return super().get_member(value,name)
         _check(self,value)

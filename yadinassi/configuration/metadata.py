@@ -178,6 +178,31 @@ class _DeclaredMetadataCollection(MetadataObjectCollection):
         self._items = {item._name.casefold():item for item in items}
         if len(self._items) != len(items): raise ValueError('ambiguous metadata name')
 
+    def _detached_slot(self, operation):
+        from .configuration_source_metadata import _SOURCE_METADATA_COLLECTIONS
+        if self not in _SOURCE_METADATA_COLLECTIONS:
+            return None
+        from yadinassi.execution.direct.python_direct_detached_metadata import bind_snapshot_method
+        return bind_snapshot_method(self, operation)
+
+    def _bsl_value_count(self):
+        read = self._detached_slot('count')
+        return super()._bsl_value_count() if read is None else read()
+
+    @property
+    def _bsl_value_get(self):
+        read = self._detached_slot('get')
+        return super()._bsl_value_get if read is None else read
+
+    @property
+    def _bsl_value_find(self):
+        read = self._detached_slot('find')
+        return super()._bsl_value_find if read is None else read
+
+    _bsl_proc_count = _bsl_value_count
+    _bsl_proc_get = _bsl_value_get
+    _bsl_proc_find = _bsl_value_find
+
 
 class BSLAttributeMetadata(_NamedMetadataObject):
     def __init__(self, owner, field, family='Реквизит'):
