@@ -50,6 +50,29 @@ class DirectArrayEqualityTests(unittest.TestCase):
         with ExitStack() as stack:
             self.assertIs(vm.execute('(New Array=New Array)'),False)
 
+    def test_array_identity_does_not_call_the_other_operands_python_equality(self):
+        vm = self.vm(allow_extensions=True)
+        calls = []
+
+        class Opaque:
+            def __eq__(self, other):
+                calls.append('eq')
+                return True
+
+            def __ne__(self, other):
+                calls.append('ne')
+                return False
+
+        vm.variables['opaque'] = Opaque()
+        vm.execute('A=New Array; Alias=A;')
+        for left, right in (('Opaque', 'A'), ('A', 'Opaque')):
+            with self.subTest(left=left):
+                vm.execute_prepared(vm.prepare(f'Same=({left}={right}); Other=({left}<>{right});'))
+                self.assertIs(vm.variables['same'], False)
+                self.assertIs(vm.variables['other'], True)
+        self.assertIs(vm.execute('(A=Alias)'), True)
+        self.assertEqual(calls, [])
+
     def test_known_and_boundary_dates_in_both_directions(self):
         from yadinassi.temporal.dates import BSLDate,MAX_TICKS
         for backend in ('python-direct',):

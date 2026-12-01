@@ -181,19 +181,38 @@ class DirectJSONProceduresTests(unittest.TestCase):
         vm.execute('Var W,S; W=New JSONWriter; W.SetString(); S=New MemoryStream; '
                    'Function Attach() W.OpenStream(S); Return Undefined; EndFunction')
         writer = vm.variables['w']
-        owner = CatalogBoundary._catalog_owner
-        attached = []
-
-        def observe(context,value,**kwargs):
-            if value is writer and value._file is not None:
-                attached.append(True)
-            return owner(context,value,**kwargs)
-
-        with patch.object(CatalogBoundary, '_catalog_owner', observe):
-            vm.execute('W.SetString(Attach()); W.WriteValue(3); Result=W.Close();')
-        self.assertTrue(attached)
+        with patch.object(CatalogBoundary, '_catalog_owner',
+                          side_effect=AssertionError('JSON does not use catalog ownership')):
+            vm.execute('W.SetString(Attach()); W.WriteValue(3); Result=W.Close(); Size=S.Size();')
         self.assertIsNone(writer._file)
         self.assertEqual(vm.variables['result'], '3')
+        self.assertEqual(vm.variables['size'], 0)
+
+    def test_set_string_resets_only_an_admitted_sink(self):
+        from yadinassi.streams.binary_streams import BSLMemoryStream
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'output.json'
+            vm = Interpreter()
+            self.addCleanup(vm.close)
+            vm.variables['path'] = str(path)
+            vm.execute('W=New JSONWriter; W.OpenFile(Path); W.WriteValue(1);')
+            writer = vm.variables['w']
+            sink = writer._file
+            vm.execute('W.SetString(); W.WriteValue(2); Result=W.Close();')
+            self.assertTrue(sink.closed)
+            self.assertEqual(path.read_bytes(), b'')
+            self.assertEqual(vm.variables['result'], '2')
+
+            stream = BSLMemoryStream()
+            self.addCleanup(stream.close)
+            writer.open_stream(stream)  # Attaching a host sink does not enroll it.
+            writer.write_value(3)
+            sink = writer._file
+            with self.assertRaises(BSLError):
+                vm.execute('W.SetString();')
+            self.assertIs(writer._file, sink)
+            self.assertEqual(writer._parts, ['3'])
 
     def test_read_keeps_the_open_file_snapshot(self):
         with TemporaryDirectory() as folder:

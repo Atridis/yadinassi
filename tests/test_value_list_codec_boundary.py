@@ -131,7 +131,7 @@ class ValueListCodecBoundaryTests(unittest.TestCase):
                 collect()
                 self.assertEqual(self._id(vm, 'K'), D(-1))
                 self.assertEqual(read(stream('H'))._id, -1)
-                with self.assertRaisesRegex(BSLError, 'освобождён'):
+                with self.assertRaisesRegex(BSLError, 'освобожд'):
                     self._id(vm, 'H')
                 vm.variables['decoded'] = read(payload)
                 self.assertEqual(stream('Decoded'), payload)

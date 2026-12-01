@@ -5,17 +5,66 @@ from yadinassi.collections.maps import BSLMap, BSLFixedMap
 from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap, PlainMap
-from yadinassi.temporal.dates import BSLDate
+from yadinassi.temporal.dates import BSLDate, _DIRECT_EQUALITY_DATE_STATE
+from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
 from yadinassi.types.array_index import array_offset
 from yadinassi.types.values import BSLObject
 from .direct_boundaries import BoundaryViolation
 from .direct_structure import _DirectStructure
+from .direct_scalar_semantics import _raise_unproven_date_range
 
 
 _TYPE_MRO = vars(type)["__mro__"]
 _TYPE_DICT = vars(type)["__dict__"]
 # Dates use the existing member policy even though they are not BSLObjects.
 _BRACKET_RECEIVER_TYPES = (BSLObject, BSLDate)
+
+
+_DATE_TYPE, _DATE_BOUNDARY_SLOT = _DIRECT_EQUALITY_DATE_STATE
+_IDENTITY_COMPARISONS = frozenset(map(id, (
+    list, PlainArray, PlainMap, BSLValueList, BSLValueListItem,
+)))
+
+
+def _require_known_date(value):
+    if _DATE_BOUNDARY_SLOT.__get__(value, _DATE_TYPE):
+        _raise_unproven_date_range()
+
+
+def equal_arrays(left, right):
+    left_type = type(left)
+    if left_type is int or left_type is Decimal or left_type is str:
+        # These exact types cannot run a host comparator *instead of* an
+        # admitted collection's identity comparison.
+        return left == right
+    right_type = type(right)
+    # Python would otherwise prefer the left operand's comparison, even when
+    # the right operand is a collection with BSL identity semantics.
+    if id(left_type) in _IDENTITY_COMPARISONS:
+        if right_type is _DATE_TYPE:
+            _require_known_date(right)
+        return left is right
+    if id(right_type) in _IDENTITY_COMPARISONS:
+        if left_type is _DATE_TYPE:
+            _require_known_date(left)
+        return left is right
+    return left == right
+
+
+def unequal_arrays(left, right):
+    left_type = type(left)
+    if left_type is int or left_type is Decimal or left_type is str:
+        return left != right
+    right_type = type(right)
+    if id(left_type) in _IDENTITY_COMPARISONS:
+        if right_type is _DATE_TYPE:
+            _require_known_date(right)
+        return left is not right
+    if id(right_type) in _IDENTITY_COMPARISONS:
+        if left_type is _DATE_TYPE:
+            _require_known_date(left)
+        return left is not right
+    return left != right
 
 
 def owned_index(context,receiver):

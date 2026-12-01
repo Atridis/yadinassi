@@ -763,7 +763,8 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
 
     def _set_direct_string(self, settings=None):
         if self._file is not None:
-            raise ValueError("JSON: файловый приёмник требует явного доступа")
+            # The caller may have attached a sink while evaluating settings.
+            self._require_direct_sink()
         return self.set_string(settings)
 
     def _require_direct_sink(self):

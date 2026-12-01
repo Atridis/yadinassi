@@ -6,8 +6,8 @@ from .rules import direct_routine_lowering, direct_scalar_lowering, direct_objec
 from .rules import direct_catalog_budget, direct_user_message_calls, direct_member_omissions
 from .direct_python_ast import _node, arguments, attr, call, literal, name
 from .rules.direct_reference_lowering import SELF_NAMES
-from .direct_access_runtime import (bsl_iterable, metered, owned_index, owned_iterable,
-                                    owned_set_index, owns_property_output, read_bracket, write_bracket)
+from .direct_access_runtime import (bsl_iterable, equal_arrays, metered, owned_index, owned_iterable,
+                                    owned_set_index, owns_property_output, read_bracket, unequal_arrays, write_bracket)
 from .direct_property_receiver import property_receiver
 from .direct_reference_runtime import (bind_index_reference, cell_actual,
                                        field_reference, fragment_reference, host_reference, indexed_actual,
@@ -30,8 +30,8 @@ from .direct_boundaries import BoundaryViolation, _MISSING as _SERVICE_MISSING
 from yadinassi.execution.direct.python_direct_eval import bind_eval
 from yadinassi.execution.direct.python_direct_execute import FragmentScope, execute_fragment
 from yadinassi.types.values import HostFunction, Reference
-from .direct_scalar_semantics import (concatenate, decimal_sign, equal_arrays, greater, greater_equal,
-                                      less, less_equal, presentation, truth, unequal_arrays)
+from .direct_scalar_semantics import (concatenate, decimal_sign, greater, greater_equal,
+                                      less, less_equal, presentation, truth)
 from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.execution.direct.python_direct_numbers import _NEGATIVE_ZERO, divide, remainder, public_number
 from yadinassi.execution.direct.python_direct_dynamic_new import construct
