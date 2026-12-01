@@ -84,6 +84,32 @@ class RoutineTests(unittest.TestCase):
             self.vm.execute('F()')
         self.assertEqual(self.vm.variables['x'], Decimal(7))
 
+    def test_routine_lexical_bindings_do_not_use_implicit_root_slots(self):
+        implicit = 'Function F() Return x; EndFunction x=7; F()'
+        explicit = 'Var x; Function F() Return x; EndFunction x=7; F()'
+        local = 'Function F() Var x; x=99; Return x; EndFunction x=7; F()'
+        borrowed = ('Procedure Set(ByRefSlot, Val Late) ByRefSlot=Late; EndProcedure '
+                    'Function Later() Message("late"); Return 42; EndFunction '
+                    'Procedure F() Set(x,Later()); EndProcedure x=7; F();')
+        for prepared in (False, True):
+            for source, expected in ((implicit, None), (borrowed, None), (explicit, 7), (local, 99)):
+                with self.subTest(prepared=prepared, source=source):
+                    messages = []
+                    vm = Interpreter(output=messages.append)
+                    self.addCleanup(vm.close)
+                    plan = vm.prepare(source)
+                    def run():
+                        return vm.execute_prepared(plan) if prepared else vm.execute(source)
+                    if expected is None:
+                        with self.assertRaisesRegex(BSLError, 'не определена'):
+                            run()
+                        self.assertEqual(messages, [])
+                    else:
+                        self.assertEqual(run(), expected)
+                        self.assertNotIn('_MissingSlot', plan._plan.generated_source)
+                        self.assertIn('return x', plan._plan.generated_source)
+                    self.assertEqual(vm.execute('x'), 7)
+
     def test_fresh_locals_and_no_caller_scope_leak(self):
         self.vm.execute('''
             Function Inner() Перем x; Return x; EndFunction

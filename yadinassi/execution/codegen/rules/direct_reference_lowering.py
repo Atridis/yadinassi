@@ -25,6 +25,8 @@ def reference(self,arg):
         if key not in self.locals:
             if not self.owned and key in CHARS_ALIASES and key not in self.module_declarations:
                 return call(attr(name('_C'),'character_namespace_reference'),literal(key))
+            if self.outside_routine_scope(key):
+                return call('_MissingSlot',literal(arg.name))
             return call('_VarRef',name('_S'),literal(key))
         # Python lifts only explicitly borrowed locals into closure cells.
         getter,setter=self.address(key)
@@ -53,6 +55,8 @@ def slot_actual(self, arg):
                 and not self.external(key) and not self.implicit_self(key)
                 and not (not self.owned and key in CHARS_ALIASES
                          and key not in self.module_declarations)):
+            if self.outside_routine_scope(key):
+                return call('_MissingSlot',literal(arg.name))
             # Reading the actual slot rejects an undefined name before evaluating
             # later arguments. Only a host-supplied Reference needs a view.
             found=self.temp()

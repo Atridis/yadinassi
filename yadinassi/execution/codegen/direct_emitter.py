@@ -211,8 +211,18 @@ class Emit:
         self.number+=1
         return f'_T{self.number}'
 
+    def outside_routine_scope(self,key):
+        # Script-root assignments live in the REPL state, not in the
+        # lexical module scope of a routine. Host-provided bindings have
+        # their own opt-in contract.
+        return (self.in_routine and not self.owned and not self.host_extensions
+                and key not in self.locals and key not in self.module_declarations)
+
     def var(self,key,store=False):
+        spelling=key
         key=key.casefold()
+        if not store and self.outside_routine_scope(key):
+            return call('_MissingSlot',literal(spelling))
         if key in self.references:
             return p.Subscript(value=name(key),slice=name(self.slot_keys[key]),
                                ctx=p.Store() if store else p.Load())
