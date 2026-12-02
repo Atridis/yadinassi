@@ -266,6 +266,23 @@ class StructuralReadTests(unittest.TestCase):
             self.assertEqual(vm.execute_prepared(program),Decimal(1))
             self.assertEqual(vm.execute(source,main),Decimal(1))
 
+    def test_imported_tree_uses_live_rows_in_exported_routines(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        vm = self.vm()
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            main = str(path / 'Main.bsl')
+            (path / 'Side.bsl').write_text(
+                'Var T Export; Function Grow() Export '
+                'P=T.Rows.Add(); P.Rows.Add(); Return T.Rows.Count()+P.Rows.Count(); '
+                'EndFunction T=New ValueTree;', encoding='utf-8')
+            vm.execute('// #Import Side.bsl\n', main)
+            plan = vm.prepare('Side.Grow()', main)
+            self.assertEqual(vm.execute_prepared(plan), 2)
+            self.assertEqual(vm.execute('Side.Grow()', main), 3)
+            self.assertEqual(vm.execute('T=Side.T; T.Rows.Count()', main), 2)
+
     def test_actual_database_receiver_stays_on_its_existing_dispatch(self):
         from test_query_ordered_top_pushdown import OrderedTopMainDemoTests
         fixture=OrderedTopMainDemoTests()

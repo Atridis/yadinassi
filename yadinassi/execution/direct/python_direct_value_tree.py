@@ -362,8 +362,19 @@ def _ordinary_read(boundary):
 def accepts_properties(boundary):
     if not isinstance(boundary, ValueTreeBoundary):
         return False
-    return (_ordinary_read(boundary)
-            or (boundary.vm.allow_extensions and boundary.vm.database_context is None))
+    if _ordinary_read(boundary):
+        return True
+    vm = boundary.vm
+    if vm.database_context is not None:
+        return False
+    if vm.allow_extensions:
+        return True
+    if vm._family_owner is vm:
+        return False
+    # Imported local modules do not get the root's structural read fast path.
+    # Their own TreeProperties reader can still use the active import grant.
+    from .python_direct_imports import owned_child
+    return owned_child(vm)
 
 
 def bind_embedded_rows_operation(boundary, receiver, operation, want_value):
