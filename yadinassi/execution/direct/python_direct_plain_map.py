@@ -185,9 +185,14 @@ def _admit_extended_key(key):
         return _IdentityKey(key)
     raise TypeError("Map key requires a scalar Python value")
 
+def _python_map_items(mapping):
+    # Project keys for Python consumers, never for BSL iteration or codecs.
+    return ((public_number(key), value) for key, value in native_map_items(mapping))
+
+
 class _PlainMapItems(ItemsView):
     def __iter__(self):
-        return iter(native_map_items(self._mapping))
+        return _python_map_items(self._mapping)
 
     def __contains__(self, item):
         key, value = item
@@ -233,9 +238,7 @@ class PlainMap(dict, DirectMethodNames):
 
     @recursive_repr()
     def __repr__(self):
-        if not self._identity_keys and not dict.__contains__(self, _TRUE_KEY) and not dict.__contains__(self, _FALSE_KEY):
-            return dict.__repr__(self)
-        return '{' + ', '.join(f'{key!r}: {value!r}' for key,value in native_map_items(self)) + '}'
+        return '{' + ', '.join(f'{key!r}: {value!r}' for key, value in _python_map_items(self)) + '}'
 
     def bsl_entries(self):
         # Python detects size changes. A successful removal must also be
@@ -254,10 +257,10 @@ class PlainMap(dict, DirectMethodNames):
             yield BSLKeyAndValue(*pair)
 
     def __iter__(self):
-        return (native_map_public_key(key) for key in dict.__iter__(self))
+        return (public_number(native_map_public_key(key)) for key in dict.__iter__(self))
 
     def __reversed__(self):
-        return (native_map_public_key(key) for key in dict.__reversed__(self))
+        return (public_number(native_map_public_key(key)) for key in dict.__reversed__(self))
 
     def keys(self):
         return KeysView(self)
@@ -281,7 +284,7 @@ class PlainMap(dict, DirectMethodNames):
     def popitem(self):
         key,value=dict.popitem(self)
         self._removals+=1
-        return native_map_public_key(key),value
+        return public_number(native_map_public_key(key)), value
 
     def __or__(self,other):
         if type(other) is not dict and type(other) is not PlainMap:return NotImplemented

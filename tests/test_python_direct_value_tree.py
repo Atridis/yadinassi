@@ -469,17 +469,25 @@ class DirectValueTreeTests(unittest.TestCase):
         self.assertEqual(events,[]);self.assertEqual(len(tree.rows.items),1)
 
     def test_uuid_defaults_require_exact_zero_in_the_owning_typed_column(self):
+        from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
         from yadinassi.types.unique_identifiers import BSLUUID
 
-        vm = self.vm()
-        vm.execute('T=New ValueTree;T.Columns.Add("U",New TypeDescription("UUID"));'
-                   'T.Columns.Add("Other");R=T.Rows.Add();')
-        tree, row = (vm.variables[name] for name in ('t', 'r'))
+        vm = Interpreter(native_target=LINUX_8_3_27_1508)
+        self.addCleanup(vm.close)
+        vm.execute('T=New ValueTree;T.Columns.Add("Removed");Old=T.Rows.Add();'
+                   'Held=Old.Rows;T.Columns.Clear();'
+                   'T.Columns.Add("U",New TypeDescription("UUID"));T.Columns.Add("Other");'
+                   'R=T.Rows.Add();Child=R.Rows.Add();Forwarded=Held.Add();')
+        tree = vm.variables['t']
         uuid_column, other_column = tree.columns.items
         zero = uuid_column.default
         self.assertIs(type(zero), BSLUUID)
         self.assertEqual(zero.text, '00000000-0000-0000-0000-000000000000')
-        self.assertEqual(row.get_member('U'), zero)
+        for name in ('r', 'child', 'forwarded'):
+            with self.subTest(row=name):
+                self.assertEqual(vm.variables[name].get_member('U'), zero)
+        self.assertIs(vm.variables['forwarded'].collection, tree.rows)
+        root_rows, all_rows = tuple(tree.rows.items), tuple(tree._all_rows)
 
         class OpaqueText(str):
             def __eq__(self, other):
@@ -498,12 +506,16 @@ class DirectValueTreeTests(unittest.TestCase):
                 old = column.default
                 column.default = default
                 try:
-                    with self.assertRaisesRegex(BSLError, 'Неверное значение по умолчанию'):
-                        vm.execute('T.Rows.Add()')
+                    # Only the saved child wrapper after Columns.Clear uses the
+                    # cached-default validator. Direct live additions derive UUIDs.
+                    for operation in ('Held.Add()', 'Held.Insert(0)'):
+                        with self.subTest(operation=operation):
+                            with self.assertRaisesRegex(BSLError, 'Неверное значение по умолчанию'):
+                                vm.execute(operation)
+                            self.assertEqual(tuple(tree.rows.items), root_rows)
+                            self.assertEqual(tuple(tree._all_rows), all_rows)
                 finally:
                     column.default = old
-                self.assertEqual(len(tree.rows.items), 1)
-                self.assertIs(tree.rows.items[0], row)
 
     def test_schema_class_and_instance_hooks_are_sealed(self):
         vm=self.vm();tree,row=self.setup_tree(vm);events=[]
