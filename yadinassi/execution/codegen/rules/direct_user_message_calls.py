@@ -2,6 +2,7 @@
 from ..direct_python_ast import call, literal, name
 from yadinassi.execution.direct.python_direct_user_messages import bind_message_operation, captured as captured_message
 from yadinassi.execution.direct.python_direct_callback import CapturedRunCallback, resolve_captured
+from yadinassi.execution.direct.python_direct_fill import bind_retained_fill
 from yadinassi.types.values import BSLFixedArray, HostFunction
 from types import MethodType
 
@@ -37,6 +38,10 @@ def _bind_saved_operation(context, value, name, *, require_value=False, omitted=
     if bound is not None:
         return bound
     if type(value) is HostFunction and getattr(context, '_restrict_python_extensions', False):
+        bound = bind_retained_fill(context, value, require_value=require_value,
+                                   omitted=omitted, argument_count=argument_count)
+        if bound is not None:
+            return bound
         if omitted:
             from ..direct_collections import _host_omission_error
             _host_omission_error()
@@ -52,7 +57,7 @@ HELPERS = {'_MessageOperation': bind_message_operation, '_BindSavedOperation': _
 def _effect(emit, helper, receiver, operation, arguments, want_value, omitted, **contract):
     bound = call(helper, name('_C'), receiver, literal(operation),
                  require_value=literal(want_value), omitted=literal(tuple(omitted)), **contract)
-    # Both concrete operations refuse holes before evaluating other actuals.
+    # UserMessage operations refuse holes before evaluating any actuals.
     return call(bound, *(emit.expr(arg) for arg in arguments)) if not omitted else call(bound)
 
 
@@ -66,6 +71,11 @@ def member(emit, receiver, operation, arguments, want_value, omitted, *, receive
 def stored(emit, key, display, arguments, want_value):
     if key in emit.plain_builtin_names:
         return None
-    # Only explicit retained method families are callable by value.
-    return _effect(emit, '_BindSavedOperation', emit.var(key), display, arguments,
-                   want_value, emit.omissions(arguments), argument_count=literal(len(arguments)))
+    # Only explicit retained operations are callable by value. The binder
+    # rejects holes except in the supported optional positions of Fill.
+    omitted = emit.omissions(arguments)
+    bound = call('_BindSavedOperation', name('_C'), emit.var(key), literal(display),
+                 require_value=literal(want_value), omitted=literal(omitted),
+                 argument_count=literal(len(arguments)))
+    return call(bound, *(literal(None) if i in omitted else emit.expr(arg)
+                         for i, arg in enumerate(arguments)))

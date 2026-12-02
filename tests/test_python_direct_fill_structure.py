@@ -252,6 +252,45 @@ class DirectFillStructureTests(TestCase):
         with self.assertRaisesRegex(BSLRuntimeError,'фиксированного приемника'):
             vm.execute('Captured(F,S,"A");')
 
+    def test_retained_fill_uses_only_its_own_optional_parameter_defaults(self):
+        from yadinassi.types.values import HostFunction
+
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                vm = self.vm()
+                self.addCleanup(vm.close)
+                output = []
+                vm.output = output.append
+                vm.variables['saved'] = vm.functions['заполнитьзначениясвойств']
+                vm.execute('Function Effect() Message("unexpected"); Return "A"; EndFunction '
+                           'Target=New Structure("A,B",1,2); Source=New Structure("A,B",10,20);')
+
+                def run(source):
+                    if prepared:
+                        return vm.execute_prepared(vm.prepare(source))
+                    return vm.execute(source)
+
+                run('Saved(Target, Source, , "A");')
+                self.assertEqual((vm.execute('Target.A'), vm.execute('Target.B')), (1, 20))
+                with self.assertRaises(BSLRuntimeError):
+                    run('Saved(, Source, Effect());')
+                with self.assertRaises(BSLRuntimeError):
+                    run('Result=Saved(Target, Source);')
+                vm.variables['saved'] = HostFunction(
+                    'ЗаполнитьЗначенияСвойств', lambda *args: output.append('unexpected'),
+                    returns_value=False)
+                with self.assertRaises(BoundaryViolation):
+                    run('Saved(Target, Source);')
+                with self.assertRaises(BSLRuntimeError):
+                    run('Saved(Target, Source, , Effect());')
+                vm.variables['saved'] = HostFunction(
+                    'FillPropertyValues', vm.functions['fillpropertyvalues'].function,
+                    returns_value=False)
+                with self.assertRaises(BoundaryViolation):
+                    run('Saved(Target, Source, , "B");')
+                self.assertEqual((vm.execute('Target.A'), vm.execute('Target.B')), (1, 20))
+                self.assertEqual(output, [])
+
     def test_existing_canonical_host_lane_remains_unchanged(self):
         from yadinassi.collections.value_tables import BSLValueTable
         vm=self.vm();table=BSLValueTable();table.columns.add('A');row=table.add()

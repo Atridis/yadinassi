@@ -107,3 +107,19 @@ def resolve_fill(context,function,*,name=None,require_value=False,allow_referenc
         return bound,{index:None for index in positions}
     invoke.prepare_omissions=prepare_omissions
     return invoke
+
+
+def bind_retained_fill(context, value, *, require_value, omitted, argument_count):
+    """Bind the retained Fill service of the current interpreter, not a host lookalike."""
+    if value.function is not _FILL:
+        return None
+    from .python_direct_services import builtin_binding
+
+    vm = context.vm
+    key = 'fillpropertyvalues'
+    if vm.functions.get(key) is not value or not builtin_binding(value, vm._builtin_functions.get(key)):
+        raise BoundaryViolation('retained FillPropertyValues binding is not the current builtin')
+    bound = resolve_fill(context, value, require_value=require_value, argument_count=argument_count)
+    if omitted:
+        bound, _ = bound.prepare_omissions(bound, omitted, argument_count)
+    return bound
