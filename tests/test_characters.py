@@ -71,13 +71,26 @@ class CharacterTests(unittest.TestCase):
         self.assertTrue(all(isinstance(assignments[k], ast.BinOp) for k in ('a', 'b', 'd')))
         self.assertEqual(assignments['c'].func.id, '_String')
 
+    def test_stored_plain_string_pairs_keep_direct_addition(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('A="ёж"; B="🙂"; C=A+B; Plain=C+"!"; Mixed=A+2; N=19+23;')
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[k] for k in ('plain', 'mixed', 'n')], ['ёж🙂!', 'ёж2', 42])
+        source = plan._plan.generated_source
+        self.assertIn('c = a + b', source)
+        self.assertIn("plain = c + '!'", source)
+        self.assertEqual(source.count('_String('), 1)
+
     def test_raw_surrogate_literals_still_rejoin(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
-        script = 'R="' + chr(55357) + '"+"' + chr(56832) + '"; R'
-        plan = vm.prepare(script)
-        self.assertEqual(vm.execute_prepared(plan), '😀')
-        self.assertIn('_String(', plan._plan.generated_source)
+        for script in (f'R="{chr(55357)}"+"{chr(56832)}"; R',
+                       f'A="{chr(55357)}"; B="{chr(56832)}"; R=A+B; R'):
+            with self.subTest(script=repr(script)):
+                plan = vm.prepare(script)
+                self.assertEqual(vm.execute_prepared(plan), '😀')
+                self.assertIn('_String(', plan._plan.generated_source)
 
     def test_native_surrogate_pair(self):
         self.assertEqual(self.vm.execute('Char(55357) + Символ(56832)'), '😀')

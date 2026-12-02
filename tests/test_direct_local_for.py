@@ -15,10 +15,17 @@ class LocalForTests(unittest.TestCase):
         tree=ast.parse(plan._plan.generated_source)
         return [node for node in ast.walk(tree) if isinstance(node,(ast.For,ast.While))]
 
+    def assert_local_integer_loop(self, plan):
+        loop = self.loops(plan)[0]
+        self.assertIsInstance(loop, ast.While)
+        self.assertEqual(ast.unparse(loop.test), 'i <= 3')
+        self.assertNotIn('resolve_service', ast.unparse(loop))
+        self.assertNotIn('_check', ast.unparse(loop))
+
     def test_unrelated_host_call_no_longer_disables_range(self):
         seen=[]
         vm,plan,result=self.run_source('S=0; For i=1 To 3 Do S=S+i; EndDo; Before(); Observe(i); S;',Before=lambda:None,Observe=lambda x:seen.append(x))
-        self.assertIsInstance(self.loops(plan)[0],ast.For)
+        self.assert_local_integer_loop(plan)
         self.assertEqual(result,D(6));self.assertEqual(seen,[D(4)])
         self.assertIs(type(seen[0]),D)
         self.assertTrue(all(type(x) is D for x in vm.variables.values()))
@@ -26,7 +33,7 @@ class LocalForTests(unittest.TestCase):
     def test_break_continue_empty_and_error_publication(self):
         for body,expected in (('S=S+i; Continue;',{'s':D(6),'i':D(4)}),('S=S+i; Break;',{'s':D(1),'i':D(1)})):
             vm,plan,_=self.run_source('S=0; For i=1 To 3 Do '+body+' EndDo; Host();',Host=lambda:None)
-            self.assertIsInstance(self.loops(plan)[0],ast.For);self.assertEqual(vm.variables,expected)
+            self.assert_local_integer_loop(plan);self.assertEqual(vm.variables,expected)
         vm,plan,_=self.run_source('For i=3 To 1 Do X=7; EndDo; Host();',Host=lambda:None)
         self.assertEqual(vm.variables,{'i':D(3)})
         vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close);vm.register_function('Host',lambda:None)

@@ -17,8 +17,28 @@ class DirectEvalTests(unittest.TestCase):
             self.assertEqual(vm.variables['r'],9)
 
     def test_live_byref_and_aliasing(self):
-        vm=Interpreter();vm.execute('Function Change(X) X=X+1;Return X;EndFunction Function F() X=4;A=New Array;A.Add(2);R=Вычислить("Change(X)");Eval("A.Set(0,3)");Return X+A[0];EndFunction R=F();')
-        self.assertEqual(vm.variables['r'],8)
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute("""
+            Function Change(X)
+                X = X + 1;
+                Return X;
+            EndFunction
+            Function F()
+                X = 4;
+                A = New Array;
+                A.Add(2);
+                Changed = Вычислить("Change(X)");
+                If Changed <> 5 Or X <> 5 Then Raise "missing ByRef"; EndIf;
+                Rejected = False;
+                Try Eval("A.Set(0,3)"); Except Rejected = True; EndTry;
+                If Not Rejected Or A[0] <> 2 Then Raise "Eval accepted a procedure"; EndIf;
+                Execute("A.Set(0,3);");
+                Return X + A[0];
+            EndFunction
+            R = F();
+        """)
+        self.assertEqual(vm.variables['r'], 8)
 
     def test_complete_parse_and_unknown_constructor_before_effects(self):
         for text in ('Effect();Effect()','Effect() garbage','Effect()+New UnknownConstructor'):

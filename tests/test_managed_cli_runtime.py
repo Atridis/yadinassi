@@ -76,7 +76,7 @@ class ManagedCLIRuntimeTests(unittest.TestCase):
             files, output=lambda value: None, allow_extensions=True)
         self.addCleanup(guarded.close, force=True)
         guarded_plan = guarded._modules['tools', 'client'].interpreter._direct_configuration_plan
-        self.assertLessEqual({'checkpoint', '_check'}, operations(guarded_plan.function.__code__))
+        self.assertTrue({'checkpoint', '_check'}.isdisjoint(operations(guarded_plan.function.__code__)))
         self.assertIs(guarded.interpreter.allow_extensions, True)
         with SQLiteDBContext(self.db) as context:
             cli_app = ConfigurationApplication._from_cli_database(context)

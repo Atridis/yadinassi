@@ -3,6 +3,7 @@ import ast as p
 
 from yadinassi.text.strings import _WHITESPACE
 from ..direct_python_ast import call
+from .direct_scalar_lowering import _SURROGATE
 
 
 _TEXT = object()
@@ -37,7 +38,8 @@ def apply(statements, facts):
     value = assignment.value
 
     if type(value) is p.Constant:
-        fact = _TEXT if type(value.value) is str else None
+        fact = None if type(value.value) is not str else (
+            _UTF16_TEXT if _SURROGATE(value.value) else _TEXT)
     elif type(value) is p.Name:
         fact = facts.get(value.id)
     elif getattr(value, 'bsl_utf16_units', False) or getattr(value, 'bsl_text_result', False):
@@ -59,13 +61,18 @@ def apply(statements, facts):
         left, right = value.left, value.right
         simple_right = type(right) in (p.Constant, p.Name)
         left_fact = facts.get(left.id) if type(left) is p.Name else None
-        if (_field_is_text(left, facts)
+        if left_fact is _TEXT and (
+                type(right) is p.Name and facts.get(right.id) is _TEXT
+                or type(right) is p.Constant and type(right.value) is str and not _SURROGATE(right.value)):
+            # Neither operand can need coercion or surrogate repair.
+            fact = _TEXT
+        elif (_field_is_text(left, facts)
                 or simple_right and (left_fact is _TEXT or left_fact is _UTF16_TEXT)
                 or left_fact is _BUILTIN_TEXT and type(right) is p.Constant and type(right.value) is int):
             assignment.value = p.copy_location(call('_String', left, right), value)
             if not simple_right:
                 facts.clear()  # The RHS may have effects after the left read.
-            fact = _TEXT
+            fact = _UTF16_TEXT  # An unmatched unit can still be left in the result.
         else:
             facts.clear()
             return

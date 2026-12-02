@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 from yadinassi import BSLError, Interpreter
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.errors import BSLRuntimeError
 
 
@@ -561,15 +562,18 @@ class StructureTests(unittest.TestCase):
     def test_python_attributes_are_not_exposed_on_structures_pairs_or_methods(self):
         self.vm.execute('''
             s = New Structure("Value", 7); For Each pair In s Do EndDo;
-            method = Message;
+            a = New Array; a.Add(7); method = a.Get;
         ''')
+        self.assertEqual(self.vm.execute('method(0)'), 7)
         for receiver in ['s', 'pair', 'method']:
             for name in ['__class__', '__dict__', '__str__', 'items', 'function',
                          'get_member', 'set_member', 'by_reference', 'parameters']:
                 for suffix in ['', '()']:
                     code = f'{receiver}.{name}{suffix}'
-                    with self.subTest(code=code), self.assertRaises(BSLError):
+                    error = BoundaryViolation if receiver == 'method' and not suffix else BSLError
+                    with self.subTest(code=code), self.assertRaises(error):
                         self.vm.execute(code)
+        self.assertEqual(self.vm.execute('method(0)'), 7)
 
     def test_python_like_key_names_are_plain_user_values(self):
         self.vm.execute('''
