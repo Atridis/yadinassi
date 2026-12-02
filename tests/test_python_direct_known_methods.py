@@ -5,7 +5,6 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter
-from yadinassi.execution.direct.python_direct_database import CatalogBoundary
 from yadinassi.syntax.parser import parse
 from yadinassi.types.errors import BSLRuntimeError
 
@@ -62,20 +61,26 @@ class KnownQueryLoopTests(unittest.TestCase):
         steps=[]
         previous=sys.getprofile()
         def called(frame,event,arg):
-            if event=='call' and frame.f_code is next_code:steps.append(None)
+            if event == 'return' and frame.f_code is next_code:
+                steps.append((frame.f_locals['self'], arg))
         sys.setprofile(called)
         try:
             yield steps
         finally:
             sys.setprofile(previous)
 
-    def methods(self):
-        original=CatalogBoundary.resolve_member_call
-        reached=[]
-        def observe(context,value,name,**kwargs):
-            if name.casefold() in ('next','следующий'):reached.append(name)
-            return original(context,value,name,**kwargs)
-        return reached,patch.object(CatalogBoundary,'resolve_member_call',observe)
+    def check_rebound_cursor(self, vm, steps):
+        other = vm.variables['other']
+        self.assertEqual(vm.variables['r'], 2)
+        self.assertIs(vm.variables['s'], other)
+        self.assertEqual([result for _, result in steps], [True, True, False])
+        first, second, exhausted = (cursor for cursor, _ in steps)
+        self.assertIsNot(first, other)
+        self.assertIs(second, other)
+        self.assertIs(exhausted, other)
+        self.assertEqual((first._position, other._position), (0, 0))
+        self.assertFalse(first._exhausted)
+        self.assertTrue(other._exhausted)
 
     def test_query_cursor_facts_survive_while_and_for_backedges(self):
         from test_query_ordered_top_pushdown import OrderedTopMainDemoTests
@@ -102,44 +107,54 @@ class KnownQueryLoopTests(unittest.TestCase):
                     self.assertEqual(len(trace),1,trace)
                     self.assertIn('LIMIT 3',trace[0])
 
+    OTHER = ('OtherQuery=New Query("SELECT TOP 1 Code FROM Catalog.Склады ORDER BY Code");'
+             'Other=OtherQuery.Execute().Select();')
+
     def test_next_remains_generic_when_rebind_occurs_on_continue(self):
+        from test_query_ordered_top_pushdown import OrderedTopMainDemoTests
         self.seed()
-        self.vm.execute('OtherQuery=New Query("SELECT TOP 1 Code FROM Catalog.Склады ORDER BY Code");Other=OtherQuery.Execute().Select();')
-        source=self.QUERY+'R=0;While S.Next() Do R=R+1;If R=1 Then S=Other;Continue;EndIf;EndDo;'
-        plan=self.vm.prepare_program(parse(source))
-        self.assertNotIn('.next()',plan._plan.generated_source)
-        reached,methods=self.methods()
-        with methods:self.vm.execute_prepared(plan)
-        self.assertEqual(self.vm.variables['r'],Decimal(2))
-        self.assertEqual(len(reached),3)
+        source = (self.QUERY + 'R=0;While S.Next() Do R=R+1;'
+                  'If R=1 Then S=Other;Continue;EndIf;EndDo;')
+        plan = self.vm.prepare_program(parse(source))
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                self.vm.execute(self.OTHER)
+                trace, traced = OrderedTopMainDemoTests.actual_trace(self)
+                with traced, self.next_steps() as steps:
+                    if prepared: self.vm.execute_prepared(plan)
+                    else: self.vm.execute(source)
+                self.check_rebound_cursor(self.vm, steps)
+                self.assertEqual(len(trace), 1, trace)
+                self.assertIn('LIMIT 3', trace[0])
 
     def test_loop_effect_and_byref_alias_keep_dynamic_dispatch(self):
+        from test_query_ordered_top_pushdown import OrderedTopMainDemoTests
         self.seed()
-        original=self.vm
-        observed=[]
+        observed = []
         def message(text):
             observed.append(text)
-            if len(observed)==1:vm.variables['s']=vm.variables['other']
-        vm=Interpreter(database_context=original.database_context,output=message)
+            if len(observed) == 1:
+                vm.variables['s'] = vm.variables['other']
+        vm = Interpreter(database_context=self.vm.database_context, output=message)
         self.addCleanup(vm.close)
-        other='OtherQuery=New Query("SELECT TOP 1 Code FROM Catalog.Склады ORDER BY Code");Other=OtherQuery.Execute().Select();'
-        body='R=0;While S.Next() Do R=R+1;Message(R);EndDo;'
-        vm.execute(other)
-        plan=vm.prepare_program(parse(self.QUERY+body))
-        self.assertNotIn('.next()',plan._plan.generated_source)
-        reached,methods=self.methods()
-        with methods:vm.execute_prepared(plan)
-        self.assertEqual(observed,['1','2'])
-        self.assertEqual(vm.variables['r'],Decimal(2))
-        self.assertEqual(len(reached),3)
-
-        source=('Procedure Swap(Cursor, Val Replacement) Cursor=Replacement;EndProcedure\n'
-                +other+self.QUERY+'R=0;While S.Next() Do R=R+1;'
-                'If R=1 Then Swap(S,Other);EndIf;EndDo;')
-        plan=original.prepare_program(parse(source))
-        self.assertNotIn('.next()',plan._plan.generated_source)
-        original.execute_prepared(plan)
-        self.assertEqual(original.variables['r'],Decimal(2))
+        callback = self.QUERY + 'R=0;While S.Next() Do R=R+1;Message(R);EndDo;'
+        byref = ('Procedure Swap(Cursor, Val Replacement) Cursor=Replacement;EndProcedure\n'
+                 + self.QUERY + 'R=0;While S.Next() Do R=R+1;'
+                 'If R=1 Then Swap(S,Other);EndIf;EndDo;')
+        for label, owner, source in (('callback', vm, callback), ('byref', self.vm, byref)):
+            plan = owner.prepare_program(parse(source))
+            for prepared in (False, True):
+                with self.subTest(label=label, prepared=prepared):
+                    observed.clear()
+                    owner.execute(self.OTHER)
+                    trace, traced = OrderedTopMainDemoTests.actual_trace(self)
+                    with traced, self.next_steps() as steps:
+                        if prepared: owner.execute_prepared(plan)
+                        else: owner.execute(source)
+                    self.check_rebound_cursor(owner, steps)
+                    self.assertEqual(len(trace), 1, trace)
+                    self.assertIn('LIMIT 3', trace[0])
+                    self.assertEqual(observed, ['1', '2'] if label == 'callback' else [])
 
     def test_column_reads_keep_cursor_proof_across_alias_and_loop_edges(self):
         from test_query_ordered_top_pushdown import OrderedTopMainDemoTests
@@ -301,10 +316,15 @@ class KnownQueryLoopTests(unittest.TestCase):
         source=(self.QUERY+''.join(f'For I{i}=1 To 1 Do ' for i in range(depth))
                 +'Message("opaque");'+'EndDo;'*depth+'R=S.Next();')
         plan=self.vm.prepare_program(parse(source))
-        reached,methods=self.methods()
-        with methods:self.vm.execute_prepared(plan)
-        self.assertIs(self.vm.variables['r'],True)
-        self.assertEqual(reached,['Next'])
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                self.output.clear()
+                with self.next_steps() as steps:
+                    if prepared: self.vm.execute_prepared(plan)
+                    else: self.vm.execute(source)
+                self.assertIs(self.vm.variables['r'], True)
+                self.assertEqual(steps, [(self.vm.variables['s'], True)])
+                self.assertEqual(self.output, ['opaque'])
 
     def test_query_parameter_write_preserves_only_query_provenance(self):
         from test_query_ordered_top_pushdown import OrderedTopMainDemoTests
