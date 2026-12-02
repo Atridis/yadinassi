@@ -11,14 +11,19 @@ class DirectArrayForeachNumericTests(unittest.TestCase):
         self.addCleanup(vm.close)
         plan = vm.prepare('A=New Array; For I=0 To 4 Do A.Add(I); EndDo; '
                           'R=0; For Each X In A Do R=R+X; EndDo;')
-        loops = [node for node in ast.walk(ast.parse(plan._plan.generated_source)) if type(node) is ast.For]
-        self.assertEqual(len(loops),2)
-        self.assertEqual(sum(type(loop.iter) is ast.Name for loop in loops),1)
-        self.assertNotIn('next(',plan._plan.generated_source)
+        source = plan._plan.generated_source
+        loops = [node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.For, ast.While))]
+        self.assertEqual(len(loops), 2)
+        foreach, = (loop for loop in loops if isinstance(loop, ast.For))
+        self.assertEqual(foreach.target.id, 'x')
+        self.assertNotIn('next(', source)
+        self.assertNotIn('._check(', ast.unparse(foreach))
         vm.execute_prepared(plan)
         self.assertEqual(vm.variables['r'],D(10))
         self.assertEqual(vm.variables['x'],D(4))
-        self.assertTrue(all(type(value) is D for value in vm.variables['a']))
+        self.assertEqual(list(vm.variables['a']), list(range(5)))
+        self.assertTrue(all(type(value) is int for value in vm.variables['a']))
+        self.assertIs(type(vm.variables['x']), D)
 
     def test_empty_and_break_preserve_last_actual_loop_value(self):
         vm = Interpreter()

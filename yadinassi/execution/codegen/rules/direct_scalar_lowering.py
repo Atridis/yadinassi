@@ -17,6 +17,8 @@ _UTF16_UNIT_PRODUCERS = frozenset((
 def builtin_result(key, invocation):
     if key in _UTF16_UNIT_PRODUCERS:
         invocation.bsl_utf16_units = True
+    elif key in ('string', 'строка'):
+        invocation.bsl_text_result = True
     return invocation
 
 
@@ -69,6 +71,8 @@ def binary(operator, left, right):
             or _text_suffix(left) and not _text_literal(right)
             or type(left) is p.Call and (
                 getattr(left, 'bsl_utf16_units', False)
+                or (getattr(left, 'bsl_text_result', False) and type(right) is p.Constant
+                    and type(right.value) is int)
                 or type(left.func) is p.Name and left.func.id == '_String')):
         return call('_String', left, right)
     # test_python_direct_array_equality: a pair of lists only exists when

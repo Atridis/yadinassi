@@ -94,6 +94,31 @@ class CharacterTests(unittest.TestCase):
                     self.assertEqual(vm.variables['result'], '😀')
                     self.assertEqual(vm.execute('Char(56832) + Char(55357)'), '\ude00\ud83d')
 
+    def test_stored_utf16_builtin_results_rejoin_in_the_same_block(self):
+        for left, right in (('Char(55357)', 'Символ(56832)'),
+                            ('Left("😀", 1)', 'Right("😀", 1)')):
+            with self.subTest(left=left, right=right):
+                vm = Interpreter()
+                self.addCleanup(vm.close)
+                plan = vm.prepare(f'A={left}; B={right}; Alias=A; R=Alias+B; N=19+23;')
+                vm.execute_prepared(plan)
+                self.assertEqual(vm.variables['r'], '😀')
+                self.assertEqual(vm.variables['n'], 42)
+                source = plan._plan.generated_source
+                self.assertIn('n = 19 + 23', source)
+                self.assertEqual(source.count('_String('), 1)
+
+    def test_builtin_string_with_numeric_suffix_needs_only_the_text_adapter(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('A=Строка(2); Stored=A+4; Inline=String(2)+4; '
+                          'Plain=String(2)+"!"; Pair=String(2)+Строка(4); '
+                          'B=Строка(4); StoredPair=A+B; N=19+23;')
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[k] for k in ('stored','inline','plain','pair','storedpair','n')],
+                         ['24', '24', '2!', '24', '24', 42])
+        self.assertEqual(plan._plan.generated_source.count('_String('), 2)
+
     def test_builtin_utf16_join_does_not_wrap_numeric_addition_or_shadowed_names(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

@@ -17,9 +17,20 @@ class PlainArray(list, DirectMethodNames):
         return self
 
     def get(self,index):
-        return list.__getitem__(self,array_offset(self,index,method=True))
+        if type(index) is not int or index < 0:
+            index = array_offset(self,index,method=True)
+        try:
+            return list.__getitem__(self,index)
+        except IndexError:
+            raise IndexError(f'Индекс массива вне границ: {index}') from None
+
     def set(self,index,value):
-        list.__setitem__(self,array_offset(self,index,method=True),value)
+        if type(index) is not int or index < 0:
+            index = array_offset(self,index,method=True)
+        try:
+            list.__setitem__(self,index,value)
+        except IndexError:
+            raise IndexError(f'Индекс массива вне границ: {index}') from None
     def __eq__(self,other):return self is other
     def __ne__(self,other):return self is not other
     add=list.append

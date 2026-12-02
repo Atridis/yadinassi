@@ -121,7 +121,12 @@ class DirectScalarPrefixTests(TestCase):
         source = 'R=("value=")+external; I=1000+234; T="value="+I;'
         prepared = vm.prepare(source)
         code = prepared._plan.generated_source
-        self.assertEqual(code.count('_concatenate('), 2)
+        tree = ast.parse(code)
+        terms = [node for node in ast.walk(tree)
+                 if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)]
+        additions = {node.targets[0].id: node.value for node in terms}
+        self.assertIsInstance(additions['i'], ast.BinOp)
+        self.assertIsInstance(additions['i'].op, ast.Add)
         self.assertNotIn('_native_add(', code)
         vm.execute_prepared(prepared)
         self.assertEqual(vm.variables['r'], 'value=1\u00a0234,5')

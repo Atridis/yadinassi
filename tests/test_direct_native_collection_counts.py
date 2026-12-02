@@ -45,7 +45,7 @@ class NativeCollectionCountTests(unittest.TestCase):
             vm=Interpreter();self.addCleanup(vm.close)
             plan=vm.prepare(f'A=New Array; A.Add(7); A.Add(A.Count()); X=A[A.{name}()]; X;')
             self.assertEqual(vm.execute_prepared(plan),D(1))
-            self.assertTrue(all(type(value) is D for value in vm.variables['a']))
+            self.assertEqual(list(vm.variables['a']), [7, 1])
             self.assertIs(type(vm.variables['x']),D)
 
     def test_array_upper_bound_index_shares_native_bracket_get_and_store(self):

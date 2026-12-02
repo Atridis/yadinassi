@@ -6,6 +6,8 @@ from ..direct_python_ast import call
 
 
 _TEXT = object()
+_BUILTIN_TEXT = object()
+_UTF16_TEXT = object()
 
 
 def _intrinsic(node, name):
@@ -38,6 +40,12 @@ def apply(statements, facts):
         fact = _TEXT if type(value.value) is str else None
     elif type(value) is p.Name:
         fact = facts.get(value.id)
+    elif getattr(value, 'bsl_utf16_units', False) or getattr(value, 'bsl_text_result', False):
+        # Only canonical calls carry these tags. Nested actuals might mutate
+        # other bindings; they cannot alter the builtin's own result type.
+        if any(type(argument) is not p.Constant for argument in value.args):
+            facts.clear()
+        fact = _UTF16_TEXT if getattr(value, 'bsl_utf16_units', False) else _BUILTIN_TEXT
     elif (_intrinsic(value, '_Structure') and value.args
           and type(value.args[0]) is p.Constant and type(value.args[0].value) is str
           and all(type(item) is p.Constant for item in value.args[1:])):
@@ -50,8 +58,10 @@ def apply(statements, facts):
     elif type(value) is p.BinOp and type(value.op) is p.Add:
         left, right = value.left, value.right
         simple_right = type(right) in (p.Constant, p.Name)
+        left_fact = facts.get(left.id) if type(left) is p.Name else None
         if (_field_is_text(left, facts)
-                or simple_right and type(left) is p.Name and facts.get(left.id) is _TEXT):
+                or simple_right and (left_fact is _TEXT or left_fact is _UTF16_TEXT)
+                or left_fact is _BUILTIN_TEXT and type(right) is p.Constant and type(right.value) is int):
             assignment.value = p.copy_location(call('_String', left, right), value)
             if not simple_right:
                 facts.clear()  # The RHS may have effects after the left read.
