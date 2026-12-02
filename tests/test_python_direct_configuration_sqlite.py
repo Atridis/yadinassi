@@ -27,7 +27,7 @@ class DirectConfigurationSQLiteTests(unittest.TestCase):
         context = SQLiteDBContext.create(Path(temp.name)/'app.sqlite',config)
         self.addCleanup(context.close)
         seed = Interpreter(database_context=context)
-        try: seed.execute('C=Catalogs.Categories.CreateItem();C.Code="01";C.Write();')
+        try: seed.execute('C=Catalogs.Categories.CreateItem();C.Code="01";C.Description="target";C.Write();')
         finally: seed.close()
         app = ConfigurationApplication(config,database_context=context)
         self.addCleanup(lambda: app.close(force=True))
@@ -42,6 +42,27 @@ class DirectConfigurationSQLiteTests(unittest.TestCase):
         self.assertIsNone(context.backend._active)
         with self.assertRaises(PythonDirectUnsupported):
             app.interpreter.execute('Tools.Check()')
+
+    def test_client_common_routine_reads_without_transaction_authority(self):
+        app, context = self.make(
+            'C=Catalogs.Categories; R=C.FindByCode("01"); '
+            'Q=New Query("SELECT Ref FROM Catalog.Categories WHERE Ref=&Target"); '
+            'Q.SetParameter("Target", R); S=Q.Execute().Select(); '
+            'Return S.Next() And S.Ref=R And C.EmptyRef().IsEmpty();')
+        with patch.object(context.backend, 'begin_write', side_effect=AssertionError('durable write')):
+            self.assertTrue(app.execute('Tools.Check()'))
+        self.assertIsNone(context.backend._active)
+
+        app, context = self.make(
+            'C=Catalogs.Categories; R=C.FindByCode("01"); '
+            'P=R.GetObject(); P.Description="changed"; P.Write(); Return True;')
+        with patch.object(context.backend, 'begin_write', side_effect=AssertionError('durable write')):
+            with self.assertRaises(BoundaryViolation):
+                app.execute('Tools.Check()')
+        self.assertIsNone(context.backend._active)
+        seed = Interpreter(database_context=context)
+        self.addCleanup(seed.close)
+        self.assertEqual(seed.execute('Catalogs.Categories.FindByCode("01").Description'), 'target')
 
     def test_query_handle_cannot_leave_the_command(self):
         app, context = self.make('Return New Запрос;')

@@ -13,6 +13,7 @@ from .python_direct_configuration import ConfigurationBoundary, check_owner
 from . import python_direct_configuration_enums as enums
 from .python_direct_database import CatalogBoundary
 from .python_direct_fill import resolve_fill
+from .python_direct_transactions import _STORAGE_OWNER
 
 NAMES = ('catalogs','справочники')
 _QUERY = ('query','запрос')
@@ -46,6 +47,25 @@ class SQLiteClientRoutine(ConfigurationBoundary, CatalogBoundary):
         # The command still checks the complete admitted scope at its normal
         # boundaries. Receiver operations use only the live database owner.
         self._verify_context = False
+
+    def enter(self):
+        super().enter()
+        self._check_effect()
+        # Native methods acquire the admitted client scope, not a standalone
+        # transaction owner. Durable writes still require a different boundary.
+        self._storage_token = _STORAGE_OWNER.set(self)
+        self._storage_activation = self
+
+    def leave(self):
+        self._storage_activation = None
+        _STORAGE_OWNER.reset(self._storage_token)
+        super().leave()
+
+    def check_storage(self, catalogs, documents):
+        if (_STORAGE_OWNER.get() is not self or catalogs is not self._catalogs
+                or (documents is not None and documents is not self.owner._documents)):
+            raise BoundaryViolation('unregistered or foreign database receiver')
+        self._check_effect()
 
     def _check_effect(self):
         self._check_lease()

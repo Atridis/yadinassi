@@ -326,7 +326,11 @@ def property_receiver(context, value, *, write=False, key=None):
     if configuration_reader or kind in (BSLEnumerations, BSLEnumManager, BSLEnumReference,
                                         EnumMetadata, EnumValueMetadata, _DeclaredMetadataCollection):
         from yadinassi.execution.direct.python_direct_configuration import ConfigurationBoundary
-        if type(context) is ConfigurationBoundary and context._command_scope is not None:
+        configuration_context = type(context) is ConfigurationBoundary
+        if not configuration_context and getattr(context, '_storage_activation', None) is context:
+            from yadinassi.execution.direct.python_direct_configuration_sqlite import SQLiteClientRoutine
+            configuration_context = type(context) is SQLiteClientRoutine
+        if configuration_context and context._command_scope is not None:
             if write:
                 if configuration_reader:
                     context._command_scope.metadata.record(context, value)
