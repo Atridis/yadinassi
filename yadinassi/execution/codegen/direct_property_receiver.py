@@ -267,12 +267,14 @@ def property_receiver(context, value, *, write=False, key=None):
             # Lending an address still goes through the live-owner protocol.
             context._check_effect()
             return value
-    if kind is BSLFixedStructure and not write:
+    if kind is BSLFixedStructure:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
+            if write:
+                raise ValueError(f'Свойство фиксированной структуры недоступно для записи: {key}')
             return value
         from yadinassi.execution.direct.python_direct_forms import FormBoundary
-        if isinstance(context, FormBoundary) and value is context.session._parameters:
+        if not write and isinstance(context, FormBoundary) and value is context.session._parameters:
             return value
     if (kind is BSLStructure or kind is BSLFixedStructure) and isinstance(context, CatalogBoundary):
         if context.vm.allow_extensions and context.vm.database_context is None and context.policy is None:

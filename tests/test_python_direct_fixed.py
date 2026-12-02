@@ -62,6 +62,19 @@ class DirectFixedTests(unittest.TestCase):
             self.assertEqual(result.get('Items').items,(Decimal(1),))
         finally:owner.doCleanups()
 
+    def test_source_fixed_structure_assignment_is_a_catchable_bsl_error(self):
+        from test_source_session_types import SourceSessionTypesTests
+        owner = SourceSessionTypesTests()
+        self.addCleanup(owner.doCleanups)
+        app = owner.run_source(
+            'S=New FixedStructure("Value",1);Caught=False;'
+            'Try S.Value=2;Except Caught=True;EndTry;'
+            'If Not Caught Then Raise "assignment did not fail";EndIf;'
+            'SessionParameters.State=S;',
+            '<v8:Type>v8:FixedStructure</v8:Type>',
+        )
+        self.assertEqual(app.session_parameters._values['state'].get('Value'), 1)
+
     def test_canonical_array_root_freezes_nested_direct_arrays(self):
         vm=Interpreter();vm.execute('A=New Array;A.Add(1);R=StrSplit("x",",");R.Add(A);F=New FixedArray(R);A[0]=9;')
         self.assertIs(type(vm.variables['f'].items[1]),BSLFixedArray)
