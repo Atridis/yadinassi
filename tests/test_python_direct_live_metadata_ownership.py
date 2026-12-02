@@ -38,6 +38,11 @@ class LiveMetadataOwnershipTests(unittest.TestCase):
         self.assertEqual(vm.execute('S.Count();'),4)
         self.assertEqual(vm.execute('A.Name;'),'Text')
         self.assertIs(vm.execute('C.Find("Text");'),vm.variables['a'])
+        self.assertIs(vm.execute('C.Получить(0);'),vm.variables['a'])
+        self.assertTrue(vm.execute('C.Contains(A);'))
+        self.assertEqual(vm.execute('C.IndexOf(A);'),0)
+        self.assertIs(vm.execute('Metadata.FindByFullName("Catalog.Products")'), vm.variables['p'])
+        self.assertIs(vm.execute('Metadata.FindByType(Type("CatalogRef.Products"))'), vm.variables['p'])
         vm.execute('N=0;For Each V In S Do N=N+1;EndDo;')
         self.assertEqual(vm.variables['n'],4)
     def test_same_context_other_vm_cannot_borrow(self):
@@ -115,12 +120,24 @@ class LiveMetadataOwnershipTests(unittest.TestCase):
             with self.assertRaises(DENIED):vm.execute('P.Attributes.Count();')
         finally:p._children['attributes']=old
     def test_late_argument_mutation_cannot_rebind_receiver(self):
-        vm=self.prepared();p=vm.variables['p'];old=p._root
-        def touch():p._root=object();return Decimal(0)
-        vm.register_function('Touch',touch)
+        vm = self.prepared()
+        p = vm.variables['p']
+        old, effects = p._root, []
+
+        def touch():
+            effects.append('actual')
+            p._root = object()
+            return Decimal(0)
+
+        vm.register_function('Touch', touch)
+        self.assertIs(vm.execute('C.Get(0);'), vm.variables['a'])
         try:
-            with self.assertRaises(DENIED):vm.execute('C.Get(Touch());')
-        finally:p._root=old
+            with self.assertRaises(BoundaryViolation):
+                vm.execute('C.Get(Touch());')
+        finally:
+            p._root = old
+        self.assertEqual(effects, ['actual'])
+        self.assertIs(vm.execute('C.Get(0);'), vm.variables['a'])
     def test_iteration_rechecks_after_body_effect(self):
         vm=self.prepared();p=vm.variables['p'];old=p._root;effects=[]
         def touch():effects.append('body');p._root=object()

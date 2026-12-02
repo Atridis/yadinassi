@@ -54,9 +54,9 @@ class _MetadataObject(BSLObject):
     def __str__(self) -> str:
         raise ValueError('metadata presentation is unsupported')
 
-    def _require_standalone(self):
+    def _require_standalone(self, method=None):
         from yadinassi.execution.direct.python_direct_live_metadata import require_standalone
-        require_standalone(self)
+        return require_standalone(self, method)
 
     def __getitem__(self, name):
         self._require_standalone()
@@ -116,28 +116,28 @@ class MetadataObjectCollection(_MetadataObject):
         return any(candidate is item for candidate in self._snapshot().values())
 
     def _bsl_value_count(self):
-        self._require_standalone()
-        return self.count()
+        bound = self._require_standalone('count')
+        return self.count() if bound is None else bound()
 
     @property
     def _bsl_value_find(self):
-        self._require_standalone()
-        return self.find
+        bound = self._require_standalone('find')
+        return self.find if bound is None else bound
 
     @property
     def _bsl_value_get(self):
-        self._require_standalone()
-        return self.get
+        bound = self._require_standalone('get')
+        return self.get if bound is None else bound
 
     @property
     def _bsl_value_indexof(self):
-        self._require_standalone()
-        return self.index_of
+        bound = self._require_standalone('indexof')
+        return self.index_of if bound is None else bound
 
     @property
     def _bsl_value_contains(self):
-        self._require_standalone()
-        return self.contains
+        bound = self._require_standalone('contains')
+        return self.contains if bound is None else bound
 
     _bsl_proc_count = _bsl_value_count
     _bsl_proc_find = _bsl_value_find
@@ -279,8 +279,8 @@ class StandardAttributeDescriptions(_MetadataObject):
         return super().get_method(name)
 
     def _bsl_value_count(self):
-        self._require_standalone()
-        return Decimal(len(self._items))
+        bound = self._require_standalone('count')
+        return Decimal(len(self._items)) if bound is None else bound()
 
     _bsl_proc_count = _bsl_value_count
 
@@ -549,13 +549,13 @@ class BSLMetadata(_MetadataObject):
 
     @property
     def _bsl_value_findbytype(self):
-        self._require_standalone()
-        return self.find_by_type
+        bound = self._require_standalone('findbytype')
+        return self.find_by_type if bound is None else bound
 
     @property
     def _bsl_value_findbyfullname(self):
-        self._require_standalone()
-        return self.find_by_full_name
+        bound = self._require_standalone('findbyfullname')
+        return self.find_by_full_name if bound is None else bound
 
     _bsl_proc_findbytype = _bsl_value_findbytype
     _bsl_proc_findbyfullname = _bsl_value_findbyfullname

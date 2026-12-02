@@ -27,8 +27,8 @@ _ORIGINS=native._LIVE_METADATA_ORIGINS
 _COLLECTIONS=(native.BSLCatalogMetadataCollection,native.BSLDocumentMetadataCollection,
               native.BSLInformationRegisterMetadataCollection,native._DeclaredMetadataCollection,native.StandardAttributeDescriptions)
 
-def require_standalone(value):
-    """Resolve only the issued metadata ancestry in the ordinary SQLite activation."""
+def require_standalone(value, method=None):
+    """Admit the issued graph; only embedded host calls need a revalidated method."""
     from .python_direct_transactions import _STORAGE_OWNER, _Owner, _StorageActivation
     owner = _STORAGE_OWNER.get()
     kind = type(value)
@@ -41,8 +41,22 @@ def require_standalone(value):
         unconfigured = (value._catalogs._context is None if kind is native.BSLMetadata
                         else value._context is None if kind in _COLLECTIONS[:3] else False)
         if unconfigured:
+            from yadinassi.execution.codegen.native_targets import current_resource_boundary
+            boundary = current_resource_boundary()
+            if boundary is not None:
+                root = boundary.vm._metadata
+                if (value is not root and value is not root._catalogs
+                        and value is not root._documents and value is not root._information_registers):
+                    raise BoundaryViolation('foreign live metadata receiver')
             from yadinassi.db.database_context import require_database_context
             require_database_context()
+    # Concrete slots stay direct for ordinary SQLite; explicit Python
+    # actuals can reenter or replace the receiver before the slot is called.
+    if method is not None and type(owner) is _Owner and owner.active and owner.vm.allow_extensions:
+        from yadinassi.execution.codegen.native_targets import current_resource_boundary
+        boundary = current_resource_boundary()
+        if boundary is not None and boundary.vm is owner.vm and isinstance(boundary, LiveMetadataBoundary):
+            return _bind(boundary, value, method)
     if type(owner) is _StorageActivation and owner.active and not owner.vm.allow_extensions:
         owner.check_origin()
         owner.check_catalog_family()
