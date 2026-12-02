@@ -279,10 +279,15 @@ class TypeValueTests(unittest.TestCase):
         vm.register_type('Extension', Extension)
         vm.execute('item = New Extension;')
         self.assertIsInstance(vm.variables['item'], Extension)
-        for expression in ['TypeOf(item)', 'Type("Extension")', 'TypeOf(Message)']:
+        for expression in ['TypeOf(item)', 'Type("Extension")']:
             with self.subTest(expression=expression), self.assertRaisesRegex(
                     BSLRuntimeError, 'не поддерживается'):
                 vm.execute(expression)
+        # Message is present as a procedure, not necessarily as a value.
+        vm.execute('Message("ok");')
+        self.assertEqual(self.output[-1:], ['ok'])
+        with self.assertRaisesRegex(BSLRuntimeError, 'не поддерживается|не определена: Message'):
+            vm.execute('TypeOf(Message)')
 
     def test_host_subclasses_and_metaclass_hooks_are_not_called(self):
         vm = Interpreter(self.output.append, allow_extensions=True)

@@ -1,11 +1,13 @@
 """Scalar adaptations which differ from ordinary Python operators."""
 import ast as p
+import re
 from decimal import Decimal
 from yadinassi.syntax import ast as b
 from ..direct_python_ast import call, literal, name
 
 _COMPARISONS = ('=', '<>', '<', '<=', '>', '>=')
 _ORDER = {'<': '_Less', '<=': '_LessEqual', '>': '_Greater', '>=': '_GreaterEqual'}
+_SURROGATE = re.compile(r'[\ud800-\udfff]').search
 
 # These native calls can return a lone UTF-16 surrogate. Tag only calls already
 # bound to the builtin implementation, never a user or runtime-dispatched call.
@@ -66,6 +68,12 @@ def _text_suffix(node):
 
 
 def binary(operator, left, right):
+    if operator == '+' and _text_literal(left) and _text_literal(right):
+        # Raw UTF-16 code units are accepted in source strings. Only those
+        # literals need the string adapter; ordinary pairs stay Python +.
+        if _SURROGATE(left.value) or _SURROGATE(right.value):
+            return call('_String', left, right)
+        return None
     if operator == '+' and (
             _text_literal(left)
             or _text_suffix(left) and not _text_literal(right)

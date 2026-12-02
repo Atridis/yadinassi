@@ -58,6 +58,27 @@ class CharacterTests(unittest.TestCase):
             with self.subTest(expression=expression):
                 self.assertEqual(self.vm.execute(expression), Decimal(-1))
 
+    def test_literal_string_pairs_are_direct_python_without_losing_bsl_conversion(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('A="abc"+"def"; B="ёж"+"🙂"; C="x"+2; D=20+22;')
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[k] for k in ('a', 'b', 'c', 'd')],
+                         ['abcdef', 'ёж🙂', 'x2', 42])
+        tree = ast.parse(plan._plan.generated_source)
+        assignments = {node.targets[0].id: node.value for node in ast.walk(tree)
+                       if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+        self.assertTrue(all(isinstance(assignments[k], ast.BinOp) for k in ('a', 'b', 'd')))
+        self.assertEqual(assignments['c'].func.id, '_String')
+
+    def test_raw_surrogate_literals_still_rejoin(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        script = 'R="' + chr(55357) + '"+"' + chr(56832) + '"; R'
+        plan = vm.prepare(script)
+        self.assertEqual(vm.execute_prepared(plan), '😀')
+        self.assertIn('_String(', plan._plan.generated_source)
+
     def test_native_surrogate_pair(self):
         self.assertEqual(self.vm.execute('Char(55357) + Символ(56832)'), '😀')
         self.assertEqual(self.vm.execute('CharCode("😀", 1)'), Decimal(55357))

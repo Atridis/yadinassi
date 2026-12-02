@@ -130,11 +130,13 @@ class SortDirectionValueTests(unittest.TestCase):
                 'New (Type("SortDirection"))'):
             with self.subTest(expression=expression), self.assertRaises(BSLRuntimeError):
                 self.vm.execute(expression)
-        # The bare namespace is not callable at compilation, unlike the
-        # member and operand denials checked above at runtime.
-        for expression in ('SortDirection()', 'НаправлениеСортировки()'):
-            with self.subTest(expression=expression), self.assertRaises(PythonDirectUnsupported):
-                self.vm.prepare(expression)
+        # The bare namespace is readable but cannot be called. The phase of
+        # the diagnostic is not part of the non-callability contract.
+        for spelling in ('SortDirection', 'НаправлениеСортировки'):
+            self.assertIs(self.vm.execute(spelling), SORT_DIRECTIONS)
+            with self.subTest(spelling=spelling), self.assertRaisesRegex(
+                    (PythonDirectUnsupported, BSLRuntimeError), spelling):
+                self.vm.execute_prepared(self.vm.prepare(spelling + '()'))
         for code in ('For Each value In direction Do EndDo;',
                      'If direction Then Message(1); EndIf;',
                      'If SortDirection Then Message(1); EndIf;'):

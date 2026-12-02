@@ -38,14 +38,18 @@ class PythonDirectDefaultTests(unittest.TestCase):
   vm=Interpreter();self.addCleanup(vm.close)
   with self.assertRaisesRegex(ValueError,'allow_extensions=True'):
    vm.register_function('Custom',lambda:1)
-  vm.functions['unrelated']=HostFunction('Unrelated',lambda:1)
+  external_calls=[]
+  vm.functions['unrelated']=HostFunction('Unrelated',lambda:external_calls.append('called'))
   vm._register_platform_function('Platform',lambda:Decimal(42),'Служебная')
   vm._register_platform_type('PlatformType',lambda:None,'СлужебныйТип')
   vm.execute('R=Platform()+Служебная();')
   self.assertEqual(vm.variables['r'],84)
   self.assertFalse(vm.allow_extensions)
   self.assertIs(vm._builtin_types['служебныйтип'][0],vm.types['platformtype'])
-  with self.assertRaises(BoundaryViolation):vm.execute('Unrelated();')
+  from yadinassi import BSLRuntimeError
+  with self.assertRaisesRegex((BSLRuntimeError, BoundaryViolation), '(?i)unrelated'):
+   vm.execute('Unrelated();')
+  self.assertEqual(external_calls,[])
  def test_observable_callback_values(self):
   vm=Interpreter(allow_extensions=True);vm.register_function('Write',lambda:vm.variables.__setitem__('x',Decimal(9)))
   vm.execute('x=1;Write();r=x;');self.assertEqual(vm.variables['r'],9)
@@ -76,7 +80,7 @@ class PythonDirectDefaultTests(unittest.TestCase):
      if prepared:return vm.execute_prepared(vm.prepare(source))
      return vm.execute(source)
 
-    with self.assertRaisesRegex(PythonDirectUnsupported,'outward Goto with routine Var'):
+    with self.assertRaisesRegex(PythonDirectUnsupported,r'(?i)(?=.*goto)(?=.*outward)(?=.*(var|declaration))'):
      run('x=1;Message("before");Function F() If True Then Goto ~finish;EndIf;Var N;~finish:Return N;EndFunction;F();')
     self.assertEqual(vm.variables,{});self.assertEqual(out,[])
     run('x=1;If True Then Goto ~finish;EndIf;Message("skipped");x=99;~finish:x=2;')

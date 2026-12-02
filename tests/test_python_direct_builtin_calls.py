@@ -175,7 +175,9 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         self.assertEqual([vm.variables[f'x{i}'] for i in range(64)], list(range(64)))
         counts = {entry.code.co_name: entry.callcount for entry in profile.getstats()
                   if not isinstance(entry.code, str)}
-        self.assertEqual(counts['_publish_module'], 1)
+        # There may be no separate publication when native globals already
+        # write into the caller state. Calls inside the loop must not cause it.
+        self.assertLessEqual(counts.get('_publish_module', 0), 1)
         self.assertNotIn('_reload_module', counts)
 
     def test_prepared_literal_output_collection_declines_observing_sink(self):

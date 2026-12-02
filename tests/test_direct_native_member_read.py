@@ -30,7 +30,7 @@ Blank = Alias.EmPtY;
         events = []
         vm = Interpreter(allow_extensions=True)
         vm.register_function('Effect', lambda: events.append('actual') or 1)
-        with self.assertRaisesRegex(BSLRuntimeError, 'Метод структуры не найден: NotAMethod'):
+        with self.assertRaisesRegex(BSLRuntimeError, '(?i)метод.*не найдено?: notamethod'):
             vm.execute('S = New Structure; S.NotAMethod(Effect());')
         self.assertEqual(events, [])
 

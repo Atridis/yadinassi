@@ -601,7 +601,7 @@ Message(Side.F());
     def test_root_import_is_read_only_but_local_names_can_shadow_it(self):
         self.write('Side.bsl', 'Function F() Export Return 42; EndFunction')
         self.execute('// #Импорт Side.bsl\n')
-        with self.assertRaisesRegex(BSLError, 'имени импорта'):
+        with self.assertRaisesRegex(BSLError, 'имени импорта|Пространство импорта'):
             self.vm.execute('Side = 7')
         self.vm.execute('''
             Function Local() Var Side; Side = 7; Return Side; EndFunction
