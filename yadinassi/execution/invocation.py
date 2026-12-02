@@ -280,16 +280,29 @@ class InvocationServer:
         self._interpreter = factory(self._message, database_context=database_context)
         if type(self._interpreter) is not Interpreter:
             raise TypeError("plain interpreter factory required")
-        self._interpreter.execute_program(program)
+        configuration = self._interpreter._configuration_runtime
+        if configuration is None:
+            self._interpreter.execute_program(program)
+            self._direct_modules = self._interpreter._direct_routine_modules.copy()
+        else:
+            from yadinassi.configuration.configuration_runtime import ConfigurationApplication
+            from .direct.python_direct_configuration import install
+            if type(configuration) is not ConfigurationApplication or configuration.side != 'server':
+                raise ValueError('invocation requires a server configuration')
+            install(configuration, self._interpreter, program, source if type(source) is str else None)
+            self._direct_modules = None
         declarations = {routine.name.casefold():routine for routine in program}
-        self._direct_modules = self._interpreter._direct_routine_modules.copy()
         self._routines = {}
         bindings = []
         for endpoint, name in endpoints.items():
             key = _identifier(name).casefold()
             routine = declarations.get(key)
-            module = self._direct_modules.get(key)
-            if (routine is None or module is None or key not in module.nocontext_names
+            if configuration is None:
+                module = self._direct_modules.get(key)
+                admitted = module is not None and key in module.nocontext_names
+            else:
+                admitted = self._interpreter.server_routines.get(key) is routine
+            if (routine is None or not admitted
                     or any(not p.by_value or p.default is not None for p in routine.parameters)):
                 raise ValueError('endpoint requires explicit by-value parameters')
             binding = InvocationBinding(routine.name, endpoint,
@@ -345,6 +358,12 @@ class InvocationServer:
         from .direct.python_direct_server import ServerBoundary
 
         activation = self._interpreter._new_server_activation(module_context=False)
+        configuration = self._interpreter._configuration_runtime
+        if configuration is not None:
+            activation._direct_configuration_plan = self._interpreter._direct_configuration_plan
+            activation.server_routines = self._interpreter.server_routines.copy()
+            with _DIRECT_EXECUTION_SCOPE_ABI(activation):
+                return configuration._invoke_remote(activation, routine, values)
         activation._direct_routine_modules = self._direct_modules.copy()
         parent = make_boundary(activation)
         parent._verify_context = True

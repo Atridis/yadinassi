@@ -546,7 +546,7 @@ def invoke_routine(app,owner,routine,arguments):
     previous=getattr(owner,'_transaction_activation_allowed',True)
     owner._transaction_activation_allowed=False
     owner._context_stack.append(routine.execution_context)
-    owner._module_context_stack.append(True)
+    owner._module_context_stack.append(routine.module_context)
     try:
         with target_context(owner.native_target),localcontext():
             context.enter()

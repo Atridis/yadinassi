@@ -251,17 +251,36 @@ class _Scope:
         return tuple(values)
 
     def service(self,function,owner):
-        # Message is the only host capability newly exposed by this lane.
-        # Its existing owner/configuration host-service checks remain active.
-        if type(function) is not HostFunction or type(function.name) is not str:_deny()
+        if (type(function) is not HostFunction or type(function.name) is not str
+                or type(function.reference_parameters) is not frozenset or function.reference_parameters):
+            _deny()
         method=function.function
-        if (type(method) is not MethodType
-                or method.__func__ is not _MESSAGE or method.__self__ is not owner
-                or type(function.reference_parameters) is not frozenset or function.reference_parameters):_deny()
+        if type(method) is MethodType and method.__func__ is _MESSAGE and method.__self__ is owner:
+            return
+        # Only ports explicitly registered on this application may cross
+        # to Python. An interpreter-local binding is not a registration.
+        name=function.name.casefold()
+        if (self.app._host_services.get(name) is not function
+                or self.root.functions.get(name) is not function
+                or owner.functions.get(name) is not function):
+            _deny()
 
 
 def _validate_command(program,app):
     referenced=set()
+    routines={}
+    dual_server=False
+    for node in program:
+        if type(node) is not ast.Routine:
+            continue
+        if node.is_dual and node.execution_context=='server':
+            dual_server=True
+            continue
+        key=node.name.casefold()
+        if (node.execution_context!='client' or node.is_async or node.exported
+                or key in routines or any(not p.by_value or p.default is not None for p in node.parameters)):
+            _unsupported()
+        routines[key]=node
     enum_names=enums.NAMES if app.configuration.enumerations else ()
     session_names=metadata.SESSION_NAMES if app.configuration.session_parameters else ()
     def readonly(token,message='metadata is read-only'):
@@ -336,6 +355,7 @@ def _validate_command(program,app):
             elif type(callee) is ast.Name:
                 key=callee.name.casefold()
                 if (key not in ('message','сообщить') and key not in app._global_names
+                        and key not in routines and key not in app._host_services
                         and not (enum_names and key in enums.SERVICES and len(node.arguments)==1)):_unsupported()
             else:_unsupported()
             for argument in node.arguments:
@@ -343,9 +363,13 @@ def _validate_command(program,app):
                 expression(argument)
             return
         _unsupported()
-    def statements(nodes):
+    def statements(nodes, *, in_routine=False):
         for node in nodes:
-            if type(node) is ast.Assign and type(node.target) is ast.Name:
+            if type(node) is ast.Routine and not in_routine:
+                statements(node.body, in_routine=True)
+            elif type(node) is ast.Return and in_routine:
+                if node.value is not None:expression(node.value)
+            elif type(node) is ast.Assign and type(node.target) is ast.Name:
                 if node.target.name.casefold() in metadata.ROOT_NAMES+enum_names:readonly(node.token)
                 try:app.check_assignment(node.target.name.casefold(),app.interpreter)
                 except ValueError as error:readonly(node.token,str(error))
@@ -356,19 +380,24 @@ def _validate_command(program,app):
                 # Validate every condition/body before lowering, even branches
                 # which will not run. Execution retains direct truth semantics.
                 for condition,body in node.branches:
-                    expression(condition);statements(body)
-                statements(node.otherwise)
+                    expression(condition);statements(body,in_routine=in_routine)
+                statements(node.otherwise,in_routine=in_routine)
             elif type(node) is ast.Try:
                 # Validate both branches before any effect, even unreachable
                 # handlers. Execution uses the existing typed error lowering,
                 # which never catches fail-closed BoundaryViolation.
-                statements(node.body);statements(node.handler)
+                statements(node.body,in_routine=in_routine);statements(node.handler,in_routine=in_routine)
             elif type(node) is ast.Raise:
                 if node.optional_arguments:_unsupported()
                 if node.value is not None:expression(node.value)
             else:_unsupported()
+    if dual_server:
+        # A dual routine is parsed on both sides. This command executes
+        # only the client variant.
+        program=[node for node in program
+                 if type(node) is not ast.Routine or not (node.is_dual and node.execution_context=='server')]
     statements(program)
-    return tuple(referenced)+enum_names
+    return program,tuple(referenced)+enum_names
 
 
 def execute_command(app,text,source):
@@ -387,7 +416,8 @@ def run_startup_initializer(app,program,text):
 def _execute_program(app,program,text,source,*,starting=False):
     if _COMMAND_SCOPE.get() is not None or getattr(app.interpreter,'_direct_active',False):_deny()
     scope=_Scope(app,starting=starting)
-    app.check_program(program);referenced=_validate_command(program,app)
+    app.check_program(program)
+    program,referenced=_validate_command(program,app)
     plan=compile_owned(_snapshot(program),retain_generated=False,source_text=text,source_name=source,
         external_names=referenced+metadata.ROOT_NAMES,configuration_dispatch=True,
         configuration_modules=referenced,meter_loops=app._cli_database is None)

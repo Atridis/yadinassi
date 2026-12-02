@@ -68,6 +68,27 @@ class ApplicationFamilyTests(unittest.TestCase):
         app.start(); app.execute('Tools.Show();')
         self.assertEqual(opened, ['Welcome'])
 
+    def test_root_and_common_only_call_the_registered_host_port(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        calls = []
+        files = module_files([('Tools',
+            'Procedure Show() Export OpenForm("common"); EndProcedure', {})])
+        app = ConfigurationApplication.from_files(files, side='client', host_services={
+            'OpenForm': HostFunction('OpenForm', calls.append, returns_value=False)})
+        self.addCleanup(app.close)
+        app.start()
+        app.execute('OpenForm("root"); Tools.Show();')
+        self.assertEqual(calls, ['root', 'common'])
+        owner = app._modules['tools', 'client'].interpreter
+        original = owner.functions['openform']
+        owner.functions['openform'] = HostFunction('OpenForm', calls.append, returns_value=False)
+        with self.assertRaises(BoundaryViolation):
+            app.execute('Tools.Show();')
+        self.assertEqual(calls, ['root', 'common'])
+        owner.functions['openform'] = original
+        app.execute('Tools.Show();')
+        self.assertEqual(calls, ['root', 'common', 'common'])
+
     def test_server_process_has_no_client_module_or_app_start(self):
         output = []
         app = ConfigurationApplication.from_files(module_files([CLIENT], application='Message("startup");'),

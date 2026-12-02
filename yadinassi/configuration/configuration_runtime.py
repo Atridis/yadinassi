@@ -423,8 +423,15 @@ class ConfigurationApplication:
     def _invoke_remote(self, owner, routine, values):
         if self.side != 'server' or self.state != 'running':
             raise ValueError('server application is not running')
-        from yadinassi.execution.direct.python_direct_configuration import invoke_routine
-        return invoke_routine(self, owner, routine, values)
+        from yadinassi.execution.direct.python_direct_configuration import _COMMAND_SCOPE, invoke_routine
+
+        # A loopback wire can run the server synchronously in the client's
+        # Python context. The server must not see the caller's BSL command.
+        token = _COMMAND_SCOPE.set(None)
+        try:
+            return invoke_routine(self, owner, routine, values)
+        finally:
+            _COMMAND_SCOPE.reset(token)
 
     def bind_interpreter(self, interpreter):
         """Host seam for application-owned modules, never a BSL method."""
