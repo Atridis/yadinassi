@@ -40,6 +40,21 @@ class MutableArrayIndexTests(unittest.TestCase):
                 self.assertIn('Индекс массива вне границ: 1', vm.variables['e'])
                 self.assertEqual(vm.execute('A[0]'), 7)
 
+    def test_upper_bound_bracket_write_does_not_precheck_length(self):
+        from unittest.mock import patch
+        from yadinassi.execution.codegen import direct_access_runtime
+
+        source = ('A=New Array; A.Add(7); A[0]=9; I=A.Count(); '
+                  'Try A[I]=42; Except E=ErrorDescription(); EndTry;')
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared), closing(Interpreter()) as vm:
+                with patch.object(direct_access_runtime, 'array_offset',
+                                  side_effect=AssertionError('redundant offset validation')):
+                    run(vm, source, prepared)
+                self.assertIn('Индекс массива вне границ: 1', vm.variables['e'])
+                self.assertEqual(vm.execute('A[0]'), 9)
+                self.assertEqual(vm.execute('A.Count()'), 1)
+
     def test_measured_mutable_indices_across_public_representations(self):
         constructors = (
             'A=New Array;A.Add(7);A.Add(9);',

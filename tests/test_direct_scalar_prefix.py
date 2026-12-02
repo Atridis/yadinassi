@@ -136,8 +136,10 @@ class DirectScalarPrefixTests(TestCase):
         vm = self.vm()
         prepared = vm.prepare('N=0;For I=1 To 100 Do N=N+I;EndDo;R="total="+N;')
         tree = ast.parse(prepared._plan.generated_source)
-        loop = next(n for n in ast.walk(tree) if isinstance(n, ast.For))
-        self.assertIn('range(1,', ast.unparse(loop))
+        loop = next(n for n in ast.walk(tree) if isinstance(n, ast.While))
+        self.assertEqual(ast.unparse(loop.test), 'i <= 100')
+        self.assertTrue(any(isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add)
+                            for n in loop.body))
         for helper in ('_context.', '_native_add(', '_concatenate('):
             self.assertNotIn(helper, ast.unparse(loop))
         vm.execute_prepared(prepared)

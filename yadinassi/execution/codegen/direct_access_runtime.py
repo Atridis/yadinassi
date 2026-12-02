@@ -95,6 +95,12 @@ def read_bracket(context, receiver, key):
 def write_bracket(context, receiver, key, value):
     kind=type(receiver)
     if kind is list or kind is PlainArray:
+        if type(key) is int and key >= 0:
+            try:
+                list.__setitem__(receiver, key, value)
+            except IndexError:
+                raise IndexError(f'Индекс массива вне границ: {key}') from None
+            return
         key=array_offset(receiver,key)
     elif kind is not BSLMap and kind is not BSLFixedMap and issubclass(kind,_BRACKET_RECEIVER_TYPES):
         context.resolve_member(receiver,'__setitem__')(key,value)
@@ -105,7 +111,7 @@ def write_bracket(context, receiver, key, value):
 def owned_set_index(context,value,receiver,key):
     kind=type(receiver)
     if kind is list or kind is PlainArray:
-        receiver[array_offset(receiver,key)] = value
+        write_bracket(context, receiver, key, value)
     elif kind is PlainMap or kind is _DirectStructure:
         receiver[key] = value
     else:
