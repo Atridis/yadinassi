@@ -682,12 +682,16 @@ class ImportBoundary:
         if id(module)!=public[0] or module.signatures.get(name) is not public[1]:
             raise BoundaryViolation('module routine declaration changed')
         if name in module.async_names:
-            if callback_only:
+            if callback_only and not local:
                 raise ValueError('Асинхронный обработчик обратного вызова пока не поддерживается')
             if getattr(self,'_async_scheduler',None) is None:
                 raise ValueError('Асинхронный импорт требует активного клиентского запуска')
-        if name in module.dual_names or ((path is None or callback_only) and name in module.server_names):
-            raise ValueError('Двухконтекстная подпрограмма через объект модуля пока не поддерживается')
+        # The current module's ordinary exported method can cross to its
+        # own server routine, via the existing routine-side resolver below.
+        # A foreign receiver without an import path and callbacks still do not cross.
+        if name in module.dual_names or (name in module.server_names and
+                (callback_only or path is None and not local)):
+            raise ValueError('Серверная подпрограмма через объект модуля недоступна: '+name)
         returns_value,minimum,maximum,references=public[1]
         if async_task and name in module.server_names and (
                 local or path is None or name not in module.nocontext_names or references):

@@ -117,9 +117,10 @@ Message(Outer(40));
         self.assertEqual(self.vm.execute('F()'), 'server')
         self.vm.execute('&AtClient\nFunction F() Return "client-again"; EndFunction')
         self.assertEqual(self.vm.execute('F()'), 'client-again')
-        with self.assertRaisesRegex(PythonDirectUnsupported, 'duplicate routine declarations'):
+        with self.assertRaisesRegex(BSLError, 'Повторное объявление подпрограммы: F') as error:
             self.vm.execute('Message("bad"); Function F() Return 0; EndFunction\n'
-                            '&AtServer\nFunction F() Return 1; EndFunction')
+                            '&AtServer\nFunction F() Return 1; EndFunction', 'duplicate.bsl')
+        self.assertEqual((error.exception.source, error.exception.line), ('duplicate.bsl', 3))
         self.assertEqual(self.messages, [])
         self.assertEqual(self.vm.execute('F()'), 'client-again')
 
@@ -260,6 +261,15 @@ Message(S(40));
         self.assertEqual(self.messages, ['42'])
         self.vm.execute('&AtServer\nFunction S() Export Return 7; EndFunction')
         self.assertEqual(self.vm.execute('ThisObject.S()'), Decimal(7))
+
+    def test_own_export_keeps_server_side_and_callback_rules(self):
+        self.vm.execute('&AtServer\nFunction ServerStep(Val R, Val Extra) Export '
+                        'Message("server"); Return R+Extra; EndFunction')
+        self.assertEqual(self.vm.execute('ThisObject.ServerStep(7,2)'), Decimal(9))
+        with self.assertRaises(BSLError):
+            self.vm.execute('RunCallback(New CallbackDescription("ServerStep",ThisObject,2),7)')
+        self.assertEqual(self.messages, ['server'])
+        self.assertEqual(self.vm.execution_context, 'client')
 
     def test_imported_server_diagnostics_do_not_read_client_handler(self):
         for nested in (False, True):

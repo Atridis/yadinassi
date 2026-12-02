@@ -22,14 +22,46 @@ class OwnedArgumentScalingTests(unittest.TestCase):
             self.assertLess(sizes[-1],sizes[0]*10)
 
     def test_nested_omitted_source_actuals_lower_once(self):
-        hits=[];original=Emit.expr
-        def observed(emitter,node,*args,**kwargs):
-            if type(node) is ast.Call and type(node.callee) is ast.Name and node.callee.name=='Leaf':hits.append(1)
-            return original(emitter,node,*args,**kwargs)
-        text='R='+'A.F(,'*8+'Leaf()'+')'*8+';'
-        with patch.object(Emit,'expr',observed):
-            compile_owned(parse(text),source_text=text,source_name='<scaling>',source_scopes=True,source_dispatch=True)
-        self.assertEqual(len(hits),1)
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        from test_configuration_source_runtime import source
+        from test_python_direct_source import common_module
+
+        hits = []
+        original = Emit.expr
+
+        def observed(emitter, node, *args, **kwargs):
+            if type(node) is ast.Call and type(node.callee) is ast.Name and node.callee.name == 'Leaf':
+                hits.append(node)
+            return original(emitter, node, *args, **kwargs)
+
+        for depth in (2, 4, 8, 16):
+            with self.subTest(depth=depth):
+                hits.clear()
+                expression = 'Helpers.F(,' * depth + 'Leaf()' + ')' * depth
+                code = (
+                    f'Procedure OnStart() Message({expression}); EndProcedure\n'
+                    'Function Leaf() Message("leaf"); Return 42; EndFunction'
+                )
+                helper = b'Function F(Val A=1, Val B=0) Export Return A+B; EndFunction'
+                output = []
+                app = SourceApplication(source(code.encode(), common_module(helper)), output=output.append)
+                with patch.object(Emit, 'expr', observed):
+                    try:
+                        self.assertTrue(app.start())
+                    finally:
+                        app.close()
+                self.assertEqual(len(hits), 1)
+                self.assertEqual(output, ['leaf', str(42 + depth)])
+
+    def test_unknown_omitted_operation_does_not_route_to_a_dispatcher(self):
+        text = 'R=A.F(,Leaf());'
+        for source_dispatch in (False, True):
+            with self.subTest(source_dispatch=source_dispatch):
+                plan = compile_owned(parse(text), source_text=text, source_name='<unknown-omission>',
+                                     source_scopes=source_dispatch, source_dispatch=source_dispatch)
+                self.assertIn('_InvalidOmissions()', plan.generated_source)
+                self.assertNotIn('resolve_source_member', plan.generated_source)
+                self.assertNotIn('Leaf', plan.generated_source)
 
     def test_native_selected_callable_skips_host_protocol_and_preserves_arity_effects(self):
         from decimal import Decimal

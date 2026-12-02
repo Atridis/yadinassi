@@ -10,6 +10,7 @@ from dataclasses import dataclass, fields
 from copy import copy
 from decimal import Decimal, localcontext
 from yadinassi.syntax import ast
+from yadinassi.types.errors import BSLError
 from yadinassi.types.values import HostFunction
 
 
@@ -125,7 +126,11 @@ def _source_facts(program,*,allow_async=False):
             def signature(node):
                 return (node.is_function,[(p.name.casefold(),p.by_value,p.default) for p in node.parameters])
             if len(group)==2 and signature(group[0])!=signature(group[1]):_reject('dual routine signatures differ')
-        elif len(group)!=1:_reject('duplicate routine declarations')
+        elif len(group)!=1:
+            duplicate=group[1]
+            token=duplicate.token
+            raise BSLError('Повторное объявление подпрограммы: '+duplicate.name,
+                           token.source,token.line,token.column)
     return nodes,routines,frozenset(constructors),frozenset(calls)
 
 

@@ -279,10 +279,12 @@ Function ServerF() Return F(); EndFunction
                       [pair[0], pair[1], pair[0]], [pair[0], ordinary], [ordinary, ordinary])
         prefix = replacement + parse('Message("must not run"); Var NewStorage;')
         for index, group in enumerate(bad_groups):
-            expected = ('duplicate routine declarations' if index == len(bad_groups) - 1
-                        else 'dual routines require one client and one server declaration')
+            if index == len(bad_groups) - 1:
+                error, expected = BSLError, 'Повторное объявление подпрограммы: G'
+            else:
+                error, expected = PythonDirectUnsupported, 'dual routines require one client and one server declaration'
             with self.subTest(group=group):
-                with self.assertRaisesRegex(PythonDirectUnsupported, expected):
+                with self.assertRaisesRegex(error, expected):
                     self.vm.execute_program(prefix + group)
                 self.assertNotIn('newstorage', self.vm.variables)
                 self.assertEqual(self.output, [])

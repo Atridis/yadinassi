@@ -88,7 +88,7 @@ Second = Returned.Items.Get(1);
                 ('&AtServer\nAsync Function S() Return 1; EndFunction', BSLError),
                 ('&AtServerNoContext\nAsync Function S() Return 1; EndFunction', BSLError),
                 ('Function S() Return 1; EndFunction\n&AtServer\nFunction S() Return 2; EndFunction',
-                 PythonDirectUnsupported)):
+                 BSLError)):
             vm=Interpreter()
             with self.subTest(declaration=declaration), self.assertRaises(error):
                 vm.execute('Effect=1;\n'+declaration)

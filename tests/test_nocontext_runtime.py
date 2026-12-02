@@ -159,9 +159,12 @@ EndFunction
         self.assertEqual(self.messages,[])
 
     def test_persistent_replacement_keeps_new_capability(self):
-        self.vm.execute('&AtServer\nFunction F() Return 1; EndFunction')
-        self.vm.execute('&AtServerNoContext\nFunction F() Return 2; EndFunction')
-        self.assertEqual(self.vm.execute('F()'),Decimal(2))
-        self.assertFalse(self.vm.server_routines['f'].module_context)
+        self.vm.execute('&AtServer\nFunction F() Return ThisObject=ThisObject; EndFunction')
+        self.assertIs(self.vm.execute('F()'), True)
+        self.vm.execute('&AtServerNoContext\nFunction F() '
+                        'Try Ignored=ThisObject; Except Return 2; EndTry; '
+                        'Return 0; EndFunction')
+        self.assertEqual(self.vm.execute('F()'), Decimal(2))
+        self.assertTrue(self.vm._has_module_context)
 
 if __name__=='__main__': unittest.main()

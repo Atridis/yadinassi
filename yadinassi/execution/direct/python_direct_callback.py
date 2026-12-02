@@ -92,8 +92,6 @@ def callback_actuals(bound, *values):
 
 
 def bind(context, key, service, *, argument_count):
-    from yadinassi.runtime import _Module
-
     vm = _owner(context)
     if argument_count is not None and not 1 <= argument_count <= 2:
         _arity()
@@ -117,10 +115,7 @@ def bind(context, key, service, *, argument_count):
             raise TypeError('ВыполнитьОбработкуОповещения: ожидается значение, не ссылка на переменную')
         # This is the same ready/owned/exported routine gateway as ThisObject.F.
         # A procedure is allowed: RunCallback itself returns Undefined.
-        if type(target) is _Module and target is vm._self_module:
-            call = context.resolve_public_module_call(target, name, require_value=False, argument_count=2)
-        else:
-            call = context.resolve_callback_target(target, name, require_value=False, argument_count=2)
+        call = context.resolve_callback_target(target, name, require_value=False, argument_count=2)
         return call(*callback_actuals(call, result, extra))
 
     def omissions(bound, positions, count):
