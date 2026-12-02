@@ -86,6 +86,19 @@ def _source_frame(error, filename):
     return chosen
 
 
+def _registered_python_call(trace):
+    from yadinassi.types.values import HostFunction, _DIRECT_HOST_FUNCTION_CALL_CODE
+
+    while trace is not None:
+        frame = trace.tb_frame
+        if frame.f_code is _DIRECT_HOST_FUNCTION_CALL_CODE:
+            wrapper = frame.f_locals.get('self')
+            if type(wrapper) is HostFunction and getattr(wrapper, '_public_number_arguments', False) is True:
+                return True
+        trace = trace.tb_next
+    return False
+
+
 def _unbound_local_name(trace):
     if trace is None or trace.tb_next is not None:
         return None
@@ -127,6 +140,9 @@ def convert_error(error,filename,source,*,_context=None):
         return error
     chosen=_source_frame(error,filename)
     if chosen is None:return error
+    # A Python extension's NameError is not an undefined BSL name.
+    if isinstance(error, NameError) and _registered_python_call(chosen.tb_next):
+        return error
     # An uninitialized BSL local fails in the generated instruction itself.
     # Do not relabel an exception originating inside the embedding Python call.
     if isinstance(error,UnboundLocalError):

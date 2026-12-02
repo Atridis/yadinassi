@@ -73,6 +73,19 @@ A=ReadValues(3); R=Result(5);
         with self.assertRaisesRegex(NameError, 'host implementation bug'):
             vm.execute('Function F() Return HostFail(); EndFunction F();')
 
+    def test_registered_python_nameerror_keeps_identity_on_all_entry_routes(self):
+        for route in ('source', 'ast', 'prepared'):
+            with self.subTest(route=route):
+                vm = Interpreter(allow_extensions=True)
+                self.addCleanup(vm.close)
+                error = NameError('host implementation bug', name='HostVariable')
+                def fail():
+                    raise error
+                vm.register_function('HostFail', fail)
+                with self.assertRaises(NameError) as caught:
+                    self.run_source(vm, 'Result = HostFail();', route)
+                self.assertIs(caught.exception, error)
+
     def test_hidden_implicit_receiver_is_catchable_not_created(self):
         vm = Interpreter()
         vm.execute('''&AtServerNoContext
