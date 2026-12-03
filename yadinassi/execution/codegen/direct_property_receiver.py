@@ -262,12 +262,21 @@ def property_receiver(context, value, *, write=False, key=None):
         if isinstance(context, FormBoundary):
             context._check()
             return value
-        if (not write and isinstance(context, CatalogBoundary) and context.policy is None
+        if (isinstance(context, CatalogBoundary) and context.policy is None
                 and context.vm.allow_extensions and context.vm.database_context is None
                 and type(value._owner_ref) is ReferenceType):
-            # Passive item data remains readable after the list is freed.
-            # Lending an address still goes through the live-owner protocol.
+            # Passive fields are distinct from borrowing an address from the
+            # list. A Python RHS may close the VM before the later store.
             context._check_effect()
+            if write:
+                BSLValueListItem.get_member(value, key)
+                owner_ref = value._owner_ref
+                def store(item):
+                    context._check_effect()
+                    if value._owner_ref is not owner_ref:
+                        raise BoundaryViolation('ValueList item owner changed during assignment')
+                    BSLValueListItem.set_member(value, key, item)
+                return _BoundFieldWrite(store)
             return value
     if kind is BSLFixedStructure:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary

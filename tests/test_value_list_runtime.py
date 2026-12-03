@@ -82,6 +82,36 @@ class ValueListRuntimeTests(unittest.TestCase):
         self.assertIs(vm.execute('Inserted.Check'), False)
         self.assertEqual(vm.execute('Values.Count()'), 4)
 
+    def test_opt_in_direct_item_writes_use_canonical_fields_and_live_activation(self):
+        from contextlib import closing
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        with closing(Interpreter(allow_extensions=True)) as vm:
+            vm.execute('L=New ValueList; Item=L.Add(10,"old",False);')
+            item = vm.variables['item']
+            marks = []
+            vm.register_function('NextLabel', lambda: marks.append('label') or 'new')
+            plan = vm.prepare('Item.Представление=NextLabel(); Item.Check=True; Item.Value=22;')
+            vm.execute_prepared(plan)
+            self.assertEqual(marks, ['label'])
+            self.assertIs(vm.execute('L.Get(0)'), item)
+            self.assertEqual(vm.execute('Item.Presentation'), 'new')
+            self.assertIs(vm.execute('Item.Пометка'), True)
+            self.assertEqual(vm.execute('Item.Значение'), 22)
+            with self.assertRaises((BoundaryViolation, BSLError)):
+                vm.execute('Item.Unknown=NextLabel();')
+            self.assertEqual(marks, ['label'])
+
+            def close_now():
+                marks.append('closed')
+                vm.close()
+                return 'forbidden'
+            vm.register_function('CloseNow', close_now)
+            with self.assertRaises(BoundaryViolation):
+                vm.execute('Item.Presentation=CloseNow();')
+            self.assertEqual(marks, ['label', 'closed'])
+            self.assertEqual(item.presentation, 'new')
+
     def test_types_constructor_aliases_and_presentation(self):
         self.assertTrue(self.vm.execute('(TypeOf(values) = Type("СписокЗначений"))'))
         self.assertTrue(self.vm.execute('(TypeOf(first) = Type("ValueListItem"))'))

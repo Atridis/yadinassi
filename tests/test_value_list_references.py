@@ -318,13 +318,10 @@ class ValueListReferenceRuntimeTests(unittest.TestCase):
                         'other = owner.Add(20, "second", False);')
 
     def test_plain_prepared_reference_keeps_the_same_item_with_shared_weak_owner(self):
-        from yadinassi.collections.plain_value_list import PlainValueListItem
-
         item = self.vm.variables['item']
-        self.assertIs(type(item), PlainValueListItem)
-        self.assertIs(item._membership.owner(), self.vm.variables['owner'])
-        self.assertIs(item._membership, self.vm.variables['other']._membership)
-        self.assertFalse(hasattr(item, '__dict__'))
+        self.assertIs(type(item), BSLValueListItem)
+        self.assertIs(item._owner_ref(), self.vm.variables['owner'])
+        self.assertIs(self.vm.variables['other']._owner_ref(), item._owner_ref())
         self.vm.execute_prepared(self.vm.prepare(
             'Procedure Update(x, y) x = 83; Message(y); EndProcedure '
             'Update(owner.Get(0).Value, item.Значение);'))

@@ -3,7 +3,7 @@ import unittest
 import json
 from decimal import Decimal
 from yadinassi import Interpreter, BSLError
-from yadinassi.collections.plain_value_list import PlainValueList
+from yadinassi.collections.value_lists import BSLValueList
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 
 class DirectASTCanonicalConstructorTests(unittest.TestCase):
@@ -76,15 +76,18 @@ class DirectASTCanonicalConstructorTests(unittest.TestCase):
                 self.addCleanup(vm.close)
                 plan = vm.prepare(source)
                 generated = plan._plan.generated_source
-                if extensions:
-                    self.assertIn("resolve_service('new:valuelist', plain_value_list=True)()", generated)
-                else:
-                    self.assertIn('_PrivateValueList()', generated)
-                    self.assertNotIn('new:valuelist', generated)
+                self.assertIn("resolve_service('new:valuelist', require_value=True, argument_count=0)()",
+                              generated)
+                self.assertIn('t._bsl_proc_add(i)', generated)
+                self.assertNotIn('._check(', generated)
                 vm.execute_prepared(plan)
                 result = vm.variables['t']
-                self.assertIs(type(result), PlainValueList)
-                self.assertEqual([item[0] for item in result], [1, 2, 3])
+                self.assertIs(type(result), BSLValueList)
+                self.assertEqual([item.value for item in result], [1, 2, 3])
+                for target in ('"ValueList"', '"СписокЗначений"', 'Type("ValueList")'):
+                    vm.execute(f'Dynamic=New ({target}); Dynamic.Add(5);')
+                    self.assertIs(type(vm.variables['dynamic']), BSLValueList)
+                    self.assertEqual(vm.execute('Dynamic[0].Value'), 5)
 
     def test_constructor_argument_close_stops_following_effects(self):
         vm=self.vm();vm.register_function('Touch',vm.close)

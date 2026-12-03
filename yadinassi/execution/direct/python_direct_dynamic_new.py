@@ -10,12 +10,11 @@ BSLArray=_DIRECT_COLLECTION_CLASS_ABI[2][0]
 HostFunction=_DIRECT_COLLECTION_CLASS_ABI[3][0]
 BSLStructure=_STRUCTURE_ABI[1][0]
 BSLMap=_MAP_ABI[1][0]
-from yadinassi.collections.value_lists import BSLValueList
 
 _MAX_ARGUMENTS=1024
 _NATIVE={'array':BSLArray,'массив':BSLArray,
          'structure':BSLStructure,'структура':BSLStructure,
-         'map':BSLMap,'соответствие':BSLMap,'valuelist':BSLValueList,'списокзначений':BSLValueList}
+         'map':BSLMap,'соответствие':BSLMap}
 
 
 def _arguments(parameters):
@@ -74,9 +73,6 @@ def construct(context,target,parameters=None):
             if expected is BSLArray:
                 from yadinassi.execution.codegen.direct_resources import bounded_array
                 return bounded_array(*arguments)
-            if expected is BSLValueList:
-                from yadinassi.collections.plain_value_list import PlainValueList
-                return PlainValueList(*arguments)
             if expected is BSLStructure:
                 from yadinassi.execution.codegen.direct_structure import new_structure
                 return new_structure(*arguments)

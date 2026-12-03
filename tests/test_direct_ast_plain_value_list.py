@@ -2,7 +2,8 @@ import unittest
 from decimal import Decimal as D
 from unittest.mock import patch
 from yadinassi import Interpreter
-from yadinassi.collections.plain_value_list import PlainValueList,PlainValueListItem
+from yadinassi.collections.plain_value_list import PlainValueList
+from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 
 def entries(vm, name='L'):
@@ -16,11 +17,17 @@ class DirectPlainValueListTests(unittest.TestCase):
     def test_general_default_dynamic_and_four_fields(self):
         vm=self.vm(allow_extensions=True);vm.register_function('Input',lambda:D(7))
         vm.execute('L=New ValueList;Item=L.Add(Input(),"seven",True);Item.Presentation="changed";Item.Value=9;R=L.Get(0).Value;Text=Item.Presentation;N=L.Count();Found=L.FindByID(Item.GetID());')
-        self.assertIs(type(vm.variables['l']),PlainValueList)
-        item=vm.variables['item'];self.assertIs(type(item),PlainValueListItem)
-        self.assertEqual(list(item),[D(9),'changed',True,None]);self.assertEqual(vm.variables['r'],D(9));self.assertEqual(vm.variables['n'],D(1));self.assertIs(vm.variables['found'],item)
+        self.assertIs(type(vm.variables['l']), BSLValueList)
+        item = vm.variables['item']
+        self.assertIs(type(item), BSLValueListItem)
+        self.assertEqual([vm.execute('Item.' + field) for field in
+                          ('Value', 'Presentation', 'Check')], [D(9), 'changed', True])
+        self.assertEqual(vm.variables['r'], D(9))
+        self.assertEqual(vm.variables['n'], D(1))
+        self.assertIs(vm.variables['found'], item)
         vm.execute('Other=New("ValueList");Other.Add(4);S=Other[0].Value;')
-        self.assertIs(type(vm.variables['other']),PlainValueList);self.assertEqual(vm.variables['s'],D(4))
+        self.assertIs(type(vm.variables['other']), BSLValueList)
+        self.assertEqual(vm.variables['s'], D(4))
 
     def test_val_item_field_reads_use_live_slots_without_copyback(self):
         vm = self.vm(allow_extensions=True)
