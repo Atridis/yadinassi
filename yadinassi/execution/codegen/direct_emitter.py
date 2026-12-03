@@ -30,7 +30,7 @@ from .direct_boundaries import BoundaryViolation, _MISSING as _SERVICE_MISSING
 from yadinassi.execution.direct.python_direct_eval import bind_eval
 from yadinassi.execution.direct.python_direct_execute import FragmentScope, execute_fragment
 from yadinassi.types.values import HostFunction, Reference
-from .direct_scalar_semantics import (concatenate, decimal_sign, greater, greater_equal,
+from .direct_scalar_semantics import (concatenate, decimal_sign, extension_add, greater, greater_equal,
                                       less, less_equal, presentation, truth)
 from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.execution.direct.python_direct_numbers import _NEGATIVE_ZERO, divide, remainder, public_number
@@ -79,7 +79,7 @@ _OP = dict(_Truth=truth, _PublicNumber=public_number, _Divide=divide, _Remainder
            _IntegerType=int, _NegativeZero=_NEGATIVE_ZERO,
            _EqualArrays=equal_arrays, _UnequalArrays=unequal_arrays,
            _Less=less, _LessEqual=less_equal, _Greater=greater, _GreaterEqual=greater_equal, _ValueType=type,
-           _AdvanceFor=direct_flow_lowering.advance_for_counter, _GotoTransfer=direct_goto.GotoTransfer,_String=concatenate, _Missing=_MISSING, _OmittedRef=_OMITTED_REF, _ServiceMissing=_SERVICE_MISSING, _Unset=UNSET, _Map=PlainMap, _EmptyArray=PlainArray, _Nonconstructible=nonconstructible, _SelfRead=self_read, _SelfWrite=self_write, _SelfRef=self_reference,
+           _AdvanceFor=direct_flow_lowering.advance_for_counter, _GotoTransfer=direct_goto.GotoTransfer,_String=concatenate, _ExtensionAdd=extension_add, _Missing=_MISSING, _OmittedRef=_OMITTED_REF, _ServiceMissing=_SERVICE_MISSING, _Unset=UNSET, _Map=PlainMap, _EmptyArray=PlainArray, _Nonconstructible=nonconstructible, _SelfRead=self_read, _SelfWrite=self_write, _SelfRef=self_reference,
            _Recoverable=(ArithmeticError,TypeError,AttributeError,ValueError,IndexError,NameError,RecursionError,BSLRuntimeError),
            _Handled=handled_error, _Reraise=reraise_handled, _Raise=raise_error,
            _RaiseArity=raise_arity_error, _InvalidCallArity=_argument_count_error,
@@ -191,6 +191,7 @@ class Emit:
         self.ordinary_constructors=()
         self.tree_constructors=()
         self.host_extensions=False
+        self.python_functions=frozenset()
         self.named_services=frozenset()
         self.plain_calls=False
         self.plain_builtin_names=()
@@ -379,7 +380,11 @@ class Emit:
                     actuals=(literal(None) if type(arg) is b.OmittedArgument else self.expr(arg)
                              for arg in x.arguments)
                     return direct_scalar_lowering.builtin_result(key, call(self.plain_target(key),*actuals))
-                return self.service_call(c.name,x.arguments,want_value)
+                invocation = self.service_call(c.name, x.arguments, want_value)
+                if (key in self.python_functions and key not in self.persistent_services
+                        and key not in self.locals and not self.external(key)):
+                    invocation.bsl_python_result = True
+                return invocation
             return direct_object_lowering.member_call(self, x, c, want_value)
         raise PythonDirectUnsupported(f'clean emitter: {type(x).__name__}')
 
@@ -550,6 +555,10 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         if compiler.plain_calls:compiler.plain_builtin_names=vm._builtin_functions
         compiler.invocation_services=frozenset(getattr(vm,'_direct_invocation_ports',()))
         if compiler.host_extensions:
+            if not owned and not source_dispatch:
+                compiler.python_functions=frozenset(
+                    key for key, entry in vm.functions.items()
+                    if type(entry) is HostFunction and getattr(entry, '_public_number_arguments', False) is True)
             compiler.named_services=frozenset(vm.functions) | frozenset(getattr(vm,'_direct_routine_modules',()))
         # Runtime-recognized types include read-only types and bindings with
         # explicit diagnostics even when no callable constructor is registered.

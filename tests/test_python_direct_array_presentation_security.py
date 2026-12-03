@@ -65,6 +65,19 @@ class ArrayPresentationSecurityTests(unittest.TestCase):
         with self.assertRaises(BoundaryViolation):vm.execute('Message("type:"+CloseOwner());')
         self.assertEqual(output,['type:Массив'])
 
+    def test_extension_return_adaptation_is_local_to_the_left_operand(self):
+        seen = []
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.register_function('External', lambda: seen.append('left') or 'X')
+        vm.register_function('NumberFromPython', lambda: seen.append('right') or 7)
+        plan = vm.prepare('A=External()+NumberFromPython(); B=19+23;')
+        vm.execute_prepared(plan)
+        self.assertEqual(seen, ['left', 'right'])
+        self.assertEqual((vm.variables['a'], vm.variables['b']), ('X7', 42))
+        self.assertIn('b = 19 + 23', plan._plan.generated_source)
+        self.assertEqual(plan._plan.generated_source.count('_ExtensionAdd('), 1)
+
     def test_extension_string_and_numeric_addition_in_prepared_routines(self):
         source = '''
 Function AppendOne(Val Value)

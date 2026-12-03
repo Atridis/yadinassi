@@ -9,6 +9,7 @@ Python capabilities, not a sandbox.
 from dataclasses import dataclass, fields
 from copy import copy
 from decimal import Decimal, localcontext
+from functools import lru_cache
 from yadinassi.syntax import ast
 from yadinassi.types.errors import BSLError
 from yadinassi.types.values import HostFunction
@@ -399,25 +400,22 @@ def execute(vm,program,*,source_text=None,source_name=None,_prepared=None):
             vm._transaction_activation_allowed=previous_transactions
 
 
-def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=None):
+@lru_cache(maxsize=1)
+def _direct_boundary_type():
+    """Reuse the type, not the activation or its authorities."""
     from .python_direct_database import DATABASE_ROOT_NAMES, CatalogBoundary
     from .python_direct_live_metadata import LiveMetadataBoundary
     from .python_direct_detached_metadata import DetachedMetadataBoundary
-    database = vm.database_context
-    sqlite_attached=False
-    if database is not None:
-        from yadinassi.db.database_context import SQLiteDBContext
-        from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
-        sqlite_attached=type(database) is SQLiteDBContext and type(database.backend) is SQLiteCatalogBackend
     from .python_direct_services import ServicesBoundary
     from .python_direct_value_tree import ValueTreeBoundary
     from .python_direct_imports import ImportBoundary,check_live
     from yadinassi.execution.codegen.direct_boundaries import BoundaryContext,BoundaryViolation
     from yadinassi.execution import safe_mode
-    from yadinassi.db import source_transactions, database_transactions
+    from yadinassi.db import source_transactions
     from .python_direct_routines import bind_omissions, resolve as resolve_routine
     class DirectBoundary(ImportBoundary,ValueTreeBoundary,ServicesBoundary, LiveMetadataBoundary, DetachedMetadataBoundary, CatalogBoundary, BoundaryContext):
         def plain_callables(self,names):
+            vm = self._activation_vm
             from yadinassi.execution.codegen.direct_errors import plain_diagnostic_implementation
             from .python_direct_type_calls import implementation
             from .python_direct_numeric_calls import bit_implementation
@@ -428,7 +426,7 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
             targets=tuple(text_implementation(codec_implementation(bit_implementation(implementation(
                 plain_diagnostic_implementation(self,key,entries.get(key,missing))))))
                 for key in names)
-            if (_parent_check is None or vm.output is print
+            if (self._parent_check is None or vm.output is print
                     or not any(key in ('message', 'сообщить') for key in names)):
                 return targets
 
@@ -447,9 +445,10 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
                          for key,target in zip(names,targets))
 
         def current_module(self):
-            return vm._self_module
+            return self._activation_vm._self_module
 
         def character_namespace(self,key):
+            vm = self._activation_vm
             if key in vm.variables:return vm.variables[key]
             if key in self._services or key in getattr(vm,'_direct_routine_modules',{}):
                 return self.missing_value(key)
@@ -457,6 +456,7 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
             return CHARS
 
         def character_namespace_reference(self,key):
+            vm = self._activation_vm
             if key in vm.variables:
                 from yadinassi.execution.codegen.direct_live_state import source_reference
                 return source_reference(vm.variables,key)
@@ -464,15 +464,16 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
 
         def missing_value(self,name):
             key = name.casefold()
-            if key in getattr(vm,'_direct_routine_modules',{}):
+            if key in getattr(self._activation_vm,'_direct_routine_modules',{}):
                 from yadinassi.execution.codegen.direct_collections import _routine_value_error
                 return _routine_value_error(name)
-            if database is None and key in DATABASE_ROOT_NAMES:
+            if self._activation_database is None and key in DATABASE_ROOT_NAMES:
                 from yadinassi.db.database_context import require_database_context
                 require_database_context()
             return super().missing_value(name)
 
         def resolve_optional_service(self,name,*args,_non_name_actuals=(),**kwargs):
+            vm = self._activation_vm
             key=name.casefold()
             module=getattr(vm,'_direct_routine_modules',{}).get(key)
             if module is not None and key in module.server_names:
@@ -484,12 +485,13 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
                                            non_name_actuals=_non_name_actuals)
             if module is not None and key not in module.server_names and key not in module.dual_names:
                 bound=self.resolve_service(name,*args,_local_omissions=True,**kwargs)
-                if getattr(self.vm,'_direct_routine_modules',{}).get(key) is module:
+                if getattr(self._activation_vm,'_direct_routine_modules',{}).get(key) is module:
                     return bind_omissions(bound)
                 return bound
             return super().resolve_optional_service(name,*args,**kwargs)
 
         def _unregistered_service(self,name):
+            vm = self._activation_vm
             from .python_direct_names import NAMES
             key=name.casefold()
             if key in NAMES or key in vm.variables:
@@ -504,6 +506,7 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
             super()._unregistered_service(name)
 
         def resolve_service(self,name,*args,_non_name_actuals=(),_local_omissions=False,**kwargs):
+            vm = self._activation_vm
             modules=getattr(vm,'_direct_routine_modules',None)
             key=name.casefold()
             ports=getattr(vm,'_direct_invocation_ports',None)
@@ -546,17 +549,19 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
             super().leave()
             # Do not audit a normal light exit. A Python object supplied by
             # an embedding can still run code and close the interpreter.
-            if not self._verify_context and vm._family_closed:
+            if not self._verify_context and self._activation_vm._family_closed:
                 raise BoundaryViolation('python-direct interpreter was closed during execution')
 
         def _check_effect(self):
+            vm = self._activation_vm
+            database = self._activation_database
             if self._verify_context:
                 self._check()
                 return
             # Only the external effect's owning activation must still be live.
             # Its resource/receiver authorization is checked by the operation.
             self._check_lease()
-            if _parent_check is not None:_parent_check()
+            if self._parent_check is not None:self._parent_check()
             if vm._family_closed:
                 raise BoundaryViolation('python-direct interpreter was closed during execution')
             if (vm.database_context is not database or vm._configuration_runtime is not None
@@ -564,18 +569,20 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
                 raise BoundaryViolation('python-direct owner context changed during external operation')
             if database is not None:
                 from .python_direct_transactions import check as check_transaction
-                check_transaction(_transaction_owner,database)
+                check_transaction(self._activation_transaction_owner,database)
 
         _check_lent_reference=True
 
         def _check(self,*,_lent=None):
             super()._check()
+            vm = self._activation_vm
+            database = self._activation_database
             if _lent is not None:
                 from .python_direct_lent_refs import LendScope
                 if type(_lent) is not LendScope:
                     raise BoundaryViolation('invalid dual reference lend')
                 _lent.check(self)
-            if _parent_check is not None:_parent_check()
+            if self._parent_check is not None:self._parent_check()
             if self._import_check_required or vm.imports or vm._family_owner is not vm:
                 check_live(vm)
                 self._import_check_required=True
@@ -586,33 +593,56 @@ def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=N
                     or vm.execution_context!='client'
                     or safe_mode._CURRENT.get() is not None
                     or source_transactions._current.get() is not None
-                    or (_async_guard is None and (vm._scheduler.is_active or vm._scheduler.pending))):
+                    or (self._async_guard is None and (vm._scheduler.is_active or vm._scheduler.pending))):
                 raise BoundaryViolation('python-direct restricted context changed at a host boundary')
-            if _async_guard is not None:_async_guard()
+            if self._async_guard is not None:self._async_guard()
             from .python_direct_transactions import check as check_transaction
-            check_transaction(_transaction_owner,database)
+            check_transaction(self._activation_transaction_owner,database)
+    return DirectBoundary
+
+
+@lru_cache(maxsize=1)
+def _async_boundary_type():
+    from .python_direct_async import promise_opaque
+
+    class AsyncBoundary(_direct_boundary_type()):
+        def _check_effect(self):
+            super()._check_effect()
+            if not self._verify_context:
+                self._async_guard()
+
+        def get_member(self, value, name):
+            promise_opaque(value)
+            return super().get_member(value, name)
+
+        def resolve_member(self, value, name):
+            promise_opaque(value)
+            return super().resolve_member(value, name)
+
+    return AsyncBoundary
+
+
+def make_boundary(vm,*,_parent_check=None,_transaction_owner=None,_async_guard=None):
+    database = vm.database_context
+    sqlite_attached=False
+    if database is not None:
+        from yadinassi.db.database_context import SQLiteDBContext
+        from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
+        sqlite_attached=type(database) is SQLiteDBContext and type(database.backend) is SQLiteCatalogBackend
     # The live registry is assigned below; a normalized throwaway copy grants
     # nothing and must not be rebuilt on every invocation.
     if _async_guard is None:
-        context=DirectBoundary()
+        context = _direct_boundary_type()()
     else:
-        from .python_direct_async import bind_context, promise_opaque
-        class AsyncBoundary(DirectBoundary):
-            def _check_effect(self):
-                super()._check_effect()
-                if not self._verify_context:_async_guard()
-
-            def get_member(self,value,name):
-                promise_opaque(value)
-                return super().get_member(value,name)
-
-            def resolve_member(self,value,name):
-                promise_opaque(value)
-                return super().resolve_member(value,name)
-
-        context=AsyncBoundary()
-        bind_context(context,vm)
-    context.vm=vm
+        from .python_direct_async import bind_context
+        context = _async_boundary_type()()
+        bind_context(context, vm)
+    context.vm = vm
+    context._activation_vm = vm
+    context._activation_database = database
+    context._activation_transaction_owner = _transaction_owner
+    context._parent_check = _parent_check
+    context._async_guard = _async_guard
     context._verify_context=(vm.allow_extensions or _parent_check is not None
                              or (database is not None and not sqlite_attached))
     # Attaching an ordinary SQLite database is not a host crossing. Runtime

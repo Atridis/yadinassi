@@ -16,6 +16,31 @@ class BoundarySetupTests(unittest.TestCase):
         with patch.object(python_direct,'make_boundary',factory):vm.execute_prepared(plan)
         self.assertEqual(len(created),1);self.assertIs(created[0]._services,vm.functions)
         self.assertEqual(vm.variables['r'],Decimal(3))
+    def test_shared_boundary_class_keeps_independent_owner_leases(self):
+        first = Interpreter()
+        second = Interpreter()
+        self.addCleanup(first.close)
+        self.addCleanup(second.close)
+        seen = []
+        left = python_direct.make_boundary(first, _parent_check=lambda: seen.append('left'))
+        right = python_direct.make_boundary(second, _parent_check=lambda: seen.append('right'))
+        self.assertIs(type(left), type(right))
+        self.assertIsNot(left, right)
+        left.enter()
+        right.enter()
+        seen.clear()
+        try:
+            left._check_effect()
+            right._check_effect()
+            left.revoke()
+            with self.assertRaises(BoundaryViolation):
+                left._check_effect()
+            right._check_effect()
+            self.assertEqual(seen, ['left', 'right', 'right'])
+        finally:
+            right.leave()
+            left.leave()
+
     def test_failure_before_context_restores_active_flag(self):
         vm=Interpreter();self.addCleanup(vm.close)
         plan=vm.prepare_program(parse('R=3;'))

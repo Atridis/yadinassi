@@ -74,6 +74,11 @@ def _text_suffix(node):
 
 
 def binary(operator, left, right):
+    # test_operand_order_and_close_are_preserved: a registered Python
+    # function can produce a String at this exact addition. It still uses
+    # BSL presentation, without changing other additions in the routine.
+    if operator == '+' and getattr(left, 'bsl_python_result', False):
+        return call('_ExtensionAdd', left, right)
     if operator == '+' and _text_literal(left) and _text_literal(right):
         # Raw UTF-16 code units are accepted in source strings. Only those
         # literals need the string adapter; ordinary pairs stay Python +.

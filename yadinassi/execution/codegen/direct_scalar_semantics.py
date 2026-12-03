@@ -162,6 +162,10 @@ def concatenate(left, right):
 
 
 
+def extension_add(left, right):
+    return concatenate(left, right) if type(left) is str else left + right
+
+
 # Only the exact string pair changes how Python orders the operands.
 def less(left, right):
     if type(left) is str and type(right) is str:
