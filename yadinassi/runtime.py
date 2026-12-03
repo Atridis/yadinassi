@@ -118,17 +118,22 @@ class _Module:
             name, require_value = slot[10:], False
         else:
             raise AttributeError(slot)
-        # A computed module receiver uses the same export lease as an import.
+        # A computed module receiver follows its existing export route.
         # No ordinary object or native method goes through this path.
         from .execution.codegen.native_targets import current_resource_boundary
         from .execution.direct.python_direct_imports import ImportBoundary
         boundary = current_resource_boundary()
-        if not isinstance(boundary, ImportBoundary):
-            raise AttributeError(slot)
-        if not boundary.vm._has_module_context:
-            raise ValueError('Подпрограмма без контекста не может вызывать контекстную подпрограмму')
-        return boundary.resolve_public_module_call(
-            self, name, require_value=require_value, argument_count=None)
+        if isinstance(boundary, ImportBoundary):
+            if not boundary.vm._has_module_context:
+                raise ValueError('Подпрограмма без контекста не может вызывать контекстную подпрограмму')
+            return boundary.resolve_public_module_call(
+                self, name, require_value=require_value, argument_count=None)
+        if boundary is None:
+            from .execution.codegen.direct_boundaries import SOURCE_FRAME
+            source = SOURCE_FRAME.get()
+            if source is not None:
+                return source.resolve_source_member(self, name, require_value=require_value)
+        raise AttributeError(slot)
 
     def get_member(self, name: str) -> object:
         key = name.casefold()

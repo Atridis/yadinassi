@@ -536,7 +536,6 @@ def _row_cells(state,data):
     # Seal all keys before lookup, including an exact canonical column's
     # identity hash. Only the reached row's dictionary is inspected.
     cells=data['cells']
-    if len(cells)>state[-1]['_MAX_COLUMNS']:raise BoundaryViolation('ValueTree cell budget changed')
     for column in cells:_column_state(state[0],column)
     return cells
 
@@ -578,7 +577,8 @@ def _structural_member(boundary,value,kind,key,name):
     data=_row_state(state,value)
     parent_collection=_rows_state(state,data['collection'])
     if parent_collection is _READ_UNAVAILABLE:return _READ_UNAVAILABLE
-    cells=_row_cells(state,data)
+    if len(data['cells'])>state[-1]['_MAX_COLUMNS']:
+        raise BoundaryViolation('ValueTree cell budget changed')
     if data['_deleted']:raise ValueError(_DELETED_ROW)
     if key in ('rows','строки'):
         child=data['rows']
@@ -589,7 +589,7 @@ def _structural_member(boundary,value,kind,key,name):
         return child
     if key in ('parent','родитель'):return data['parent']
     _read_methods(_COLUMNS,'get_index','find')
-    return cells[_named_column(root,column_data['items'],name)]
+    return _row_cells(state,data)[_named_column(root,column_data['items'],name)]
 
 
 def read_tree_property(boundary, value, name):

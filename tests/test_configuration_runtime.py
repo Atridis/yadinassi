@@ -197,9 +197,20 @@ class ConfiguredCallsTests(unittest.TestCase):
         self.assertEqual(output, [])
 
     def test_stored_receiver_eval_and_identity(self):
-        app, output = self.source_app()
-        app.interpreter.execute('M=Eval("Tools"); Message(M=Tools); Message(M.Double(3));')
-        self.assertEqual(output, ['Да', '6'])
+        source = ('Function Double(Val X) Export Return X*2; EndFunction\n'
+                  'Procedure Show(Val X) Export Message(X); EndProcedure\n'
+                  'Procedure Hidden(Val X) Message("hidden"); EndProcedure')
+        app, output = self.source_app([('Tools', source, {}), ('Gateway', source, SERVER)],
+            'Function Effect() Message("argument"); Return 1; EndFunction')
+        vm = app.interpreter
+        vm.execute('M=Eval("Tools"); S=Eval("Gateway"); Message(M=Tools); Message(S=Gateway);')
+        vm.execute('Message(M.Double(3)); M.Show(4); Message(S.Double(5)); S.Show(6);')
+        self.assertEqual(output, ['Да', 'Да', '6', '4', '10', '6'])
+        for expression in ('M.Hidden(Effect());', 'Message(M.Show(Effect()));',
+                           'Message(S.Show(Effect()));'):
+            with self.subTest(expression=expression), self.assertRaises(BSLError):
+                vm.execute(expression)
+        self.assertEqual(output, ['Да', 'Да', '6', '4', '10', '6'])
 
     def test_callback_by_receiver_and_string(self):
         source = 'Function Done(Val Result, Val Extra) Export Return Result+Extra; EndFunction'

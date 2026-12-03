@@ -598,6 +598,8 @@ class DirectValueTreeTests(unittest.TestCase):
         second = tree.rows.add()
         iterate = vm.prepare('For Each Item In T.Rows Do Last = Item; EndDo;')
         positional = vm.prepare('T.Rows.Get(0)')
+        vm.execute('First = T.Rows.Get(0); Child = First.Rows.Add();')
+        columns_independent = vm.prepare('Children = First.Rows; Parent = Child.Parent;')
         codes = {bridge._row_cells.__code__, bridge._column_state.__code__}
         checks = []
 
@@ -610,9 +612,12 @@ class DirectValueTreeTests(unittest.TestCase):
         try:
             vm.execute_prepared(iterate)
             self.assertIs(vm.execute_prepared(positional), first)
+            vm.execute_prepared(columns_independent)
         finally:
             sys.setprofile(previous)
         self.assertIs(vm.variables['last'], second)
+        self.assertIs(vm.variables['children'], first.rows)
+        self.assertIs(vm.variables['parent'], first)
         self.assertEqual(checks, [])
 
     def test_structurally_returned_row_still_checks_cells_before_read(self):
