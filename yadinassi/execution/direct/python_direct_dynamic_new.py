@@ -61,8 +61,14 @@ def construct(context,target,parameters=None):
     key=name.casefold()
     from .python_direct_services import ORDINARY_CONSTRUCTORS
     from .python_direct_value_tree import CONSTRUCTOR_NAMES as TREE_NAMES
-    if key not in _NATIVE and key not in ORDINARY_CONSTRUCTORS and key not in TREE_NAMES and key not in ('uuid','уникальныйидентификатор'):
-        raise ValueError('Тип не определен или не имеет direct конструктора: '+name)
+    from yadinassi.db.query.queries import QUERY_CONSTRUCTOR_NAMES
+    if (key not in _NATIVE and key not in ORDINARY_CONSTRUCTORS and key not in TREE_NAMES
+            and key not in QUERY_CONSTRUCTOR_NAMES and key not in ('uuid','уникальныйидентификатор')):
+        # Opted-in factories use the same resolver as static New. Merely
+        # placing a callable in the host namespace is not a registration.
+        factory = vm.types.get(key) if vm.allow_extensions and type(target) is str else None
+        if type(factory) is not HostFunction or getattr(factory, '_python_extension_factory', False) is not True:
+            raise ValueError('Тип не определен или не имеет direct конструктора: '+name)
     arguments=_arguments(parameters)
     expected=_NATIVE.get(key)
     if expected is not None:

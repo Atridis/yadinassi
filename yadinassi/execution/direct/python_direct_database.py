@@ -29,6 +29,7 @@ from yadinassi.collections.structures import BSLStructure, BSLFixedStructure, BS
 from yadinassi.types.values import HostFunction, BSLArray, BSLFixedArray
 from yadinassi.temporal.dates import _DIRECT_EQUALITY_DATE_STATE
 from decimal import Decimal
+from types import MethodType
 from .python_direct_xml_ownership import reject_source_owned as _reject_source_xml
 from yadinassi.formats.xml.dom_io import BSLDOMBuilder, BSLDOMWriter
 from yadinassi.formats.xml.xml_processing import XML_STRING_PROCESSING, delete_disallowed_xml_characters
@@ -53,7 +54,7 @@ from .python_direct_names import (CHARS_ALIASES, NAMES as SYSTEM_NAMES, VALUE_ID
     ITERABLE_IDS, OPAQUE_ENUM_IDS, FIELD_ONLY_NAMESPACE_IDS, METHODLESS_NAMESPACE_IDS)
 from yadinassi.configuration.metadata import (BSLMetadata, BSLCatalogMetadataCollection, BSLCatalogMetadata,
     BSLInformationRegisterMetadata, BSLInformationRegisterMetadataCollection)
-from yadinassi.db.query.queries import BSLQuery, BSLQueryResult, BSLQueryResultSelection
+from yadinassi.db.query.queries import BSLQuery, BSLQueryResult, BSLQueryResultSelection, QUERY_CONSTRUCTOR_SERVICES
 from yadinassi.db.query.query_packages import BSLTempTablesManager
 from yadinassi.collections.value_tables import (BSLValueTable, BSLValueTableRow, BSLCollectionIndex, BSLCollectionIndexes,
                            BSLValueTableColumn, BSLValueTableColumnCollection, _DIRECT_ITERATION_TYPES)
@@ -259,12 +260,26 @@ class CatalogBoundary:
         return super().resolve_callable(value,require_value=require_value,allow_references=allow_references,_extension_value=_extension_value)
 
     def resolve_service(self,name,*args,**kwargs):
-        if name.casefold() in ('new:query','new:запрос'):
+        key = name.casefold()
+        if key in QUERY_CONSTRUCTOR_SERVICES:
+            from yadinassi.runtime import _DIRECT_QUERY_FACTORY_ABI
             self._check_effect()
-            function=self.vm.types.get(name.split(':',1)[1].casefold())
-            if type(function) is not HostFunction:
+            registry = self.vm.types
+            alias = key[4:]
+            function = registry.get(alias)
+            factory = function.function if type(function) is HostFunction else None
+            if (type(factory) is not MethodType or factory.__self__ is not self.vm
+                    or factory.__func__ is not _DIRECT_QUERY_FACTORY_ABI):
                 raise BoundaryViolation('query constructor requires canonical registration')
-            return super().resolve_callable(function)
+            bound = super().resolve_callable(function)
+            if not self.vm.allow_extensions:
+                return bound
+            def build(*actuals):
+                if (self.vm.types is not registry or registry.get(alias) is not function
+                        or function.function is not factory):
+                    raise BoundaryViolation('query constructor changed during argument evaluation')
+                return bound(*actuals)
+            return build
         return super().resolve_service(name,*args,**kwargs)
 
     def external_get(self,name):

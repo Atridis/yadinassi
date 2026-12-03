@@ -92,6 +92,61 @@ class Case:
     operations: int = 1
 
 
+class _ReferenceRow:
+    __slots__ = ('schema', 'cells')
+
+    def __init__(self, schema):
+        self.schema = schema
+        self.cells = [None] * len(schema)
+
+    def set_member(self, name, value):
+        self.cells[self.schema[name]] = value
+
+    def get_member(self, name):
+        return self.cells[self.schema[name]]
+
+
+class _ReferenceTable:
+    __slots__ = ('schema', 'rows')
+
+    def __init__(self):
+        self.schema = {}
+        self.rows = []
+
+    def add_column(self, name):
+        self.schema[name] = len(self.schema)
+
+    def add(self):
+        row = _ReferenceRow(self.schema)
+        self.rows.append(row)
+        return row
+
+    def get(self, index):
+        return self.rows[index]
+
+
+class _ReferenceListItem:
+    __slots__ = ('value',)
+
+    def __init__(self, value):
+        self.value = value
+
+
+class _ReferenceList:
+    __slots__ = ('items',)
+
+    def __init__(self):
+        self.items = []
+
+    def add(self, value):
+        item = _ReferenceListItem(value)
+        self.items.append(item)
+        return item
+
+    def get(self, index):
+        return self.items[index]
+
+
 def optional_xml_constructor(case, error):
     # Only this known missing capability may become N/A, not arbitrary regressions.
     return (case.allow_unsupported and case.name == 'xml.roundtrip'
@@ -180,11 +235,18 @@ def make_case(name, n, route, stack, *, catalog_rows=32):
             return result
         source = f'S=New Structure("Value",0);R=0;For I=0 To {n-1} Do S.Value=I;R=R+S.Value;EndDo;'
     elif name in ('valuetable.build_scan', 'valuelist.build_scan'):
-        def native():
-            values = [{'n': D(i)} for i in range(n)]
-            observed['python'] = values
-            return sum((row['n'] for row in values), D(0))
+        case.notes = 'Python builds and reads matching lightweight row/item objects with integer loops.'
         if name.startswith('valuetable'):
+            def native():
+                table = _ReferenceTable()
+                table.add_column('N')
+                for i in range(n):
+                    table.add().set_member('N', i)
+                result = 0
+                for i in range(n):
+                    result += table.get(i).get_member('N')
+                observed['python'] = table
+                return D(result)
             def classes():
                 table = BSLValueTable(); table.columns.add('N')
                 for i in range(n): table.add().set_member('N', D(i))
@@ -192,6 +254,15 @@ def make_case(name, n, route, stack, *, catalog_rows=32):
                 return sum((table.get(D(i)).get_member('N') for i in range(n)), D(0))
             source = f'T=New ValueTable;T.Columns.Add("N");For I=0 To {n-1} Do Row=T.Add();Row.N=I;EndDo;R=0;For I=0 To {n-1} Do R=R+T.Get(I).N;EndDo;'
         else:
+            def native():
+                values = _ReferenceList()
+                for i in range(n):
+                    values.add(i)
+                result = 0
+                for i in range(n):
+                    result += values.get(i).value
+                observed['python'] = values
+                return D(result)
             def classes():
                 values = BSLValueList()
                 for i in range(n): values.add(D(i))
@@ -449,7 +520,19 @@ def make_case(name, n, route, stack, *, catalog_rows=32):
     if name in ('valuetable.build_scan', 'valuelist.build_scan'):
         field = 'N' if name.startswith('valuetable') else 'Value'
         expected_values = [D(i) for i in range(n)]
-        case.checks['python'] = lambda: exact([row['n'] for row in observed['python']], expected_values)
+        def check_native():
+            value = observed['python']
+            if name.startswith('valuetable'):
+                exact(value.schema, {'N': 0})
+                exact(len(value.rows), n)
+                if any(row.schema is not value.schema for row in value.rows):
+                    raise AssertionError('reference rows must share their schema')
+                actual = [value.get(i).get_member(field) for i in range(n)]
+            else:
+                exact(len(value.items), n)
+                actual = [value.get(i).value for i in range(n)]
+            exact(actual, list(range(n)))
+        case.checks['python'] = check_native
         def check_collection(value):
             exact(D(len(value.rows)) if name.startswith('valuetable') else value.count(), D(n))
             exact([value.get(D(i)).get_member(field) for i in range(n)], expected_values)

@@ -23,6 +23,7 @@ from yadinassi.formats.json.json_processing import BSLJSONReader, BSLJSONWriter,
 from . import python_direct_json_memory as json_memory
 from yadinassi.types.values import HostFunction, BSLFixedArray, NULL, _DIRECT_TO_STRING_ABI
 from yadinassi.db.query.query_packages import BSLTempTablesManager, TEMP_TABLE_MANAGER_NAMES
+from yadinassi.db.query.queries import QUERY_CONSTRUCTOR_SERVICES
 from yadinassi.collections.structures import BSLFixedStructure
 from yadinassi.collections.maps import BSLFixedMap
 from . import python_direct_fixed as fixed
@@ -665,7 +666,7 @@ class ServicesBoundary:
                     if self._verify_context:self._check()
             if kwargs.get('allow_references',False):serialize.requires_reference=lambda index:index in function.reference_parameters
             return serialize
-        if key.startswith('new:') and self.vm.allow_extensions:
+        if key.startswith('new:') and self.vm.allow_extensions and key not in QUERY_CONSTRUCTOR_SERVICES:
             alias = key[4:]
             registry = self.vm.types
             factory = registry.get(alias)

@@ -29,6 +29,9 @@ from yadinassi.types.type_descriptions import BSLTypeDescription, _query_nullabl
 from yadinassi.types.type_qualifiers import (BSLStringQualifiers, BSLNumberQualifiers,
                               BSLDateQualifiers, BSLAllowedSign, BSLAllowedLength, BSLDateFractions)
 
+QUERY_CONSTRUCTOR_NAMES = ('query', 'запрос')
+QUERY_CONSTRUCTOR_SERVICES = tuple('new:' + name for name in QUERY_CONSTRUCTOR_NAMES)
+
 _MAX_PARAMETERS = 128
 _MAX_CELLS = 100000
 _MAX_RESULT_TEXT = 8000000

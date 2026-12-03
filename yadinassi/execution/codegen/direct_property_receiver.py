@@ -123,7 +123,7 @@ _FORM_PROPERTY_TYPES = frozenset(map(id, (
 
 _LOCAL_PROPERTY_TYPES = frozenset(map(id, (
     BSLValueTable, BSLValueTableColumnCollection, BSLValueTableColumn,
-    BSLValueTableRow, BSLFixedStructure, BSLStructure, BSLValueListItem,
+    BSLFixedStructure, BSLStructure,
     BSLSortDirections,
     BSLJSONSerializerSettings,
     BSLTypeDescription,
@@ -156,6 +156,10 @@ def _explicit_sqlite_extension(context):
 def property_receiver(context, value, *, write=False, key=None):
     kind = type(value)
     if kind is _DirectStructure:
+        return value
+    # The two row/item types already return the receiver unchanged in the
+    # local property lane. Do it before checking unrelated runtime classes.
+    if (kind is BSLValueTableRow or kind is BSLValueListItem) and getattr(context, '_verify_context', True) is False:
         return value
     if value is None or value is NULL:
         raise ValueError("Значение не является значением объектного типа")

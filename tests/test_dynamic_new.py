@@ -41,11 +41,11 @@ class DynamicNewTests(unittest.TestCase):
                               BSLType.UUID, BSLType.TEXT_DOCUMENT, BSLType.JSON_READER,
                               BSLType.JSON_WRITER, BSLType.JSON_WRITER_SETTINGS,
                               BSLType.TEXT_READER, BSLType.TEXT_WRITER, BSLType.MEMORY_STREAM,
-                              BSLType.XDTO_FACTORY, BSLType.ZIP_READER, BSLType.ZIP_WRITER, BSLType.DOM_BUILDER, BSLType.DOM_WRITER,
+                              BSLType.ZIP_READER, BSLType.ZIP_WRITER, BSLType.DOM_BUILDER, BSLType.DOM_WRITER,
                               BSLType.XML_READER, BSLType.XML_WRITER,
                               BSLType.XML_READER_SETTINGS, BSLType.XML_WRITER_SETTINGS):
                 self.assertEqual(self.vm.execute('TypeOf(New(kind))'), value_type)
-            else:  # FixedArray/FixedMap need arguments; other scalar types have no factory.
+            else:  # Includes configuration-only XDTOFactory and types requiring arguments.
                 with self.assertRaises(BSLError):
                     self.vm.execute('New(kind)')
 
@@ -241,7 +241,22 @@ class DynamicNewTests(unittest.TestCase):
         self.assertEqual(self.vm.execute('New("фАБРИКА")'), 'made')
         self.vm.execute('args = New Array; args.Add("Я😀"); args.Add(7);')
         self.assertEqual(self.vm.execute('New("Factory", args)'), 'made')
-        self.assertEqual(calls, [(), ('Я😀', Decimal(7))])
+        self.assertEqual(self.vm.execute('New Фабрика("Я😀", 7)'), 'made')
+        self.assertEqual(calls, [(), ('Я😀', Decimal(7)), ('Я😀', Decimal(7))])
+
+    def test_query_constructors_share_live_owner_for_static_dynamic_and_type(self):
+        for flag in (False, True):
+            vm = Interpreter(allow_extensions=flag)
+            self.addCleanup(vm.close)
+            vm.execute('Params=New Array; Params.Add("SELECT 1 AS N");')
+            for source in ('New Query("SELECT 1 AS N")',
+                           'New("Запрос", Params)', 'New(Type("Query"), Params)'):
+                with self.subTest(extensions=flag, source=source):
+                    vm.execute('Q=' + source + ';')
+                    query = vm.variables['q']
+                    self.assertIs(vm.execute('TypeOf(Q)'), BSLType.QUERY)
+                    self.assertIs(query._catalogs, vm._catalogs)
+                    self.assertEqual(query.get_member('Text'), 'SELECT 1 AS N')
 
     def test_constructor_resource_limits_are_shared_with_static_form(self):
         self.vm.execute('args = New Array; args.Add(1000001);')

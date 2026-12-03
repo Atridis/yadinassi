@@ -129,6 +129,30 @@ class ExtendedReferenceTests(unittest.TestCase):
                 self.assertTrue(directories)
                 self.assertTrue(all(not path.exists() for path in directories))
 
+    def test_collection_references_check_order_not_just_sum(self):
+        with ExitStack() as stack:
+            table = bench.make_case('valuetable.build_scan', 3, 'prepared', stack)
+            original = bench._ReferenceRow.set_member
+
+            def reverse_row(row, name, value):
+                return original(row, name, 2 - value)
+
+            with patch.object(bench._ReferenceRow, 'set_member', reverse_row):
+                self.assertEqual(table.runs['python'](), table.expected)
+            with self.assertRaises(AssertionError):
+                bench.validate(table, 'python', table.expected)
+
+            values = bench.make_case('valuelist.build_scan', 3, 'prepared', stack)
+            original = bench._ReferenceListItem.__init__
+
+            def reverse_item(item, value):
+                original(item, 2 - value)
+
+            with patch.object(bench._ReferenceListItem, '__init__', reverse_item):
+                self.assertEqual(values.runs['python'](), values.expected)
+            with self.assertRaises(AssertionError):
+                bench.validate(values, 'python', values.expected)
+
     def test_json_checks_actual_decoded_payload(self):
         for name in ('json.roundtrip','json.streaming_roundtrip'):
             for route in ('default','prepared'):

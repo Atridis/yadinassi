@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from yadinassi import Interpreter, BSLError
-from yadinassi.types.values import BSLArray, BSLType
+from yadinassi.types.values import BSLArray, BSLType, HostFunction
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.syntax.parser import parse
 from yadinassi.execution.codegen.direct_structure import _DirectStructure
@@ -98,12 +98,23 @@ class DirectDynamicNewTests(unittest.TestCase):
     def test_unknown_registered_factories_and_replacements_are_not_grants(self):
         vm=self.vm(allow_extensions=True);effects=[]
         factory=lambda *args:effects.append('factory')
-        vm.register_type('Arbitrary',factory)
-        for name in ('Arbitrary','JSONReader','Array','UUID','Query'):
+        vm.types['arbitrary'] = HostFunction('Arbitrary', factory)
+        with self.assertRaises(BSLError):
+            vm.execute('New("Arbitrary")')
+        self.assertEqual(effects, [])
+        vm.register_type('Arbitrary', factory)
+        vm.execute('New("Arbitrary");')
+        self.assertEqual(effects, ['factory'])
+        effects.clear()
+        for name in ('JSONReader','Array','UUID','Query'):
             with self.subTest(name=name):
-                vm.register_type(name,factory)
-                with self.assertRaises((BSLError,BoundaryViolation)):vm.execute('New("'+name+'")')
-                self.assertEqual(effects,[])
+                vm.register_type(name, factory)
+                with self.assertRaises((BSLError, BoundaryViolation)):
+                    vm.execute('New("' + name + '")')
+                self.assertEqual(effects, [])
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('New Query')
+        self.assertEqual(effects, [])
 
     def test_parameter_effect_updates_live_registry_before_admission(self):
         vm=self.vm(allow_extensions=True);effects=[]
@@ -112,6 +123,21 @@ class DirectDynamicNewTests(unittest.TestCase):
         vm.register_function('Replace',replace)
         with self.assertRaises(BoundaryViolation):vm.execute('New("Array",Replace())')
         self.assertEqual(effects,['params'])
+
+    def test_static_query_factory_is_still_canonical_after_extension_actual(self):
+        vm = self.vm(allow_extensions=True)
+        effects = []
+
+        def replace():
+            effects.append('argument')
+            vm.types['query'].function = lambda *args: effects.append('replacement')
+            return 'SELECT 1 AS N'
+
+        vm.register_function('Replace', replace)
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('Q=New Query(Replace());')
+        self.assertEqual(effects, ['argument'])
+        self.assertNotIn('q', vm.variables)
 
     def test_owner_revocation_and_constructor_failure_preserve_target(self):
         vm=self.vm(allow_extensions=True);vm.execute('Saved=7;')
