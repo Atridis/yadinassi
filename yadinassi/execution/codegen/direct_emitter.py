@@ -245,7 +245,9 @@ class Emit:
         if type(value) is Decimal:
             if value.as_tuple().exponent==0 and not (value.is_zero() and value.is_signed()):
                 return literal(int(value))
-            return self.opaque(value)
+            node = self.opaque(value)
+            node.bsl_decimal_literal = True
+            return node
         if type(value) in (bool,str,type(None)):
             return literal(value)
         return self.opaque(value)

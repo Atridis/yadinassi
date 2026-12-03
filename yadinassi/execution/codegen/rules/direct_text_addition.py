@@ -3,7 +3,7 @@ import ast as p
 
 from yadinassi.text.strings import _WHITESPACE
 from ..direct_python_ast import call
-from .direct_scalar_lowering import _SURROGATE
+from .direct_scalar_lowering import _SURROGATE, scalar_literal_addend
 
 
 _TEXT = object()
@@ -59,7 +59,8 @@ def apply(statements, facts):
         fact = frozenset(key for key, is_text in fields.items() if is_text)
     elif type(value) is p.BinOp and type(value.op) is p.Add:
         left, right = value.left, value.right
-        simple_right = type(right) in (p.Constant, p.Name)
+        literal_addend = scalar_literal_addend(right)
+        simple_right = type(right) in (p.Constant, p.Name) or literal_addend
         left_fact = facts.get(left.id) if type(left) is p.Name else None
         if left_fact is _TEXT and (
                 type(right) is p.Name and facts.get(right.id) is _TEXT
@@ -68,7 +69,7 @@ def apply(statements, facts):
             fact = _TEXT
         elif (_field_is_text(left, facts)
                 or simple_right and (left_fact is _TEXT or left_fact is _UTF16_TEXT)
-                or left_fact is _BUILTIN_TEXT and type(right) is p.Constant and type(right.value) is int):
+                or left_fact is _BUILTIN_TEXT and literal_addend):
             assignment.value = p.copy_location(call('_String', left, right), value)
             if not simple_right:
                 facts.clear()  # The RHS may have effects after the left read.

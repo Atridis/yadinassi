@@ -292,6 +292,10 @@ def to_string(value: object) -> str:
     if isinstance(value, bool):
         return "Да" if value else "Нет"
     if kind is int:
+        # A machine-sized whole number needs grouping, not Decimal
+        # normalization. Keep large integers on the existing bounded path.
+        if value.bit_length() <= 64:
+            return format(value, ",d").replace(",", "\u00a0")
         value = Decimal(value)
     if isinstance(value, Decimal):
         if value.is_zero():

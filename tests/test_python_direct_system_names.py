@@ -5,7 +5,6 @@ import unittest
 from yadinassi import Interpreter
 from yadinassi.types.errors import BSLRuntimeError
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
-from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.execution.direct.python_direct_names import NAMES
 from yadinassi.collections.search_directions import BSLSearchDirections, SEARCH_DIRECTIONS
 
@@ -38,11 +37,19 @@ class DirectSystemNamesTests(unittest.TestCase):
         self.assertEqual(Interpreter().execute('Chars.LF'), '\n')
 
     def test_namespace_rebinding_is_explicitly_unsupported(self):
-        for source in ('Chars=1;', 'Var Chars; Chars=1;',
-                       'Function Read() Chars=1; Return Chars; EndFunction R=Read();',
-                       'Function Chars() Return 1; EndFunction R=Chars();'):
-            with self.subTest(source=source), self.assertRaises((BSLRuntimeError, PythonDirectUnsupported)):
-                Interpreter().execute(source)
+        # The system object is immutable; assigning a variable with the same
+        # name shadows that spelling, not the independent bilingual alias.
+        for source, local in (('Chars=1; R=Chars;', True),
+                              ('Var Chars; Chars=1; R=Chars;', True),
+                              ('Function Read() Chars=1; Return Chars; EndFunction R=Read();', False),
+                              ('Function Chars() Return 1; EndFunction R=Chars();', False)):
+            with self.subTest(source=source):
+                vm = Interpreter()
+                self.addCleanup(vm.close)
+                vm.execute(source)
+                self.assertEqual(vm.variables['r'], 1)
+                self.assertEqual('chars' in vm.variables, local)
+                self.assertEqual(vm.execute('Символы.ПС'), '\n')
 
     def test_parameter_can_shadow_namespace(self):
         vm = Interpreter()

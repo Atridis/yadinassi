@@ -4,7 +4,6 @@ from contextlib import closing
 from decimal import Decimal
 from yadinassi import Interpreter
 from yadinassi.types.errors import BSLRuntimeError
-from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 
 class DirectSourceAssertions:
     def check_source(self, source, *, expected=None, error=None, touches=0, setup=None, kind=BSLRuntimeError):
@@ -34,14 +33,18 @@ class DirectASTExternalTests(DirectSourceAssertions,unittest.TestCase):
         for source, checks in (
             ('R=Chars.LF;', {'expected': {'r': '\n'}}),
             ('R=String(ErrorCategory.Other);', dict(error='Other', touches=0)),
-            ('Chars=Touch();', dict(error='read-only', touches=1)),
-            ('For Chars=Touch() To 9 Do EndDo;', dict(error='read-only', touches=1)),
-            ('A=New Array;A.Add(2);For Each Chars In A Do EndDo;', dict(error='read-only', touches=0)),
+            ('Chars=Touch(); R=Chars; S=Символы.ПС;',
+             dict(expected={'chars': 7, 'r': 7, 's': '\n'}, touches=1)),
+            ('For Chars=Touch() To 9 Do EndDo; R=Chars; S=Символы.ПС;',
+             dict(expected={'chars': 10, 'r': 10, 's': '\n'}, touches=1)),
+            ('A=New Array; A.Add(2); For Each Chars In A Do EndDo; R=Chars; S=Символы.ПС; N=A.Count(); A=Undefined;',
+             dict(expected={'a': None, 'chars': 2, 'r': 2, 's': '\n', 'n': 1})),
             ('Function F(Val Chars) Return Chars+1;EndFunction;R=F(3);', {'expected': {'r': 4}}),
             ('Function F() Var Chars;Chars=7;Return Chars;EndFunction;R=F();', {'expected': {'r': 7}}),
-            ('Function F() Chars=Touch();Return 1;EndFunction;R=F();', dict(error='read-only', touches=1)),
+            ('Function F() Chars=Touch(); Return Chars; EndFunction; R=F(); S=Chars.LF;',
+             dict(expected={'r': 7, 's': '\n'}, touches=1)),
             ('Procedure P(X) X=1;EndProcedure;P(Chars);', dict(error='только для чтения', touches=0)),
-            ('Var Chars;R=Chars.LF;', dict(error='external names collide', touches=0, kind=PythonDirectUnsupported)),
+            ('Var Chars;R=Chars.LF;', dict(error='не является значением объектного типа', touches=0)),
         ):
             with self.subTest(source=source):self.check_source(source,**checks)
 

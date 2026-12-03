@@ -60,6 +60,12 @@ def _text_literal(node):
     return type(node) is p.Constant and type(node.value) is str
 
 
+def scalar_literal_addend(node):
+    """Presentation is needed for literal numbers, booleans and Undefined."""
+    return ((type(node) is p.Constant and type(node.value) in (int, bool, type(None)))
+            or getattr(node, 'bsl_decimal_literal', False))
+
+
 def _text_suffix(node):
     # In the native DOM captures (DM-19/DM-31), the ordinary prefix
     # S(value) + ":" is text. Only the following addition needs BSL
@@ -79,8 +85,7 @@ def binary(operator, left, right):
             or _text_suffix(left) and not _text_literal(right)
             or type(left) is p.Call and (
                 getattr(left, 'bsl_utf16_units', False)
-                or (getattr(left, 'bsl_text_result', False) and type(right) is p.Constant
-                    and type(right.value) is int)
+                or (getattr(left, 'bsl_text_result', False) and scalar_literal_addend(right))
                 or type(left.func) is p.Name and left.func.id == '_String')):
         return call('_String', left, right)
     # test_python_direct_array_equality: a pair of lists only exists when

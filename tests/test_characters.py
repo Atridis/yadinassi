@@ -153,6 +153,24 @@ class CharacterTests(unittest.TestCase):
                          ['24', '24', '2!', '24', '24', 42])
         self.assertEqual(plan._plan.generated_source.count('_String('), 2)
 
+    def test_string_with_scalar_literal_preserves_direct_neighboring_additions(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        source = ('N=19+23; B=String(2); '
+                  'Empty=B+Undefined; Stored=B+2.25; Text=B+"!"; '
+                  'Flag=Строка(2)+Истина; Fraction=String(2)+(-1.5); '
+                  'Number=1.5+2.5;')
+        plan = vm.prepare(source)
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[key] for key in
+                          ('n', 'flag', 'empty', 'fraction', 'stored', 'text', 'number')],
+                         [42, '2Да', '2', '2-1,5', '22,25', '2!', Decimal(4)])
+        generated = plan._plan.generated_source
+        self.assertEqual(generated.count('_String('), 4)
+        self.assertIn('n = 19 + 23', generated)
+        self.assertIn("text = b + '!'", generated)
+        self.assertRegex(generated, r'number = _K\[\d+\] \+ _K\[\d+\]')
+
     def test_builtin_utf16_join_does_not_wrap_numeric_addition_or_shadowed_names(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

@@ -24,7 +24,7 @@ from yadinassi.collections.structures import BSLFixedStructure, BSLKeyAndValue, 
 from yadinassi.collections.value_tables import (BSLValueTable, BSLValueTableColumn,
     BSLValueTableColumnCollection, BSLValueTableRow)
 
-from yadinassi.collections.search_directions import BSLSearchDirections
+from yadinassi.collections.search_directions import SEARCH_DIRECTIONS
 from yadinassi.collections.sort_directions import BSLSortDirections
 from yadinassi.formats.json.json_processing import (
     BSLJSONReader, BSLJSONWriter, BSLJSONWriterSettings, JSON_LINE_BREAKS, JSON_VALUE_TYPES,
@@ -237,7 +237,7 @@ def property_receiver(context, value, *, write=False, key=None):
             return value
     if value is CHARS or kind is BSLKeyAndValue:
         return value
-    if kind is BSLRegexGroup or kind is BSLRegexResult or kind is BSLSearchDirections:
+    if kind is BSLRegexGroup or kind is BSLRegexResult or value is SEARCH_DIRECTIONS:
         if getattr(context, '_verify_context', True):
             context._check()
         return value
