@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from yadinassi import Interpreter
+from yadinassi import BSLRuntimeError, Interpreter
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.types.values import HostFunction
@@ -28,11 +28,14 @@ class InterpreterExtensionPolicyTests(unittest.TestCase):
 
     def test_native_operations_are_lean_unless_extensions_enabled(self):
         source = 'Function F(Val A,Val B) A[0]=B;Return A[0]+B;EndFunction X=New Array;X.Add(0);F(X,3)'
+        generated = []
         for enabled in (False, True):
             vm = self.interpreter(allow_extensions=enabled)
             plan = vm.prepare(source)
-            self.assertEqual('_context._check()' in plan._plan.generated_source, enabled)
+            generated.append(plan._plan.generated_source)
+            self.assertNotIn('._check(', generated[-1])
             self.assertEqual(vm.execute_prepared(plan), 6)
+        self.assertEqual(*generated)
 
     def test_filled_service_registry_and_callable_values_cannot_bypass_opt_in(self):
         calls = []
@@ -40,7 +43,7 @@ class InterpreterExtensionPolicyTests(unittest.TestCase):
         host = HostFunction('PythonFunction', lambda: calls.append('extension'))
         vm.functions['pythonfunction'] = host
         self.assertEqual(vm.execute('1+2'), 3)
-        with self.assertRaisesRegex(BoundaryViolation, 'allow_extensions=True'):
+        with self.assertRaisesRegex(BSLRuntimeError, 'не определена: PythonFunction'):
             vm.execute('PythonFunction()')
         del vm.functions['pythonfunction']
         vm.variables['pythonfunction'] = host
@@ -55,8 +58,7 @@ class InterpreterExtensionPolicyTests(unittest.TestCase):
             vm.functions['strlen'].function = lambda value: calls.append(value)
 
         vm = self.interpreter(output=output)
-        with self.assertRaisesRegex(BoundaryViolation, 'allow_extensions=True'):
-            vm.execute('Message("swap");StrLen("data")')
+        self.assertEqual(vm.execute('Message("swap");StrLen("data")'), 4)
         self.assertEqual(calls, [])
 
     def test_opt_in_callback_and_imported_child_inherit_extensions(self):

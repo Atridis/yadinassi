@@ -115,10 +115,11 @@ class StandaloneImportLinksTests(unittest.TestCase):
 
         def compile(vm, *args, **kwargs):
             plan = original(vm, *args, **kwargs)
-            generated.append(plan.generated_source)
+            generated.append((vm.allow_extensions, vm.database_context is not None,
+                              plan.generated_source))
             return plan
 
-        with patch.object(python_direct, '_compile', compile), redirect_stdout(StringIO()):
+        with patch.object(python_direct, '_compile', compile), redirect_stdout(StringIO()) as output:
             self.assertEqual(main(['-c', source]), 0)
             self.assertEqual(main(['--f', str(database), '-c', source]), 0)
             for allow_extensions in (False, True):
@@ -128,8 +129,13 @@ class StandaloneImportLinksTests(unittest.TestCase):
                         vm.execute(source)
                     finally:
                         vm.close()
-        self.assertEqual(len(generated), 4)
-        self.assertEqual(['_context._check()' in plan for plan in generated], [False, False, False, True])
+        self.assertEqual(output.getvalue().splitlines(), ['1'] * 4)
+        self.assertEqual([(flag, database) for flag, database, _ in generated],
+                         [(False, False), (False, True), (False, True), (True, True)])
+        for _, _, plan in generated:
+            self.assertNotIn('._check(', plan)
+        self.assertEqual(generated[1][2], generated[2][2])
+        self.assertEqual(generated[2][2], generated[3][2])
 
     def test_dead_call_does_not_resolve(self):
         with patch.object(ImportBoundary, 'link_import_call', side_effect=AssertionError('dead call')):

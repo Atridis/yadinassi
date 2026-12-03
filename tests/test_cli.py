@@ -54,6 +54,20 @@ class CLITests(unittest.TestCase):
         self.assertEqual(len(generated), 3)
         self.assertTrue(all('_context._check()' not in source for source in generated))
 
+    def test_ordinary_command_does_not_load_query_parser_or_demo_enum_storage(self):
+        # A fresh process distinguishes imports caused by this command from
+        # modules already loaded by other tests in the same Python process.
+        result = subprocess.run(
+            [sys.executable, '-c',
+             'import sys; from yadinassi.cli import main; '
+             'code = main(["-c", "Message(21 + 21)"]); '
+             'modules = ("yadinassi.db.query.query_parser", '
+             '"yadinassi.configuration.demos.inventory_enum_runtime"); '
+             'loaded = [name for name in modules if name in sys.modules]; '
+             'raise SystemExit(", ".join(loaded) if loaded else code)'],
+            cwd=ROOT, capture_output=True, encoding='utf-8', timeout=10)
+        self.assertEqual((result.returncode, result.stdout.strip(), result.stderr), (0, '42', ''))
+
     def run_cli(self, *arguments, stdin=None, cwd=ROOT):
         environment = os.environ.copy()
         environment["PYTHONPATH"] = os.pathsep.join(

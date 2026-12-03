@@ -15,8 +15,7 @@ from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_EVEN
 from uuid import UUID
 import sys
 
-from . import query_parser as syntax
-from yadinassi.db.catalog.catalog_backend import (CatalogComparison, CatalogPredicate, CatalogOrder,
+from yadinassi.db.catalog.catalog_backend import (CatalogOrder,
                               CatalogScanRequest, CatalogValuePage, CatalogValueRow,
                               CatalogKey, CatalogSectionPage, CatalogSectionRecord, TabularRow, BackendError)
 from yadinassi.db.catalog.catalog_qualifiers import bound_number, validate_string
@@ -108,22 +107,6 @@ def _stored(manager, column, value):
     if type(value) is not expected:
         raise TypeError('Query comparison requires exact field type')
     return value
-
-
-def _predicate(manager, node, alias, parameters, section=None):
-    if node is None:
-        return None
-    if type(node) is syntax.Predicate:
-        return CatalogPredicate(node.kind, tuple(_predicate(manager, term, alias, parameters, section)
-                                                 for term in node.terms))
-    column = _field(manager, node.field, alias, section)
-    value = node.value
-    if type(value) is syntax.Parameter:
-        key = value.name.casefold()
-        if key not in parameters:
-            raise ValueError('Query parameter is not set')
-        value = parameters[key]
-    return CatalogComparison(column.field, node.operator, _stored(manager, column, value))
 
 
 def _logical(manager, column, value):
@@ -249,6 +232,7 @@ class BSLQuery(BSLObject):
             return super().set_member(name, value)
         if type(value) is not str:
             raise TypeError('Query.Text requires String')
+        from . import query_parser as syntax
         if len(value) > syntax.MAX_TEXT:
             raise ValueError('Query text limit exceeded')
         self._text = value
@@ -264,6 +248,7 @@ class BSLQuery(BSLObject):
         return super().get_member(name)
 
     def set_parameter(self, name, value):
+        from . import query_parser as syntax
         if not syntax.identifier(name):
             raise ValueError('Invalid query parameter name')
         key = name.casefold()
@@ -337,6 +322,7 @@ class BSLQuery(BSLObject):
         self.set_member(name, value)
 
     def execute_batch(self):
+        from . import query_parser as syntax
         from yadinassi.configuration.demos.inventory_enum_runtime import query_owner
         owner = query_owner(self._catalogs)
         if owner is not None:
@@ -348,6 +334,7 @@ class BSLQuery(BSLObject):
                                dict(self._parameters), self._temp_tables_manager, self._documents, self._information_registers)
 
     def execute(self):
+        from . import query_parser as syntax
         statements = syntax.parse_package(self._text)
         query = statements[0]
         from yadinassi.configuration.demos.inventory_enum_runtime import query_owner

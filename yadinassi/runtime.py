@@ -479,8 +479,9 @@ class Interpreter:
             self._metadata._information_registers, self.database_context, self._catalogs, self._documents)
         if metadata is None:
             self._metadata._bind_managers(self._catalogs, self._documents)
-            from .configuration.demos.inventory_enum_runtime import bind as bind_storage_enums
-            bind_storage_enums(self,self._metadata)
+            if self.database_context is not None:
+                from .configuration.demos.inventory_enum_runtime import bind as bind_storage_enums
+                bind_storage_enums(self,self._metadata)
 
     @contextmanager
     def _direct_execution_scope(self):

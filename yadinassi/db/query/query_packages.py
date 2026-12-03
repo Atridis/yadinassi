@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 from threading import Lock
 
-from . import query_parser as syntax
 from yadinassi.types.values import BSLArray, BSLObject, HostFunction
 
 MAX_TABLES = 16
@@ -109,6 +108,7 @@ class BSLTempTablesManager(BSLObject):
 
 def _package_sources(statements, validate_node=None):
     """Collect all source requirements in the same pre-order as binding."""
+    from . import query_parser as syntax
     families, external = set(), {}
     stored_sources = 0
     reads_hierarchy = False
@@ -163,6 +163,7 @@ def execute_owned_package(owner, statements, catalogs, parameters, manager, docu
 
 
 def execute_package(statements, catalogs, parameters, manager=None, documents=None, information_registers=None, *, _enum_scope=None, _owned_view=None, _source_scope=None, _sources=None):
+    from . import query_parser as syntax
     from .queries import BSLQueryResult, _Column
     from .relational_queries import _Plan, snapshot_parameters
     from .query_sources import _UnionPlan, _snapshot_named_sources
