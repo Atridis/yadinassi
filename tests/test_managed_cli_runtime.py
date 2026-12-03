@@ -103,11 +103,21 @@ class ManagedCLIRuntimeTests(unittest.TestCase):
     def test_command_keeps_profile_and_transaction_boundaries(self):
         self.archive(
             'Procedure OnStart() Try BeginTransaction(); Except Message("blocked"); EndTry; EndProcedure',
-            modules=(TOOLS, ('Gateway', 'Function ServerValue(Val X) Export Return X; EndFunction', SERVER)),
+            modules=(TOOLS, ('Gateway', '''
+                Function ServerValue(Val X) Export
+                    #If Server Then
+                        Return X;
+                    #Else
+                        Return -1;
+                    #EndIf
+                EndFunction
+                Procedure ServerBegin() Export BeginTransaction(); EndProcedure''', SERVER)),
         )
-        result, output, error = self.cli(['-c', 'Message(Gateway.ServerValue(7));'])
+        self.assertEqual(self.cli(['-c', 'Message(Gateway.ServerValue(7));']),
+                         (0, 'blocked\n7\n', ''))
+        result, output, error = self.cli(['-c', 'Gateway.ServerBegin();'])
         self.assertEqual((result, output), (1, 'blocked\n'))
-        self.assertIn('only client scalar modules', error)
+        self.assertIn('transaction', error.casefold())
         result, output, error = self.cli(['-c', 'Message(Catalogs.Products.Count());'])
         self.assertEqual((result, output), (1, 'blocked\n'))
         self.assertIn('only client scalar modules', error)

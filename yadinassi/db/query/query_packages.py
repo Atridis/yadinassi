@@ -92,8 +92,8 @@ class BSLTempTablesManager(BSLObject):
                     and plain._configuration_runtime is None and self._owner is plain._catalogs._metadata):
                 return BSLTempTablesManager.close.__get__(self, BSLTempTablesManager)
         if owner is not None and type(owner) not in (_Owner, _StorageActivation):
-            from yadinassi.execution.direct.python_direct_configuration_sqlite import SQLiteClientRoutine
-            if (type(owner) is SQLiteClientRoutine and type(self) is BSLTempTablesManager
+            from yadinassi.execution.direct.python_direct_configuration_sqlite import SQLiteReadRoutine
+            if (type(owner) is SQLiteReadRoutine and type(self) is BSLTempTablesManager
                     and self._owner is owner._catalogs._metadata):
                 owner.check_storage(owner._catalogs, None)
                 return self.close

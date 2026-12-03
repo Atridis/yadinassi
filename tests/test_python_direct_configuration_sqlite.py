@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from configuration_runtime_fixture import module_files
+from configuration_runtime_fixture import SERVER, module_files
 from test_runtime_context_bindings import BODY
 from test_configuration_enumerations import enum_files
 from yadinassi import Interpreter
@@ -50,17 +50,17 @@ class DirectConfigurationSQLiteTests(unittest.TestCase):
         save = ('Procedure Store() Export '
                 'P=Catalogs.Categories.FindByCode("01").GetObject(); '
                 'P.Description="changed"; Message("ready to write"); P.Write(); EndProcedure')
-        for is_global in (False, True):
-            with self.subTest(is_global=is_global), TemporaryDirectory() as tmp:
+        for flags in ({}, {'Global': 'true'}, SERVER):
+            with self.subTest(flags=flags), TemporaryDirectory() as tmp:
                 source = 'Function Check() Export\n' + BODY + '\nEndFunction\n' + save
-                files = module_files([('Tools', source, {'Global': str(is_global).lower()})])
+                files = module_files([('Tools', source, flags)])
                 config = import_configuration(files, numbering_policy='decimal_v1',
                                               module_runtime=MODULE_RUNTIME)
                 path = Path(tmp) / 'app.sqlite'
                 with SQLiteDBContext.create(path, config) as db, closing(Interpreter(database_context=db)) as seed:
                     seed.execute('C=Catalogs.Categories.CreateItem(); C.Code="01"; '
                                  'C.Description="target"; C.Write();')
-                prefix = '' if is_global else 'Tools.'
+                prefix = '' if flags.get('Global') == 'true' else 'Tools.'
                 base = [sys.executable, '-m', 'yadinassi', '--f', str(path),
                         '--module-runtime', MODULE_RUNTIME, '-c']
                 read = subprocess.run([*base, 'Message(' + prefix + 'Check());'],

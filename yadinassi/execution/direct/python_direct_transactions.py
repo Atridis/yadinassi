@@ -203,8 +203,8 @@ def require_manager_family(catalogs, *, documents=None):
     """Authorize only the managers issued to the active SQLite boundary."""
     owner = _STORAGE_OWNER.get()
     if owner is not None and type(owner) not in (_Owner, _StorageActivation):
-        from .python_direct_configuration_sqlite import SQLiteClientRoutine
-        if type(owner) is SQLiteClientRoutine:
+        from .python_direct_configuration_sqlite import SQLiteReadRoutine
+        if type(owner) is SQLiteReadRoutine:
             return owner.check_storage(catalogs, documents)
     if ((type(owner) is not _Owner and type(owner) is not _StorageActivation)
             or owner.catalogs is not catalogs):

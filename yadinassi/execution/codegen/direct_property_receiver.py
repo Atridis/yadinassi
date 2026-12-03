@@ -343,8 +343,8 @@ def property_receiver(context, value, *, write=False, key=None):
         from yadinassi.execution.direct.python_direct_configuration import ConfigurationBoundary
         configuration_context = type(context) is ConfigurationBoundary
         if not configuration_context and getattr(context, '_storage_activation', None) is context:
-            from yadinassi.execution.direct.python_direct_configuration_sqlite import SQLiteClientRoutine
-            configuration_context = type(context) is SQLiteClientRoutine
+            from yadinassi.execution.direct.python_direct_configuration_sqlite import SQLiteReadRoutine
+            configuration_context = type(context) is SQLiteReadRoutine
         if configuration_context and context._command_scope is not None:
             if write:
                 if configuration_reader:

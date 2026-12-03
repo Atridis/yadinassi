@@ -269,8 +269,60 @@ class ConfigurationBoundary(BoundaryContext):
         if self.app.resolve_module(module_name,self.owner) is not value:
             raise BoundaryViolation('common module side changed')
         if self._command_scope is not None and side=='server':
+            if self.app._cli_database is not None:
+                return self._bind_file_server(value,module_name,name.casefold())
             return self._bind_remote(value,module_name,name.casefold())
         return self._bind_common(value,name,module_name,side)
+
+    def _bind_file_server(self, module, module_name, key):
+        scope, app = self._command_scope, self.app
+        owner, routine = module.interpreter, module.routine(key)
+        definition = app._definitions[module_name]
+        plan = owner._direct_configuration_plan
+        entries = parameter_entries(plan, routine)
+
+        def check():
+            self._check()
+            if (not scope.file_server_module(module_name, definition, module)
+                    or app._definitions.get(module_name) is not definition
+                    or module.interpreter is not owner or owner._logical_side != 'server'
+                    or owner._direct_configuration_plan is not plan
+                    or type(owner.server_routines) is not dict or owner.server_routines.get(key) is not routine
+                    or routine.exported is not True or routine.execution_context != 'server'
+                    or routine.is_async or routine.is_dual or routine.name.casefold() != key
+                    or type(routine.parameters) is not list or len(routine.parameters) != len(entries)
+                    or parameter_entries(plan, routine) is not entries):
+                raise BoundaryViolation('local file server export changed')
+            if any(p is not saved or p.name is not name or p.by_value is not True
+                   or by_value is not True or p.default is not node or node is not None
+                   for p, (saved, name, by_value, node, _) in zip(routine.parameters, entries)):
+                raise BoundaryViolation('local file server export requires required Val parameters')
+            check_owner(app, owner)
+            app.check_call(routine, self.owner)
+
+        def check_argument_count(count):
+            if count != len(entries):
+                raise TypeError('common-module argument count mismatch')
+
+        def invoke(*args):
+            check()
+            check_argument_count(len(args))
+            args = tuple(map(public_number, args))
+            scope.literals(args)
+            database_transactions.forbid_transfer(owner._transaction_backend())
+            token = _COMMAND_SCOPE.set(None)
+            try:
+                result = invoke_routine(app, owner, routine, args)
+            finally:
+                _COMMAND_SCOPE.reset(token)
+                check()
+            scope.literals((result,))
+            return result
+
+        check()
+        invoke.returns_value = routine.is_function
+        invoke.check_argument_count = check_argument_count
+        return invoke
 
     def _bind_remote(self,module,module_name,key):
         from yadinassi.execution.invocation import InvocationBinding, InvocationPort
@@ -535,12 +587,14 @@ def invoke_routine(app,owner,routine,arguments):
     elif routine.execution_context=='server' and app.configuration.session_parameters:
         from .python_direct_configuration_sessions import SessionServer
         context=SessionServer(app,owner,routine)
-    elif (scope is not None and (app._cli_database or app._client_sqlite) is not None
-            and owner is not app.interpreter and routine.execution_context=='client'):
+    elif (owner is not app.interpreter and (
+            scope is not None and (app._cli_database or app._client_sqlite) is not None
+                and routine.execution_context=='client'
+            or scope is None and app._cli_database is not None and routine.execution_context=='server')):
         from .python_direct_configuration_commands import _Scope
-        if type(scope) is not _Scope:raise BoundaryViolation('invalid command scope')
-        from .python_direct_configuration_sqlite import SQLiteClientRoutine
-        context=SQLiteClientRoutine(app,owner,routine)
+        if scope is not None and type(scope) is not _Scope:raise BoundaryViolation('invalid command scope')
+        from .python_direct_configuration_sqlite import SQLiteReadRoutine
+        context=SQLiteReadRoutine(app,owner,routine)
     else:
         context=ConfigurationBoundary(app,owner,routine)
     previous=getattr(owner,'_transaction_activation_allowed',True)

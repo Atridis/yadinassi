@@ -1,4 +1,4 @@
-"""SQL reads and detached catalog buffers inside an owned client common routine."""
+"""SQL reads and detached catalog buffers inside an owned common routine."""
 from types import MethodType
 
 from yadinassi.db.catalog.catalogs import BSLCatalogs, BSLCatalogManager, BSLCatalogObject
@@ -36,7 +36,7 @@ _METHODS = {
 }
 
 
-class SQLiteClientRoutine(ConfigurationBoundary, CatalogBoundary):
+class SQLiteReadRoutine(ConfigurationBoundary, CatalogBoundary):
     def __init__(self, app, owner, routine):
         super().__init__(app, owner, routine)
         self.vm = owner
@@ -44,6 +44,7 @@ class SQLiteClientRoutine(ConfigurationBoundary, CatalogBoundary):
         self._catalogs = owner._catalogs
         self._plan=owner._direct_configuration_plan
         self._routine_key=routine.name.casefold()
+        self._side = routine.execution_context
         # The command still checks the complete admitted scope at its normal
         # boundaries. Receiver operations use only the live database owner.
         self._verify_context = False
@@ -51,7 +52,7 @@ class SQLiteClientRoutine(ConfigurationBoundary, CatalogBoundary):
     def enter(self):
         super().enter()
         self._check_effect()
-        # Native methods acquire the admitted client scope, not a standalone
+        # Native methods acquire the admitted common module, not a standalone
         # transaction owner. Durable writes still require a different boundary.
         self._storage_token = _STORAGE_OWNER.set(self)
         self._storage_activation = self
@@ -70,12 +71,15 @@ class SQLiteClientRoutine(ConfigurationBoundary, CatalogBoundary):
     def _check_effect(self):
         self._check_lease()
         scope = self._command_scope
-        scope.check_origin()
+        if scope is not None:
+            scope.check_origin()
         check_owner(self.app,self.owner,allow_database=True)
+        routines = self.owner.server_routines if self._side == 'server' else self.owner.routines
         if ((self.app._cli_database or self.app._client_sqlite) is not self._database_grant
-                or self.app.state != scope.expected_state or self.owner.execution_context != 'client'
+                or self.app.state != ('running' if scope is None else scope.expected_state)
+                or self.owner.execution_context != self._side
                 or self.owner._direct_configuration_plan is not self._plan
-                or type(self.owner.routines) is not dict or self.owner.routines.get(self._routine_key) is not self.routine
+                or type(routines) is not dict or routines.get(self._routine_key) is not self.routine
                 or self.owner._catalogs is not self._catalogs
                 or type(self._catalogs) is not BSLCatalogs
                 or self._catalogs._context is not self._database_grant[0]
@@ -179,7 +183,9 @@ class SQLiteClientRoutine(ConfigurationBoundary, CatalogBoundary):
             if receiver:
                 if len(args)!=1:raise TypeError('TypeOf requires one argument')
                 if id(type(args[0])) in _READERS:self._catalog_owner(args[0],verify=False)
-                elif not self._command_scope.literal(args[0]):raise TypeError('unsupported TypeOf value')
+                else:
+                    from .python_direct_configuration_commands import _Scope
+                    if not _Scope.literal(args[0]):raise TypeError('unsupported TypeOf value')
             return implementation(*args)
         invoke.requires_reference=lambda index:False
         return invoke
