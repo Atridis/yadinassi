@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from decimal import Decimal as D, ROUND_HALF_UP
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib
@@ -181,16 +182,32 @@ def attach_bsl(case, source, route, stack, context=None):
     return vm
 
 
-def database(stack):
+@lru_cache(maxsize=1)
+def _database_template(source):
+    """Build a closed, empty SQLite fixture for these exact demo sources."""
     from yadinassi.configuration.configuration_main_demo import PROFILE, import_main_demo_configuration
     from yadinassi.db.database_context import SQLiteDBContext
+    configuration = import_main_demo_configuration(dict(source), profile=PROFILE)
+    with TemporaryDirectory(prefix='perf-db-template-') as directory:
+        path = Path(directory) / 'template.sqlite'
+        with SQLiteDBContext.create_main_demo(path, configuration):
+            pass
+        if set(path.parent.iterdir()) != {path}:
+            raise RuntimeError('Benchmark database template still has SQLite sidecars')
+        return path.read_bytes()
+
+
+def database(stack):
+    from yadinassi.db.database_context import SQLiteDBContext
     root = ROOT / 'examples/demo'
-    files = {p.relative_to(root).as_posix(): p.read_bytes()
-             for p in root.rglob('*') if p.is_file()}
-    configuration = import_main_demo_configuration(files, profile=PROFILE)
+    source = tuple((p.relative_to(root).as_posix(), p.read_bytes())
+                   for p in sorted(root.rglob('*')) if p.is_file())
+    template = _database_template(source)
     folder = Path(stack.enter_context(TemporaryDirectory(prefix='perf-db-')))
     path = folder / 'reference.sqlite'
-    context = SQLiteDBContext.create_main_demo(path, configuration)
+    with path.open('xb') as file:
+        file.write(template)
+    context = SQLiteDBContext(path)
     stack.callback(context.close)
     owner = Interpreter(database_context=context)
     stack.callback(owner.close)
@@ -702,6 +719,10 @@ def render(report, *, include_sql=True):
 
     add_tables(False)
     add_tables(True)
+
+    if tables[True]:
+        lines += ['SQLite: каждый сценарий и отдельный подсчёт SQL получают собственную копию пустой базы. '
+                  'Время первого создания шаблона входит только в подготовку первого сценария SQLite.', '']
     api_groups = {}
     for case in report['cases']:
         api_groups.setdefault((case['api'], case['requested_route']), []).append(case['case'])

@@ -27,8 +27,29 @@ F=New FixedArray(A); B=New Array(F); B[0][0]=9; S.N=2;'''
                 self.assertEqual(list.copy(a[0]),[7]);self.assertEqual(f.items[0].items,(7,))
                 self.assertIs(b[2],a[2]);self.assertEqual(vm.execute('B[2].N'),2)
 
+    def test_fixed_copy_uses_allocation_budget_only_at_protected_boundaries(self):
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                vm.execute('Child=New Array(3); Child[2]=7; A=New Array; A.Add(Child); '
+                           'F=New FixedArray(A); Saved=9;')
+                with patch.object(values, '_MAX_ARRAY_CONSTRUCTION', 4):
+                    protected = ('Saved=Eval("New Array(F)");',
+                                 'Execute("Saved=New Array(F);");')
+                    if extensions:
+                        protected += ('Saved=New Array(F);',)
+                    for source in protected:
+                        with self.assertRaisesRegex(BSLError, 'предел ресурсов'):
+                            vm.execute(source)
+                        self.assertEqual(vm.variables['saved'], 9)
+                    if not extensions:
+                        vm.execute_prepared(vm.prepare('Saved=New Array(F); Saved[0][2]=8;'))
+                        self.assertEqual(vm.variables['saved'][0][2], 8)
+                        self.assertEqual(vm.variables['f'].items[0].items[2], 7)
+
     def test_copy_budget_depth_cycle_and_corrupt_storage_before_publication(self):
-        vm=Interpreter();vm.execute('A=New Array; A.Add(1); F=New FixedArray(A); Saved=7;')
+        vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close);vm.execute('A=New Array; A.Add(1); F=New FixedArray(A); Saved=7;')
         with patch.object(values,'_MAX_ARRAY_CONSTRUCTION',0):
             with self.assertRaises(BSLError):vm.execute('Saved=New Array(F)')
         self.assertEqual(vm.variables['saved'],7)

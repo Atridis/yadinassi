@@ -94,14 +94,19 @@ def _copy_fixed_array(source,max_slots,max_dimensions):
     depth_limit=values._MAX_ARRAY_DIMENSIONS if max_dimensions is None else max_dimensions
     active=set();cost=0
     def check(array,depth):
-        nonlocal cost
+        nonlocal cost, limit
         if depth>depth_limit:raise ValueError('Массив: превышен предел измерений Yadinassi')
         items=object.__getattribute__(array,'items')
         if type(items) is not tuple:raise TypeError('Некорректный фиксированный массив')
         identity=id(array)
         if identity in active:raise ValueError('Циклический фиксированный массив не поддерживается')
         cost+=len(items)+(depth>1)
-        if cost>limit:raise ValueError('Массив: превышен предел ресурсов Yadinassi')
+        if cost>limit:
+            if max_slots is not None or not _trusted_local_allocation():
+                raise ValueError('Массив: превышен предел ресурсов Yadinassi')
+            if cost>maxsize:
+                raise ValueError('Размер массива вне диапазона Python')
+            limit=maxsize
         active.add(identity)
         try:
             for item in items:

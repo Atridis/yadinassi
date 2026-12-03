@@ -111,6 +111,29 @@ class ExtendedReferenceTests(unittest.TestCase):
                     vm.execute_prepared(result)
                 self.assertIn('x', vm.variables)
 
+    def test_database_fixture_reuses_only_closed_empty_snapshot(self):
+        from yadinassi.db.database_context import SQLiteDBContext
+        bench._database_template.cache_clear()
+        self.addCleanup(bench._database_template.cache_clear)
+        with patch.object(SQLiteDBContext, 'create_main_demo',
+                          wraps=SQLiteDBContext.create_main_demo) as create:
+            with ExitStack() as first, ExitStack() as second:
+                path1, context1, _, manager1 = bench.database(first)
+                item = manager1.create_item()
+                item.set_member('Description', 'Published only in the first copy')
+                item.write()
+                path2, context2, _, manager2 = bench.database(second)
+                self.assertNotEqual(path1, path2)
+                self.assertIsNot(context1.backend, context2.backend)
+                selection = manager1.select()
+                self.assertTrue(selection.next())
+                self.assertEqual(selection.get_member('Description'),
+                                 'Published only in the first copy')
+                self.assertFalse(manager2.select().next())
+            create.assert_called_once()
+            self.assertFalse(path1.exists())
+            self.assertFalse(path2.exists())
+
     def test_fixture_directories_removed_on_success_and_validation_error(self):
         original = tempfile.TemporaryDirectory
         for name in ('file.binary_roundtrip', 'db.count'):
