@@ -447,7 +447,7 @@ def install(app,owner,program,source_text=''):
     owned=_snapshot(program)
     sqlite_names=()
     session_owner=owner is app._session_owner
-    if app._client_sqlite is not None and not session_owner:
+    if (app._cli_database or app._client_sqlite) is not None and not session_owner:
         from .python_direct_configuration_sqlite import NAMES as sqlite_names
     if session_owner:
         from .python_direct_configuration_sessions import NAMES
@@ -535,7 +535,7 @@ def invoke_routine(app,owner,routine,arguments):
     elif routine.execution_context=='server' and app.configuration.session_parameters:
         from .python_direct_configuration_sessions import SessionServer
         context=SessionServer(app,owner,routine)
-    elif (scope is not None and app._client_sqlite is not None
+    elif (scope is not None and (app._cli_database or app._client_sqlite) is not None
             and owner is not app.interpreter and routine.execution_context=='client'):
         from .python_direct_configuration_commands import _Scope
         if type(scope) is not _Scope:raise BoundaryViolation('invalid command scope')

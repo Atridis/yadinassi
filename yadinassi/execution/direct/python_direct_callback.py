@@ -115,7 +115,7 @@ def bind(context, key, service, *, argument_count):
             raise TypeError('ВыполнитьОбработкуОповещения: ожидается значение, не ссылка на переменную')
         # This is the same ready/owned/exported routine gateway as ThisObject.F.
         # A procedure is allowed: RunCallback itself returns Undefined.
-        call = context.resolve_callback_target(target, name, require_value=False, argument_count=2)
+        call = context.resolve_callback_target(target, name, require_value=False, argument_count=2, _return_to_caller=True)
         return call(*callback_actuals(call, result, extra))
 
     def omissions(bound, positions, count):

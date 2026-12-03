@@ -40,7 +40,7 @@ class SQLiteClientRoutine(ConfigurationBoundary, CatalogBoundary):
     def __init__(self, app, owner, routine):
         super().__init__(app, owner, routine)
         self.vm = owner
-        self._database_grant = app._client_sqlite
+        self._database_grant = app._cli_database or app._client_sqlite
         self._catalogs = owner._catalogs
         self._plan=owner._direct_configuration_plan
         self._routine_key=routine.name.casefold()
@@ -72,7 +72,7 @@ class SQLiteClientRoutine(ConfigurationBoundary, CatalogBoundary):
         scope = self._command_scope
         scope.check_origin()
         check_owner(self.app,self.owner,allow_database=True)
-        if (self.app._client_sqlite is not self._database_grant
+        if ((self.app._cli_database or self.app._client_sqlite) is not self._database_grant
                 or self.app.state != scope.expected_state or self.owner.execution_context != 'client'
                 or self.owner._direct_configuration_plan is not self._plan
                 or type(self.owner.routines) is not dict or self.owner.routines.get(self._routine_key) is not self.routine

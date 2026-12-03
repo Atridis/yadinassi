@@ -365,14 +365,21 @@ Function Receive(Val D) Return 1; EndFunction
     def test_imported_descriptor_factory_and_cross_module_chain_use_owner_state(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
-            (root/'A.bsl').write_text('''
+            (root/'A.bsl').write_text('''// #Import B.bsl
 Var Count; Count=0;
-Function Step(R,E) Export Count=Count+1; Return RunCallback(E,R+Count); EndFunction
+Function Step(R,E) Export Count=Count+1; Return B.Forward(E,R+Count); EndFunction
 Function Make(E) Export Return New CallbackDescription("Step",ThisObject,E); EndFunction
 ''',encoding='utf-8')
+            (root/'B.bsl').write_text(
+                'Function Forward(Val D, Val R) Export Return RunCallback(D,R); EndFunction',
+                encoding='utf-8')
             self.vm.execute('// #Import A.bsl\n'
                             'c=A.Make(Describe("Sum",10)); x=RunCallback(c,1); y=RunCallback(c,1);',
                             str(root/'Main.bsl'))
+            child = self.vm.imports['a'].interpreter
+            child.variables['saved'] = self.vm.execute('Describe("Sum",10)')
+            with self.assertRaisesRegex(BSLError, 'не импортирован текущим модулем'):
+                child.execute('RunCallback(Saved,1)', str(root/'A.bsl'))
         self.assertEqual(self.vm.variables['x'], Decimal(12))
         self.assertEqual(self.vm.variables['y'], Decimal(13))
         self.assertEqual(self.vm.variables['count'], Decimal(2))

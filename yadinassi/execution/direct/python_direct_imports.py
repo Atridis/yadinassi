@@ -449,7 +449,7 @@ class ImportBoundary:
             raise ValueError('Пространство импорта не является модулем оповещения')
         return owner
 
-    def resolve_callback_target(self,target,name,*,require_value,argument_count,reusable=False):
+    def resolve_callback_target(self,target,name,*,require_value,argument_count,reusable=False,_return_to_caller=False):
         path=None
         if type(target) is str:
             # Lookup only existing canonical namespace bindings; never load a
@@ -467,6 +467,17 @@ class ImportBoundary:
         if type(child) is not Interpreter or child._family_owner is not self.vm._family_owner:
             raise ValueError('Модуль оповещения другого интерпретатора')
         if child is self.vm._family_owner and child is not self.vm:
+            if _return_to_caller and not reusable and path is None:
+                # An explicit notification can return to its synchronous
+                # caller without importing the root or reopening its scope.
+                caller = getattr(self, '_callback_caller', None)
+                while caller is not None:
+                    caller._check_effect()
+                    if caller.vm is child:
+                        return caller.resolve_callback_target(
+                            target, name, require_value=require_value,
+                            argument_count=argument_count)
+                    caller = getattr(caller, '_callback_caller', None)
             raise ValueError('Модуль оповещения не импортирован текущим модулем')
         self._public_module(target)
         if not target.ready or name.startswith('_'):
@@ -742,6 +753,8 @@ class ImportBoundary:
                 # Entry/exit pin the parent lease; effects revalidate it.
                 context._verify_context=False
                 context._verify_dynamic_context=False
+            if not async_task and getattr(self, '_async_scheduler', None) is None:
+                context._callback_caller = self
             context._handled_errors=self._handled_errors
             for attribute in ('_execute_depth','_eval_depth'):
                 shared=getattr(self,attribute,None)
@@ -767,6 +780,7 @@ class ImportBoundary:
                     finally:
                         context.leave()
             finally:
+                context._callback_caller = None
                 context.revoke()
                 child._direct_active=active;context._routine_exports.clear()
         if reusable:invoke.check_binding=validate

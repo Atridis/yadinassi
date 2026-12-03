@@ -1,5 +1,8 @@
 """Owned app.execute routes local Val common routines to ordinary SQLite."""
+from contextlib import closing
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -42,6 +45,36 @@ class DirectConfigurationSQLiteTests(unittest.TestCase):
         self.assertIsNone(context.backend._active)
         with self.assertRaises(PythonDirectUnsupported):
             app.interpreter.execute('Tools.Check()')
+
+    def test_managed_cli_common_routines_use_the_same_read_scope(self):
+        save = ('Procedure Store() Export '
+                'P=Catalogs.Categories.FindByCode("01").GetObject(); '
+                'P.Description="changed"; Message("ready to write"); P.Write(); EndProcedure')
+        for is_global in (False, True):
+            with self.subTest(is_global=is_global), TemporaryDirectory() as tmp:
+                source = 'Function Check() Export\n' + BODY + '\nEndFunction\n' + save
+                files = module_files([('Tools', source, {'Global': str(is_global).lower()})])
+                config = import_configuration(files, numbering_policy='decimal_v1',
+                                              module_runtime=MODULE_RUNTIME)
+                path = Path(tmp) / 'app.sqlite'
+                with SQLiteDBContext.create(path, config) as db, closing(Interpreter(database_context=db)) as seed:
+                    seed.execute('C=Catalogs.Categories.CreateItem(); C.Code="01"; '
+                                 'C.Description="target"; C.Write();')
+                prefix = '' if is_global else 'Tools.'
+                base = [sys.executable, '-m', 'yadinassi', '--f', str(path),
+                        '--module-runtime', MODULE_RUNTIME, '-c']
+                read = subprocess.run([*base, 'Message(' + prefix + 'Check());'],
+                                      capture_output=True, encoding='utf-8', timeout=15)
+                self.assertEqual((read.returncode, read.stdout.strip(), read.stderr), (0, 'Да', ''))
+                write = subprocess.run([*base, prefix + 'Store();'],
+                                       capture_output=True, encoding='utf-8', timeout=15)
+                self.assertNotEqual(write.returncode, 0)
+                self.assertEqual(write.stdout.strip(), 'ready to write')
+                self.assertIn('database receiver', write.stderr)
+                with SQLiteDBContext(path) as reopened, closing(Interpreter(database_context=reopened)) as fresh:
+                    self.assertEqual(fresh.execute('Catalogs.Categories.FindByCode("01").Description'),
+                                     'target')
+                    self.assertEqual(reopened.backend.export_configuration(), files)
 
     def test_client_common_routine_reads_without_transaction_authority(self):
         app, context = self.make(
