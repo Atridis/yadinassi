@@ -155,6 +155,8 @@ def _explicit_sqlite_extension(context):
 
 def property_receiver(context, value, *, write=False, key=None):
     kind = type(value)
+    if kind is _DirectStructure:
+        return value
     if value is None or value is NULL:
         raise ValueError("Значение не является значением объектного типа")
     if kind is int or kind is Decimal or kind is bool or kind is str or kind is BSLDate:
@@ -233,7 +235,7 @@ def property_receiver(context, value, *, write=False, key=None):
         if (isinstance(context, CatalogBoundary) and context.policy is None
                 and context.vm.allow_extensions and context.vm.database_context is None):
             return value
-    if value is CHARS or kind is _DirectStructure or kind is BSLKeyAndValue:
+    if value is CHARS or kind is BSLKeyAndValue:
         return value
     if kind is BSLRegexGroup or kind is BSLRegexResult or kind is BSLSearchDirections:
         if getattr(context, '_verify_context', True):

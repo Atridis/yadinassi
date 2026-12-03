@@ -12,6 +12,7 @@ from yadinassi.text.strings import _WHITESPACE
 from yadinassi.collections.structures import BSLKeyAndValue, _DIRECT_FIXED_STRUCTURE_SNAPSHOT
 
 _FIXED_STRUCTURE, _FIXED_STORAGE = _DIRECT_FIXED_STRUCTURE_SNAPSHOT
+_MISSING_ENTRY = object()
 
 class _DirectStructure(dict, DirectMethodNames):
     __slots__ = ('_version',)
@@ -23,8 +24,8 @@ class _DirectStructure(dict, DirectMethodNames):
     def __delitem__(self,name):return structure_delete(self,name)
     def __contains__(self,name):return dict.__contains__(self,structure_key(name))
     def get(self,name,default=None):
-        key=structure_key(name)
-        return dict.__getitem__(self,key)[1] if dict.__contains__(self,key) else default
+        entry = dict.get(self, structure_key(name), _MISSING_ENTRY)
+        return default if entry is _MISSING_ENTRY else entry[1]
     def items(self):return structure_items(self)
     def __iter__(self):return (BSLKeyAndValue(*pair) for pair in structure_items(self))
     def __eq__(self,other):return self is other
@@ -67,15 +68,22 @@ def new_structure(keys='', *values):
     if type(keys) is not str:
         raise TypeError('Список свойств структуры должен быть строкой')
     result=_DirectStructure()
-    names=[part.strip(_WHITESPACE) for part in keys.split(',') if part.strip(_WHITESPACE)]
-    for index,name in enumerate(names):
-        structure_insert(result,name,values[index] if index<len(values) else None)
+    if not keys:
+        return result
+    names = (part.strip(_WHITESPACE) for part in keys.split(','))
+    count = len(values)
+    for index, name in enumerate(filter(None, names)):
+        dict.__setitem__(result, structure_key(name), (name, values[index] if index < count else None))
+    # The result is still private: only its final key set contributes to the
+    # initial composition version. Duplicate names replace the spelling/value.
+    result._version = len(result)
     return result
 
 
 def structure_get_known(value, key, spelling):
-    if not dict.__contains__(value,key):raise ValueError('Свойство структуры не найдено: '+spelling)
-    return dict.__getitem__(value,key)[1]
+    entry = dict.get(value, key, _MISSING_ENTRY)
+    if entry is _MISSING_ENTRY:raise ValueError('Свойство структуры не найдено: '+spelling)
+    return entry[1]
 
 
 def structure_get(value,name):
@@ -83,9 +91,9 @@ def structure_get(value,name):
 
 
 def structure_set_known(value,key,spelling,new_value):
-    if not dict.__contains__(value,key):raise ValueError('Свойство структуры не найдено: '+spelling)
-    old_name=dict.__getitem__(value,key)[0]
-    dict.__setitem__(value,key,(old_name,new_value))
+    entry = dict.get(value, key, _MISSING_ENTRY)
+    if entry is _MISSING_ENTRY:raise ValueError('Свойство структуры не найдено: '+spelling)
+    dict.__setitem__(value,key,(entry[0],new_value))
 
 
 def structure_set(value,name,new_value):
@@ -110,8 +118,9 @@ def structure_clear(value):
 
 def structure_property(value,name,output=None):
     key=structure_key(name.strip(' ') if type(name) is str else name)
-    found=dict.__contains__(value,key)
-    if output is not None:output.set(dict.__getitem__(value,key)[1] if found else None)
+    entry = dict.get(value, key, _MISSING_ENTRY)
+    found = entry is not _MISSING_ENTRY
+    if output is not None:output.set(entry[1] if found else None)
     return found
 
 

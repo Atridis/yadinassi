@@ -50,14 +50,21 @@ class LiteralStructureSchemaTests(unittest.TestCase):
 
     def test_successful_literal_never_calls_runtime_insert(self):
         from yadinassi.execution.codegen import direct_structure as helpers
-        vm=Interpreter(execution_backend='python-direct')
-        with patch.object(helpers,'structure_insert',side_effect=AssertionError('runtime insert')):
-            vm.execute('s=New Structure("A,a,B",1,2,3);')
-        self.assertEqual(list(structure_items(vm.variables['s'])),[('a',Decimal(2)),('B',Decimal(3))])
-        self.assertEqual(vm.variables['s']._version,2)
-        baseline=helpers.new_structure('A,a,B',Decimal(1),Decimal(2),Decimal(3))
-        self.assertEqual(vm.variables['s']._version,baseline._version)
-        self.assertEqual(list(structure_items(vm.variables['s'])),list(structure_items(baseline)))
+        vm = Interpreter(execution_backend='python-direct')
+        self.addCleanup(vm.close)
+        for source in ('s=New Structure("A,a,B",1,2,3);',
+                       'Keys="A,a,B";s=New Structure(Keys,1,2,3);'):
+            with self.subTest(source=source):
+                with patch.object(helpers, 'structure_insert', side_effect=AssertionError('runtime insert')):
+                    vm.execute(source)
+                result = vm.variables['s']
+                self.assertEqual(list(structure_items(result)), [('a', Decimal(2)), ('B', Decimal(3))])
+                self.assertEqual(result._version, 2)
+                vm.execute('S.Insert("A",4);')
+                self.assertEqual(result._version, 2)
+                vm.execute('S.Insert("C",5);')
+                self.assertEqual(result._version, 3)
+                self.assertEqual(list(structure_items(result)), [('A', Decimal(4)), ('B', Decimal(3)), ('C', Decimal(5))])
 
     def test_each_allocation_is_fresh_and_values_alias(self):
         vm=Interpreter(execution_backend='python-direct')
