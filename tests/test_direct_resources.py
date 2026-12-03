@@ -27,10 +27,17 @@ class NakedResourcesTests(unittest.TestCase):
         self.assertEqual(*outcomes)
         return outcomes[0]
     def test_small_patched_vm_cap_refuses_before_array_publication(self):
+        # Explicit Python extensions keep the allocation budget. The same BSL
+        # in a bare local script is covered by ResourceIntegrationTests.
+        vm=Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.execute('Sizes=New Array; Sizes.Add(5);')
         with patch.object(values,'_MAX_ARRAY_CONSTRUCTION',4):
-            vm=Interpreter()
-            with self.assertRaisesRegex(Exception,'предел ресурсов'):vm.execute('a=New Array(5);')
-            self.assertNotIn('a',vm.variables)
+            for constructor in ('New Array(5)', 'New("Массив", Sizes)'):
+                with self.subTest(constructor=constructor):
+                    with self.assertRaisesRegex(Exception,'предел ресурсов'):
+                        vm.execute(f'a={constructor};')
+                    self.assertNotIn('a',vm.variables)
             with self.assertRaisesRegex(ValueError,'предел ресурсов'):resources.bounded_array(D(5))
     def test_simple_boundaries_and_empty(self):
         for dimensions in ((),(D(0),),(D(4),),(D(5),)):self.compare(dimensions,cap=4)

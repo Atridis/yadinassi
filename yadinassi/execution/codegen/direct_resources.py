@@ -1,12 +1,15 @@
 """Narrow allocation limits for direct native lists, not VM execution wrappers.
 
-The units match values.BSLArray: slots plus non-root nested Array objects for
-construction, and the existing Insert growth bound. Compare Decimal sizes before
-int conversion so enormous exponents cannot materialize enormous Python integers.
+At protected boundaries the units match values.BSLArray: slots plus non-root
+nested arrays for construction, and the existing Insert growth budget. A bare
+script can allocate ordinary arrays beyond that budget. Compare Decimal sizes
+before int conversion so unrepresentable sizes cannot materialize enormous ints.
 """
 from decimal import Decimal
+from sys import maxsize
 from yadinassi.types import values
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+from .native_targets import current_resource_boundary
 
 
 def array_widths(dimensions=(), *, max_slots=None, max_dimensions=None):
@@ -27,11 +30,26 @@ def array_widths(dimensions=(), *, max_slots=None, max_dimensions=None):
     for depth,size in enumerate(sizes):
         if depth:cost+=parents
         remaining=limit-cost
-        if parents and (remaining<0 or size>remaining//parents):
-            raise ValueError('Массив: превышен предел ресурсов Yadinassi (1000000 элементов и вложенных массивов)')
+        if remaining<0 or size>remaining//parents:
+            # Exceeding a host quota is the only point at which allocation
+            # needs to distinguish a bare script from a protected boundary.
+            if max_slots is not None or (limit != maxsize and not _trusted_local_allocation()):
+                raise ValueError('Массив: превышен предел ресурсов Yadinassi (1000000 элементов и вложенных массивов)')
+            limit=maxsize
+            if size>(limit-cost)//parents:
+                raise ValueError('Размер массива вне диапазона Python')
         width=int(size) if parents else 0
         widths.append(width);parents*=width;cost+=parents
     return tuple(widths)
+
+
+def _trusted_local_allocation():
+    boundary = current_resource_boundary()
+    if boundary is None or getattr(boundary, '_verify_dynamic_context', True):
+        return False
+    # Dynamic text is an explicit boundary even in the bare interpreter.
+    return not ((getattr(boundary, '_execute_depth', None) or (0,))[0]
+                or (getattr(boundary, '_eval_depth', None) or (0,))[0])
 
 
 def bounded_array(*dimensions, max_slots=None, max_dimensions=None):
@@ -57,15 +75,17 @@ def bounded_insert(array,index,value=None,*,max_growth=None):
         if not index.is_finite() or index!=index.to_integral_value():raise ValueError('Ожидается целое число')
     elif type(index) is not int:raise TypeError('Ожидается число')
     if index<0:raise IndexError('Индекс массива вне границ')
-    limit=values._MAX_INSERT_GROWTH if max_growth is None else max_growth
     length=list.__len__(array)
-    if index>=length+limit:
+    if index<length:
+        list.insert(array,int(index),value)
+        return
+    limit=values._MAX_INSERT_GROWTH if max_growth is None else max_growth
+    if index>=length+limit and (max_growth is not None or not _trusted_local_allocation()):
         raise ValueError('Вставить: превышен предел роста массива Yadinassi (1000000 элементов)')
-    offset=int(index)
-    if offset<length:list.insert(array,offset,value)
-    else:
-        # Prepare the full tail before publishing any mutation, as the VM does.
-        tail=[None]*(offset-length);tail.append(value);list.extend(array,tail)
+    if index >= maxsize:
+        raise ValueError('Индекс вставки вне диапазона Python')
+    # Prepare the full tail before publishing any mutation, as the VM does.
+    tail=[None]*(int(index)-length);tail.append(value);list.extend(array,tail)
 
 
 def _copy_fixed_array(source,max_slots,max_dimensions):

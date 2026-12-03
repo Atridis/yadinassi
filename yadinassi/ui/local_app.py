@@ -10,6 +10,7 @@ from importlib.resources import files
 import os
 from pathlib import Path
 import secrets
+from socketserver import TCPServer
 import subprocess
 import sys
 from threading import BoundedSemaphore, Lock, Thread
@@ -284,6 +285,12 @@ class LocalUIServer(ThreadingHTTPServer):
         super().__init__(('127.0.0.1', 0), handler)
         self.authority = f'127.0.0.1:{self.server_port}'
         self.origin = 'http://' + self.authority
+
+    def server_bind(self):
+        # HTTPServer normally calls getfqdn(); this server binds only to a
+        # numeric loopback address, so it does not need a reverse lookup.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
     def process_request(self, request, address):
         if not self._connections.acquire(blocking=False):

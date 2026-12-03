@@ -453,7 +453,7 @@ def check_console(command: list[str], *, cwd, env=None) -> str:
         send(">>> ", 'Message("strfind-recovered=" + СтрНайти("Я😀ёж", "ёж"));\n')
         send(">>> ", 'matrix = New Array(2, 3); matrix[0][1] = "Я";\n')
         send(">>> ", 'Try\n')
-        send("... ", 'matrix = New Array(1000, 1000);\n')
+        send("... ", 'matrix = New Array(2, 100000000000000000000);\n')
         send("... ", 'Except\n')
         send("... ", 'Message("array-shape-caught");\n')
         send("... ", 'EndTry;\n')

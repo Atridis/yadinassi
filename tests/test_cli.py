@@ -11,18 +11,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def diagnostic_transport_cases(cases, message, seen_messages):
-    """Every expression keeps command+console; every message keeps all routes.
+    """Every expression keeps -c; every message keeps all one-shot routes.
 
     Only repeated diagnostic text within one semantic family is sampled. The
     caller's assertions and fresh CLI processes remain unchanged for each case.
     """
-    if (len(cases) != 6 or tuple(c[0][:1] for c in cases[:3]) != (('-c',), ('-с',), ('--command',))
+    if (len(cases) != 5 or tuple(c[0][:1] for c in cases[:3]) != (('-c',), ('-с',), ('--command',))
             or len(cases[3][0]) != 1 or type(cases[3][0][0]) is not str
             or not cases[3][0][0] or cases[3][0][0].startswith('-')
-            or cases[4][0] != ('-',) or cases[5][0] != ()):
-        raise AssertionError('expected complete ordered six-transport matrix')
+            or cases[4][0] != ('-',)):
+        raise AssertionError('expected complete ordered five-transport matrix')
     if message in seen_messages:
-        return [cases[0], cases[5]]
+        return [cases[0]]
     seen_messages.add(message)
     return cases
 
@@ -76,30 +76,66 @@ class CLITests(unittest.TestCase):
                               input=stdin, capture_output=True, encoding="utf-8",
                               cwd=cwd, env=environment, timeout=10)
 
+    def check_expression_diagnostics(self, failures, filename, *, setup, target,
+                                     recovery, recovered, sample_messages=False):
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary = Path(temporary).resolve()
+            source = temporary / filename
+            seen_messages = set()
+            console = []
+            for expression, message in failures:
+                code = f'{setup};\n{target} = {expression};\n'
+                source.write_text(code, encoding='utf-8-sig')
+                cases = [((flag, code), None, '<команда>:2:')
+                         for flag in ('-c', '-с', '--command')]
+                cases += [((str(source),), None, str(source) + ':2:'),
+                          (('-',), code, '<stdin>:2:')]
+                if sample_messages:
+                    cases = diagnostic_transport_cases(cases, message, seen_messages)
+                for arguments, stdin, location in cases:
+                    with self.subTest(expression=expression, arguments=arguments):
+                        result = self.run_cli(*arguments, stdin=stdin, cwd=temporary)
+                        self.assertEqual((result.returncode, result.stdout), (1, ''))
+                        self.assertIn(location, result.stderr)
+                        self.assertIn(message, result.stderr)
+                        self.assertNotIn('Traceback', result.stderr)
+                console.extend((code, recovery))
+            # Every error still goes through a real console, followed by a
+            # check of the saved value and a successful recovery expression.
+            result = self.run_cli(stdin=''.join(console) + '/exit\n', cwd=temporary)
+            self.assertEqual((result.returncode, result.stdout), (1, recovered * len(failures)))
+            diagnostics = result.stderr.splitlines()
+            self.assertEqual(len(diagnostics), len(failures))
+            for (expression, message), diagnostic in zip(failures, diagnostics):
+                with self.subTest(expression=expression, arguments=()):
+                    self.assertIn('<консоль>:1:', diagnostic)
+                    self.assertIn(message, diagnostic)
+                    self.assertNotIn('Traceback', diagnostic)
+
     def test_reduced_error_matrix_keeps_each_expression_and_each_message_routes(self):
         from scripts import smoke_test
         routes = [(('-c', 'code'), None, '', '<команда>:2:'),
                   (('-с', 'code'), None, '', '<команда>:2:'),
                   (('--command', 'code'), None, '', '<команда>:2:'),
                   (('Ошибка.bsl',), None, '', 'Ошибка.bsl:2:'),
-                  (('-',), 'code', '', '<stdin>:2:'),
-                  ((), 'code/exit', 'saved', '<консоль>:1:')]
-        total = 0
-        for family in ('STRING_TEMPLATE_FAILURES', 'STRING_BOUNDARY_FAILURES',
-                       'CHARACTER_FAILURES', 'ROUNDING_FAILURES'):
+                  (('-',), 'code', '', '<stdin>:2:')]
+        families = ('STRING_TEMPLATE_FAILURES', 'STRING_BOUNDARY_FAILURES',
+                    'CHARACTER_FAILURES', 'ROUNDING_FAILURES')
+        for family in families:
             seen = set(); message_routes = {}
-            for expression, message in getattr(smoke_test, family):
+            failures = getattr(smoke_test, family)
+            total = 0
+            for _, message in failures:
                 selected = diagnostic_transport_cases(routes, message, seen)
                 self.assertIs(selected[0], routes[0])
-                self.assertIs(selected[-1], routes[-1])
                 indices = {next(i for i, route in enumerate(routes) if route is chosen)
                            for chosen in selected}
-                self.assertIn(0, indices); self.assertIn(5, indices)
+                self.assertIn(0, indices)
                 message_routes.setdefault(message, set()).update(indices)
                 total += len(selected)
             self.assertTrue(message_routes)
-            self.assertTrue(all(indices == set(range(6)) for indices in message_routes.values()))
-        self.assertEqual(total, 66)  # Date now verifies each REPL error in one real session.
+            self.assertTrue(all(indices == set(range(5)) for indices in message_routes.values()))
+            self.assertEqual(total, len(failures) + 4 * len(message_routes))
         with self.assertRaises(AssertionError):
             diagnostic_transport_cases(routes[:-1], 'error', set())
         with self.assertRaises(AssertionError):
@@ -393,7 +429,7 @@ class CLITests(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, stdout)
                     self.assertIn(location, result.stderr)
-                    self.assertIn('предел роста массива Yadinassi', result.stderr)
+                    self.assertIn('Индекс вставки вне диапазона Python', result.stderr)
                     self.assertNotIn('Traceback', result.stderr)
 
     def array_bounds_diagnostics(self):
@@ -497,25 +533,9 @@ class CLITests(unittest.TestCase):
     def test_string_lines_diagnostics_and_console_recovery(self):
         from scripts.smoke_test import STRING_LINES_FAILURES
 
-        with tempfile.TemporaryDirectory() as temporary:
-            temporary = Path(temporary).resolve()
-            source = temporary / 'ОшибкаСтроки.bsl'
-            for expression, message in STRING_LINES_FAILURES:
-                code = f'saved = "old";\nsaved = {expression};\n'
-                source.write_text(code, encoding='utf-8-sig')
-                cases = [((flag, code), None, '', '<команда>:2:')
-                         for flag in ('-c', '-с', '--command')]
-                cases += [((str(source),), None, '', str(source) + ':2:'),
-                          (('-',), code, '', '<stdin>:2:'),
-                          ((), code + 'saved\nStrGetLine("new", 1)\n/exit\n',
-                           'old\nnew\n', '<консоль>:1:')]
-                for arguments, stdin, stdout, location in cases:
-                    with self.subTest(expression=expression, arguments=arguments):
-                        result = self.run_cli(*arguments, stdin=stdin, cwd=temporary)
-                        self.assertEqual((result.returncode, result.stdout), (1, stdout))
-                        self.assertIn(location, result.stderr)
-                        self.assertIn(message, result.stderr)
-                        self.assertNotIn('Traceback', result.stderr)
+        self.check_expression_diagnostics(
+            STRING_LINES_FAILURES, 'ОшибкаСтроки.bsl', setup='saved = "old"', target='saved',
+            recovery='saved\nStrGetLine("new", 1)\n', recovered='old\nnew\n')
 
     def test_string_template_all_cli_inputs(self):
         from scripts.smoke_test import STRING_TEMPLATE_PROGRAM, STRING_TEMPLATE_OUTPUT
@@ -536,27 +556,9 @@ class CLITests(unittest.TestCase):
     def test_string_template_diagnostics_and_console_recovery(self):
         from scripts.smoke_test import STRING_TEMPLATE_FAILURES
 
-        with tempfile.TemporaryDirectory() as temporary:
-            temporary = Path(temporary).resolve()
-            source = temporary / 'ОшибкаШаблона.bsl'
-            seen_messages = set()
-            for expression, message in STRING_TEMPLATE_FAILURES:
-                code = f'saved = "old";\nsaved = {expression};\n'
-                source.write_text(code, encoding='utf-8-sig')
-                cases = [((flag, code), None, '', '<команда>:2:')
-                         for flag in ('-c', '-с', '--command')]
-                cases += [((str(source),), None, '', str(source) + ':2:'),
-                          (('-',), code, '', '<stdin>:2:'),
-                          ((), code + 'saved\nStrTemplate("%1", "new")\n/exit\n',
-                           'old\nnew\n', '<консоль>:1:')]
-                cases = diagnostic_transport_cases(cases, message, seen_messages)
-                for arguments, stdin, stdout, location in cases:
-                    with self.subTest(expression=expression, arguments=arguments):
-                        result = self.run_cli(*arguments, stdin=stdin, cwd=temporary)
-                        self.assertEqual((result.returncode, result.stdout), (1, stdout))
-                        self.assertIn(location, result.stderr)
-                        self.assertIn(message, result.stderr)
-                        self.assertNotIn('Traceback', result.stderr)
+        self.check_expression_diagnostics(
+            STRING_TEMPLATE_FAILURES, 'ОшибкаШаблона.bsl', setup='saved = "old"', target='saved',
+            recovery='saved\nStrTemplate("%1", "new")\n', recovered='old\nnew\n', sample_messages=True)
 
     def test_string_boundaries_all_cli_inputs(self):
         from scripts.smoke_test import STRING_BOUNDARY_PROGRAM, STRING_BOUNDARY_OUTPUT
@@ -577,27 +579,9 @@ class CLITests(unittest.TestCase):
     def test_string_boundary_diagnostics_and_console_recovery(self):
         from scripts.smoke_test import STRING_BOUNDARY_FAILURES
 
-        with tempfile.TemporaryDirectory() as temporary:
-            temporary = Path(temporary).resolve()
-            source = temporary / 'ОшибкаГраницы.bsl'
-            seen_messages = set()
-            for expression, message in STRING_BOUNDARY_FAILURES:
-                code = f'saved = True;\nsaved = {expression};\n'
-                source.write_text(code, encoding='utf-8-sig')
-                cases = [((flag, code), None, '', '<команда>:2:')
-                         for flag in ('-c', '-с', '--command')]
-                cases += [((str(source),), None, '', str(source) + ':2:'),
-                          (('-',), code, '', '<stdin>:2:'),
-                          ((), code + 'saved\nStrStartsWith("A", "A")\n/exit\n',
-                           'Да\nДа\n', '<консоль>:1:')]
-                cases = diagnostic_transport_cases(cases, message, seen_messages)
-                for arguments, stdin, stdout, location in cases:
-                    with self.subTest(expression=expression, arguments=arguments):
-                        result = self.run_cli(*arguments, stdin=stdin, cwd=temporary)
-                        self.assertEqual((result.returncode, result.stdout), (1, stdout))
-                        self.assertIn(location, result.stderr)
-                        self.assertIn(message, result.stderr)
-                        self.assertNotIn('Traceback', result.stderr)
+        self.check_expression_diagnostics(
+            STRING_BOUNDARY_FAILURES, 'ОшибкаГраницы.bsl', setup='saved = True', target='saved',
+            recovery='saved\nStrStartsWith("A", "A")\n', recovered='Да\nДа\n', sample_messages=True)
 
     def test_characters_all_cli_inputs(self):
         from scripts.smoke_test import CHARACTER_PROGRAM, CHARACTER_OUTPUT
@@ -618,27 +602,9 @@ class CLITests(unittest.TestCase):
     def test_character_diagnostics_and_console_recovery(self):
         from scripts.smoke_test import CHARACTER_FAILURES
 
-        with tempfile.TemporaryDirectory() as temporary:
-            temporary = Path(temporary).resolve()
-            source = temporary / 'ОшибкаСимвола.bsl'
-            seen_messages = set()
-            for expression, message in CHARACTER_FAILURES:
-                code = f'saved = Символ(65);\nsaved = {expression};\n'
-                source.write_text(code, encoding='utf-8-sig')
-                cases = [((flag, code), None, '', '<команда>:2:')
-                         for flag in ('-c', '-с', '--command')]
-                cases += [((str(source),), None, '', str(source) + ':2:'),
-                          (('-',), code, '', '<stdin>:2:'),
-                          ((), code + 'saved\nКодСимвола(saved)\n/exit\n',
-                           'A\n65\n', '<консоль>:1:')]
-                cases = diagnostic_transport_cases(cases, message, seen_messages)
-                for arguments, stdin, stdout, location in cases:
-                    with self.subTest(expression=expression, arguments=arguments):
-                        result = self.run_cli(*arguments, stdin=stdin, cwd=temporary)
-                        self.assertEqual((result.returncode, result.stdout), (1, stdout))
-                        self.assertIn(location, result.stderr)
-                        self.assertIn(message, result.stderr)
-                        self.assertNotIn('Traceback', result.stderr)
+        self.check_expression_diagnostics(
+            CHARACTER_FAILURES, 'ОшибкаСимвола.bsl', setup='saved = Символ(65)', target='saved',
+            recovery='saved\nКодСимвола(saved)\n', recovered='A\n65\n', sample_messages=True)
 
     def test_integer_part_diagnostics_and_console_recovery(self):
         result = self.run_cli(stdin='value = Int(-12.9);\nvalue = Int();\nvalue\nInt(0.9)\n/exit\n')
@@ -665,27 +631,9 @@ class CLITests(unittest.TestCase):
     def test_rounding_diagnostics_and_console_recovery(self):
         from scripts.smoke_test import ROUNDING_FAILURES
 
-        with tempfile.TemporaryDirectory() as temporary:
-            temporary = Path(temporary).resolve()
-            source = temporary / 'ОшибкаОкругления.bsl'
-            seen_messages = set()
-            for expression, message in ROUNDING_FAILURES:
-                code = f'value = Round(12.345, 2);\nvalue = {expression};\n'
-                source.write_text(code, encoding='utf-8-sig')
-                cases = [((flag, code), None, '', '<команда>:2:')
-                         for flag in ('-c', '-с', '--command')]
-                cases += [((str(source),), None, '', str(source) + ':2:'),
-                          (('-',), code, '', '<stdin>:2:'),
-                          ((), code + 'value\nОкр(-1.5)\n/exit\n',
-                           '12,35\n-2\n', '<консоль>:1:')]
-                cases = diagnostic_transport_cases(cases, message, seen_messages)
-                for arguments, stdin, stdout, location in cases:
-                    with self.subTest(expression=expression, arguments=arguments):
-                        result = self.run_cli(*arguments, stdin=stdin, cwd=temporary)
-                        self.assertEqual((result.returncode, result.stdout), (1, stdout))
-                        self.assertIn(location, result.stderr)
-                        self.assertIn(message, result.stderr)
-                        self.assertNotIn('Traceback', result.stderr)
+        self.check_expression_diagnostics(
+            ROUNDING_FAILURES, 'ОшибкаОкругления.bsl', setup='value = Round(12.345, 2)', target='value',
+            recovery='value\nОкр(-1.5)\n', recovered='12,35\n-2\n', sample_messages=True)
 
     def test_command_flags(self):
         for flag in ("-c", "-с", "--command"):

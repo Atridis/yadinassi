@@ -82,7 +82,9 @@ class CompiledHostThreadTests(unittest.TestCase):
             fixture.doCleanups()
 
     def test_late_main_demo_catalog_factories_remain_strict(self):
-        self._run_surface('catalogs')
+        # Binding a fixed numeric loopback address needs no reverse DNS.
+        with patch('socket.getfqdn', side_effect=AssertionError('loopback must not resolve hostnames')):
+            self._run_surface('catalogs')
 
     def test_late_main_demo_document_server_and_client_remain_strict(self):
         self._run_surface('documents')
