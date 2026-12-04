@@ -106,9 +106,21 @@ class DirectBehaviorTests(unittest.TestCase):
         vm.execute_program(nodes);self.assertEqual(vm.variables['r'],4)
 
     def test_later_execution_observes_changed_state_type(self):
-        vm=self.vm();vm.execute('r=0;For i=1 To 1 Do r=r+1;EndDo;')
-        vm.variables['r']='s';vm.execute('For i=1 To 1 Do r=r+1;EndDo;')
-        self.assertEqual(vm.variables['r'],'s1')
+        with closing(self.vm()) as vm:
+            initialized = vm.prepare('r=0; For i=1 To 1 Do r=r+1; EndDo;')
+            self.assertIn('r = r + 1', initialized._plan.generated_source)
+            vm.execute_prepared(initialized)
+            for prepared in (False, True):
+                with self.subTest(prepared=prepared):
+                    source = 'For i=1 To 1 Do r=r+1; EndDo;'
+                    plan = vm.prepare(source)
+                    for initial, expected in ((3, 4), ('s', 's1')):
+                        vm.variables['r'] = initial
+                        if prepared:
+                            vm.execute_prepared(plan)
+                        else:
+                            vm.execute(source)
+                        self.assertEqual(vm.variables['r'], expected)
 
     def test_profile_and_trace_preserve_direct_results(self):
         for setter,getter in ((sys.settrace,sys.gettrace),(sys.setprofile,sys.getprofile)):

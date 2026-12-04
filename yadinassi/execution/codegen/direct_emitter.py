@@ -346,11 +346,10 @@ class Emit:
             adapted=direct_scalar_lowering.binary(op,l,r)
             if adapted is not None:
                 return adapted
-            if (op == '+' and self.session_writes is not None and not self.in_routine
-                    and type(l) is p.Name and l.id not in self.session_writes
-                    and l.id not in self.module_declarations):
-                from .rules.direct_text_addition import session_addition
-                return session_addition(l,r)
+            if op == '+' and self.session_writes is not None:
+                from .rules import direct_text_addition
+                if direct_text_addition.needs_session_addition(self,x,l):
+                    return direct_text_addition.session_addition(l,r)
             if op in _BINARY:
                 return p.BinOp(left=l,op=_BINARY[op](),right=r)
             if op in _COMPARE:

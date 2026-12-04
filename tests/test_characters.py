@@ -258,6 +258,45 @@ class CharacterTests(unittest.TestCase):
         self.assertEqual([vm.variables[name] for name in ('text', 'changedvalue', 'l', 'r')],
                          ['x23', Decimal(9), Decimal(10), Decimal(10)])
 
+    def test_direct_routine_string_defaults_and_literal_returns_keep_string_addition(self):
+        cases = (
+            ('Function Pass(Val X="d") Return X; EndFunction', 'Pass()', 'd2'),
+            ('Function Pass(Val X="d", Val Y=0) Return X; EndFunction', 'Pass(,5)', 'd2'),
+            ('Function Pass(Val X) Return "d"; EndFunction', 'Pass(4)', 'd2'),
+            ('Function Pass(Val X) X="d"; Return X; EndFunction', 'Pass(4)', 'd2'),
+            ('Function Pass(Val X=3) Return X; EndFunction', 'Pass()', Decimal(5)),
+            ('Function Pass(Val X="d") Return X; EndFunction', 'Pass(4)', Decimal(6)),
+        )
+        for declaration, expression, expected in cases:
+            for prepared in (False, True):
+                with self.subTest(expression=expression, declaration=declaration, prepared=prepared):
+                    vm = Interpreter()
+                    try:
+                        source = declaration + ' R=' + expression + '+2;'
+                        plan = vm.prepare(source)
+                        if isinstance(expected, Decimal):
+                            self.assertNotIn('_ExtensionAdd', plan._plan.generated_source)
+                        if prepared:
+                            vm.execute_prepared(plan)
+                        else:
+                            vm.execute(source)
+                        self.assertEqual(vm.variables['r'], expected)
+                    finally:
+                        vm.close()
+
+    def test_default_string_return_is_adapted_in_call_arguments_and_conditions(self):
+        seen = []
+        vm = Interpreter(output=seen.append)
+        self.addCleanup(vm.close)
+        plan = vm.prepare(
+            'Function Pass(Val X="d") Return X; EndFunction '
+            'Message(Pass()+2+3); A=New Array; A.Add(Pass()+3); '
+            'If Pass()+4="d4" Then R=1; EndIf;')
+        vm.execute_prepared(plan)
+        self.assertEqual(seen, ['d23'])
+        self.assertEqual(vm.execute('A[0]'), 'd3')
+        self.assertEqual(vm.variables['r'], Decimal(1))
+
     def test_known_numeric_loop_uses_direct_add(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

@@ -75,6 +75,12 @@ def _text_suffix(node):
 
 
 def binary(operator, left, right):
+    # The exception belongs to + itself, whether used in a statement,
+    # call argument or condition (test_default_string_return_is_adapted).
+    if operator == '+' and getattr(left, 'bsl_local_text_result', False):
+        adapted = call('_ExtensionAdd', left, right)
+        adapted.bsl_local_text_result = True
+        return adapted
     # test_operand_order_and_close_are_preserved: a registered Python
     # function can produce a String at this exact addition. It still uses
     # BSL presentation, without changing other additions in the routine.

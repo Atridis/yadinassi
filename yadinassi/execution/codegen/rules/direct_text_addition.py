@@ -42,11 +42,33 @@ def forwarded_value_parameter(body, params):
     return None
 
 
+def is_string_literal(expression):
+    return type(expression) is b.Literal and type(expression.value) is str
+
+
+def returns_literal_text(body):
+    # A literal return, or a literal assigned immediately before its return.
+    # Do not infer across control flow or rewrite the routine's body.
+    if not body or type(body[-1]) is not b.Return:
+        return False
+    result = body[-1].value
+    if len(body) == 1:
+        return is_string_literal(result)
+    if len(body) != 2 or type(body[0]) is not b.Assign or type(result) is not b.Name:
+        return False
+    assignment = body[0]
+    return (type(assignment.target) is b.Name
+            and assignment.target.name.casefold() == result.name.casefold()
+            and is_string_literal(assignment.value))
+
+
 def _text_fact(node, facts):
     if type(node) is p.Constant and type(node.value) is str:
         return _UTF16_TEXT if _SURROGATE(node.value) else _TEXT
     if type(node) is p.Name:
         return facts.get(node.id)
+    if getattr(node, 'bsl_local_text_result', False):
+        return _POSSIBLE_TEXT
     if getattr(node, 'bsl_utf16_units', False):
         return _UTF16_TEXT
     if getattr(node, 'bsl_text_result', False):
@@ -122,17 +144,37 @@ def apply(statements, facts):
         facts[target] = fact
 
 def session_writes(nodes):
-    """Names produced by this program, rather than supplied by a prior command."""
-    names = set()
+    """Track command writes and an initial self-update of a session name."""
+    names, self_updates = set(), set()
     for node in nodes:
         kind = type(node)
         if kind is b.Assign and type(node.target) is b.Name:
-            names.add(node.target.name.casefold())
+            key = node.target.name.casefold()
+            value = node.value
+            while type(value) is b.Group:
+                value = value.expression
+            if key not in names and type(value) is b.Binary and value.operator == '+':
+                left = value.left
+                while type(left) is b.Group:
+                    left = left.expression
+                if type(left) is b.Name and left.name.casefold() == key:
+                    # test_later_execution_observes_changed_state_type: the
+                    # assignment's read takes place before its first store.
+                    self_updates.add(id(value))
+            names.add(key)
         elif kind is b.For or kind is b.ForEach:
             names.add(node.name.casefold())
         elif kind is b.Var:
             names.update(key.casefold() for key in node.names)
-    return names
+    return names, self_updates
+
+
+def needs_session_addition(emit, node, left):
+    if emit.session_writes is None or emit.in_routine or type(left) is not p.Name:
+        return False
+    writes, self_updates = emit.session_writes
+    return (left.id not in emit.module_declarations
+            and (left.id not in writes or id(node) in self_updates))
 
 
 def session_addition(left, right):
