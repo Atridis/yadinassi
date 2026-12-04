@@ -9,6 +9,7 @@ from yadinassi.configuration.configuration_modules import MODULE_RUNTIME
 from yadinassi.configuration.configuration_runtime import ConfigurationApplication
 from yadinassi.configuration.configuration_xml import import_configuration
 from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.types.errors import BSLError
 from yadinassi.execution.invocation import InvocationError, InvocationPort, InvocationServer
 from yadinassi.forms.form_runtime import FormSession
@@ -74,6 +75,57 @@ class ApplicationTransactionOriginTests(unittest.TestCase):
                 port.invoke(bindings['forbidden'], (), output=output.append)
             begin.assert_not_called()
         self.assertIsNone(getattr(database.backend, '_bsl_transaction', None))
+
+    def test_root_command_lazily_owns_explicit_transactions(self):
+        for side in (None, 'client'):
+            for global_tools in (False, True):
+                with self.subTest(side=side, global_tools=global_tools):
+                    app, context, target = self.app(side=side, global_tools=global_tools)
+                    backend = context.backend
+                    with patch.object(backend, 'begin_unit_of_work',
+                                      wraps=backend.begin_unit_of_work) as begin:
+                        self.assertIs(app.execute('TransactionActive()'), False)
+                        begin.assert_not_called()
+                        self.assertIs(app.execute(
+                            'НачатьТранзакцию(); Inside=TransactionActive(); '
+                            'ОтменитьТранзакцию(); Inside;'), True)
+                        self.assertEqual(begin.call_count, 1)
+                        self.assertIsNone(getattr(backend, '_bsl_transaction', None))
+                        app.execute(target + ';')
+                        app.execute('Gateway.Go();')
+                        self.assertEqual(begin.call_count, 3)
+                        with self.assertRaises(BSLError):
+                            app.execute('BeginTransaction(); Raise "aborted";')
+                        self.assertEqual(begin.call_count, 4)
+                        self.assertIs(app.execute('TransactionActive()'), False)
+                        self.assertEqual(begin.call_count, 4)
+                        self.assertIsNone(getattr(backend, '_bsl_transaction', None))
+                        app.execute('BeginTransaction(); ЗафиксироватьТранзакцию();')
+                        self.assertEqual(begin.call_count, 5)
+                        with self.assertRaises((BackendError, BSLError)):
+                            app.execute('BeginTransaction();')
+                        self.assertEqual(begin.call_count, 6)
+                        self.assertIsNone(getattr(backend, '_bsl_transaction', None))
+                        self.assertIs(app.execute('TransactionActive()'), False)
+
+    def test_running_root_transaction_is_not_carried_by_copied_context(self):
+        from contextvars import copy_context
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.execution.direct.python_direct_configuration import check_owner
+
+        app, context, _ = self.app()
+        copied = []
+        def output(_):
+            saved = copy_context()
+            copied.append(saved)
+            with self.assertRaises(BoundaryViolation):
+                saved.run(check_owner, app, app.interpreter, allow_database=True)
+        app.interpreter.output = output
+        app.execute('BeginTransaction(); Message("copy"); RollbackTransaction();')
+        self.assertEqual(len(copied), 1)
+        with self.assertRaises(BoundaryViolation):
+            copied[0].run(check_owner, app, app.interpreter, allow_database=True)
+        self.assertIsNone(getattr(context.backend, '_bsl_transaction', None))
 
     def test_independent_factory_denies_direct_begin(self):
         app, context, _ = self.app()

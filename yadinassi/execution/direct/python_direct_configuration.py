@@ -29,6 +29,13 @@ def parameter_entries(plan,routine):
 
 
 _COMMAND_SCOPE = ContextVar("direct_configuration_command", default=None)
+
+_TRANSACTION_NAMES = {
+    'begintransaction': 0, 'начатьтранзакцию': 0,
+    'committransaction': 1, 'зафиксироватьтранзакцию': 1,
+    'rollbacktransaction': 2, 'отменитьтранзакцию': 2,
+    'transactionactive': 3, 'транзакцияактивна': 3,
+}
 from yadinassi import runtime as _runtime
 from yadinassi.execution import safe_mode
 from yadinassi.db import source_transactions, database_transactions
@@ -69,6 +76,17 @@ def _shares_active_form_database(app, owner):
             and owner.allow_extensions is False)
 
 
+def _owns_command_transaction(app, owner):
+    scope = _COMMAND_SCOPE.get()
+    if scope is None:
+        return False
+    from .python_direct_configuration_commands import _Scope
+    if type(scope) is not _Scope or scope.transactions is None or not scope.transactions.owns(app, owner):
+        return False
+    scope.check_origin()
+    return True
+
+
 def check_owner(app, owner, *, allow_database=False):
     app.require_open()
     root=app.interpreter
@@ -77,7 +95,8 @@ def check_owner(app, owner, *, allow_database=False):
             or owner._family_released or owner._family_generation != root._family_generation):
         raise BoundaryViolation('direct configuration owner is no longer active')
     if (safe_mode._CURRENT.get() is not None or source_transactions._current.get() is not None
-            or database_transactions._execution.get() is not None
+            or (database_transactions._execution.get() is not None
+                and not _owns_command_transaction(app, owner))
             or root._scheduler.pending or root._scheduler._active_task is not None):
         raise BoundaryViolation('direct configuration restricted execution is not connected')
     grant=app._cli_database
@@ -199,7 +218,14 @@ class ConfigurationBoundary(BoundaryContext):
             raise BoundaryViolation('unsupported configuration service: '+name)
         self.app.check_host_service(function,self.owner)
         scope=self._command_scope
-        if scope is not None:scope.service(function,self.owner)
+        if scope is not None:
+            if key in _TRANSACTION_NAMES:
+                if scope.transactions is None:
+                    from .python_direct_configuration_commands import _CommandTransactions
+                    scope.transactions=_CommandTransactions(scope)
+                return scope.transactions.bind(self,key,function,require_value=require_value,
+                                               argument_count=argument_count)
+            scope.service(function,self.owner)
         call=super().resolve_service(name,require_value=require_value,allow_references=allow_references)
         def invoke(*args):
             self._check();self.app.check_host_service(function,self.owner)

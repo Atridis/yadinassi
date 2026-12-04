@@ -1,17 +1,21 @@
 """Finite synchronous client command → qualified by-value scalar routine lane.
 
 No general Interpreter admission change; no cache, session, global-module,
-transport, database or legacy execution is provided here.
+transport or legacy execution is provided here. Explicit database transaction
+controls use the existing coordinator at the command boundary.
 """
+from contextlib import ExitStack
 from decimal import Decimal, localcontext
 from types import MethodType
 from threading import get_ident
+from yadinassi.db import database_transactions as db
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.execution.codegen.direct_emitter import compile_owned
 from .python_direct import _snapshot, PythonDirectUnsupported
-from .python_direct_configuration import ConfigurationBoundary, _COMMAND_SCOPE, check_owner, parameter_snapshot, parameter_entries
+from .python_direct_configuration import (ConfigurationBoundary, _COMMAND_SCOPE, _TRANSACTION_NAMES,
+                                           check_owner, parameter_snapshot, parameter_entries)
 from yadinassi.execution.codegen.native_targets import target_context
-from yadinassi.runtime import Interpreter, _Module, _DIRECT_CONFIGURATION_MESSAGE_ABI, _DIRECT_EXECUTION_SCOPE_ABI
+from yadinassi.runtime import Interpreter, _Module, _DIRECT_CONFIGURATION_MESSAGE_ABI, _DIRECT_EXECUTION_SCOPE_ABI, _DIRECT_TRANSACTION_ABI
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
 from yadinassi.types.values import HostFunction
@@ -28,6 +32,75 @@ def _deny():
 
 def _unsupported():
     raise PythonDirectUnsupported('direct configuration commands support only client scalar modules with Val parameters and scalar literal defaults')
+
+
+_TRANSACTION_OPERATIONS = (db.begin, db.commit, db.rollback, db.active)
+
+
+class _CommandTransactions:
+    def __init__(self, scope):
+        self.scope = scope
+        self.stack = None
+        self.token = self.backend = None
+
+    def owns(self, app, owner):
+        scope = self.scope
+        return (self.token is not None and scope.app is app and scope.active
+                and scope.owner_records.get(id(owner), (None,))[0] is owner
+                and owner.database_context is scope.transaction_database
+                and scope.root.database_context is scope.transaction_database
+                and db._execution.get() is self.token and db._execution_backend.get() is self.backend)
+
+    def close(self, *error):
+        if self.stack is not None:
+            stack, self.stack = self.stack, None
+            try:
+                stack.__exit__(*error)
+            finally:
+                self.token = self.backend = None
+
+    def bind(self, boundary, key, function, *, require_value, argument_count):
+        scope, owner = self.scope, boundary.owner
+        op = _TRANSACTION_NAMES[key]
+        if (argument_count not in (None, 0) or (require_value and op != 3)):
+            raise TypeError('invalid transaction control call')
+        method = function.function
+
+        def invoke(*args):
+            boundary._check()
+            if args:
+                raise TypeError('transaction control takes no arguments')
+            from yadinassi.db.database_context import SQLiteDBContext
+            from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
+
+            root = scope.root
+            database = root.database_context
+            if (type(function) is not HostFunction or owner.functions.get(key) is not function
+                    or function.function is not method or type(method) is not MethodType
+                    or method.__self__ is not owner or method.__func__ is not _DIRECT_TRANSACTION_ABI[op]
+                    or function.reference_parameters or function.returns_value is not (op == 3)
+                    or scope.expected_state != 'running' or scope.app._server_exchange is not None
+                    or type(database) is not SQLiteDBContext or database is not scope.transaction_database
+                    or owner.database_context is not database
+                    or root._direct_active is not True or root.allow_extensions or owner.allow_extensions):
+                raise BoundaryViolation('invalid configuration transaction activation')
+            db.require_admission()
+            backend = database.backend
+            if type(backend) is not SQLiteCatalogBackend:
+                raise BoundaryViolation('invalid configuration transaction backend')
+            if self.stack is None:
+                self.stack = ExitStack()
+                self.stack.enter_context(db.execution(backend))
+                self.token, self.backend = db._execution.get(), backend
+            elif not self.owns(scope.app, owner) or backend is not self.backend:
+                raise BoundaryViolation('configuration transaction execution changed')
+            try:
+                return _TRANSACTION_OPERATIONS[op](backend)
+            finally:
+                if db._registered(backend) is None:
+                    self.close(None, None, None)
+
+        return invoke
 
 
 class _Scope:
@@ -59,6 +132,8 @@ class _Scope:
         self._enums=None
         self._reuse_request=None
         self.module_bindings={}
+        self.transactions=None
+        self.transaction_database = root.database_context if not starting else None
         self._admit_owner(root)
         self._check_state(app,root)
 
@@ -283,7 +358,7 @@ class _Scope:
             _deny()
 
 
-def _validate_command(program,app):
+def _validate_command(program,app,*,transaction_controls=False):
     referenced=set()
     routines={}
     dual_server=False
@@ -373,6 +448,7 @@ def _validate_command(program,app):
                 key=callee.name.casefold()
                 if (key not in ('message','сообщить') and key not in app._global_names
                         and key not in routines and key not in app._host_services
+                        and not (transaction_controls and key in _TRANSACTION_NAMES)
                         and not (enum_names and key in enums.SERVICES and len(node.arguments)==1)):_unsupported()
             else:_unsupported()
             for argument in node.arguments:
@@ -434,7 +510,8 @@ def _execute_program(app,program,text,source,*,starting=False):
     if _COMMAND_SCOPE.get() is not None or getattr(app.interpreter,'_direct_active',False):_deny()
     scope=_Scope(app,starting=starting)
     app.check_program(program)
-    program,referenced=_validate_command(program,app)
+    program,referenced=_validate_command(program,app,
+        transaction_controls=scope.transaction_database is not None)
     plan=compile_owned(_snapshot(program),retain_generated=False,source_text=text,source_name=source,
         external_names=referenced+metadata.ROOT_NAMES,configuration_dispatch=True,
         configuration_modules=referenced,meter_loops=app._cli_database is None)
@@ -449,8 +526,15 @@ def _execute_program(app,program,text,source,*,starting=False):
             with target_context(owner.native_target),localcontext():
                 result=plan.run(owner.variables,context=context)
                 scope.check(app,owner)
-                if not program or type(program[-1]) is not ast.ExpressionStatement:return None
-                scope.values((result,));return result
+                returns_expression = program and type(program[-1]) is ast.ExpressionStatement
+                if returns_expression:scope.values((result,))
+        except BaseException as error:
+            if scope.transactions is not None:
+                scope.transactions.close(type(error),error,error.__traceback__)
+            raise
+        else:
+            if scope.transactions is not None:scope.transactions.close(None,None,None)
+            return result if returns_expression else None
         finally:
             owner._direct_active=False
             owner._transaction_activation_allowed=previous
