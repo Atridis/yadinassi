@@ -11,6 +11,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from hashlib import sha256
 from uuid import UUID
 
+from . import ACCUMULATION as PROFILE
 from . import configuration_xml as xml
 from .configuration_diagnostics import location, metadata_name
 from yadinassi.db.registers.accumulation_movements import (AccumulationRegisterSchema,
@@ -18,7 +19,6 @@ from yadinassi.db.registers.accumulation_movements import (AccumulationRegisterS
 from yadinassi.db.catalog.catalog_backend import BackendError, FieldSchema, TabularSectionSchema
 from yadinassi.db.document.document_backend import DocumentSchema
 
-PROFILE = 'accumulation-balance-scalar-v1'
 FORMAT_VERSION = 14
 SOURCE_PROJECTION = 'authored-accumulation-source-shape-v1'
 

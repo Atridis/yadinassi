@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from hashlib import sha256
 import xml.etree.ElementTree as ET
 
+from . import POSTING_FORMS as PROFILE
 from . import configuration_xml as xml
 from .configuration_posting import import_posting_configuration, PROFILE as CORE_PROFILE
 
-PROFILE = 'document-recorder-forms-v1'
 MANIFEST = 'PostingApplication.xml'
 NAMESPACE = 'urn:yadinassi:posting-application:1'
 MODES = ('Write', 'Post', 'UndoPosting')

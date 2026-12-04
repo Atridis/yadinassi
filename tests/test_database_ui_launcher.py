@@ -74,6 +74,30 @@ if unexpected:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), '3')
 
+    def test_plain_cli_loads_property_support_only_for_code_with_properties(self):
+        import subprocess
+        source = """
+import sys
+from yadinassi.launcher import main
+
+receiver = 'yadinassi.execution.codegen.direct_property_receiver'
+importers = {
+    'yadinassi.configuration.configuration_profile_import',
+    'yadinassi.configuration.configuration_main_demo',
+    'yadinassi.configuration.configuration_accumulation',
+    'yadinassi.configuration.configuration_posting_application',
+}
+if main(['-c', 'R=1+2;Message(R);']) != 0 or receiver in sys.modules or importers.intersection(sys.modules):
+    raise SystemExit('arithmetic unexpectedly loaded property support')
+if main(['-c', 'S=New Structure("N",3);S.N=4;Message(S.N);']) != 0 or receiver not in sys.modules:
+    raise SystemExit('property support was not loaded when needed')
+"""
+        flags = ['-O'] if sys.flags.optimize else []
+        result = subprocess.run([sys.executable, *flags, '-c', source], cwd=ROOT,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['3', '4'])
+
     def test_private_modes_dispatch_selected_family(self):
         from yadinassi.ui import form_app
         for mode, module, arguments in (

@@ -8,7 +8,6 @@ from .direct_python_ast import _node, arguments, attr, call, literal, name
 from .rules.direct_reference_lowering import SELF_NAMES
 from .direct_access_runtime import (bsl_iterable, equal_arrays, metered, owned_index, owned_iterable,
                                     owned_set_index, owns_property_output, read_bracket, unequal_arrays, write_bracket)
-from .direct_property_receiver import property_receiver
 from .direct_reference_runtime import (bind_index_reference, cell_actual,
                                        field_reference, fragment_reference, host_reference, indexed_actual,
                                        lexical_reference, member_actual)
@@ -101,7 +100,7 @@ def requires_reference(bound,index):
     return test is not None and test(index)
 
 
-_OP.update(_RequiresReference=requires_reference,_OwnedIndex=owned_index,_OwnedSetIndex=owned_set_index,_Metered=metered,_OwnedIterable=owned_iterable,_BSLIterable=bsl_iterable,_PropertyReceiver=property_receiver,_FieldRef=field_reference,_OwnsPropertyOutput=owns_property_output)
+_OP.update(_RequiresReference=requires_reference,_OwnedIndex=owned_index,_OwnedSetIndex=owned_set_index,_Metered=metered,_OwnedIterable=owned_iterable,_BSLIterable=bsl_iterable,_FieldRef=field_reference,_OwnsPropertyOutput=owns_property_output)
 _OP.update(_WriteBracket=write_bracket,_ReadBracket=read_bracket)
 _OP.update(direct_user_message_calls.HELPERS)
 _OP.update(direct_member_omissions.ARITY_HELPERS)
@@ -202,6 +201,7 @@ class Emit:
         self.bound_constructors=frozenset()
         self.configuration_dispatch=False
         self.configuration_modules=frozenset()
+        self.uses_property_receiver=False
 
     def plain_target(self, key):
         slot=self.call_slots.get(key)
@@ -654,6 +654,9 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     diagnostic_source=parsed_source_lines(nodes,filename) if source_text is None and nodes else source_text
     diagnostic_source=diagnostic_source or ''
     helpers={**_OP,'_Source':diagnostic_source}
+    if compiler.uses_property_receiver:
+        from .direct_property_receiver import property_receiver
+        helpers['_PropertyReceiver'] = property_receiver
     if async_bodies:
         from yadinassi.application.async_runtime import AwaitRequest
         helpers.update(_AwaitRequest=AwaitRequest,_BindAsync=bind)

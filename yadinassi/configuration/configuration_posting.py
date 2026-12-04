@@ -7,11 +7,11 @@ The initial profile excludes catalog/UI/common-module grants and migrations.
 from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
+from . import POSTING as PROFILE
 from . import configuration_xml as xml
 from .configuration_diagnostics import location
 from yadinassi.db.document.document_movements import RecorderRegisterSchema
 
-PROFILE='document-recorder-scalar-v1'
 FORMAT_VERSION=13
 
 

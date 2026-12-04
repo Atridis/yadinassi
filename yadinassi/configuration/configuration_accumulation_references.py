@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 
+from . import INVENTORY as PROFILE
 from . import configuration_accumulation as scalar
 from . import configuration_xml as xml
 from yadinassi.db.catalog.catalog_backend import CatalogSchema
 from .configuration_diagnostics import location
 
-PROFILE = 'accumulation-reference-v1'
 FORMAT_VERSION = 15
 SOURCE_PROJECTION = 'authored-inventory-reference-source-v1'
 _MD = '{' + xml.MD + '}'

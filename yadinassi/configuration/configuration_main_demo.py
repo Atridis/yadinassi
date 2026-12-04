@@ -9,13 +9,13 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 import xml.etree.ElementTree as ET
+from . import MAIN_DEMO as PROFILE
 from . import configuration_xml as xml
 from yadinassi.db.catalog.catalog_backend import CatalogSchema, FieldSchema, TabularSectionSchema
 from .configuration_inventory_enums import _same, _enumerations, _document, _register
 from .configuration_inventory_application import MANIFEST, _project_owner, _manifest
 from .demos.main_demo_source import SOURCE_SHA256
 
-PROFILE = 'main-demo-v1'
 FORMAT_VERSION = 16
 M = '{' + xml.MD + '}'
 COMMON_FORMS = frozenset(('commonform.operationdraft', 'commonform.draftdetails', 'commonform.demowelcome'))

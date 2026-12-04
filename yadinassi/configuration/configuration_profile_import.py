@@ -10,20 +10,15 @@ from yadinassi.db.catalog.catalog_backend import BackendError
 from .configuration_diagnostics import (ImportDiagnostic, ImportRefusal,
     activation_diagnostics, location)
 from .configuration_xml import ConfigurationImport, import_configuration, _accept_source_files
-from .configuration_posting import PROFILE as POSTING
-from .configuration_posting_application import PROFILE as POSTING_FORMS, import_variant
-from .configuration_accumulation import PROFILE as ACCUMULATION, import_accumulation_configuration
+from . import (LEGACY, POSTING, POSTING_FORMS, ACCUMULATION, INVENTORY,
+               INVENTORY_ENUM, INVENTORY_ENUM_FORMS, MAIN_DEMO, PROFILES)
+from .configuration_posting_application import import_variant
+from .configuration_accumulation import import_accumulation_configuration
+from .configuration_accumulation_references import import_inventory_configuration
+from .configuration_inventory_enums import import_inventory_enum_configuration
+from .configuration_inventory_enum_application import import_inventory_application
+from .configuration_main_demo import import_main_demo_configuration
 
-from .configuration_accumulation_references import PROFILE as INVENTORY, import_inventory_configuration
-
-from .configuration_inventory_enums import PROFILE as INVENTORY_ENUM, import_inventory_enum_configuration
-
-from .configuration_inventory_enum_application import PROFILE as INVENTORY_ENUM_FORMS, import_inventory_application
-
-from .configuration_main_demo import PROFILE as MAIN_DEMO, import_main_demo_configuration
-
-LEGACY = 'legacy'
-PROFILES = (LEGACY, POSTING, POSTING_FORMS, ACCUMULATION, INVENTORY, INVENTORY_ENUM, INVENTORY_ENUM_FORMS, MAIN_DEMO)
 
 
 @dataclass(frozen=True, slots=True)

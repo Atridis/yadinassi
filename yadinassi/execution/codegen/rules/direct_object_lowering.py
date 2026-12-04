@@ -34,11 +34,13 @@ def index_assignment(emit, target, value):
 
 
 def field(emit, node):
+    emit.uses_property_receiver = True
     receiver = call('_PropertyReceiver', name('_C'), emit.expr(node.object))
     return p.Subscript(value=receiver, slice=literal(node.name), ctx=p.Load())
 
 
 def field_assignment(emit, node, value):
+    emit.uses_property_receiver = True
     # Bind the receiver before evaluating RHS, as for other BSL lvalues.
     slot = emit.temp()
     receiver = call('_PropertyReceiver', name('_C'), emit.expr(node.object), write=literal(True), key=literal(node.name))

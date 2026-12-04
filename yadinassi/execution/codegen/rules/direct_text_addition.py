@@ -1,4 +1,4 @@
-"""Straight-line string-left addition; no dynamic operator fallback."""
+"""String-left addition within a straight-line sequence."""
 import ast as p
 
 from yadinassi.text.strings import _WHITESPACE
@@ -25,30 +25,63 @@ def _field_is_text(node, facts):
     return type(fields) is frozenset and node.slice.value.casefold() in fields
 
 
+def _text_fact(node, facts):
+    if type(node) is p.Constant and type(node.value) is str:
+        return _UTF16_TEXT if _SURROGATE(node.value) else _TEXT
+    if type(node) is p.Name:
+        return facts.get(node.id)
+    if getattr(node, 'bsl_utf16_units', False):
+        return _UTF16_TEXT
+    if getattr(node, 'bsl_text_result', False):
+        return _BUILTIN_TEXT
+    if _field_is_text(node, facts):
+        return _UTF16_TEXT
+    return None
+
+
+def _additions(node, facts):
+    """Use the same exception at every + in this expression, in operand order."""
+    if _intrinsic(node, '_String'):
+        node.args[0] = _additions(node.args[0], facts)[0]
+        node.args[1] = _additions(node.args[1], facts)[0]
+        return node, _UTF16_TEXT
+    if type(node) is not p.BinOp or type(node.op) is not p.Add:
+        fact = _text_fact(node, facts)
+        simple = (type(node) in (p.Constant, p.Name) or scalar_literal_addend(node)
+                  or type(node) is p.Call and fact is not None and all(
+                      type(argument) is p.Constant for argument in node.args))
+        if not simple:
+            facts.clear()  # Don't carry earlier bindings past effectful operands.
+        return node, fact
+    left, left_fact = _additions(node.left, facts)
+    right, right_fact = _additions(node.right, facts)
+    node.left, node.right = left, right
+    if left_fact is _TEXT and right_fact is _TEXT:
+        return node, _TEXT
+    if (left_fact is _TEXT or left_fact is _UTF16_TEXT
+            or left_fact is _BUILTIN_TEXT and scalar_literal_addend(right)):
+        return p.copy_location(call('_String', left, right), node), _UTF16_TEXT
+    facts.clear()  # Plain Python addition can invoke user code.
+    return node, None
+
+
 def apply(statements, facts):
     """Track names and fresh literal Structure fields within one block only."""
-    if len(statements) != 1 or type(statements[0]) is not p.Assign:
+    if len(statements) != 1:
         facts.clear()
         return
-    assignment = statements[0]
-    if len(assignment.targets) != 1 or type(assignment.targets[0]) is not p.Name:
+    statement = statements[0]
+    if type(statement) in (p.Return, p.Expr):
+        statement.value = _additions(statement.value, facts)[0]
         facts.clear()
         return
-    target = assignment.targets[0].id
-    value = assignment.value
-
-    if type(value) is p.Constant:
-        fact = None if type(value.value) is not str else (
-            _UTF16_TEXT if _SURROGATE(value.value) else _TEXT)
-    elif type(value) is p.Name:
-        fact = facts.get(value.id)
-    elif getattr(value, 'bsl_utf16_units', False) or getattr(value, 'bsl_text_result', False):
-        # Only canonical calls carry these tags. Nested actuals might mutate
-        # other bindings; they cannot alter the builtin's own result type.
-        if any(type(argument) is not p.Constant for argument in value.args):
-            facts.clear()
-        fact = _UTF16_TEXT if getattr(value, 'bsl_utf16_units', False) else _BUILTIN_TEXT
-    elif (_intrinsic(value, '_Structure') and value.args
+    if (type(statement) is not p.Assign or len(statement.targets) != 1
+            or type(statement.targets[0]) is not p.Name):
+        facts.clear()
+        return
+    target = statement.targets[0].id
+    value = statement.value
+    if (_intrinsic(value, '_Structure') and value.args
           and type(value.args[0]) is p.Constant and type(value.args[0].value) is str
           and all(type(item) is p.Constant for item in value.args[1:])):
         keys = (part.strip(_WHITESPACE) for part in value.args[0].value.split(','))
@@ -57,30 +90,8 @@ def apply(statements, facts):
             for i, key in enumerate(key for key in keys if key)
         }
         fact = frozenset(key for key, is_text in fields.items() if is_text)
-    elif type(value) is p.BinOp and type(value.op) is p.Add:
-        left, right = value.left, value.right
-        literal_addend = scalar_literal_addend(right)
-        simple_right = type(right) in (p.Constant, p.Name) or literal_addend
-        left_fact = facts.get(left.id) if type(left) is p.Name else None
-        if left_fact is _TEXT and (
-                type(right) is p.Name and facts.get(right.id) is _TEXT
-                or type(right) is p.Constant and type(right.value) is str and not _SURROGATE(right.value)):
-            # Neither operand can need coercion or surrogate repair.
-            fact = _TEXT
-        elif (_field_is_text(left, facts)
-                or simple_right and (left_fact is _TEXT or left_fact is _UTF16_TEXT)
-                or left_fact is _BUILTIN_TEXT and literal_addend):
-            assignment.value = p.copy_location(call('_String', left, right), value)
-            if not simple_right:
-                facts.clear()  # The RHS may have effects after the left read.
-            fact = _UTF16_TEXT  # An unmatched unit can still be left in the result.
-        else:
-            facts.clear()
-            return
     else:
-        facts.clear()
-        return
-
+        statement.value, fact = _additions(value, facts)
     if fact is None:
         facts.pop(target, None)
     else:

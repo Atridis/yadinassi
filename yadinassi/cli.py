@@ -160,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--preprocessor-profile", choices=COMPILATION_PROFILES, default="standalone",
                         help="профиль условной компиляции (по умолчанию standalone)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    from .configuration.configuration_profile_import import PROFILES
+    from .configuration import PROFILES
     parser.add_argument('--source-profile', choices=PROFILES,
                         help='explicit closed source grant; default legacy, never auto-detected')
     parser.add_argument('--check-xml', metavar='DIRECTORY',
@@ -264,12 +264,12 @@ def _run_selected(args, parser):
 
     demo = args.create_demo_db is not None
     main_demo = False
-    from .configuration.configuration_diagnostics import from_exception
     if args.report_json and args.check_xml is None:
         parser.error('--report-json requires --check-xml')
     if args.check_xml is not None:
         if args.create_db is not None or demo or args.import_xml is not None or args.f is not None or args.file is not None or args.command is not None:
             parser.error('--check-xml cannot be combined with creation or execution')
+        from .configuration.configuration_diagnostics import from_exception
         from .configuration.configuration_profile_import import prepare_directory
         import json
         try:
@@ -297,6 +297,7 @@ def _run_selected(args, parser):
             parser.error("импорт конфигурации не совмещается с исполнением или --f")
         if demo and (args.inactive or args.numbering_policy is not None or args.module_runtime is not None):
             parser.error("--create-demo-db не совмещается с --inactive или --numbering-policy")
+        from .configuration.configuration_diagnostics import from_exception
         from .configuration.configuration_import import read_configuration_directory
         from .configuration.configuration_profile_import import prepare_directory, create_prepared
         try:

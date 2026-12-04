@@ -23,7 +23,7 @@ def block(self,nodes):
     strings = {}
     for n in nodes:
         emitted = self.stmt(n)
-        if type(n) is b.Assign:
+        if type(n) in (b.Assign, b.Return, b.ExpressionStatement):
             direct_text_addition.apply(emitted, strings)
         else:
             strings.clear()

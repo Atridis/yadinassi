@@ -1,4 +1,5 @@
 """Live recorder/accumulation buffers belonging to the current database host."""
+from functools import cache
 from types import MethodType,FunctionType
 from uuid import UUID
 from decimal import Decimal
@@ -10,14 +11,6 @@ from yadinassi.db.catalog.catalog_backend import FieldSchema
 from yadinassi.db.document.document_backend import DocumentKey,DocumentSchema
 from yadinassi.db.document.document_movements import RecorderRegisterSchema
 from yadinassi.db.registers.accumulation_movements import AccumulationRegisterSchema
-from yadinassi.configuration.configuration_accumulation import AccumulationConfiguration
-from yadinassi.configuration.configuration_posting import PostingConfiguration
-from yadinassi.configuration.configuration_accumulation_references import InventoryConfiguration
-from yadinassi.configuration.configuration_inventory_application import InventoryApplicationConfiguration
-from yadinassi.configuration.configuration_inventory_enums import InventoryEnumConfiguration
-from yadinassi.configuration.configuration_inventory_enum_application import InventoryEnumApplicationConfiguration
-from yadinassi.configuration.configuration_main_demo import MainDemoConfiguration
-from yadinassi.configuration.configuration_posting_application import PostingApplicationConfiguration
 from weakref import ReferenceType
 from yadinassi.db.document import document_posting_values as recorder
 from yadinassi.db.registers import accumulation_posting_values as accumulation
@@ -36,17 +29,25 @@ from yadinassi.db.document.document_backend import _DIRECT_MOVEMENT_PARENT_CLASS
 from yadinassi.db.document.document_movements import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_7
 from yadinassi.db.registers.accumulation_movements import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_8
 from yadinassi.db.catalog.catalog_backend import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_9
-from yadinassi.configuration.configuration_accumulation import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_10
-from yadinassi.configuration.configuration_posting import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_11
-from yadinassi.configuration.configuration_accumulation_references import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_12
-from yadinassi.configuration.configuration_inventory_application import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_13
-from yadinassi.configuration.configuration_inventory_enums import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_14
-from yadinassi.configuration.configuration_inventory_enum_application import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_15
-from yadinassi.configuration.configuration_main_demo import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_16
-from yadinassi.configuration.configuration_posting_application import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_17
-_PARENT_ABI=_ABI_0+_ABI_1+_ABI_2+_ABI_3+_ABI_6+_ABI_7+_ABI_8+_ABI_9+_ABI_10+_ABI_11+_ABI_12+_ABI_13+_ABI_14+_ABI_15+_ABI_16+_ABI_17
+_PARENT_ABI=_ABI_0+_ABI_1+_ABI_2+_ABI_3+_ABI_6+_ABI_7+_ABI_8+_ABI_9
 
-_CONFIGURATIONS=(AccumulationConfiguration,PostingConfiguration,InventoryConfiguration,InventoryApplicationConfiguration,InventoryEnumConfiguration,InventoryEnumApplicationConfiguration,MainDemoConfiguration,PostingApplicationConfiguration)
+
+@cache
+def _configuration_abi():
+    # These are definition-time snapshots supplied by each profile. Their
+    # importing is needed only when validating a live posting receiver.
+    from yadinassi.configuration.configuration_accumulation import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_10
+    from yadinassi.configuration.configuration_posting import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_11
+    from yadinassi.configuration.configuration_accumulation_references import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_12
+    from yadinassi.configuration.configuration_inventory_application import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_13
+    from yadinassi.configuration.configuration_inventory_enums import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_14
+    from yadinassi.configuration.configuration_inventory_enum_application import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_15
+    from yadinassi.configuration.configuration_main_demo import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_16
+    from yadinassi.configuration.configuration_posting_application import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_17
+    profile_abis = (_ABI_10, _ABI_11, _ABI_12, _ABI_13, _ABI_14, _ABI_15, _ABI_16, _ABI_17)
+    return tuple(abi[0][0] for abi in profile_abis), _PARENT_ABI + sum(profile_abis, ())
+
+
 
 _COLLECTIONS=(recorder.BSLRecorderCollection,accumulation.BSLAccumulationCollection)
 _SETS=(recorder.BSLRecorderSet,accumulation.BSLAccumulationSet)
@@ -103,10 +104,11 @@ def _hooks():
     from yadinassi.db.sqlite.sqlite_catalog import (
         _DIRECT_MOVEMENT_PARENT_CLASSES as backend_abi, _SQLITE_BACKEND_CLASS,
     )
-    _check_hooks(_PARENT_ABI)
+    profiles, parent_abi = _configuration_abi()
+    _check_hooks(parent_abi)
     _check_hooks(backend_abi + posting_abi)
     _check_hooks(recorder._DIRECT_MOVEMENT_CLASSES+accumulation._DIRECT_MOVEMENT_CLASSES+(_HOST_ABI,))
-    return _SQLITE_BACKEND_CLASS, posting_abi[0][0]
+    return _SQLITE_BACKEND_CLASS, posting_abi[0][0], profiles
 
 
 def _origin(value,kind):
@@ -117,7 +119,7 @@ def _origin(value,kind):
 
 
 def check(boundary,value):
-    boundary._check();SQLiteCatalogBackend, PostingRuntime = _hooks()
+    boundary._check();SQLiteCatalogBackend, PostingRuntime, profiles = _hooks()
     if not owns(value):raise BoundaryViolation('movement receiver is not canonical')
     _fields(value)
     if any(type(value) is cls for cls in _ROWS):
@@ -172,7 +174,7 @@ def check(boundary,value):
         raise BoundaryViolation('movement collection owner changed')
     sets=_mapping(collection._sets)
     config=runtime.configuration
-    if not any(type(config) is cls for cls in _CONFIGURATIONS):raise BoundaryViolation('movement configuration changed')
+    if not any(type(config) is cls for cls in profiles):raise BoundaryViolation('movement configuration changed')
     schemas=config.registers
     key=document._key
     if type(key) is not DocumentKey or type(manager._schema) is not DocumentSchema:
@@ -237,7 +239,7 @@ def check(boundary,value):
 
 
 def namespace(boundary):
-    boundary._check();_, PostingRuntime = _hooks()
+    boundary._check();_, PostingRuntime, _ = _hooks()
     if type(NAMESPACE) is not accumulation._AccumulationRecordTypes or _fields(NAMESPACE):raise BoundaryViolation('movement namespace fields changed')
     documents=boundary.vm._documents
     if type(documents) is not BSLDocuments:raise BoundaryViolation('movement documents namespace changed')

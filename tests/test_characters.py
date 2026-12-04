@@ -142,6 +142,33 @@ class CharacterTests(unittest.TestCase):
                 self.assertIn('n = 19 + 23', source)
                 self.assertEqual(source.count('_String('), 1)
 
+    def test_stored_text_composes_at_each_addition_in_a_chain(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('A=Left("😀",1); B=Right("😀",1); '
+                          'R=(A+B)+2; N=(19+23)+1; '
+                          'P="ab"; Q="cd"; Plain=(P+Q)+"!";')
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[k] for k in ('r', 'n', 'plain')],
+                         ['😀2', 43, 'abcd!'])
+        generated = plan._plan.generated_source
+        self.assertIn('n = 19 + 23 + 1', generated)
+        self.assertIn("plain = p + q + '!'", generated)
+        self.assertIn('r = _String(_String(a, b), 2)', generated)
+
+    def test_stored_text_uses_the_same_rule_in_return_and_tail_expression(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        for program, expected in (
+                ('A=Left("😀",1); B=Right("😀",1); A+B', '😀'),
+                ('Function F() A="value: "; Return A+2; EndFunction F()', 'value: 2'),
+                ('Function F() A="left"; B="right"; Return A+B; EndFunction F()', 'leftright')):
+            with self.subTest(program=program):
+                plan = vm.prepare(program)
+                self.assertEqual(vm.execute_prepared(plan), expected)
+                self.assertIn('return a + b' if expected == 'leftright' else 'return _String(',
+                              plan._plan.generated_source)
+
     def test_builtin_string_with_numeric_suffix_needs_only_the_text_adapter(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

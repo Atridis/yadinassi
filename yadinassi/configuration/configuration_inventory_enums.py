@@ -9,6 +9,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from hashlib import sha256
 from uuid import UUID
 
+from . import INVENTORY_ENUM as PROFILE
 from . import configuration_accumulation as scalar
 from . import configuration_xml as xml
 from yadinassi.db.registers.accumulation_movements import (AccumulationRegisterSchema, MAX_DIMENSIONS,
@@ -19,7 +20,6 @@ from .configuration_enumerations import read_enumerations
 from yadinassi.db.document.document_backend import DocumentSchema
 from yadinassi.db.metadata.enum_storage_values import EnumValueDomain
 
-PROFILE = 'inventory-enum-v1'
 FORMAT_VERSION = 16
 SOURCE_PROJECTION = 'authored-inventory-enum-source-v1'
 VALUE_PROFILE = 'catalog_enum_reference_v1'

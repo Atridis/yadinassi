@@ -6,13 +6,13 @@ core schema. Neither source projection nor form loading grants root ownership.
 from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
+from . import INVENTORY_ENUM_FORMS as PROFILE
 from . import configuration_xml as xml
 from .configuration_inventory_enums import (_same, import_inventory_enum_configuration,
     PROFILE as CORE_PROFILE)
 from .configuration_inventory_application import (
     MANIFEST, _M, _space, _project_owner, _manifest)
 
-PROFILE = 'inventory-enum-forms-v1'
 FORMAT_VERSION = 16
 
 @dataclass(frozen=True, slots=True)
