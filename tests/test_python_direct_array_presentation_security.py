@@ -98,3 +98,29 @@ Result = AppendOne(Supply());
                     else:
                         vm.execute_prepared(plan)
                     self.assertEqual(vm.variables['result'], expected)
+
+
+    def test_extension_argument_changes_only_the_receiving_parameter(self):
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        effects = []
+        vm.register_function('Supply', lambda: effects.append('supply') or 'x')
+        plan = vm.prepare("""
+Function Mix(Val Value, Val Count)
+    LocalNumber = Count + 1;
+    Return Value + LocalNumber;
+EndFunction
+Function Plain(Val Value)
+    Return Value + 1;
+EndFunction
+A = Mix(Supply(), 1);
+B = Mix(20, 21);
+C = Plain(41);
+""")
+        vm.execute_prepared(plan)
+        self.assertEqual(effects, ['supply'])
+        self.assertEqual(tuple(vm.variables[k] for k in ('a', 'b', 'c')), ('x2', 42, 42))
+        generated = plan._plan.generated_source
+        self.assertEqual(generated.count('_ExtensionAdd('), 1)
+        self.assertIn('localnumber = count + 1', generated)
+        self.assertIn('return value + 1', generated)

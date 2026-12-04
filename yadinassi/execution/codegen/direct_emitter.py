@@ -192,6 +192,7 @@ class Emit:
         self.tree_constructors=()
         self.host_extensions=False
         self.python_functions=frozenset()
+        self.python_result_parameters={}
         self.named_services=frozenset()
         self.plain_calls=False
         self.plain_builtin_names=()
@@ -631,6 +632,11 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         body.append(p.Return(value=name('_S')))
     if compiler.globals and not fragment:
         body.insert(0,p.Global(names=sorted(compiler.globals)))
+    if compiler.python_result_parameters:
+        from .rules.direct_text_addition import adapt_python_result_parameters
+        for definition in defs:
+            adapt_python_result_parameters(
+                definition, compiler.python_result_parameters.get(definition.name, ()))
     if routines:
         bindings={**compiler.routines,**async_bodies}
         exports=p.Dict(keys=[literal(k) for k in bindings],

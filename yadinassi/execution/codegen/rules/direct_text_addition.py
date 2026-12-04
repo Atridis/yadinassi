@@ -96,3 +96,25 @@ def apply(statements, facts):
         facts.pop(target, None)
     else:
         facts[target] = fact
+
+def adapt_python_result_parameters(definition, parameters):
+    """Apply the existing Python-return addition rule at a direct Val binding."""
+    if not parameters:
+        return
+    nodes = tuple(p.walk(definition))
+    # Evaluate/Execute may also write a name without a Python assignment.
+    if any(type(node) is p.Name and node.id in ('_Eval', '_Execute') for node in nodes):
+        return
+    receiving = parameters - {node.id for node in nodes
+                              if type(node) is p.Name and type(node.ctx) is p.Store}
+    if not receiving:
+        return
+
+    class Addition(p.NodeTransformer):
+        def visit_BinOp(self, node):
+            self.generic_visit(node)
+            if type(node.op) is p.Add and type(node.left) is p.Name and node.left.id in receiving:
+                return p.copy_location(call('_ExtensionAdd', node.left, node.right), node)
+            return node
+
+    Addition().visit(definition)

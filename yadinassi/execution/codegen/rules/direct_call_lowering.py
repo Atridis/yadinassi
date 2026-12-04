@@ -31,7 +31,10 @@ def local_call(self,key,args,want_value,token):
     omitted=self.omissions(args)
     def actual(i):
         if params[i].by_value:
-            return literal(None) if i in omitted else self.expr(args[i])
+            value = literal(None) if i in omitted else self.expr(args[i])
+            if getattr(value, 'bsl_python_result', False):
+                self.python_result_parameters.setdefault(bound, set()).add(params[i].name.casefold())
+            return value
         if i in omitted:
             return p.List(elts=[literal(None)],ctx=p.Load()),literal(0)
         return slot_actual(self,args[i])
