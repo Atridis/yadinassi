@@ -60,9 +60,12 @@ class DirectScalarSyntaxTests(unittest.TestCase):
         tree = ast.parse(plan._plan.generated_source)
         self.assertNotIn('_native_add', plan._plan.generated_source)
         additions = [node for node in ast.walk(tree)
-                     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
-                     and isinstance(node.left, ast.IfExp)]
+                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                     and node.func.id == '_ExtensionAdd']
         self.assertEqual(len(additions), 3)
+        self.assertTrue(all(len(node.args) == 2 for node in additions))
+        self.assertFalse(any(isinstance(node, ast.IfExp) for node in ast.walk(tree)))
+        self.assertEqual(plan._plan.generated_source.count("resolve_service('Mark'"), 4)
         vm.execute_prepared(plan)
         self.assertEqual(vm.variables['result'], 'x6')
         self.assertEqual(events, ['a', 'b', 'c', 'd'])
@@ -80,12 +83,13 @@ class DirectScalarSyntaxTests(unittest.TestCase):
         calls_to = lambda name: [node for node in ast.walk(tree)
                                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                                  and node.func.id == name]
-        self.assertEqual(len(calls_to('_TextAddend')), 1)
+        self.assertEqual(len(calls_to('_ExtensionAdd')), 1)
         self.assertFalse(calls_to('_publish_module'))
         self.assertFalse(calls_to('_reload_module'))
         loops = [node for node in ast.walk(tree) if isinstance(node, (ast.While, ast.For))]
         self.assertEqual(len(loops), 1)
-        self.assertNotIn('_TextAddend', ast.unparse(loops[0]))
+        self.assertNotIn('_ExtensionAdd', ast.unparse(loops[0]))
+        self.assertIsInstance(loops[0].body[0].value.op, ast.Add)
         vm.execute_prepared(plan)
         self.assertEqual(calls, ['read'])
         self.assertEqual([vm.variables[key] for key in ('before', 'text', 'after')],

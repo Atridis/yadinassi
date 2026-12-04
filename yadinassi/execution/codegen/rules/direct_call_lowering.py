@@ -4,6 +4,7 @@ from yadinassi.execution.direct.python_direct_names import CHARS_ALIASES
 from yadinassi.execution.direct.python_direct_json_handlers import JSON_CALLBACKS
 from yadinassi.syntax import ast as b
 from .direct_reference_lowering import SELF_NAMES, slot_actual
+from .direct_text_addition import forwarded_value_parameter
 from ..direct_python_ast import _node, attr, call, literal, name
 
 _CALLBACK_CONSTRUCTORS = ('new:callbackdescription','new:описаниеоповещения')
@@ -29,11 +30,14 @@ def local_call(self,key,args,want_value,token):
     if want_value and key in self.procedures:
         return _node(call('_ProcedureValue',literal(key)),token)
     omitted=self.omissions(args)
+    forwarded = forwarded_value_parameter(self.routine_bodies[key], params) if want_value else None
     def actual(i):
         if params[i].by_value:
             value = literal(None) if i in omitted else self.expr(args[i])
             if getattr(value, 'bsl_python_result', False):
                 self.python_result_parameters.setdefault(bound, set()).add(params[i].name.casefold())
+            if i == forwarded:
+                lowered.bsl_forwarded_actual = value
             return value
         if i in omitted:
             return p.List(elts=[literal(None)],ctx=p.Load()),literal(0)

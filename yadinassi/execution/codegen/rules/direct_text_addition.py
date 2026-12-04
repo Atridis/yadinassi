@@ -1,6 +1,8 @@
 """String-left addition within a straight-line sequence."""
 import ast as p
 
+from yadinassi.syntax import ast as b
+
 from yadinassi.text.strings import _WHITESPACE
 from ..direct_python_ast import call
 from .direct_scalar_lowering import _SURROGATE, scalar_literal_addend
@@ -9,6 +11,7 @@ from .direct_scalar_lowering import _SURROGATE, scalar_literal_addend
 _TEXT = object()
 _BUILTIN_TEXT = object()
 _UTF16_TEXT = object()
+_POSSIBLE_TEXT = object()
 
 
 def _intrinsic(node, name):
@@ -25,6 +28,20 @@ def _field_is_text(node, facts):
     return type(fields) is frozenset and node.slice.value.casefold() in fields
 
 
+def forwarded_value_parameter(body, params):
+    # A local call that returns a Val parameter can carry a string across
+    # an otherwise direct call. Do not change the call or its return value.
+    if body and type(body[-1]) is b.Return:
+        value = body[-1].value
+        while type(value) is b.Group:
+            value = value.expression
+        if type(value) is b.Name:
+            key = value.name.casefold()
+            return next((i for i, p in enumerate(params)
+                         if p.by_value and p.name.casefold() == key), None)
+    return None
+
+
 def _text_fact(node, facts):
     if type(node) is p.Constant and type(node.value) is str:
         return _UTF16_TEXT if _SURROGATE(node.value) else _TEXT
@@ -34,6 +51,9 @@ def _text_fact(node, facts):
         return _UTF16_TEXT
     if getattr(node, 'bsl_text_result', False):
         return _BUILTIN_TEXT
+    argument = getattr(node, 'bsl_forwarded_actual', None)
+    if argument is not None and _text_fact(argument, facts) in (_TEXT, _BUILTIN_TEXT, _UTF16_TEXT, _POSSIBLE_TEXT):
+        return _POSSIBLE_TEXT
     if _field_is_text(node, facts):
         return _UTF16_TEXT
     return None
@@ -56,6 +76,10 @@ def _additions(node, facts):
     left, left_fact = _additions(node.left, facts)
     right, right_fact = _additions(node.right, facts)
     node.left, node.right = left, right
+    if left_fact is _POSSIBLE_TEXT:
+        # test_dynamic_add_evaluates_operands_once_in_order: a BSL call can
+        # change the Val parameter before return. Adapt just the String result.
+        return p.copy_location(call('_ExtensionAdd', left, right), node), _POSSIBLE_TEXT
     if left_fact is _TEXT and right_fact is _TEXT:
         return node, _TEXT
     if (left_fact is _TEXT or left_fact is _UTF16_TEXT
@@ -99,8 +123,6 @@ def apply(statements, facts):
 
 def session_writes(nodes):
     """Names produced by this program, rather than supplied by a prior command."""
-    from yadinassi.syntax import ast as b
-
     names = set()
     for node in nodes:
         kind = type(node)

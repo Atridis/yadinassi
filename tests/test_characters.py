@@ -240,6 +240,24 @@ class CharacterTests(unittest.TestCase):
                 self.assertEqual(vm.variables['mixed'], 'x2')
                 self.assertEqual(vm.variables['numeric'], Decimal(42))
 
+    def test_forwarded_string_adapts_addition_not_the_routine_or_numeric_loop(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare(
+            'Function Pass(Val X) Return X; EndFunction '
+            'Function Changed(Val X) X=7; Return X; EndFunction '
+            'Text=Pass("x")+2+3; ChangedValue=Changed("x")+2; '
+            'L=0; R=0; For I=1 To 4 Do L=Pass(I)+L; R=R+Pass(I); EndDo;')
+        source = plan._plan.generated_source
+        tree = ast.parse(source)
+        loop = next(node for node in ast.walk(tree) if isinstance(node, ast.While))
+        self.assertNotIn('_ExtensionAdd', ast.unparse(loop))
+        self.assertEqual(sum(isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+                             for node in ast.walk(loop)), 2)
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[name] for name in ('text', 'changedvalue', 'l', 'r')],
+                         ['x23', Decimal(9), Decimal(10), Decimal(10)])
+
     def test_known_numeric_loop_uses_direct_add(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
