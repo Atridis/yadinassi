@@ -66,12 +66,16 @@ def check_owner(app, owner, *, allow_database=False):
                 or root.database_context is not database or database.backend is not backend
                 or backend._closed or root.allow_extensions or owner.allow_extensions):
             raise BoundaryViolation('managed CLI database owner changed or closed')
-    elif app._client_sqlite is not None:
-        database,backend,thread=app._client_sqlite
-        if (not allow_database or get_ident()!=thread or owner.database_context is not database
+    elif (grant := app._client_sqlite or (None if allow_database else app._server_sqlite)) is not None:
+        database, backend, thread = grant
+        correct_entry = (app.side == 'server' and owner.execution_context == 'server'
+                         if grant is app._server_sqlite else allow_database)
+        if (not correct_entry or get_ident() != thread or owner.database_context is not database
                 or root.database_context is not database or database.backend is not backend
                 or backend._closed is not False or root.allow_extensions or owner.allow_extensions):
-            raise BoundaryViolation('client configuration SQLite owner changed or closed')
+            raise BoundaryViolation('server configuration SQLite owner changed or closed'
+                                    if grant is app._server_sqlite else
+                                    'client configuration SQLite owner changed or closed')
     elif owner.database_context is not None and not allow_database:
         raise BoundaryViolation('direct configuration database execution is not connected')
 
@@ -491,7 +495,15 @@ class ConfigurationBoundary(BoundaryContext):
 
 
 def install(app,owner,program,source_text=''):
-    check_owner(app,owner,allow_database=app._client_sqlite is not None);app.check_program(program)
+    # Installing a plan compiles declarations; it does not enter the VM's
+    # database execution lane or grant any permissions to the resulting plan.
+    allow_database = app._client_sqlite is not None
+    if not allow_database and app.side is not None:
+        from yadinassi.db.database_context import SQLiteDBContext
+        database = app.interpreter.database_context
+        allow_database = type(database) is SQLiteDBContext and owner.database_context is database
+    check_owner(app, owner, allow_database=allow_database)
+    app.check_program(program)
     if any(type(n) not in (ast.Routine,ast.Var) for n in program):
         raise BoundaryViolation('direct configured module requires declarations only')
     if any(type(n) is ast.Routine and (n.is_async or n.is_dual) for n in program):

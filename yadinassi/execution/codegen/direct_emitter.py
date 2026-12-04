@@ -156,6 +156,7 @@ class Emit:
         self.tail_requires_value=False
         self.globals=set()
         self.written=set()
+        self.session_writes=None
         self.locals=set()
         self.module_declarations=set()
         self.routines={}
@@ -345,6 +346,11 @@ class Emit:
             adapted=direct_scalar_lowering.binary(op,l,r)
             if adapted is not None:
                 return adapted
+            if (op == '+' and self.session_writes is not None and not self.in_routine
+                    and type(l) is p.Name and l.id not in self.session_writes
+                    and l.id not in self.module_declarations):
+                from .rules.direct_text_addition import session_addition
+                return session_addition(l,r)
             if op in _BINARY:
                 return p.BinOp(left=l,op=_BINARY[op](),right=r)
             if op in _COMPARE:
@@ -591,6 +597,10 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     if declarations_in_source & compiler.externals:
         raise PythonDirectUnsupported('external names collide with module declarations')
     compiler.module_declarations={key.casefold() for key in module_names}|set(getattr(vm,'module_names',()))|declarations_in_source
+    if (not owned and not fragment and vm is not None
+            and vm._family_owner.__dict__.get('_standalone_script') is not True):
+        from .rules.direct_text_addition import session_writes
+        compiler.session_writes=session_writes(nodes)
     compiler.routines={node.name.casefold():compiler.temp() for node in routines}
     # Async parameters are values, including those written without Val.
     routines=[replace(node,parameters=[replace(param,by_value=True) for param in node.parameters])

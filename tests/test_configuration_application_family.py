@@ -12,6 +12,24 @@ from configuration_runtime_fixture import module_files, CLIENT, SERVER
 
 
 class ApplicationFamilyTests(unittest.TestCase):
+    def test_client_entry_into_shared_module_selects_client_body(self):
+        for explicit_side in (None, 'client'):
+            for global_module in (False, True):
+                with self.subTest(side=explicit_side, global_module=global_module):
+                    source = ('Function WhichSide() Export\n'
+                              '#If Server Then\nReturn "server";\n'
+                              '#Else\nReturn "client";\n#EndIf\nEndFunction')
+                    files = module_files([('Tools', source, {
+                        'Server': 'true', 'Global': str(global_module).lower(),
+                    })])
+                    app = ConfigurationApplication.from_files(files, side=explicit_side)
+                    try:
+                        self.assertTrue(app.start())
+                        call = 'WhichSide();' if global_module else 'Tools.WhichSide();'
+                        self.assertEqual(app.execute(call), 'client')
+                    finally:
+                        app.close(force=True)
+
     def test_child_release_does_not_reset_owner(self):
         root = Interpreter(lambda value: None)
         child = Interpreter(family_owner=root)

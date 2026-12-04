@@ -99,7 +99,7 @@ class _Scope:
             return
         if prior is not None and (prior[0]!=(key,'client') or prior[1] is not module):_deny()
         if metadata.validate_definition(definition)[0].casefold()!=key:_deny()
-        if (not definition.client or definition.server or definition.server_call
+        if (not definition.client or definition.server_call
                 or definition.global_module is not global_export
                 or definition.return_values_reuse not in ('DontUse','DuringRequest','DuringSession')):_unsupported()
         if (type(module) is not _Module or self.app._modules.get((key,'client')) is not module
@@ -206,7 +206,7 @@ class _Scope:
         for name,definition,global_export in self.definitions:
             if metadata.validate_definition(definition)[0].casefold()!=name:_deny()
             if (app._definitions.get(name) is not definition or not definition.client
-                    or definition.server or definition.server_call or definition.global_module is not global_export
+                    or definition.server_call or definition.global_module is not global_export
                     or definition.return_values_reuse not in ('DontUse','DuringRequest','DuringSession')):_deny()
         record=self.owner_records.get(id(owner))
         if record is None or record[0] is not owner:_deny()

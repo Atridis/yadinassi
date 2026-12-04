@@ -97,6 +97,28 @@ def apply(statements, facts):
     else:
         facts[target] = fact
 
+def session_writes(nodes):
+    """Names produced by this program, rather than supplied by a prior command."""
+    from yadinassi.syntax import ast as b
+
+    names = set()
+    for node in nodes:
+        kind = type(node)
+        if kind is b.Assign and type(node.target) is b.Name:
+            names.add(node.target.name.casefold())
+        elif kind is b.For or kind is b.ForEach:
+            names.add(node.name.casefold())
+        elif kind is b.Var:
+            names.update(key.casefold() for key in node.names)
+    return names
+
+
+def session_addition(left, right):
+    # The same prepared command can receive a Number, ordinary String or
+    # UTF-16 units from an earlier command. Do not snapshot that type.
+    return call('_ExtensionAdd', left, right)
+
+
 def adapt_python_result_parameters(definition, parameters):
     """Apply the existing Python-return addition rule at a direct Val binding."""
     if not parameters:

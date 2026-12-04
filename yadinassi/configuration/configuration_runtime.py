@@ -125,6 +125,9 @@ class ConfigurationApplication:
                                if type(database_context) is SQLiteDBContext and side is None
                                and self._cli_database is None and not allow_extensions
                                and not host_services else None)
+        self._server_sqlite = ((database_context, database_context.backend, get_ident())
+                               if type(database_context) is SQLiteDBContext and side == 'server'
+                               and not allow_extensions and not host_services else None)
         self.interpreter = Interpreter(self._message, native_target=native_target,
                                        database_context=database_context,
                                        allow_extensions=allow_extensions)
@@ -342,7 +345,7 @@ class ConfigurationApplication:
                 for routine in program:
                     self._reuse_routines[id(routine)] = (routine, child, definition)
             if self._definitions[name].global_module:
-                if side == 'client' and not definition.server and not definition.server_call:
+                if side == 'client' and not definition.server_call:
                     child._direct_global_module = (name, definition)
                 for routine in program:
                     if routine.exported:

@@ -37,6 +37,20 @@ class LocalFieldsTests(unittest.TestCase):
                 self.assertEqual(vm.variables['r'], expected)
         self.assertNotIn('_context._check', plan._plan.generated_source)
 
+    def test_prepared_command_reads_prior_bsl_values_without_wrapping_its_own_counter(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('R=Input+Suffix; N=0; For I=1 To 3 Do N=N+I; EndDo;')
+        vm.execute('Input="value: "; Suffix=2;')
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['r'], 'value: 2')
+        vm.execute('Input=40; Suffix=2;')
+        vm.execute_prepared(plan)
+        self.assertEqual((vm.variables['r'], vm.variables['n']), (42, 6))
+        code = plan._plan.generated_source
+        self.assertEqual(code.count('_ExtensionAdd('), 1)
+        self.assertIn('n = n + i', code)
+
     def test_field_loop_uses_range_and_native_add_together(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

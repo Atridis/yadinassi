@@ -4,12 +4,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from configuration_runtime_fixture import module_files
+from configuration_runtime_fixture import module_files, SERVER
 from yadinassi.configuration.configuration_modules import MODULE_RUNTIME
 from yadinassi.configuration.configuration_runtime import ConfigurationApplication
 from yadinassi.configuration.configuration_xml import import_configuration
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.types.errors import BSLError
+from yadinassi.execution.invocation import InvocationError, InvocationPort, InvocationServer
 from yadinassi.forms.form_runtime import FormSession
 from yadinassi.db.sqlite.sqlite_migration_plan import prepare, apply
 
@@ -40,6 +41,38 @@ class ApplicationTransactionOriginTests(unittest.TestCase):
             with self.assertRaises(BSLError): action()
             begin.assert_not_called()
         self.assertIsNone(getattr(backend, '_bsl_transaction', None))
+
+    def test_explicit_sqlite_sides_can_install_shared_modules_without_starting_a_transaction(self):
+        for side in ('client', 'server'):
+            with self.subTest(side=side):
+                app, context, _ = self.app(side=side)
+                self.assertEqual(app.state, 'running')
+                self.assertIn(('tools', side), app._modules)
+                self.assertIsNone(getattr(context.backend, '_bsl_transaction', None))
+
+    def test_sqlite_server_exports_return_values_without_issuing_transaction_rights(self):
+        source = ('Function Add(Val X) Export Message("server"); Return X + 1; EndFunction\n'
+                  'Procedure Forbidden() Export BeginTransaction(); EndProcedure')
+        config = import_configuration(module_files([('Tools', source, SERVER)]), module_runtime=MODULE_RUNTIME)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        database = SQLiteDBContext.create(Path(temporary.name) / 'server.sqlite', config)
+        self.addCleanup(database.close)
+        app = ConfigurationApplication(config, side='server', database_context=database)
+        self.addCleanup(lambda: app.close(force=True))
+        self.assertTrue(app.start())
+        wire = InvocationServer.from_handlers(app.server_endpoints, message_scope=app.event_messages)
+        port = InvocationPort(wire.exchange)
+        bindings = {binding.name.casefold(): binding for binding in app.server_bindings}
+        output = []
+        with patch.object(database.backend, 'begin_unit_of_work',
+                          wraps=database.backend.begin_unit_of_work) as begin:
+            self.assertEqual(port.invoke(bindings['add'], (7,), output=output.append), 8)
+            self.assertEqual(output, ['server'])
+            with self.assertRaisesRegex(InvocationError, 'server_error'):
+                port.invoke(bindings['forbidden'], (), output=output.append)
+            begin.assert_not_called()
+        self.assertIsNone(getattr(database.backend, '_bsl_transaction', None))
 
     def test_independent_factory_denies_direct_begin(self):
         app, context, _ = self.app()
