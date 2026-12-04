@@ -15,7 +15,6 @@ from yadinassi.db.document.document_backend import _DIRECT_LIVE_METADATA_SCHEMA_
 from yadinassi.db.registers.register_backend import _DIRECT_LIVE_METADATA_SCHEMA_ABI as _SCHEMA3
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.db.database_context import SQLiteDBContext,_DIRECT_MOVEMENT_PARENT_CLASSES as _CONTEXT_ABI
-from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend,_DIRECT_MOVEMENT_PARENT_CLASSES as _BACKEND_ABI
 from yadinassi.types.values import HostFunction,_DIRECT_COLLECTION_CLASS_ABI
 
 _TYPES=(native.BSLMetadata,native.BSLCatalogMetadataCollection,native.BSLDocumentMetadataCollection,
@@ -146,7 +145,7 @@ def _class_hooks(records):
             raise BoundaryViolation('live metadata class protocol changed')
 
 def _hooks():
-    _class_hooks(native._DIRECT_LIVE_METADATA_CLASSES+_CONTEXT_ABI+_BACKEND_ABI+(_DIRECT_COLLECTION_CLASS_ABI[-1],))
+    _class_hooks(native._DIRECT_LIVE_METADATA_CLASSES+_CONTEXT_ABI+(_DIRECT_COLLECTION_CLASS_ABI[-1],))
     _class_hooks(_CATALOG_ABI+_DOCUMENT_ABI+_SCHEMA1+_SCHEMA2+_SCHEMA3+native._DIRECT_LIVE_METADATA_UUID_ABI+_DIRECT_COLLECTION_CLASS_ABI)
     for module,name in ((catalog_types,'BSLCatalogType'),(document_types,'BSLDocumentType'),(information_registers,'BSLInformationRegisterType')):
         if vars(module).get(name) is not module._DIRECT_LIVE_METADATA_TYPE:raise BoundaryViolation('live metadata type binding changed')
@@ -224,8 +223,12 @@ def check(boundary,value):
     context=boundary.vm.database_context
     if context is None:return _without_database(boundary.vm,root,value)
     if type(context) is not SQLiteDBContext:raise BoundaryViolation('live metadata context required')
+    from yadinassi.db.sqlite.sqlite_catalog import (
+        _DIRECT_MOVEMENT_PARENT_CLASSES as backend_abi, _SQLITE_BACKEND_CLASS,
+    )
+    _class_hooks(backend_abi)
     _fields(context);backend=context._backend
-    if type(backend) is not SQLiteCatalogBackend:raise BoundaryViolation('live metadata backend changed')
+    if type(backend) is not _SQLITE_BACKEND_CLASS:raise BoundaryViolation('live metadata backend changed')
     _fields(backend)
     if backend._closed is not False:raise BoundaryViolation('live metadata database closed')
     for collection in (root._catalogs,root._documents,root._information_registers):

@@ -24,9 +24,7 @@ from yadinassi.db.registers import accumulation_posting_values as accumulation
 from yadinassi.db.document.documents import BSLDocuments,BSLDocumentManager,BSLDocumentObject
 from yadinassi.db.catalog.catalogs import BSLCatalogs
 from yadinassi.db.database_context import SQLiteDBContext
-from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
 from yadinassi.configuration.metadata import BSLMetadata,BSLDocumentMetadataCollection,BSLDocumentMetadata
-from yadinassi.db.document.document_posting import PostingRuntime
 from yadinassi.types.values import HostFunction,_DIRECT_COLLECTION_CLASS_ABI
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 
@@ -34,8 +32,6 @@ from yadinassi.db.document.documents import _DIRECT_MOVEMENT_PARENT_CLASSES as _
 from yadinassi.db.catalog.catalogs import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_1
 from yadinassi.configuration.metadata import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_2
 from yadinassi.db.database_context import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_3
-from yadinassi.db.sqlite.sqlite_catalog import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_4
-from yadinassi.db.document.document_posting import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_5
 from yadinassi.db.document.document_backend import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_6
 from yadinassi.db.document.document_movements import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_7
 from yadinassi.db.registers.accumulation_movements import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_8
@@ -48,7 +44,7 @@ from yadinassi.configuration.configuration_inventory_enums import _DIRECT_MOVEME
 from yadinassi.configuration.configuration_inventory_enum_application import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_15
 from yadinassi.configuration.configuration_main_demo import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_16
 from yadinassi.configuration.configuration_posting_application import _DIRECT_MOVEMENT_PARENT_CLASSES as _ABI_17
-_PARENT_ABI=_ABI_0+_ABI_1+_ABI_2+_ABI_3+_ABI_4+_ABI_5+_ABI_6+_ABI_7+_ABI_8+_ABI_9+_ABI_10+_ABI_11+_ABI_12+_ABI_13+_ABI_14+_ABI_15+_ABI_16+_ABI_17
+_PARENT_ABI=_ABI_0+_ABI_1+_ABI_2+_ABI_3+_ABI_6+_ABI_7+_ABI_8+_ABI_9+_ABI_10+_ABI_11+_ABI_12+_ABI_13+_ABI_14+_ABI_15+_ABI_16+_ABI_17
 
 _CONFIGURATIONS=(AccumulationConfiguration,PostingConfiguration,InventoryConfiguration,InventoryApplicationConfiguration,InventoryEnumConfiguration,InventoryEnumApplicationConfiguration,MainDemoConfiguration,PostingApplicationConfiguration)
 
@@ -103,8 +99,14 @@ def _hooks():
         for name,value in module._DIRECT_MOVEMENT_BINDINGS:
             if vars(module).get(name) is not value:raise BoundaryViolation('movement native binding changed')
     if accumulation.ACCUMULATION_RECORD_TYPES is not NAMESPACE:raise BoundaryViolation('movement namespace changed')
+    from yadinassi.db.document.document_posting import _DIRECT_MOVEMENT_PARENT_CLASSES as posting_abi
+    from yadinassi.db.sqlite.sqlite_catalog import (
+        _DIRECT_MOVEMENT_PARENT_CLASSES as backend_abi, _SQLITE_BACKEND_CLASS,
+    )
     _check_hooks(_PARENT_ABI)
+    _check_hooks(backend_abi + posting_abi)
     _check_hooks(recorder._DIRECT_MOVEMENT_CLASSES+accumulation._DIRECT_MOVEMENT_CLASSES+(_HOST_ABI,))
+    return _SQLITE_BACKEND_CLASS, posting_abi[0][0]
 
 
 def _origin(value,kind):
@@ -115,7 +117,7 @@ def _origin(value,kind):
 
 
 def check(boundary,value):
-    boundary._check();_hooks()
+    boundary._check();SQLiteCatalogBackend, PostingRuntime = _hooks()
     if not owns(value):raise BoundaryViolation('movement receiver is not canonical')
     _fields(value)
     if any(type(value) is cls for cls in _ROWS):
@@ -235,7 +237,7 @@ def check(boundary,value):
 
 
 def namespace(boundary):
-    boundary._check();_hooks()
+    boundary._check();_, PostingRuntime = _hooks()
     if type(NAMESPACE) is not accumulation._AccumulationRecordTypes or _fields(NAMESPACE):raise BoundaryViolation('movement namespace fields changed')
     documents=boundary.vm._documents
     if type(documents) is not BSLDocuments:raise BoundaryViolation('movement documents namespace changed')

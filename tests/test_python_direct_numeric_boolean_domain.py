@@ -47,6 +47,23 @@ class DirectNumericBooleanDomainTests(unittest.TestCase):
         self.assertEqual((vm.variables['a'],vm.variables['b'],vm.variables['c'],vm.variables['d']),(True,False,False,True))
         self.assertEqual(events,['eq','ne'])
 
+    def test_boolean_edge_does_not_wrap_neighboring_native_operations(self):
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.register_function("Host", lambda: Decimal("1"))
+        plan = vm.prepare(
+            "R = (Host() = True); K = 5 > 3; M = 19 + 23; B = False = 0;"
+            "For I = 1 To 3 Do K = I > 1; EndDo;"
+        )
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[key] for key in ("r", "k", "m", "b")],
+                         [True, True, Decimal(42), True])
+        generated = plan._plan.generated_source
+        self.assertEqual(generated.count("_BooleanEqual("), 1, generated)
+        self.assertIn("k = i > 1", generated)
+        self.assertIn("m = 19 + 23", generated)
+        self.assertIn("b = False == 0", generated)
+
     def test_cached_plan_uses_live_types(self):
         code='R=(Host=True);'
         vm=Interpreter();plan=vm.prepare(code)

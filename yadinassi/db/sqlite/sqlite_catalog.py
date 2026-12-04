@@ -3669,6 +3669,9 @@ def _preflight_create(configuration, *, activate=True, query_indexes=False, _sou
             raise BackendError('unsupported')
     return (schemas, registers, documents, definitions, register_definitions, document_definitions, storage_version, files)
 
+# Trust the definition even when a host replaces the public module attribute.
+_SQLITE_BACKEND_CLASS = SQLiteCatalogBackend
+
 # Definition-time ABI for the direct live movement ownership traversal.
 _DIRECT_MOVEMENT_PARENT_CLASSES=tuple((cls,cls.__mro__,tuple(vars(cls).items()))
     for cls in dict.fromkeys(base for receiver in (SQLiteCatalogBackend,) for base in receiver.__mro__))

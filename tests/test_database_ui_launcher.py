@@ -55,6 +55,25 @@ class UnifiedDispatchTests(unittest.TestCase):
                 if flags == ['--legacy']:
                     self.assertIn('unrecognized arguments: --legacy', result.stderr)
 
+    def test_plain_cli_does_not_import_sqlite_storage(self):
+        import subprocess
+        source = """
+import sys
+from yadinassi.launcher import main
+
+if main(['-c', 'R=1+2;Message(R);']) != 0:
+    raise SystemExit('plain CLI failed')
+unexpected = [name for name in sys.modules
+              if name.startswith('yadinassi.db.sqlite.sqlite_')]
+if unexpected:
+    raise SystemExit('plain CLI loaded SQLite storage: ' + ', '.join(unexpected))
+"""
+        flags = ['-O'] if sys.flags.optimize else []
+        result = subprocess.run([sys.executable, *flags, '-c', source], cwd=ROOT,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '3')
+
     def test_private_modes_dispatch_selected_family(self):
         from yadinassi.ui import form_app
         for mode, module, arguments in (

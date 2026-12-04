@@ -88,6 +88,7 @@ _OP = dict(_Truth=truth, _PublicNumber=public_number, _Divide=divide, _Remainder
            _BindIndexRef=bind_index_reference, _HostRef=host_reference, _IndexedActual=indexed_actual, _MemberActual=member_actual, _CellActual=cell_actual, _Unchanged=unchanged, _ImportedRef=_ForwardReference,
            _Construct=construct, _Array=bounded_array, _Structure=new_structure, _MapFrom=plain_map, _Omissions=_host_omission_values, _InvalidOmissions=_host_omission_error)
 _OP.update(direct_call_rules.HELPERS)
+_OP.update(direct_scalar_lowering.boolean_helpers(equal_arrays, unequal_arrays, less, less_equal, greater, greater_equal))
 _OP.update(_ReferencePair=slots.reference_pair, _SlotReference=slots.slot_reference,
            _IndexPair=slots.index_pair, _FieldPair=slots.field_pair,
            _KeywordPair=slots.keyword_pair, _ExportSlotRoutine=slots.export_slot_routine,
