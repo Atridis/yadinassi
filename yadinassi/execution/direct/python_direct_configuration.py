@@ -46,6 +46,29 @@ from . import python_direct_configuration_enums as enums
 from .python_direct_names import VALUE_LIST_CHOICE_ALIASES
 
 
+def _shares_active_form_database(app, owner):
+    # This is only a continuation of an already admitted form event in
+    # the same application and on the same side. It grants neither a
+    # storage context nor transaction entry to the called routine.
+    from yadinassi.db.database_context import SQLiteDBContext
+    from .python_direct_forms import FormBoundary
+    from .python_direct_form_objects import ACTIVE_EVENT
+
+    event = ACTIVE_EVENT.get()
+    database = owner.database_context
+    if (type(event) is not FormBoundary or event.app is not app or event.database is not database
+            or app.interpreter.database_context is not database
+            or type(database) is not SQLiteDBContext or database.backend._closed is not False):
+        return False
+    return (event.owner.database_context is database
+            and event.owner._transaction_activation_allowed is False
+            and event.owner.execution_context == owner.execution_context
+            and event.session.interpreter is event.owner
+            and event.session._busy and not event.session.closed
+            and event.generation is app.interpreter._family_generation
+            and owner.allow_extensions is False)
+
+
 def check_owner(app, owner, *, allow_database=False):
     app.require_open()
     root=app.interpreter
@@ -69,14 +92,16 @@ def check_owner(app, owner, *, allow_database=False):
     elif (grant := app._client_sqlite or (None if allow_database else app._server_sqlite)) is not None:
         database, backend, thread = grant
         correct_entry = (app.side == 'server' and owner.execution_context == 'server'
-                         if grant is app._server_sqlite else allow_database)
+                         if grant is app._server_sqlite else
+                         allow_database or _shares_active_form_database(app, owner))
         if (not correct_entry or get_ident() != thread or owner.database_context is not database
                 or root.database_context is not database or database.backend is not backend
                 or backend._closed is not False or root.allow_extensions or owner.allow_extensions):
             raise BoundaryViolation('server configuration SQLite owner changed or closed'
                                     if grant is app._server_sqlite else
                                     'client configuration SQLite owner changed or closed')
-    elif owner.database_context is not None and not allow_database:
+    elif (owner.database_context is not None and not allow_database
+            and not _shares_active_form_database(app, owner)):
         raise BoundaryViolation('direct configuration database execution is not connected')
 
 

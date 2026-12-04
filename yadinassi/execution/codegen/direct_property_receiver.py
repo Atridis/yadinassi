@@ -411,6 +411,8 @@ def property_receiver(context, value, *, write=False, key=None):
     if kind is BSLSessionParameters:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):
+            if value is not context.app.session_parameters:
+                raise ValueError('session parameters belong to another or closed application')
             from yadinassi.execution.direct.source import python_direct_source_sessions as sessions
             if write:
                 return _BoundSessionWrite(sessions.set_member(context, value, key))
@@ -420,6 +422,7 @@ def property_receiver(context, value, *, write=False, key=None):
             if write:
                 return _BoundSessionWrite(context.resolve_set_member(value, key))
             return _TypedFieldReader(type(context).get_member, context, value)
+        raise ValueError('session parameters belong to another or closed application')
     if id(kind) in _XDTO_FIELD_TYPES or value is XML_FORMS:
         from yadinassi.execution.direct.python_direct_source import SourceBoundary
         if isinstance(context, SourceBoundary):

@@ -17,7 +17,8 @@ from yadinassi.db.sqlite.sqlite_migration_plan import prepare, apply
 
 class ApplicationTransactionOriginTests(unittest.TestCase):
     def app(self, *, global_tools=False, side='client'):
-        source = 'Procedure Start() Export BeginTransaction(); RollbackTransaction(); EndProcedure'
+        source = ('Procedure Start() Export BeginTransaction(); RollbackTransaction(); EndProcedure\n'
+                  'Function Ping(Val X) Export Return X+1; EndFunction')
         flags = {'Server': 'true', 'Global': 'true' if global_tools else 'false'}
         target = 'Start()' if global_tools else 'Tools.Start()'
         files = module_files([
@@ -101,6 +102,24 @@ class ApplicationTransactionOriginTests(unittest.TestCase):
         self.addCleanup(child.close)
         self.assertEqual(child.execution_context, 'server')
         self.assert_refused(context.backend, lambda: child.execute('Gateway.Go();'))
+
+    def test_same_database_form_calls_shared_module_without_transaction_rights(self):
+        for side in (None, 'client'):
+            with self.subTest(side=side):
+                app, context, _ = self.app(side=side)
+                form = FormSession(
+                    '&AtClient\nProcedure Opening(Cancel) '
+                    'Message(Tools.Ping(7)); Try Gateway.Go(); Except Message("blocked"); EndTry; '
+                    'Message(Tools.Ping(8)); EndProcedure',
+                    bindings={'OnOpen':'Opening'}, database_context=context,
+                    interpreter_factory=app.form_interpreter_factory)
+                self.addCleanup(form.interpreter.close)
+                with patch.object(context.backend, 'begin_unit_of_work',
+                                  wraps=context.backend.begin_unit_of_work) as begin:
+                    form.open()
+                    self.assertEqual(form._messages, ['8', 'blocked', '9'])
+                    begin.assert_not_called()
+                self.assertIsNone(getattr(context.backend, '_bsl_transaction', None))
 
     def test_form_open_denies_indirect_begin(self):
         app, context, _ = self.app()

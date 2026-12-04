@@ -118,6 +118,18 @@ class SourceSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(BSLError, 'another or closed'):
             second._session_owner.execute('Old.State')
 
+    def test_foreign_session_handle_denies_both_field_operations(self):
+        first, _ = self.run_source(package('SessionParameters.State=True;', kind='xs:boolean'))
+        second, _ = self.run_source(package('SessionParameters.State=False;', kind='xs:boolean'))
+        owner = second._session_owner
+        owner.variables['old'] = first.session_parameters
+        for expression in ('Old.State', 'Old.State=False;'):
+            with self.subTest(expression=expression):
+                with self.assertRaisesRegex(BSLError, 'another or closed'):
+                    owner.execute(expression)
+        self.assertEqual(first.session_parameters._values['state'], True)
+        self.assertEqual(second.session_parameters._values['state'], False)
+
     def test_scalar_existing_contract_reused(self):
         _, output = self.run_source(package('SessionParameters.State=True; Message(SessionParameters.State);', kind='xs:boolean'))
         self.assertEqual(output, ['Да'])
