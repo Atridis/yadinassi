@@ -157,8 +157,8 @@ class TypedVirtualRuntimeTests(unittest.TestCase):
     def test_array_mutation_after_binding_does_not_change_current_execution(self):
         values=array(self.u);q=self.query('SELECT QuantityBalance FROM '+REG+'Balance(&At,Unit IN (&V))',V=values)
         original=self.context.backend.begin_query_read
-        def open_view():
-            values.items.append(self.u2);return original()
+        def open_view(**options):
+            values.items.append(self.u2);return original(**options)
         with patch.object(self.context.backend,'begin_query_read',side_effect=open_view):
             self.assertEqual(q.execute()._rows,((Decimal(5),),))
         self.assertEqual(q.execute()._rows,((Decimal(12),),))
@@ -186,7 +186,12 @@ class TypedVirtualRuntimeTests(unittest.TestCase):
         self.assertEqual(touched,[])
 
     def test_no_arbitrary_iterables_nested_arrays_or_managers(self):
-        for value in ([self.u],(self.u,),array(array(self.u)),array(self.vm.execute('Enums.Units'))):
+        class ForeignIterable:
+            def __iter__(self):
+                raise AssertionError('query must not enumerate an arbitrary iterable')
+
+        self.assertEqual(self.report('Unit IN (&V)',V=[self.u]), ((Decimal(5),),))
+        for value in (ForeignIterable(),(self.u,),array(array(self.u)),array(self.vm.execute('Enums.Units'))):
             with self.assertRaises((TypeError,ValueError)):self.report('Unit IN (&V)',V=value)
 
     def test_all_terms_bound_and_limits_remain_closed(self):
@@ -251,8 +256,8 @@ class TypedVirtualRuntimeTests(unittest.TestCase):
         binding=query_binding(self.vm.execute('Catalogs'))
         manager=binding._namespace._managers['units'];old=manager._values
         original=self.context.backend.begin_query_read
-        def open_view():
-            view=original();manager._values=tuple(list(old));return view
+        def open_view(**options):
+            view=original(**options);manager._values=tuple(list(old));return view
         try:
             with patch.object(self.context.backend,'begin_query_read',side_effect=open_view):
                 with self.assertRaises(BackendError):self.report('Unit IN (&V)',V=array(self.u))

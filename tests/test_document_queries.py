@@ -180,10 +180,13 @@ Message(TypeOf(S.Ref)=Type("DocumentRef.Orders"));Message(S.Ref.Amount);Message(
         class Hostile(metaclass=HostileMeta):
             pass
         hostile = Hostile()
+        self.seed()
         query = self.query('SELECT Number FROM Document.Orders WHERE Ref=&Target')
+        query.set_parameter('Target', self.vm.execute('Documents.Orders.FindByNumber("000000001")'))
         with self.assertRaises(TypeError): query.set_parameter('Target', hostile)
         with self.assertRaises(TypeError): _key(hostile)
         self.assertEqual(calls, [])
+        self.assertEqual(query.execute()._rows, (('000000001',),))
 
     def test_dynamic_reference_unload_preserves_closed_codec(self):
         for seeded in (False, True):

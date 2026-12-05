@@ -1,14 +1,20 @@
-"""Execute exact generated BSL request routines against a controlled token double.
-Offline harness logic only: no native JSONReader, API, filesystem, or Async evidence.
+"""Execute exact generated BSL request routines with local JSON input.
+
+Ordinary requests use the real Yadinassi reader, not a native 1C run. The
+controlled token double is reserved for otherwise unreachable fault states.
 """
+from contextlib import contextmanager
 from decimal import Decimal
 import itertools
 import json
 from pathlib import Path
+import sys
+import tempfile
 import unittest
 
 from yadinassi import Interpreter
 from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
+from yadinassi.formats.json.json_processing import BSLJSONReader
 from yadinassi.collections.structures import BSLStructure
 from yadinassi.types.values import BSLObject, HostFunction
 import test_native_async_execution as execution
@@ -131,31 +137,96 @@ class ControlledStructure(BSLStructure):
             raise ValueError('Controlled failure')
         return super().property(name, output)
 
+    _bsl_value_property = property
+
     def get_member(self, name):
+        if name in ('Property', 'Insert'):
+            return self.get_method(name)
         if ((self.fault == 'request_nonce' and name == 'nonce') or
                 (self.fault == 'request_paths' and name == 'entered')):
             raise ValueError('Controlled failure')
         return super().get_member(name)
 
 
-def exercise(raw, launch_path='/tmp/offline/request.json', fault=None, tokens=None, case_id=0):
-    # No source rewrite: these bytes come directly from the generated case module.
+def request_source(case_id):
     module = suite.async_client_module(case_id).decode('utf-8-sig')
     start = module.index('&AtClient\nProcedure AsyncExpectToken')
     end = module.index('&НаКлиенте\nПроцедура АсинхЗаписатьВход')
-    source = module[start:end]
+    return module[start:end]
+
+
+_REQUEST_CALL = ('Stage = "request"; Caught = False; '
+                 'Try Result = AsyncReadRequest(Stage); Except Caught = True; EndTry;')
+_READER_CALLS = {fn.__code__: fn.__name__ for fn in
+                 (BSLJSONReader.open_file, BSLJSONReader.read, BSLJSONReader.close)}
+
+
+@contextmanager
+def runtime_replay(case_id=0):
+    with tempfile.TemporaryDirectory(prefix='async-request-replay-') as directory:
+        local_path = Path(directory) / 'request.json'
+        vm = Interpreter(lambda _: None, native_target=LINUX_8_3_27_1508)
+        try:
+            vm.execute('Var LaunchParameter;')
+            vm.execute(request_source(case_id))
+            plan = vm.prepare(_REQUEST_CALL)
+
+            def run(raw, *, path=None, measure=False):
+                if path is None:
+                    path = local_path
+                    path.write_bytes(raw)
+                elif path.read_bytes() != raw:
+                    raise AssertionError('The writer request changed before replay')
+                vm.variables['launchparameter'] = str(path)
+                vm.variables.pop('result', None)
+                if not measure:
+                    vm.execute_prepared(plan)
+                    return ()
+                events = []
+                previous = sys.getprofile()
+
+                def capture(frame, event, arg):
+                    if previous is not None:
+                        previous(frame, event, arg)
+                    if event == 'call':
+                        operation = _READER_CALLS.get(frame.f_code)
+                        if operation is not None:
+                            events.append(operation)
+
+                # Observe the real reader without replacing a builtin or its methods.
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                return tuple(events)
+
+            yield vm, run
+        finally:
+            vm.close()
+
+
+def exercise(raw, launch_path='/tmp/offline/request.json', fault=None, tokens=None, case_id=0):
+    # Only unreachable fault shapes use a distinct, explicitly hosted factory.
+    # The production module and the guard statements are not changed.
     reader = ControlledReader(stream_tokens(raw) if tokens is None else tokens, launch_path, fault)
     vm = Interpreter(lambda _: None, native_target=LINUX_8_3_27_1508, allow_extensions=True)
-    vm.register_type('JSONReader', lambda: reader)
+    vm.register_type('HarnessJsonReader', lambda: reader)
+    vm.register_type('HarnessTokenNames', TokenNames)
+    vm.register_type('HarnessRussianTokenNames', RussianTokenNames)
+    source = request_source(case_id)
+    assert source.count('New JSONReader;') == 1
+    source = source.replace('New JSONReader;', 'New HarnessJsonReader;', 1)
     if fault in ('request_fields', 'request_nonce', 'request_paths'):
-        vm.register_type('Structure', lambda: ControlledStructure(fault))
-    vm.execute('Var JSONValueType, ТипЗначенияJSON, LaunchParameter;')
-    vm.variables['jsonvaluetype'] = TokenNames()
-    vm.variables['типзначенияjson'] = RussianTokenNames()
+        vm.register_type('HarnessStructure', lambda: ControlledStructure(fault))
+        assert source.count('New Structure;') == 1
+        source = source.replace('New Structure;', 'New HarnessStructure;', 1)
+    vm.execute('Var JSONValueType, ТипЗначенияJSON, LaunchParameter; '
+               'JSONValueType = New HarnessTokenNames; '
+               'ТипЗначенияJSON = New HarnessRussianTokenNames;')
     vm.variables['launchparameter'] = launch_path
     vm.execute(source)
-    vm.execute('Stage = "request"; Caught = False; '
-               'Try Result = AsyncReadRequest(Stage); Except Caught = True; EndTry;')
+    vm.execute(_REQUEST_CALL)
     return vm, reader
 
 
@@ -184,28 +255,29 @@ class GeneratedRequestReaderTests(unittest.TestCase):
                 russian.get_member(name)
 
     def test_canonical_request_runs_actual_bsl(self):
-        vm, reader = exercise(canonical())
-        self.assertFalse(vm.execute('Caught'))
-        self.assertEqual(vm.execute('Result.Count()'), Decimal(5))
-        self.assertEqual(vm.execute('Result.schema'), Decimal(1))
-        self.assertEqual(vm.execute('Result.version'), Decimal(1))
-        self.assertEqual(vm.execute('Stage'), 'request_paths')
-        self.assertTrue(reader.opened and reader.closed)
-        self.assertEqual(reader.read_calls, 13)  # 12 tokens plus EOF.
+        with runtime_replay() as (vm, run):
+            events = run(canonical(), measure=True)
+            self.assertFalse(vm.execute('Caught'))
+            self.assertEqual(vm.execute('Result.Count()'), Decimal(5))
+            self.assertEqual(vm.execute('Result.schema'), Decimal(1))
+            self.assertEqual(vm.execute('Result.version'), Decimal(1))
+            self.assertEqual(vm.execute('Stage'), 'request_paths')
+            self.assertEqual(events, ('close', 'open_file', *('read',) * 13, 'close'))
 
     def test_all_key_orders_preserve_values(self):
         items = list(json.loads(canonical()).items())
         for case_id in range(8):
-            for ordered in itertools.permutations(items):
-                with self.subTest(case=case_id, order=[key for key, _ in ordered]):
-                    vm, reader = exercise(json.dumps(dict(ordered), separators=(',', ':')).encode(),
-                                          case_id=case_id)
-                    self.assertFalse(vm.execute('Caught'))
-                    self.assertEqual(vm.execute('Result.Count()'), Decimal(5))
-                    for key, value in ordered:
-                        self.assertEqual(vm.execute('Result.' + key), value)
-                    self.assertEqual(reader.read_calls, 13)
-                    self.assertTrue(reader.closed)
+            with runtime_replay(case_id) as (vm, run):
+                count = vm.prepare('Result.Count()')
+                fields = {key: vm.prepare('Result.' + key) for key, _ in items}
+                for ordered in itertools.permutations(items):
+                    with self.subTest(case=case_id, order=[key for key, _ in ordered]):
+                        events = run(json.dumps(dict(ordered), separators=(',', ':')).encode(), measure=True)
+                        self.assertFalse(vm.variables['caught'])
+                        self.assertEqual(vm.execute_prepared(count), Decimal(5))
+                        for key, value in ordered:
+                            self.assertEqual(vm.execute_prepared(fields[key]), value)
+                        self.assertEqual(events, ('close', 'open_file', *('read',) * 13, 'close'))
 
     def test_strict_negatives_reach_actual_bsl_guards(self):
         good = canonical()
@@ -228,18 +300,20 @@ class GeneratedRequestReaderTests(unittest.TestCase):
                 bad.append(canonical(**{key: value}))
         bad.append(canonical(completed='/tmp/offline/entered.json'))
         for case_id in range(8):
-            for index, raw in enumerate(bad):
-                with self.subTest(case=case_id, invalid=index):
-                    vm, _ = exercise(raw, case_id=case_id)
-                    self.assertTrue(vm.execute('Caught'))
-                    self.assertNotIn('result', vm.variables)
+            with runtime_replay(case_id) as (vm, run):
+                for index, raw in enumerate(bad):
+                    with self.subTest(case=case_id, invalid=index):
+                        run(raw)
+                        self.assertTrue(vm.variables['caught'])
+                        self.assertNotIn('result', vm.variables)
 
     def test_lexical_numbers_are_value_checks_not_integer_spelling(self):
         # Native reader converts numbers. Canonical writer uses 1, but the BSL
         # routine intentionally checks numeric value, not original JSON spelling.
-        for spelling in (b'1.0', b'1e0', b'1.000'):
-            vm, _ = exercise(canonical().replace(b'"schema":1', b'"schema":' + spelling))
-            self.assertFalse(vm.execute('Caught'))
+        with runtime_replay() as (vm, run):
+            for spelling in (b'1.0', b'1e0', b'1.000'):
+                run(canonical().replace(b'"schema":1', b'"schema":' + spelling))
+                self.assertFalse(vm.variables['caught'])
 
     def test_numeric_guard_rejects_boolean_even_under_number_token(self):
         tokens = stream_tokens(canonical())
@@ -290,12 +364,13 @@ class ActualSerializerRequestTests(unittest.TestCase):
             self.assertEqual(raw, json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
             self.assertEqual(obj['entered'], str(directory / 'entered.json'))
             self.assertEqual(obj['completed'], str(directory / 'completed.json'))
-            vm, reader = exercise(raw, str(path), case_id=int(directory.name.split('-')[-1]))
-            self.assertFalse(vm.execute('Caught'))
-            self.assertEqual(vm.execute('Result.nonce'), obj['nonce'])
-            self.assertEqual(vm.execute('Result.entered'), obj['entered'])
-            self.assertEqual(vm.execute('Result.completed'), obj['completed'])
-            self.assertTrue(reader.closed)
+            with runtime_replay(int(directory.name.split('-')[-1])) as (vm, run):
+                events = run(raw, path=path, measure=True)
+                self.assertFalse(vm.execute('Caught'))
+                self.assertEqual(vm.execute('Result.nonce'), obj['nonce'])
+                self.assertEqual(vm.execute('Result.entered'), obj['entered'])
+                self.assertEqual(vm.execute('Result.completed'), obj['completed'])
+                self.assertEqual(events, ('close', 'open_file', *('read',) * 13, 'close'))
             self.request_replays += 1
         return execution.AsyncExecutionTests.fake_async(self, command, directory, log, timeout,
                                                         require_clean_tree=require_clean_tree)

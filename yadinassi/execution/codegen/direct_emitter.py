@@ -219,10 +219,9 @@ class Emit:
         return f'_T{self.number}'
 
     def outside_routine_scope(self,key):
-        # Script-root assignments live in the REPL state, not in the
-        # lexical module scope of a routine. Host-provided bindings have
-        # their own opt-in contract.
-        return (self.in_routine and not self.owned and not self.host_extensions
+        # A live storage key is not a lexical declaration, including in a
+        # form handler. Explicit externals are resolved before slot lookup.
+        return (self.in_routine and not self.host_extensions
                 and key not in self.locals and key not in self.module_declarations)
 
     def var(self,key,store=False):

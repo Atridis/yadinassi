@@ -11,11 +11,12 @@ necessary. See docs/native-client-async-measurement.md for primary references.
 from decimal import Decimal
 import json
 import unittest
-from unittest import mock
 
 from yadinassi import Interpreter
 from yadinassi.types.error_info import BSLErrorInfo
+from yadinassi.execution.codegen.direct_structure import _DirectStructure
 from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.collections.structures import BSLStructure
 from yadinassi.types.values import BSLArray, BSLObject, HostFunction, NULL
 import test_native_async_protocol as protocol
@@ -32,16 +33,18 @@ ADVERSARIAL = ('"quoted"', r'back\slash', 'CR\rLF\nTAB\t',
 
 def json_subset(value):
     """No generic str(), fallback encoder, Null normalization, or hand escaping."""
-    if value is None or type(value) in (str, bool):
+    if value is None or type(value) in (str, bool, int):
         return value
     if type(value) is Decimal:
         if not value.is_finite() or value != value.to_integral_value():
             raise TypeError('Outside this fixture integer-only serializer subset')
         return int(value)
-    if type(value) is BSLArray:
+    if type(value) in (BSLArray, PlainArray):
         return [json_subset(item) for item in value]
     if type(value) is BSLStructure:
         return {item.key: json_subset(item.value) for item in value}
+    if type(value) is _DirectStructure:
+        return {key: json_subset(item) for key, item in value.items()}
     # BSL Null is not in the documented automatic-serialization type list.
     # This model deliberately rejects it; no native exception text is inferred.
     raise TypeError('Unsupported controlled JSON input type')
@@ -57,17 +60,6 @@ def bsl_array(values):
     result.items[:] = [bsl_array(item) if type(item) is list
                        else Decimal(item) if type(item) is int else item for item in values]
     return result
-
-
-class ControlledUTF8(BSLObject):
-    def __init__(self, text, encoding, bom):
-        assert type(text) is str and encoding == 'UTF-8' and bom is False
-        self.size = len(text.encode('utf-8'))
-
-    def get_member(self, name):
-        if name != 'Size':
-            raise ValueError('Unexpected source spelling')
-        return HostFunction(name, lambda: Decimal(self.size))
 
 
 class ControlledWriter(BSLObject):
@@ -101,28 +93,59 @@ UNAVAILABLE_GETTERS = ('Description', 'Code', 'AdditionalInformation',
                        'IsErrorOfCategory', 'Cause', 'ModuleName', 'LineNumber', 'InitialString')
 
 
-def harness(case_id=6, *, previous=False):
+def harness(case_id=6, *, previous=False, unavailable=(), undefined=()):
     module = suite.async_client_module(case_id).decode('utf-8-sig')
     if previous:
         # Negative control only: exact inverse to the reviewed previous template.
         module = without_error_payload_sentinels(module)
     vm = Interpreter(lambda _: None, native_target=LINUX_8_3_27_1508, allow_extensions=True)
     writer = ControlledWriter()
-    vm.register_type('ЗаписьJSON', lambda: writer)
-    vm.register_function('ЗаписатьJSON', lambda actual, value: actual.write(value), returns_value=False)
-    vm.register_function('GetBinaryDataFromString', ControlledUTF8)
-    # Source-driven exact slices. No reimplementation of the BSL branches.
-    for start, end in (
+    vm.register_type('HarnessMarkerWriter', lambda: writer)
+    vm.register_function('HarnessWriteMarker', lambda actual, value: actual.write(value), returns_value=False)
+    # Only the isolated writer double is bound here; the BSL branches and
+    # UTF-8 size checks still execute in the ordinary interpreter.
+    ranges = (
         ('&НаКлиенте\nФункция АсинхНомерСлучая()', '&НаКлиенте\nФункция АсинхКонтекстПробы()'),
         ('&НаКлиенте\nФункция АсинхПара(', '&AtClient\nProcedure AsyncExpectToken('),
         ('&НаКлиенте\nПроцедура АсинхЗаписатьЗавершение(', '&НаКлиенте\nАсинх Процедура АсинхКореньПробы()'),
-    ):
-        vm.execute(module[module.index(start):module.index(end)], source='offline-exact-generated-routines')
+    )
+    source = '\n'.join(module[module.index(start):module.index(end)] for start, end in ranges)
+    for native, controlled in (('Новый ЗаписьJSON;', 'Новый HarnessMarkerWriter;'),
+                               ('ЗаписатьJSON(', 'HarnessWriteMarker(')):
+        if source.count(native) != 1:
+            raise AssertionError('The generated writer operation changed')
+        source = source.replace(native, controlled, 1)
+    if unavailable or undefined:
+        def field_result(error, name):
+            if name in unavailable:
+                raise ValueError('Controlled unavailable property')
+            if name in undefined:
+                return None
+            raise AssertionError('Unexpected controlled property')
+
+        def category_result(error, category):
+            if 'IsErrorOfCategory' not in unavailable:
+                raise AssertionError('Unexpected controlled category')
+            raise ValueError('Controlled unavailable property')
+
+        vm.register_function('HarnessErrorField', field_result)
+        vm.register_function('HarnessErrorCategory', category_result)
+        for name in (*unavailable, *undefined):
+            if name == 'IsErrorOfCategory':
+                read = 'СохраненнаяОшибка.IsErrorOfCategory('
+                controlled = 'HarnessErrorCategory(СохраненнаяОшибка, '
+            else:
+                read = f'СохраненнаяОшибка.{name}'
+                controlled = f'HarnessErrorField(СохраненнаяОшибка, "{name}")'
+            if source.count(read) != 1:
+                raise AssertionError('The generated error observation changed')
+            source = source.replace(read, controlled, 1)
     vm.execute('Var АсинхЗапрос, АсинхКонтекст, АсинхТрасса, АсинхЗначения, АсинхОшибки; '
-               'Var АсинхЗавершено, АсинхНесовместимо, АсинхСбой; '
-               'АсинхКонтекст = "client"; АсинхЗавершено = False; '
+               'Var АсинхЗавершено, АсинхНесовместимо, АсинхСбой;\n'
+               + source
+               + '\nАсинхКонтекст = "client"; АсинхЗавершено = False; '
                'АсинхНесовместимо = False; АсинхСбой = False; '
-               'АсинхОшибки = New Array;')
+               'АсинхОшибки = New Array;', source='offline-exact-generated-routines')
     vm.variables['асинхзапрос'] = BSLStructure('nonce,completed', NONCE, PATH)
     trace, values, errors = protocol.observation(case_id)
     vm.variables['асинхтрасса'] = bsl_array(trace)
@@ -130,19 +153,9 @@ def harness(case_id=6, *, previous=False):
     return vm, writer, values, errors
 
 
-def capture(vm, error, slot=1, phase=1, *, unavailable=()):
+def capture(vm, error, slot=1, phase=1):
     vm.variables['savederror'] = error
-    get_member = BSLErrorInfo.get_member
-
-    def controlled_member(actual, name):
-        if actual is error and name in unavailable:
-            raise ValueError('Controlled unavailable property')
-        return get_member(actual, name)
-
-    # Fault injection on the existing exact type, not invented native members,
-    # type identities, source rewrites, or changes to the production runtime.
-    with mock.patch.object(BSLErrorInfo, 'get_member', controlled_member):
-        vm.execute(f'АсинхСохранитьОшибку({slot}, {phase}, SavedError);')
+    vm.execute(f'АсинхСохранитьОшибку({slot}, {phase}, SavedError);')
 
 
 def complete(vm):
@@ -177,9 +190,8 @@ class GeneratedErrorTransportTests(unittest.TestCase):
 
     def test_all_eight_unavailable_defaults_remain_tag_zero(self):
         for case_id in range(8):
-            vm, _, _, _ = harness(case_id)
-            capture(vm, BSLErrorInfo('private controlled error'), slot=0, phase=0,
-                    unavailable=UNAVAILABLE_GETTERS)
+            vm, _, _, _ = harness(case_id, unavailable=UNAVAILABLE_GETTERS)
+            capture(vm, BSLErrorInfo('private controlled error'), slot=0, phase=0)
             descriptor = json.loads(encode(vm.execute('АсинхОшибки[0]')))
             self.assertEqual({field: descriptor[field] for field in FIELDS},
                              {field: [0, None] for field in FIELDS})
@@ -189,8 +201,8 @@ class GeneratedErrorTransportTests(unittest.TestCase):
     def test_tag_zero_and_tag_one_preserve_distinct_public_fingerprints(self):
         projected = []
         for unavailable, expected_tag in (((), 1), (('Cause',), 0)):
-            vm, _, _, _ = harness()
-            capture(vm, BSLErrorInfo('error'), unavailable=unavailable)
+            vm, _, _, _ = harness(unavailable=unavailable)
+            capture(vm, BSLErrorInfo('error'))
             descriptor = json.loads(encode(vm.execute('АсинхОшибки[0]')))
             self.assertEqual(descriptor['cause'], [expected_tag, None])
             projected.append(suite._async_private_error(descriptor))
@@ -222,12 +234,12 @@ class GeneratedErrorTransportTests(unittest.TestCase):
 
     def test_actual_completion_accepts_unavailable_and_undefined_fields_without_merging_tags(self):
         for unavailable in ((), UNAVAILABLE_GETTERS):
-            vm, writer, values, errors = harness()
-            error = BSLErrorInfo(None, code=None, additional_information=None,
-                                 module_name='module', line_number=17, initial_string='source')
+            undefined = () if unavailable else ('Description', 'Code', 'AdditionalInformation')
+            vm, writer, values, errors = harness(unavailable=unavailable, undefined=undefined)
+            error = BSLErrorInfo('', module_name='module', line_number=17, initial_string='source')
             for slot, pair in enumerate(values):
                 if pair[0] == 7:
-                    capture(vm, error, slot, errors[pair[1]][0], unavailable=unavailable)
+                    capture(vm, error, slot, errors[pair[1]][0])
             complete(vm)
             self.assertFalse(vm.execute('Caught'))
             self.assertTrue(writer.opened and writer.closed)
@@ -241,8 +253,8 @@ class GeneratedErrorTransportTests(unittest.TestCase):
 
     def test_previous_null_sentinel_is_rejected_by_the_same_strict_double(self):
         for unavailable in ((), UNAVAILABLE_GETTERS):
-            vm, writer, _, _ = harness(previous=True)
-            capture(vm, BSLErrorInfo('error'), unavailable=unavailable)
+            vm, writer, _, _ = harness(previous=True, unavailable=unavailable)
+            capture(vm, BSLErrorInfo('error'))
             with self.assertRaises(TypeError):
                 encode(vm.execute('АсинхОшибки[0]'))
             complete(vm)

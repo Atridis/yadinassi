@@ -1,6 +1,7 @@
-"""Execute exact generated reader operations with controlled first/later faults.
-Offline VM only: controlled JSON tokens, exceptions and stages are not native or
-Async evidence. No generated-source rewriting or runtime changes are used.
+"""Execute generated guard and stage logic with controlled first/later faults.
+
+The test-only variant binds explicit fixture factories and fault callbacks.
+Its controlled tokens and exceptions are not native or Async evidence.
 """
 from decimal import Decimal
 import unittest
@@ -108,21 +109,37 @@ class SiteStructure(BSLStructure):
                 return True
         return super().property(name, output)
 
+    _bsl_value_property = property
+
+    def get_member(self, name):
+        if name in ('Property', 'Insert'):
+            return self.get_method(name)
+        return super().get_member(name)
+
 
 def exercise_site(site_fault, case_id=0, iteration=1, *, outer=False, expose_context_keys=False):
     module = reader_fixture.suite.async_client_module(case_id).decode('utf-8-sig')
-    start = module.index('&AtClient\nProcedure AsyncExpectToken')
-    end = module.index('&НаКлиенте\nПроцедура АсинхЗаписатьВход')
-    exact_slice = module[start:end]
+    source = reader_fixture.request_source(case_id)
+
+    def bind_one(original, replacement):
+        nonlocal source
+        if source.count(original) != 1:
+            raise AssertionError('The controlled request operation changed')
+        source = source.replace(original, replacement, 1)
+
     reader = SiteReader(reader_fixture.stream_tokens(reader_fixture.canonical()),
                         '/tmp/offline/request.json', site_fault, iteration)
     output = []
     vm = Interpreter(output.append, native_target=LINUX_8_3_27_1508, allow_extensions=True)
-    vm.register_type('JSONReader', lambda: reader)
-    vm.register_type('Structure', lambda: SiteStructure(site_fault, iteration))
-    vm.execute('Var JSONValueType, ТипЗначенияJSON, LaunchParameter;')
-    vm.variables['jsonvaluetype'] = SiteTokenNames(site_fault, iteration, reader.end_events)
-    vm.variables['типзначенияjson'] = SiteRussianTokenNames(site_fault, reader.end_events)
+    vm.register_type('HarnessJsonReader', lambda: reader)
+    vm.register_type('HarnessStructure', lambda: SiteStructure(site_fault, iteration))
+    vm.register_type('HarnessTokenNames', lambda: SiteTokenNames(site_fault, iteration, reader.end_events))
+    vm.register_type('HarnessRussianTokenNames', lambda: SiteRussianTokenNames(site_fault, reader.end_events))
+    bind_one('New JSONReader;', 'New HarnessJsonReader;')
+    bind_one('New Structure;', 'New HarnessStructure;')
+    vm.execute('Var JSONValueType, ТипЗначенияJSON, LaunchParameter; '
+               'JSONValueType = New HarnessTokenNames; '
+               'ТипЗначенияJSON = New HarnessRussianTokenNames;')
     vm.variables['launchparameter'] = '/tmp/offline/request.json'
     if expose_context_keys:
         # Controlled context only, not a claim about real managed-form members.
@@ -130,24 +147,19 @@ def exercise_site(site_fault, case_id=0, iteration=1, *, outer=False, expose_con
         vm.variables['key'] = 'unchanged context Key'
         vm.variables['asyncrequestkey'] = 'unchanged outer AsyncRequestKey'
         vm.variables['asyncrequestendtoken'] = 'unchanged outer AsyncRequestEndToken'
-    if site_fault in ('key_assignment_error', 'end_assignment_error') or expose_context_keys:
-        normal_set_variable = vm.set_variable
-        def set_variable(name, value):
-            if expose_context_keys and name.casefold() == 'key':
-                raise ValueError('Controlled read-only context Key')
-            if name.casefold() == 'asyncrequestkey':
-                if expose_context_keys:
-                    assert vm.locals is not None and 'asyncrequestkey' in vm.locals
-                if site_fault == 'key_assignment_error' and reader.position == 2 * iteration - 1:
-                    raise ValueError(FAULT_DESCRIPTION)
-            if name.casefold() == 'asyncrequestendtoken':
-                if expose_context_keys:
-                    assert vm.locals is not None and 'asyncrequestendtoken' in vm.locals
-                if site_fault == 'end_assignment_error':
-                    raise ValueError(FAULT_DESCRIPTION)
-            return normal_set_variable(name, value)
-        vm.set_variable = set_variable
-    vm.execute(exact_slice, source=SOURCE_LABEL)
+    if site_fault in ('key_assignment_error', 'end_assignment_error'):
+        # Fault after evaluating the RHS, before publishing the lexical slot.
+        # Direct local stores no longer call the old visitor's Python setter.
+        slot, expression = (('AsyncRequestKey', 'Reader.CurrentValue')
+                            if site_fault == 'key_assignment_error' else
+                            ('AsyncRequestEndToken', 'ТипЗначенияJSON.КонецОбъекта'))
+        def before_store(value):
+            if site_fault == 'end_assignment_error' or reader.position == 2 * iteration - 1:
+                raise ValueError(FAULT_DESCRIPTION)
+            return value
+        vm.register_function('HarnessBeforeStore', before_store)
+        bind_one(f'{slot} = {expression};', f'{slot} = HarnessBeforeStore({expression});')
+    vm.execute(source, source=SOURCE_LABEL)
     if outer:
         start = module.index('&НаКлиенте\nПроцедура ПриОткрытии')
         end = module.index('КонецПроцедуры', start) + len('КонецПроцедуры')

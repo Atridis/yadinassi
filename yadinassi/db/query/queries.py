@@ -265,7 +265,11 @@ class BSLQuery(BSLObject):
             self._parameters[key] = value
             return
         from yadinassi.execution.direct.python_direct_plain_array import PlainArray
-        self._parameters[key] = value if type(value) in (BSLValueTable, BSLArray, BSLFixedArray, list, PlainArray) else _parameter_value(value)
+        kind = type(value)
+        if (kind is not BSLValueTable and kind is not BSLArray and kind is not BSLFixedArray
+                and kind is not list and kind is not PlainArray):
+            value = _parameter_value(value)
+        self._parameters[key] = value
 
     def _require_standalone(self):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
