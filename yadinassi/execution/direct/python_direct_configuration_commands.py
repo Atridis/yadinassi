@@ -21,6 +21,7 @@ from yadinassi.syntax.parser import parse
 from yadinassi.types.values import HostFunction
 from . import python_direct_configuration_metadata as metadata
 from . import python_direct_configuration_enums as enums
+from . import python_direct_callback as callbacks
 from yadinassi.types.errors import BSLRuntimeError
 
 _MESSAGE = _DIRECT_CONFIGURATION_MESSAGE_ABI
@@ -225,12 +226,12 @@ class _Scope:
         for value in values:
             if not cls.literal(value):_deny()
 
-    def values(self,values,owner=None):
+    def values(self,values,owner=None,*,module_storage=False):
         for value in values:
             if self.literal(value) or type(value) is int:continue
             if enums.transfer_value(value):
                 self.enums.check_transfer(self.root if owner is None else owner, value)
-            else:_deny()
+            elif not (module_storage and callbacks.is_configured_description(value)):_deny()
 
     def enter(self):
         if get_ident()!=self.thread or self.active or _COMMAND_SCOPE.get() is not None:_deny()
@@ -292,7 +293,7 @@ class _Scope:
         # Direct generated variable loads currently bypass a per-name boundary.
         # Retain scalar admission for this active owner until that compiler
         # interface can validate only actually read/written values.
-        self.values(current.variables.values(), current)
+        self.values(current.variables.values(), current, module_storage=True)
         if (current.execution_context!='client'
                 or current._direct_configuration_plan is not plan or plan.function is not code
                 or type(current.routines) is not dict
@@ -438,6 +439,14 @@ def _validate_command(program,app,*,transaction_controls=False):
             if (node.operator in ('=','<>') and session_names
                     and reader_kind(node.left)==reader_kind(node.right)=='session_item'):return
             expression(node.left);expression(node.right);return
+        if kind is ast.New and node.name.casefold() in callbacks.CONSTRUCTORS:
+            for index, argument in enumerate(node.arguments):
+                target=argument
+                while type(target) is ast.Group:target=target.expression
+                if index==1 and type(target) is ast.Name and target.name.casefold() in app._definitions:
+                    referenced.add(target.name.casefold())
+                else:expression(argument)
+            return
         if kind is ast.Call:
             callee=node.callee
             while type(callee) is ast.Group:callee=callee.expression
@@ -447,7 +456,7 @@ def _validate_command(program,app,*,transaction_controls=False):
             elif type(callee) is ast.Name:
                 key=callee.name.casefold()
                 if (key not in ('message','сообщить') and key not in app._global_names
-                        and key not in routines and key not in app._host_services
+                        and key not in routines and key not in app._host_services and key not in callbacks.NAMES
                         and not (transaction_controls and key in _TRANSACTION_NAMES)
                         and not (enum_names and key in enums.SERVICES and len(node.arguments)==1)):_unsupported()
             else:_unsupported()

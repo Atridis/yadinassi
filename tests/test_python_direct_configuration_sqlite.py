@@ -20,7 +20,7 @@ from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 
 
 class DirectConfigurationSQLiteTests(unittest.TestCase):
-    def make(self, common_body, *, with_enums=False):
+    def make(self, common_body, *, with_enums=False, output=print):
         module='Function Check() Export\n'+common_body+'\nEndFunction'
         files=enum_files() if with_enums else module_files([('Tools',module,{})])
         if with_enums:files['CommonModules/Tools/Ext/Module.bsl']=module.encode()
@@ -32,7 +32,7 @@ class DirectConfigurationSQLiteTests(unittest.TestCase):
         seed = Interpreter(database_context=context)
         try: seed.execute('C=Catalogs.Categories.CreateItem();C.Code="01";C.Description="target";C.Write();')
         finally: seed.close()
-        app = ConfigurationApplication(config,database_context=context)
+        app = ConfigurationApplication(config,database_context=context,output=output)
         self.addCleanup(lambda: app.close(force=True))
         app.start()
         return app,context
@@ -104,11 +104,16 @@ class DirectConfigurationSQLiteTests(unittest.TestCase):
         self.assertIsNone(context.backend._active)
 
     def test_catalog_buffer_cannot_write_through_scoped_client_route(self):
-        app, context = self.make('P=Catalogs.Products.CreateItem();P.Code="07";P.Write();Return True;')
-        with patch.object(context.backend,'begin_write',side_effect=AssertionError('unexpected write')), \
-             self.assertRaisesRegex(BoundaryViolation,'database method not connected: Write'):
+        output = []
+        app, context = self.make('P=Catalogs.Products.CreateItem();P.Code="07";'
+                                 'Message(P.Code);P.Write();Return True;', output=output.append)
+        with patch.object(context.backend, 'begin_write', side_effect=AssertionError('unexpected write')), \
+             self.assertRaises(BoundaryViolation):
             app.execute('Tools.Check()')
+        self.assertEqual(output, ['07'])
         self.assertIsNone(context.backend._active)
+        with closing(Interpreter(database_context=context)) as fresh:
+            self.assertTrue(fresh.execute('Catalogs.Products.FindByCode("07").IsEmpty()'))
 
     def test_query_factory_requires_the_actual_common_module_owner(self):
         app, context = self.make('Q=New Query;Return True;')

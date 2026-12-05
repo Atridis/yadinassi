@@ -12,6 +12,7 @@ from yadinassi.configuration.configuration_source import import_source
 from yadinassi.configuration.configuration_source_runtime import SourceApplication
 from yadinassi.configuration.configuration_xml import import_configuration
 from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.types.errors import BSLError
 from yadinassi.runtime import Interpreter
@@ -217,6 +218,30 @@ class ConfiguredCallsTests(unittest.TestCase):
         app, output = self.app([('Tools', source, {})])
         app.execute('C=New CallbackDescription("Done", Tools, 3); Message(RunCallback(C, 2)); C=New CallbackDescription("Done", "Tools", 4); Message(RunCallback(C, 2));')
         self.assertEqual(output, ['5', '6'])
+
+    def test_configured_callback_reuses_named_client_export_boundary(self):
+        client = ('Function Done(Val Result, Val Extra) Export Return Extra; EndFunction\n'
+                  'Procedure Hidden(Val Result, Val Extra) Message("private"); EndProcedure\n'
+                  'Procedure Notify(Val Result, Val Extra) Export Message(Extra); EndProcedure')
+        server = 'Procedure Notify(Val Result, Val Extra) Export Message("server"); EndProcedure'
+        registry = [('Tools', client, {}), ('Gateway', server, SERVER)]
+        app, output = self.app(registry)
+        app.execute('C=Новый ОписаниеОповещения("Done", Tools, "retained");')
+        app.execute('Сообщить(ВыполнитьОбработкуОповещения(C));')
+        app.execute('Note=New CallbackDescription("Notify", "tOoLs", "notice"); RunCallback(Note);')
+        self.assertEqual(output, ['retained', 'notice'])
+        for expression in ('New CallbackDescription("Hidden", Tools)',
+                           'New CallbackDescription("Notify", "Gateway")',
+                           'New CallbackDescription("Notify", Gateway)'):
+            with self.subTest(expression=expression), self.assertRaises(BSLError):
+                app.execute(f'Try RunCallback({expression}); Except Raise; EndTry;')
+        self.assertEqual(output, ['retained', 'notice'])
+
+        other, other_output = self.app(registry)
+        other.interpreter.variables['c'] = app.interpreter.variables['c']
+        with self.assertRaises(BoundaryViolation):
+            other.execute('Message(RunCallback(C));')
+        self.assertEqual(other_output, [])
 
     def test_async_await_and_callback_use_existing_scheduler(self):
         source = 'Async Function Double(Val X) Export Return X*2; EndFunction'

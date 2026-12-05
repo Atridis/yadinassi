@@ -189,6 +189,13 @@ class ConfigurationBoundary(BoundaryContext):
             if argument_count is not None and argument_count!=1:
                 raise TypeError('enumeration service argument count mismatch')
             return self._enums().service(key,require_value=require_value,allow_references=allow_references)
+        if self._command_scope is not None:
+            from . import python_direct_callback as callbacks
+            if key.startswith('new:') and key[4:] in callbacks.CONSTRUCTORS:
+                return callbacks.configured_constructor(self,key[4:],argument_count)
+            if (key in callbacks.NAMES and key not in self.app._global_names
+                    and key not in self.app._host_services):
+                return callbacks.configured_runner(self,key,argument_count)
         if key in ('new:uuid','new:уникальныйидентификатор'):
             from yadinassi.types.unique_identifiers import BSLUUID
             alias=name.split(':',1)[1].casefold()

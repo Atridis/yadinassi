@@ -16,6 +16,7 @@ from yadinassi.db.catalog.catalog_object_preparation import (
     CatalogWriteRefused, write_prepared_catalog_object)
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend, _View
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.unique_identifiers import BSLUUID
 
 
@@ -305,11 +306,13 @@ class CatalogObjectWriteTests(unittest.TestCase):
             self.write()
 
     def test_direct_reference_attributes_and_presentation_fail_closed(self):
-        for expression in ('ВидНоменклатуры.Наименование', 'Строка(ВидНоменклатуры)'):
+        for expression, refusal in (
+                ('ВидНоменклатуры.Наименование', BoundaryViolation),
+                ('Строка(ВидНоменклатуры)', (BSLError, BackendError))):
             source = 'Процедура ПередЗаписью(Отказ) X=' + expression + '; КонецПроцедуры'
             with self.subTest(expression=expression), \
                  patch.object(_View, 'create', side_effect=AssertionError('write')):
-                with self.assertRaises((BSLError, BackendError)):
+                with self.assertRaises(refusal):
                     self.write(source)
             self.assertTrue(self.card.is_new())
             self.assertIsNone(self.context.backend._active)

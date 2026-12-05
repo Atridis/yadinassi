@@ -58,6 +58,12 @@ A separately started `side='server'` application exposes its admitted exported
 endpoints to the configured invocation host; it does not accept top-level
 `application.execute()` commands.
 
+A synchronous command can create a `CallbackDescription` from a named client
+module or its name and invoke it with `RunCallback`. It uses the same exported
+scalar routine binding as an explicit module call; it does not admit private
+routines, server crossings or descriptors from another application. The
+descriptor can remain in a command variable but is not a transfer value.
+
 ## Common modules and exports
 
 * Common modules contain only procedure/function declarations, no module

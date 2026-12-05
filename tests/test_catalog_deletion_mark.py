@@ -13,7 +13,7 @@ from yadinassi import Interpreter
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.configuration.configuration_xml import import_configuration
 from yadinassi.db.database_context import SQLiteDBContext
-from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+from yadinassi.types.errors import BSLRuntimeError
 
 
 class CatalogDeletionMarkTests(unittest.TestCase):
@@ -112,9 +112,13 @@ Message(R.Next());Message(R.Code);Message(R.Next());''')
             vm = Interpreter(database_context=legacy)
             self.assertEqual(vm.execute('Catalogs.Products.FindByCode("1").GetObject().setdeletionmark'), 'preserved')
             self.assertEqual(str(vm.execute('Catalogs.Products.FindByCode("1").GetObject().УСТАНОВИТЬПОМЕТКУУДАЛЕНИЯ')), '42.00')
-            with self.assertRaisesRegex(BoundaryViolation, 'database method requires canonical HostFunction'):
-                vm.execute('Catalogs.Products.FindByCode("1").GetObject().SetDeletionMark(True);')
-            self.assertFalse(vm.execute('Catalogs.Products.FindByCode("1").DeletionMark'))
+            vm.execute('P=Catalogs.Products.FindByCode("1").GetObject();')
+            with patch.object(legacy.backend, 'begin_write', side_effect=AssertionError('unexpected write')):
+                for name in ('SetDeletionMark', 'УстановитьПометкуУдаления'):
+                    with self.subTest(name=name), self.assertRaises(BSLRuntimeError):
+                        vm.execute(f'P.{name}(True);')
+                    self.assertFalse(vm.execute('P.DeletionMark'))
+            self.assertFalse(vm.execute('P.Ref.DeletionMark'))
         finally:
             legacy.close()
 
