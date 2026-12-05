@@ -275,7 +275,9 @@ def execute_actual(sources, *, execution_backend="python-direct", execution_evid
         try:
             from yadinassi import Interpreter
             from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
-            vm = Interpreter(output=lambda message: None, native_target=LINUX_8_3_27_1508, execution_backend=execution_backend)
+            # The replay installs only its capture callbacks in this VM.
+            vm = Interpreter(output=lambda message: None, native_target=LINUX_8_3_27_1508,
+                             execution_backend=execution_backend, allow_extensions=True)
             if vm.execution_backend != "python-direct":
                 raise ValueError("execution backend mismatch")
             capture.install(vm)

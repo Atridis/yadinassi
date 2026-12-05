@@ -419,10 +419,15 @@ class CalendarValidationTests(unittest.TestCase):
             for operation in unary_calls(value) + [lambda: add_month(value, Decimal(1))]:
                 with self.subTest(kind=type(value)), self.assertRaises((TypeError, ValueError)):
                     operation()
-        for value in (None, False, True, 1, 1.0, '1', [], {}, Hostile(),
+        for value in (None, False, True, 1.0, '1', [], {}, Hostile(),
                       date(BASE), DecimalSubclass('1')):
             with self.subTest(count=type(value)), self.assertRaises((TypeError, ValueError)):
                 add_month(date(BASE), value)
+        # The direct translator emits a Python int for ordinary numeric literals.
+        expected = date('20240329123456')
+        for count in (1, Decimal(1)):
+            with self.subTest(count=type(count)):
+                self.assertEqual(add_month(date(BASE), count), expected)
 
     def test_month_counts_are_finite_and_have_bounded_coefficient_digits(self):
         for text in ('NaN', '-NaN', 'sNaN', 'Infinity', '-Infinity'):

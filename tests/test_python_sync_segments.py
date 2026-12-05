@@ -90,18 +90,26 @@ class PythonSyncSegmentTests(unittest.TestCase):
     def test_callback_replaces_scalar_with_reference_next_segment_declines(self):
         from yadinassi.types.values import Reference
         vm = Interpreter(execution_backend='python-direct', allow_extensions=True)
+        self.addCleanup(vm.close)
         cell = [Decimal(100)]
+        calls = []
         def boundary():
-            vm.locals['s'] = Reference(lambda: cell[0], lambda value: cell.__setitem__(0, value))
+            calls.append('boundary')
+            vm.locals = {'s': Reference(lambda: cell[0], lambda value: cell.__setitem__(0, value))}
         vm.register_function('Boundary', boundary)
-        vm.execute('''Function F(Val n)
-        s=0;For i=1 To n Do s=s+i;EndDo;
-        Boundary();
-        For i=1 To n Do s=s+i;EndDo;
-        Return s;
-        EndFunction result=F(3);''')
-        self.assertEqual(cell, [106])
-        self.assertEqual(vm.variables['result'], 106)
+        try:
+            with self.assertRaisesRegex(BoundaryViolation, 'restricted context changed'):
+                vm.execute('''Function F(Val n)
+                s=0;For i=1 To n Do s=s+i;EndDo;
+                Boundary();
+                For i=1 To n Do s=s+i;EndDo;
+                Return s;
+                EndFunction result=F(3);''')
+        finally:
+            vm.locals = None
+        self.assertEqual(calls, ['boundary'])
+        self.assertEqual(cell, [Decimal(100)])
+        self.assertNotIn('result', vm.variables)
 
     def test_module_context_revocation_is_rechecked_after_service(self):
         vm=Interpreter(execution_backend='python-direct', allow_extensions=True);calls=[]

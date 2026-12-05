@@ -34,8 +34,8 @@ class AsyncRuntimeWiringTests(SyntheticFilesystemCase):
     def test_isolation(self):
         def runner(args, cwd, **limits):
             self.assertEqual(args[1:3], ['-I', '-B'])
-            self.assertEqual(args[-1], str(ROOT))
-            self.assertNotIn('continuity_sha256', args[-2])
+            self.assertEqual(args[5:], ['-c', host.ASYNC_EXECUTE_SCRIPT, str(ROOT), 'python-direct'])
+            self.assertNotIn('continuity_sha256', args[6])
             self.assertEqual(limits['stdout_limit'], 8192)
             self.assertEqual(limits['stderr_limit'], host.MAX_STDERR)
             self.assertTrue(Path(args[4].split('=', 1)[1]).is_dir())

@@ -45,13 +45,22 @@ class CompiledForSlotTests(unittest.TestCase):
 
     def test_host_installed_reference_invalidates_plain_local_slot(self):
         vm = Interpreter(execution_backend='python-direct', allow_extensions=True)
+        self.addCleanup(vm.close)
         current = [Decimal(1)]; writes = []
         reference = Reference(lambda: current[0], lambda value: (writes.append(value), current.__setitem__(0, value)))
-        vm.locals = {'i': Decimal(0)}
-        vm.register_function('Install', lambda: vm.locals.__setitem__('i', reference))
-        vm.execute('For i=1 To 2 Do Install();EndDo;')
-        self.assertEqual(writes, [Decimal(2), Decimal(3)])
-        self.assertIs(vm.locals['i'], reference)
+        # A direct routine owns its locals; a host cannot swap that storage
+        # behind the compiled slot while a callback is running.
+        vm.register_function('Install', lambda: setattr(vm, 'locals', {'i': reference}))
+        try:
+            with self.assertRaisesRegex(BoundaryViolation, 'restricted context changed'):
+                vm.execute('For i=1 To 2 Do Install(); After=True; EndDo;')
+            self.assertEqual(vm.variables['i'], 1)
+            self.assertNotIn('after', vm.variables)
+            self.assertEqual(writes, [])
+            self.assertEqual(current, [Decimal(1)])
+            self.assertIs(vm.locals['i'], reference)
+        finally:
+            vm.locals = None
 
     def test_host_installed_import_invalidates_counter_write(self):
         vm = Interpreter(execution_backend='python-direct', allow_extensions=True)
@@ -62,17 +71,23 @@ class CompiledForSlotTests(unittest.TestCase):
 
     def test_host_installed_configuration_check_assignment_is_authoritative(self):
         vm = Interpreter(execution_backend='python-direct', allow_extensions=True)
+        self.addCleanup(vm.close)
         calls = []
         class Configuration:
             def check_assignment(self, name, owner):
                 calls.append(name)
                 raise ValueError('assignment revoked by configuration')
-        vm.register_function('Install', lambda: setattr(vm, '_configuration_runtime', Configuration()))
-        with self.assertRaises(BSLRuntimeError) as failure:
-            vm.execute('For i=1 To 2 Do Install();EndDo;')
-        self.assertIn('assignment revoked', str(failure.exception))
-        self.assertEqual(calls, ['i'])
-        self.assertEqual(vm.variables['i'], 1)
+        configuration = Configuration()
+        vm.register_function('Install', lambda: setattr(vm, '_configuration_runtime', configuration))
+        try:
+            with self.assertRaisesRegex(BoundaryViolation, 'restricted context changed'):
+                vm.execute('For i=1 To 2 Do Install(); After=True; EndDo;')
+            self.assertEqual(calls, [])
+            self.assertEqual(vm.variables['i'], 1)
+            self.assertNotIn('after', vm.variables)
+            self.assertIs(vm._configuration_runtime, configuration)
+        finally:
+            vm._configuration_runtime = None
 
     def test_host_removed_readonly_name_does_not_recreate_plain_slot(self):
         vm = Interpreter(execution_backend='python-direct', allow_extensions=True)

@@ -6,9 +6,10 @@ from unittest.mock import patch
 
 from yadinassi import Interpreter
 from yadinassi.execution.codegen.direct_emitter import compile_owned
-from yadinassi.execution.codegen.direct_boundaries import BoundaryContext, BoundaryViolation, HostMembers
+from yadinassi.execution.codegen.direct_boundaries import BoundaryContext, BoundaryViolation
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.syntax.parser import parse
+from yadinassi.types.values import BSLObject, HostFunction
 
 
 def source(n, body='A.Add(i);'):
@@ -76,15 +77,24 @@ class DirectArrayLoopBoundaryTests(unittest.TestCase):
         self.assertEqual(list(array), [1, 2])
 
     def test_host_receiver_keeps_dispatch_after_capture(self):
-        class Host:
+        class Host(BSLObject):
             def __init__(self):
                 self.seen = []
-            def add(self, value):
-                self.seen.append(value)
-        host = Host()
-        context = BoundaryContext(members=(HostMembers(host, callable=('Add',)),))
-        owned(source(3), source_scopes=False).run({'a': host}, context=context)
-        self.assertEqual(host.seen, [1, 2, 3])
+
+            def get_member(self, name):
+                if name.casefold() == 'add':
+                    return HostFunction(name, self.seen.append)
+                return super().get_member(name)
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.register_type('PythonCollection', Host)
+        vm.execute('A=New PythonCollection;')
+        host = vm.variables['a']
+        plan = vm.prepare(source(3))
+        vm.execute_prepared(plan)
+        self.assertIs(vm.variables['a'], host)
+        self.assertEqual(host.seen, [Decimal(1), Decimal(2), Decimal(3)])
 
     def test_revoked_counter_initialization_does_not_append(self):
         original = PlainArray([0])

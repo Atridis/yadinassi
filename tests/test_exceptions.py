@@ -238,7 +238,9 @@ class ExceptionTests(unittest.TestCase):
             ('a = New Array; x = a[0];', 'Индекс массива'),
             ('a = New Array; a[0] = 1;', 'Индекс массива'),
             ('a = New Array; a.Unknown();', 'Метод или свойство'),
-            ('x = New Missing;', 'Тип не определен'),
+            # An unknown static constructor is rejected before execution.
+            # The dynamic constructor takes its name at runtime.
+            ('x = New("Missing");', 'Тип не определен'),
             ('StrConcat(1);', 'ожидает массив'),
             ('For Each x In 1 Do Message("unexpected body"); EndDo;',
              r"ожидает массив или коллекцию|'int' object is not iterable"),
