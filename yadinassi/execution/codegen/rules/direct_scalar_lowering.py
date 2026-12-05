@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 from yadinassi.syntax import ast as b
 from ..direct_python_ast import call, literal, name
-from yadinassi.temporal.dates import _DIRECT_EQUALITY_DATE_STATE
+from ..direct_scalar_semantics import opaque_boolean_pair
 
 _COMPARISONS = ('=', '<>', '<', '<=', '>', '>=')
 _ORDER = {'<': '_Less', '<=': '_LessEqual', '>': '_Greater', '>=': '_GreaterEqual'}
@@ -150,28 +150,12 @@ def _boolean_comparison(operator, left, right):
     return None
 
 
-def _opaque_boolean_pair(left, right):
-    lhs, rhs = type(left), type(right)
-    if rhs is bool:
-        lhs, rhs = rhs, lhs
-    # A Date outside the measured range must raise before comparing to
-    # any primitive. Keep the Date operator, including its diagnostic.
-    return (lhs is bool and rhs is not bool and rhs is not int and rhs is not Decimal
-            and rhs is not _DIRECT_EQUALITY_DATE_STATE[0])
-
-
 def boolean_helpers(equal, unequal, *ordering):
-    def boolean_equal(left, right):
-        return not _opaque_boolean_pair(left, right) and equal(left, right)
-
-    def boolean_unequal(left, right):
-        return _opaque_boolean_pair(left, right) or unequal(left, right)
-
     def ordered(compare):
         def apply(left, right):
-            if _opaque_boolean_pair(left, right):
+            if opaque_boolean_pair(type(left), type(right)):
                 raise TypeError('Несовместимые типы при сравнении')
             return compare(left, right)
         return apply
 
-    return dict(zip(_BOOLEAN_COMPARISONS.values(), (boolean_equal, boolean_unequal, *map(ordered, ordering))))
+    return dict(zip(_BOOLEAN_COMPARISONS.values(), (equal, unequal, *map(ordered, ordering))))

@@ -55,6 +55,15 @@ def _fixed_identity(value):
                for base in _TYPE_MRO.__get__(type(value)))
 
 
+def opaque_boolean_pair(left_type, right_type):
+    if right_type is bool:
+        left_type, right_type = right_type, left_type
+    # A Date outside the measured range still raises its own diagnostic.
+    return (left_type is bool and right_type is not bool
+            and right_type is not int and right_type is not Decimal
+            and right_type is not _DIRECT_EQUALITY_DATE_STATE[0])
+
+
 def truth(value):
     kind = type(value)
     if kind is bool:

@@ -95,10 +95,17 @@ class NumericBooleanComparisonTests(unittest.TestCase):
         self.vm = Interpreter(self.output.append, allow_extensions=True)
         class HostDecimal(Decimal):
             pass
+        class HostInteger(int):
+            def __int__(self):
+                raise AssertionError('No host conversion')
         class HostObject(BSLObject):
             def __int__(self):
                 raise AssertionError('No host conversion')
-        for host in [1, 0, 1.0, 0.0, HostDecimal('1'), HostObject()]:
+        for native, expected in ((1, True), (0, False)):
+            self.vm.variables['host'] = native
+            self.assertIs(self.vm.execute('(Host = True)'), expected)
+            self.assertIs(self.vm.execute('(True = Host)'), expected)
+        for host in [HostInteger(1), HostInteger(0), 1.0, 0.0, HostDecimal('1'), HostObject()]:
             self.vm.variables['host'] = host
             for left, right in [('host', 'True'), ('True', 'host')]:
                 with self.subTest(host=type(host), left=left):

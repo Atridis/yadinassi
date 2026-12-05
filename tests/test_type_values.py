@@ -309,7 +309,12 @@ class TypeValueTests(unittest.TestCase):
         class StringSubclass(str):
             pass
 
-        for value in [1, 1.5, object(), Hostile(), ArraySubclass(), StringSubclass('Number')]:
+        class IntegerSubclass(int):
+            pass
+
+        vm.variables['host'] = 1
+        self.assertIs(vm.execute('TypeOf(host)'), vm.execute('Type("Number")'))
+        for value in [IntegerSubclass(1), 1.5, object(), Hostile(), ArraySubclass(), StringSubclass('Number')]:
             with self.subTest(kind=type(value).__name__):
                 vm.variables['host'] = value
                 with self.assertRaisesRegex(BSLRuntimeError, 'не поддерживается'):

@@ -11,7 +11,7 @@ from yadinassi.types.array_index import array_offset
 from yadinassi.types.values import BSLObject, _DIRECT_FIXED_COLLECTION_TYPE
 from .direct_boundaries import BoundaryViolation
 from .direct_structure import _DirectStructure
-from .direct_scalar_semantics import _raise_unproven_date_range
+from .direct_scalar_semantics import _raise_unproven_date_range, opaque_boolean_pair
 
 
 _TYPE_MRO = vars(type)["__mro__"]
@@ -37,6 +37,8 @@ def equal_arrays(left, right):
     # identity on both sides. Comparing them does not grant method access.
     if left_type is right_type and (left_type is int or left_type is str or left_type is Decimal):
         return left == right
+    if (left_type is bool or right_type is bool) and opaque_boolean_pair(left_type, right_type):
+        return False
     if (id(left_type) in _IDENTITY_COMPARISONS or id(right_type) in _IDENTITY_COMPARISONS
             or issubclass(left_type, _DIRECT_FIXED_COLLECTION_TYPE)
             or issubclass(right_type, _DIRECT_FIXED_COLLECTION_TYPE)):
@@ -52,6 +54,8 @@ def unequal_arrays(left, right):
     left_type, right_type = type(left), type(right)
     if left_type is right_type and (left_type is int or left_type is str or left_type is Decimal):
         return left != right
+    if (left_type is bool or right_type is bool) and opaque_boolean_pair(left_type, right_type):
+        return True
     if (id(left_type) in _IDENTITY_COMPARISONS or id(right_type) in _IDENTITY_COMPARISONS
             or issubclass(left_type, _DIRECT_FIXED_COLLECTION_TYPE)
             or issubclass(right_type, _DIRECT_FIXED_COLLECTION_TYPE)):

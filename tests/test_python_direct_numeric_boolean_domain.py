@@ -7,7 +7,12 @@ from yadinassi.syntax.parser import parse
 class DirectNumericBooleanDomainTests(unittest.TestCase):
     def test_host_values_both_orders_bool_values_literal_and_variable_routes(self):
         class Child(Decimal):pass
-        for host in (0,1,0.0,1.0,Child('0'),Child('1')):
+        class ChildInt(int):
+            def __eq__(self, other):
+                raise AssertionError('host equality')
+            def __ne__(self, other):
+                raise AssertionError('host inequality')
+        for host in (0,1,0.0,1.0,ChildInt(0),ChildInt(1),Child('0'),Child('1')):
             for boolean in (False,True):
                 code='A=(Host=B);C=(B=Host);D=(Host<>B);E=(B<>Host);F=(Host=True);G=(False=Host);'
                 for route in ('source','ast','prepared','execute','eval'):
@@ -18,7 +23,11 @@ class DirectNumericBooleanDomainTests(unittest.TestCase):
                         elif route=='prepared':vm.execute_prepared(vm.prepare(code))
                         elif route=='execute':vm.execute('Var A,C,D,E,F,G;Execute("'+code+'");')
                         else:vm.execute('A=Eval("Host=B");C=Eval("B=Host");D=Eval("Host<>B");E=Eval("B<>Host");F=Eval("Host=True");G=Eval("False=Host");')
-                    self.assertEqual(tuple(vm.variables[k] for k in ('a','c','d','e','f','g')),(False,False,True,True,False,False))
+                        native = type(host) is int
+                        eq = native and host == boolean
+                        self.assertEqual(tuple(vm.variables[k] for k in ('a','c','d','e','f','g')),
+                                         (eq,eq,not eq,not eq,native and host == 1,native and host == 0))
+                    vm.close()
 
 
     def test_all_comparison_operand_effects_once_in_order_without_host_hooks(self):
@@ -67,7 +76,7 @@ class DirectNumericBooleanDomainTests(unittest.TestCase):
     def test_cached_plan_uses_live_types(self):
         code='R=(Host=True);'
         vm=Interpreter();plan=vm.prepare(code)
-        for value,expected in ((Decimal(1),True),(1,False),(True,True),(1.0,False)):
+        for value,expected in ((Decimal(1),True),(1,True),(0,False),(True,True),(1.0,False)):
             vm.variables['host']=value;vm.execute_prepared(plan);self.assertIs(vm.variables['r'],expected)
 
 
