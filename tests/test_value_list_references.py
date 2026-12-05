@@ -22,6 +22,7 @@ import weakref
 
 from tests.native_observations import extract_payload, read_observation
 from yadinassi import BSLError, Interpreter
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.formats.storage import serialization
 from yadinassi.collections.structures import BSLStructure
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
@@ -558,13 +559,15 @@ class ValueListReferenceBoundaryTests(unittest.TestCase):
 
         subclass = object.__new__(ItemSubclass)
         for target in (Host(), subclass):
-            output = []
-            vm = Interpreter(output.append)
-            vm.variables['item'] = target
-            vm.execute('Procedure Change(x) Message("entered"); x = 1; EndProcedure')
-            with self.assertRaises(BSLError):
-                vm.execute('Change(item.Value);')
-            self.assertEqual(output, [])
+            with self.subTest(target=type(target).__name__):
+                output = []
+                vm = Interpreter(output.append)
+                self.addCleanup(vm.close)
+                vm.variables['item'] = target
+                vm.execute('Procedure Change(x) Message("entered"); x = 1; EndProcedure')
+                with self.assertRaises(BoundaryViolation):
+                    vm.execute('Change(item.Value);')
+                self.assertEqual(output, [])
 
 
 if __name__ == '__main__':

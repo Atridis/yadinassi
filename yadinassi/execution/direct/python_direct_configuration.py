@@ -495,7 +495,7 @@ class ConfigurationBoundary(BoundaryContext):
             scope=self._command_scope
             if scope is not None:scope.values(args)
             if reusable:
-                result=invoke_reusable(self.app,self.owner,target,routine,args)
+                result=invoke_reusable(self.app,self.owner,target,routine,args,event=self.routine)
                 self._check()
             elif (scope is None and self.app._value_selection_service is not None
                     and self.app._input_call_key in self.owner._scheduler.active_context.state):
@@ -622,22 +622,26 @@ def install(app,owner,program,source_text=''):
     owner._self_module.ready=True
 
 
-def invoke_reusable(app,caller,owner,routine,arguments):
+def invoke_reusable(app,caller,owner,routine,arguments,*,event=None):
     """Lazy same-side scalar reuse; no transport or collection admission."""
-    scope=_COMMAND_SCOPE.get()
-    if scope is None:raise BoundaryViolation('reusable command scope is absent')
     from .python_direct_configuration_commands import _Scope
-    if type(scope) is not _Scope:raise BoundaryViolation('invalid reusable command scope')
-    scope.check(app,owner)
-    scope.literals(arguments)
+    scope=_COMMAND_SCOPE.get()
+    entry=app._reuse_routines.get(id(routine))
+    mode=entry[2].return_values_reuse if entry is not None and entry[0] is routine and routine.is_function else None
+    if scope is None:
+        # Exit has a live session cache, but must not acquire command authority.
+        if (mode!='DuringSession' or app.state!='exiting' or caller is not app.interpreter
+                or event is None or event is not app._events.get('exit')):
+            raise BoundaryViolation('reusable command scope is absent')
+        arguments=tuple(map(public_number,arguments))
+    else:
+        if type(scope) is not _Scope:raise BoundaryViolation('invalid reusable command scope')
+        scope.check(app,owner)
+    _Scope.literals(arguments)
     from decimal import Decimal
     if any(type(value) is Decimal and not value.is_finite() for value in arguments):
         raise TypeError('reusable arguments require finite numbers')
-    entry=app._reuse_routines.get(id(routine))
-    if entry is not None and entry[0] is routine and routine.is_function and entry[2].return_values_reuse=='DuringRequest':
-        scope=_COMMAND_SCOPE.get()
-        if scope is None:raise BoundaryViolation('reusable command scope is absent')
-        scope.request_reuse()
+    if mode=='DuringRequest':scope.request_reuse()
     reusable=app.reusable_call(caller,owner,routine,True)
     if reusable is None:return invoke_routine(app,owner,routine,arguments)
     cache,key=reusable
@@ -651,9 +655,7 @@ def invoke_reusable(app,caller,owner,routine,arguments):
         @lru_cache(maxsize=256,typed=True)
         def call(*args):
             result=invoke_routine(app,owner,routine,args)
-            scope=_COMMAND_SCOPE.get()
-            if scope is None:raise BoundaryViolation('reusable command scope is absent')
-            scope.literals((result,))
+            _Scope.literals((result,))
             return result
         entry=(owner,routine,plan.function,call)
         wrappers[key]=entry

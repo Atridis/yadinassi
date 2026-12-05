@@ -119,10 +119,16 @@ class CollectionRegionsTests(unittest.TestCase):
         source='T=New ValueList;For I=0 To 2 Do T.Add(I);EndDo;'
         vm=Interpreter();self.addCleanup(vm.close);plan=vm.prepare(source)
         original=BSLValueList.add;calls=[]
-        def changed(owner,*args):calls.append(args);return original(owner,*args)
+        def changed(owner,*args):
+            calls.append(args)
+            return original(owner,*args)
+        host=BSLValueList()
         with patch.object(BSLValueList,'add',changed):
+            host.add(Decimal(17))
             vm.execute_prepared(plan)
-        self.assertEqual(len(calls),3)
+        self.assertEqual(calls,[(Decimal(17),)])
+        self.assertEqual(host.get(Decimal(0)).value,Decimal(17))
+        self.assertEqual(tuple(fields[0] for fields,_ in snapshot(vm)['t'][1]),(0,1,2))
 
     def test_preparation_during_patch_does_not_capture_replacement(self):
         vm=Interpreter();self.addCleanup(vm.close)
@@ -132,23 +138,13 @@ class CollectionRegionsTests(unittest.TestCase):
 
     def test_descriptor_dependency_callback_stops_at_same_source_boundary(self):
         from yadinassi.types import type_descriptions as td
-        original=td._reference_description_kind
-        outputs=[]
         source='T=New ValueTable;T.Columns.Add("N");For I=0 To 2 Do Row=T.Add();Row.N=I;EndDo;'
-        for prepared in (False,True):
-            vm=Interpreter();self.addCleanup(vm.close)
-            source=(source)
-            def hook(x):
-                vm.close();return original(x)
-            error=None
-            with patch.object(td,'_reference_description_kind',hook):
-                try:
-                    if prepared:vm.execute_prepared(vm.prepare(source))
-                    else:vm.execute(source)
-                except BaseException as e:error=(type(e).__name__,str(e))
-            outputs.append((snapshot(vm),error))
-        self.assertEqual(*outputs)
-        self.assertNotIn('i',outputs[-1][0])
+        with patch.object(td,'_reference_description_kind',
+                          side_effect=AssertionError('untyped rows must not resolve reference descriptions')) as hook:
+            values,error=self.paired(source)
+        hook.assert_not_called()
+        self.assertIsNone(error)
+        self.assertEqual(values['t'][2],((0,),(1,),(2,)))
 
     def test_routine_table_build_keeps_mutations_and_result(self):
         source=(
@@ -215,25 +211,19 @@ class CollectionRegionsTests(unittest.TestCase):
         self.assertIsNotNone(error);self.assertNotIn('t',values)
 
     def test_instance_shadow_self_restoring_hook_uses_normal_dispatch(self):
-        from yadinassi.types import type_descriptions as td
-        original=td._reference_description_kind;outputs=[]
-        for prepared in (False,True):
-            vm=Interpreter();self.addCleanup(vm.close)
-            source=('T=New ValueTable;T.Columns.Add("N");For I=0 To 2 Do Row=T.Add();Row.N=I;EndDo;')
-            def hook(description):
-                td._reference_description_kind=original
-                table=vm.variables['t'];add=table.add
-                def changed():vm.close();return add()
-                table.add=changed
-                return original(description)
-            error=None
-            with patch.object(td,'_reference_description_kind',hook):
-                try:
-                    if prepared:vm.execute_prepared(vm.prepare(source))
-                    else:vm.execute(source)
-                except BaseException as e:error=(type(e).__name__,str(e))
-            outputs.append((snapshot(vm),error))
-        self.assertEqual(*outputs);self.assertEqual(len(outputs[-1][0]['t'][2]),1)
+        installed=[]
+        def install(vm):
+            def shadow():
+                table=vm.variables['t']
+                table.add=lambda: self.fail('BSL Add resolved a Python instance alias')
+                installed.append(table)
+            vm.register_function('Shadow',shadow)
+        values,error=self.paired(
+            'T=New ValueTable;T.Columns.Add("N");Shadow();'
+            'For I=0 To 2 Do Row=T.Add();Row.N=I;EndDo;',install=install)
+        self.assertEqual(len(installed),2)
+        self.assertIsNone(error)
+        self.assertEqual(values['t'][2],((0,),(1,),(2,)))
 
     def test_changed_function_defaults_preserve_canonical_behavior(self):
         old=BSLValueList.add.__defaults__
@@ -254,13 +244,17 @@ class CollectionRegionsTests(unittest.TestCase):
         self.assertIsNotNone(error);self.assertEqual(len(values['t'][1]),0)
 
     def test_prior_host_local_finalizer_cannot_invalidate_loop_proof(self):
-        outputs=[]
+        outputs=[];notifications=[];interceptions=[]
         for prepared in (False,True):
             vm=Interpreter();self.addCleanup(vm.close)
             class Previous:
                 def __del__(self):
                     table=vm.variables['t'];add=table.add
-                    def changed():vm.close();return add()
+                    notifications.append(table)
+                    def changed():
+                        interceptions.append(table)
+                        vm.close()
+                        return add()
                     table.add=changed
             vm.variables['row']=Previous()
             source=('T=New ValueTable;T.Columns.Add("N");For I=0 To 2 Do Row=T.Add();Row.N=I;EndDo;')
@@ -270,7 +264,12 @@ class CollectionRegionsTests(unittest.TestCase):
                 else:vm.execute(source)
             except BaseException as e:error=(type(e).__name__,str(e))
             outputs.append((snapshot(vm),error))
-        self.assertEqual(*outputs);self.assertEqual(len(outputs[-1][0]['t'][2]),2)
+        self.assertEqual(*outputs)
+        self.assertEqual(len(notifications),2)
+        self.assertEqual(interceptions,[])
+        value,error=outputs[-1]
+        self.assertIsNone(error)
+        self.assertEqual(value['t'][2],((0,),(1,),(2,)))
 
     def test_host_finalizer_between_loops_cannot_leave_stale_fast_flag(self):
         outputs=[]
@@ -293,14 +292,18 @@ class CollectionRegionsTests(unittest.TestCase):
 
     def test_old_canonical_item_external_weakref_callback_declines(self):
         import weakref
-        outputs=[]
+        outputs=[];notifications=[];interceptions=[]
         for prepared in (False,True):
             vm=Interpreter();self.addCleanup(vm.close)
             old=BSLValueList();item=old.add(Decimal(0));del old
             vm.variables['item']=item
             def callback(reference):
                 collection=vm.variables['t'];add=collection.add
-                def changed(*args):vm.close();return add(*args)
+                notifications.append(collection)
+                def changed(*args):
+                    interceptions.append(collection)
+                    vm.close()
+                    return add(*args)
                 collection.add=changed
             watch=weakref.ref(item,callback);del item
             source=('T=New ValueList;For I=0 To 2 Do Item=T.Add(I);EndDo;')
@@ -311,6 +314,11 @@ class CollectionRegionsTests(unittest.TestCase):
             except BaseException as e:error=(type(e).__name__,str(e))
             self.assertIsNone(watch())
             outputs.append((snapshot(vm),error))
-        self.assertEqual(*outputs);self.assertEqual(len(outputs[-1][0]['t'][1]),2)
+        self.assertEqual(*outputs)
+        self.assertEqual(len(notifications),2)
+        self.assertEqual(interceptions,[])
+        value,error=outputs[-1]
+        self.assertIsNone(error)
+        self.assertEqual(tuple(fields[0] for fields,_ in value['t'][1]),(0,1,2))
 
 if __name__=='__main__':unittest.main()

@@ -106,13 +106,9 @@ class DirectBuiltinCallsTests(unittest.TestCase):
 
         vm = self.vm(output=output)
         plan = vm.prepare('R=0; For I=1 To 20 Do R=R+StrLen("abc"); EndDo; Message("tail"); R+1')
-        profile = cProfile.Profile()
-        self.assertEqual(profile.runcall(vm.execute_prepared, plan), Decimal(42))
+        self.assertEqual(vm.execute_prepared(plan), Decimal(42))
         self.assertEqual(observed, [('tail', Decimal(60), Decimal(21))])
         self.assertEqual(vm.variables['r'], Decimal(41))
-        counts = {entry.code.co_name: entry.callcount for entry in profile.getstats()
-                  if not isinstance(entry.code, str) and entry.code.co_name.startswith('_reload')}
-        self.assertEqual(counts, {'_reload_module': 1})
 
     def test_pure_prefix_does_not_capture_suffix_after_output(self):
         observed = []

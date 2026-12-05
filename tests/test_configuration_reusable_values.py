@@ -75,4 +75,22 @@ class ReusableIntegration(unittest.TestCase):
     def test_refresh_arity(self):
         with self.assertRaises(BSLError):self.source_app().interpreter.execute('RefreshReusableValues(1)')
     def test_normal_exit(self):
-        a=self.app(main='Procedure OnExit() Tools.Token("exit"); EndProcedure');self.assertTrue(a.close())
+        source = 'Function Token(Val Key) Export Return String(New UUID); EndFunction'
+        main = """
+        Procedure OnExit()
+            First = Tools.Token("exit");
+            Second = Tools.Token("exit");
+            Other = Tools.Token("other");
+            One = Tools.Token(1);
+            EqualNumber = Tools.Token(1.0);
+            Fraction = Tools.Token(1.5);
+            Logical = Tools.Token(True);
+            If First <> Second Or First = Other Or One <> EqualNumber
+                Or One = Fraction Or One = Logical Then
+                Raise "OnExit reuse returned an incorrect value";
+            EndIf;
+        EndProcedure
+        """
+        app = self.app(source=source, main=main)
+        self.assertTrue(app.close())
+        self.assertEqual(app.state, 'closed')
