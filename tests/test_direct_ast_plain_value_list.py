@@ -151,7 +151,9 @@ class DirectPlainValueListTests(unittest.TestCase):
                  (4,5,6,3,7,2,0,1),(1,0,2,7,3,6,5,4)),
                 (('Null','Undefined','Null','Undefined'),(1,3,0,2),(0,2,1,3)),
                 (('0','True','-1','False','2.0','2'),(3,1,2,0,4,5),(4,5,0,2,1,3)),
-                (('"a"','"Z"','False'),(2,1,0),(0,1,2)),
+                # As in the native list.sort.value.strings probe, 'a' and
+                # 'A' tie, and both sort before 'a1'. Keep their item order.
+                (('"a"','"A"','"a1"','False'),(3,0,1,2),(2,0,1,3)),
         ):
             with self.subTest(values=values):
                 vm=self.vm()
@@ -196,31 +198,48 @@ class DirectPlainValueListTests(unittest.TestCase):
         with self.assertRaises(Exception):vm.execute('R=L.Get(Opaque);After=1;')
         self.assertEqual(seen,[]);self.assertNotIn('after',vm.variables)
     def test_actual_close_cannot_mutate_published_list(self):
-        vm=self.vm();data=PlainValueList();vm.variables['l']=data
-        class Opaque:
-            def __add__(self,other):vm.close();return D(9)
-        vm.variables['x']=Opaque()
-        with self.assertRaises(BoundaryViolation):vm.execute('L.Add(X+1);After=1;')
-        self.assertEqual(len(data),0);self.assertNotIn('after',vm.variables)
+        vm = self.vm(allow_extensions=True)
+        vm.execute('L=New ValueList;')
+        data, variables = vm.variables['l'], vm.variables
+        calls = []
+        def disconnect():
+            calls.append('disconnect')
+            vm.close()
+            return 9
+        vm.register_function('Disconnect', disconnect)
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('L.Add(Disconnect());After=1;')
+        self.assertEqual(calls, ['disconnect'])
+        self.assertEqual(data.count(), 0)
+        self.assertNotIn('after', variables)
 
     def test_routine_public_alias_and_argument_revoke(self):
         for code in (
-            'Procedure F(Val X,Val L) R=X+1;L.Add(7);EndProcedure;F(X,L);',
-            'Procedure F(Val X,Val L) L.Add(X+1);EndProcedure;F(X,L);',
-            'L.Add(X+1);',
-            'L.Insert(0,X+1);'):
-            vm=self.vm();data=PlainValueList();vm.variables['l']=data
-            class Opaque:
-                def __add__(self,other):vm.close();return D(9)
-            vm.variables['x']=Opaque()
-            with self.assertRaises(BoundaryViolation):vm.execute(code)
-            self.assertEqual(len(data),0)
+            'Procedure F(Val L) R=Disconnect();L.Add(7);EndProcedure;F(L);',
+            'Procedure F(Val L) L.Add(Disconnect());EndProcedure;F(L);',
+            'L.Add(Disconnect());',
+            'L.Insert(0,Disconnect());'):
+            with self.subTest(code=code):
+                vm = self.vm(allow_extensions=True)
+                vm.execute('L=New ValueList;')
+                data = vm.variables['l']
+                calls = []
+                def disconnect():
+                    calls.append('disconnect')
+                    vm.close()
+                    return 9
+                vm.register_function('Disconnect', disconnect)
+                with self.assertRaises(BoundaryViolation):
+                    vm.execute(code)
+                self.assertEqual(calls, ['disconnect'])
+                self.assertEqual(data.count(), 0)
 
     def test_public_insert_and_add_keep_live_item_identity(self):
         vm = self.vm()
-        data = PlainValueList()
-        vm.variables['l'] = data
+        vm.execute('L=New ValueList;')
         vm.execute_prepared(vm.prepare('A=L.Add(2); B=L.Insert(0,1);'))
-        self.assertIs(data[0], vm.variables['b'])
-        self.assertIs(data[1], vm.variables['a'])
-        self.assertEqual([item[0] for item in data], [1,2])
+        first, second = entries(vm)
+        self.assertIs(first, vm.variables['b'])
+        self.assertIs(second, vm.variables['a'])
+        self.assertEqual(vm.execute('L.Get(0).Value'), 1)
+        self.assertEqual(vm.execute('L.Get(1).Value'), 2)
