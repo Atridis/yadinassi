@@ -42,19 +42,30 @@ class DirectJSONProceduresTests(unittest.TestCase):
 
     def test_class_and_instance_metadata_hooks_reject_without_execution(self):
         for mode in ('class','instance','subclass'):
-            vm=Interpreter();vm.execute('W=New JSONWriter;');seen=[]
-            def hostile(*args):seen.append('hook');raise AssertionError('hook')
             with self.subTest(mode=mode):
+                vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close)
+                vm.execute('W=New JSONWriter;W.SetString();')
+                seen=[]
+                vm.register_function('Effect',lambda:seen.append('argument') or 7)
+                def hostile(*args):
+                    seen.append('hook')
+                    raise AssertionError('unexpected Python lookup')
                 if mode=='class':
-                    with patch.object(BSLJSONWriter,'get_member',hostile),self.assertRaises(BoundaryViolation):vm.execute('X=W.WriteValue(1);')
+                    with patch.object(BSLJSONWriter,'get_member',hostile),self.assertRaises(BSLError):
+                        vm.execute('X=W.WriteValue(Effect());')
                 elif mode=='instance':
                     vm.variables['w'].get_method=hostile
-                    with self.assertRaises(BoundaryViolation):vm.execute('X=W.WriteValue(1);')
+                    with self.assertRaises(BSLError):
+                        vm.execute('X=W.WriteValue(Effect());')
                 else:
                     class Foreign(BSLJSONWriter):get_method=hostile
-                    vm.variables['w']=Foreign()
-                    with self.assertRaises(BoundaryViolation):vm.execute('X=W.WriteValue(1);')
+                    writer=Foreign()
+                    vm.variables['w']=writer
+                    with self.assertRaises(BSLError):
+                        vm.execute('X=W.WriteValue(Effect());')
                 self.assertEqual(seen,[])
+                self.assertNotIn('x',vm.variables)
+                self.assertEqual(vm.variables['w']._parts,[])
 
     def test_revocation_closed_owner_and_captured_policy_remain_fatal(self):
         from yadinassi.execution.direct.python_direct import make_boundary
@@ -108,19 +119,22 @@ class DirectJSONProceduresTests(unittest.TestCase):
         reader=vm.variables['r']
         plan=vm.prepare('X=R.Read();')
         seen=[]
-        def replaced(*args):seen.append('hook');return False
-        for hook in ('read','get_member'):
-            with self.subTest(hook=hook),patch.object(BSLJSONReader,hook,replaced):
-                with self.assertRaises(BoundaryViolation):vm.execute_prepared(plan)
-        with patch.object(reader,'get_method',replaced):
-            with self.assertRaises(BoundaryViolation):vm.execute_prepared(plan)
-        self.assertEqual((seen,reader._position),([], -1))
-        vm.execute_prepared(plan);self.assertIs(vm.variables['x'],True)
-        self.assertEqual(vm.execute('R.CurrentValue'),1)
+        def replaced(*args):
+            seen.append('hook')
+            raise AssertionError('unexpected Python lookup')
+        for owner,hook,number in ((BSLJSONReader,'read',2),
+                                  (BSLJSONReader,'get_member',3),
+                                  (reader,'get_method',4)):
+            with self.subTest(hook=hook),patch.object(owner,hook,replaced):
+                reader.set_string(str(number))
+                vm.execute_prepared(plan)
+                self.assertIs(vm.variables['x'],True)
+            self.assertEqual(vm.execute('R.CurrentValue'),number)
+        self.assertEqual(seen,[])
         reader.instrumentation_note='benign host attribute'
-        vm.execute('R.Close();R.SetString("2");')
+        vm.execute('R.Close();R.SetString("5");')
         vm.execute_prepared(plan)
-        self.assertEqual(vm.execute('R.CurrentValue'),2)
+        self.assertEqual(vm.execute('R.CurrentValue'),5)
 
     def test_read_arity_keeps_late_argument_effect_and_does_not_move_cursor(self):
         seen=[]

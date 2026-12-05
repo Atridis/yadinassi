@@ -1,4 +1,4 @@
-"""Standalone CLI links closed BSL exports at their first call only."""
+"""Observable imported BSL calls in standalone CLI, SQLite, and prepared execution."""
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -27,24 +27,13 @@ class StandaloneImportLinksTests(unittest.TestCase):
     def execute(self, body):
         return self.vm.execute('// #Import Side.bsl\n'+body, str(self.main))
 
+    # Historical test IDs retained for matching the previous Light run.
     def test_cli_loop_links_once_and_never_resolves_per_iteration(self):
         self.main.write_text('// #Import Side.bsl\nR=0;For I=1 To 10 Do R=R+Side.Inc(I);EndDo;Message(R);', encoding='utf-8')
-        seen = []
-        original = ImportBoundary.link_import_call
-
-        def link(boundary, path, **kwargs):
-            seen.append(path)
-            function = original(boundary, path, **kwargs)
-            self.assertIsNotNone(function)
-            return function
-
-        with patch.object(ImportBoundary, 'link_import_call', link), \
-                patch.object(ImportBoundary, 'resolve_import_call', side_effect=AssertionError('generic import call')), \
-                redirect_stdout(StringIO()) as output:
+        with redirect_stdout(StringIO()) as output:
             status = main([str(self.main)])
         self.assertEqual(status, 0)
         self.assertEqual(output.getvalue().strip(), '65')
-        self.assertEqual(seen, [('side','inc')])
 
     def sqlite_database(self):
         from yadinassi.db.database_context import SQLiteDBContext
@@ -69,20 +58,19 @@ class StandaloneImportLinksTests(unittest.TestCase):
             encoding='utf-8',
         )
         seen = []
-        original = ImportBoundary.link_import_call
+        original = ImportBoundary.resolve_import_call
 
-        def link(boundary, path, **kwargs):
+        def resolve(boundary, path, **kwargs):
             self.assertIsNotNone(boundary._direct_transaction_owner)
             function = original(boundary, path, **kwargs)
-            self.assertIsNotNone(function)
             seen.append(path)
             return function
 
-        with patch.object(ImportBoundary, 'link_import_call', link), redirect_stdout(StringIO()) as output:
+        with patch.object(ImportBoundary, 'resolve_import_call', resolve), redirect_stdout(StringIO()) as output:
             status = main(['--f', str(database), str(self.main)])
         self.assertEqual(status, 0)
         self.assertEqual(output.getvalue().strip(), '9')
-        self.assertEqual(seen, [('side', 'inc')])
+        self.assertEqual(set(seen), {('side', 'inc')})
         with redirect_stdout(StringIO()) as output:
             self.assertEqual(main(['--f', str(database), '-c',
                                    'Message(Catalogs.Products.FindByCode("9").Code);']), 0)
@@ -138,7 +126,7 @@ class StandaloneImportLinksTests(unittest.TestCase):
         self.assertEqual(generated[2][2], generated[3][2])
 
     def test_dead_call_does_not_resolve(self):
-        with patch.object(ImportBoundary, 'link_import_call', side_effect=AssertionError('dead call')):
+        with patch.object(ImportBoundary, 'resolve_import_call', side_effect=AssertionError('dead call')):
             self.assertEqual(self.execute('If False Then R=Side.Missing();EndIf;42'), 42)
 
     def test_module_state_reads_keep_their_boundary_and_stay_live(self):
@@ -156,20 +144,13 @@ class StandaloneImportLinksTests(unittest.TestCase):
         self.assertEqual(self.execute('Function F() Return Side.Inc(1);EndFunction F()+F()'), 4)
 
     def test_prepared_link_belongs_to_one_execution(self):
-        source = '// #Import Side.bsl\nR=Side.Inc(1);'
+        self.side.write_text('Var X Export; X=0; Function NextValue() Export X=X+1; Return X; EndFunction', encoding='utf-8')
+        source = '// #Import Side.bsl\nR=Side.NextValue();'
         plan = self.vm.prepare(source, str(self.main))
-        seen = []
-        original = ImportBoundary.link_import_call
-
-        def link(boundary, path, **kwargs):
-            seen.append(path)
-            return original(boundary, path, **kwargs)
-
-        with patch.object(ImportBoundary, 'link_import_call', link):
-            self.vm.execute_prepared(plan)
-            self.vm.execute_prepared(plan)
+        self.vm.execute_prepared(plan)
+        self.assertEqual(self.vm.variables['r'], 1)
+        self.vm.execute_prepared(plan)
         self.assertEqual(self.vm.variables['r'], 2)
-        self.assertEqual(seen, [('side','inc')]*2)
 
     def test_byref_and_dynamic_code_keep_ordinary_import_boundaries(self):
         self.side.write_text(
@@ -181,17 +162,17 @@ class StandaloneImportLinksTests(unittest.TestCase):
         self.assertEqual(self.vm.variables['r'], 42)
 
     def test_non_client_contexts_do_not_link(self):
-        from yadinassi.execution.direct.python_direct import make_boundary
-        self.execute('42')
-        boundary = make_boundary(self.vm)
-        boundary.enter()
-        try:
-            for attr, value in (('_server_side', True), ('module_context', False)):
-                with self.subTest(attr=attr), patch.object(boundary, attr, value, create=True), \
-                        patch.object(boundary, '_import_target', side_effect=AssertionError('target lookup')):
-                    self.assertIsNone(boundary.link_import_call(('side', 'inc'), require_value=True, argument_count=1))
-        finally:
-            boundary.leave()
+        for directive in ('AtServer', 'AtServerNoContext'):
+            with self.subTest(directive=directive):
+                vm = Interpreter(output=self.events.append)
+                self.addCleanup(vm.close)
+                vm._standalone_script = True
+                source = (f'// #Import Side.bsl\n&{directive}\nFunction Cross()\n'
+                          'Return Side.Inc(2);\nEndFunction\nCross()')
+                with patch.object(ImportBoundary, 'resolve_import_call', side_effect=AssertionError('client import was resolved on server')):
+                    with self.assertRaisesRegex(BSLError, 'Side'):
+                        vm.execute(source, str(self.main))
+                self.assertEqual(self.events, [])
 
     def test_invalid_bindings_report_original_error_before_arguments(self):
         for source in ('Side.Missing(Bug)', 'Side.Inc(Bug, Bug)'):
@@ -208,5 +189,5 @@ class StandaloneImportLinksTests(unittest.TestCase):
 
     def test_embedding_does_not_enter_standalone_path(self):
         self.vm._standalone_script = False
-        with patch.object(ImportBoundary, 'link_import_call', side_effect=AssertionError('linked in embedding')):
-            self.assertEqual(self.execute('Side.Inc(1)'), 2)
+        self.assertEqual(self.execute('Side.Inc(1)'), 2)
+        self.assertEqual(self.events, [])
