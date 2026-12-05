@@ -458,15 +458,31 @@ class DirectValueTreeTests(unittest.TestCase):
     def test_corrupt_schema_and_depth_cannot_dispatch_callbacks(self):
         vm=self.vm();tree,row=self.setup_tree(vm);column=tree.columns.items[0];events=[]
         class Foreign:
+            @property
+            def types(self):events.append('types');return ()
             def adjust_value(self,*args):events.append('adjust');return None
             def __add__(self,other):events.append('add');return 0
-        saved=column.value_type;column.value_type=Foreign()
-        with self.assertRaises(BoundaryViolation):vm.execute('T.Rows.Add()')
-        column.value_type=saved;row.depth=Foreign()
-        with self.assertRaises(BoundaryViolation):vm.execute('R.Rows.Add()')
-        row.depth=0;column.default=Foreign()
-        with self.assertRaises((BoundaryViolation,BSLError)):vm.execute('T.Rows.Add()')
-        self.assertEqual(events,[]);self.assertEqual(len(tree.rows.items),1)
+        saved=column.value_type
+        column.value_type=Foreign()
+        try:
+            with self.assertRaisesRegex(BoundaryViolation, 'default descriptor'):
+                vm.execute('T.Rows.Add()')
+        finally:
+            column.value_type=saved
+        vm.execute("Children=R.Rows;")
+        row.depth=Foreign()
+        try:
+            with self.assertRaisesRegex(BoundaryViolation, 'parent depth'):
+                vm.execute('Children.Add()')
+        finally:
+            row.depth=0
+        self.assertEqual(tuple(tree.rows.items),(row,))
+        self.assertEqual(tuple(tree._all_rows),(row,))
+        column.default=Foreign()
+        # The live path derives non-text defaults from the actual descriptor.
+        vm.execute('N=T.Rows.Add();')
+        self.assertIsNone(vm.variables['n'].get_member('Name'))
+        self.assertEqual(events,[])
 
     def test_uuid_defaults_require_exact_zero_in_the_owning_typed_column(self):
         from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
@@ -633,8 +649,12 @@ class DirectValueTreeTests(unittest.TestCase):
                 vm.execute('Last.Name')
             with patch.object(trees, '_MAX_COLUMNS', 1):
                 row.cells = {**row.cells, tree.columns.items[0]: 'one'}
-                with self.assertRaisesRegex(BoundaryViolation, 'ValueTree cell budget changed'):
-                    vm.execute('T.Rows.Get(0)')
+                # Retrieving a row handle does not read or scan its cells.
+                # The guard still acts before the projected value is observed.
+                vm.execute('Reached=T.Rows.Get(0);')
+                self.assertIs(vm.variables['reached'],row)
+                with self.assertRaises(BoundaryViolation):
+                    vm.execute('Reached.Name')
         finally:
             row.cells = cells
         vm.execute('Last.Name = "current";')
@@ -743,8 +763,11 @@ class DirectValueTreeTests(unittest.TestCase):
     def test_registry_class_hook_denied_before_dispatch(self):
         vm=self.vm();tree,row=self.setup_tree(vm);events=[]
         with patch.object(type(tree._all_rows),'__len__',lambda self:events.append('len') or 0):
-            with self.assertRaises(BoundaryViolation):vm.execute('T.Rows.Add()')
+            with self.assertRaisesRegex(BSLError, 'ValueTree registry hooks changed'):
+                vm.execute('T.Rows.Add()')
         self.assertEqual(events,[])
+        self.assertEqual(tuple(tree.rows.items),(row,))
+        self.assertEqual(tuple(tree._all_rows),(row,))
 
     def test_registry_removed_rows_do_not_mark_live_registry_corrupt(self):
         import gc,weakref

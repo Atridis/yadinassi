@@ -33,6 +33,14 @@ Adding/removing other declared module names requires preparation again, because
 it can change routine-local versus module-global binding. Ordinary values can
 change freely; reads/writes use the current exact `vm.variables` dictionary.
 
+In plain mode a published BSL routine can shadow a builtin. A prepared call
+cannot silently change from the direct builtin calling convention to a BSL
+routine (which may require ByRef arguments). If a referenced builtin becomes
+shadowed or stops being shadowed, execute_prepared rejects the stale plan before
+source effects; prepare again explicitly. Unrelated routine declarations do
+not invalidate the plan. Host-extension calls retain their existing live
+registry behavior.
+
 Every run repeats current VM/context, policy-hook, constructor and host-registry
 admission. The current host registry is selected anew; in-place registration
 changes remain visible at subsequent host boundaries. Replacing the entire
@@ -46,8 +54,8 @@ the old prepared code is usable again. A prepared object is not a family
 revocation token. Restricted contexts and host-boundary context changes remain
 rejected. Each run uses a fresh execution shell; the prepared object stores no
 VM, results, namespace, outputs or last-run state. Existing direct-route parity
-limitations still apply; this API does not enable configuration/server execution
-or persistence of source routines across independent modules.
+limitations still apply; this API does not make unsupported configuration or
+server execution available.
 
 ## Measurements
 

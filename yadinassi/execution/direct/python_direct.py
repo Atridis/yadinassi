@@ -184,12 +184,23 @@ class PreparedDirectModule:
     _server_declared: frozenset
     _import_layout: frozenset
     _import_facts: object
+    _intrinsic_shadows: frozenset
 
 
 def _contract(vm):
     return (vm.native_target, vm.compilation_profile,
             vm.database_context is not None,
             vm.allow_extensions, vm._family_owner.__dict__.get('_standalone_script') is True)
+
+
+def _intrinsic_shadows(vm, calls, declared):
+    # Only the plain compiler binds builtins directly. A published BSL
+    # declaration may instead need a reference or server argument sequence.
+    modules = getattr(vm, '_direct_routine_modules', None)
+    if not modules or not calls or vm.allow_extensions or vm.database_context is not None:
+        return frozenset()
+    return frozenset(name for name in calls
+                     if name in modules and name not in declared and name in vm._builtin_functions)
 
 
 def _compile(vm,program,nodes,source_text,source_name,*,_exports=False):
@@ -273,7 +284,7 @@ def prepare_module(vm,program,*,source_text=None,source_name=None):
     return PreparedDirectModule(tuple(owned),plan,frozenset(vm.module_names)|declared,
                                 declared,_contract(vm),routines,constructors,calls,
                                 bool(owned and type(owned[-1]) is ast.ExpressionStatement),exports,server_layout,server_declared,
-                                frozenset(import_names(vm,facts=facts)),facts)
+                                frozenset(import_names(vm,facts=facts)),facts,_intrinsic_shadows(vm,calls,routines))
 
 
 def execute_prepared(vm,prepared):
@@ -312,6 +323,8 @@ def execute(vm,program,*,source_text=None,source_name=None,_prepared=None):
             _reject('prepared server module-name layout changed; prepare again')
         if frozenset(vm.module_names)|_prepared._declared != _prepared._layout:
             _reject('prepared module-name layout changed; prepare again')
+        if _intrinsic_shadows(vm,_prepared._calls,_prepared._routines) != _prepared._intrinsic_shadows:
+            _reject('prepared routine binding changed; prepare again')
     from yadinassi.runtime import Interpreter
     Interpreter._require_family(vm)
     from yadinassi.execution.codegen.direct_boundaries import BoundaryContext,BoundaryViolation

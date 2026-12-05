@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter
+from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 
 
@@ -34,12 +35,18 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         plan = vm.prepare('R=StrLen(S);')
         vm.execute_prepared(plan)
         self.assertEqual(vm.variables['r'], Decimal(3))
+        vm.execute('Function Unrelated(Val S) Return S; EndFunction')
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['r'], Decimal(3))
         vm.execute('Function StrLen(S) S="changed"; Return 17; EndFunction')
         with patch('yadinassi.execution.direct.python_direct._nodes',
                    side_effect=AssertionError('prepared execution walked source')), \
              patch('yadinassi.execution.direct.python_direct._compile',
                    side_effect=AssertionError('prepared execution recompiled')):
-            vm.execute_prepared(plan)
+            with self.assertRaisesRegex(PythonDirectUnsupported, 'routine binding changed; prepare again'):
+                vm.execute_prepared(plan)
+        self.assertEqual((vm.variables['r'],vm.variables['s']), (Decimal(3),'abc'))
+        vm.execute_prepared(vm.prepare('R=StrLen(S);'))
         self.assertEqual(vm.variables['r'], Decimal(17))
         self.assertEqual(vm.variables['s'], 'changed')
 
@@ -133,8 +140,14 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         vm.execute('Function StrLen(Val X) Return 17; EndFunction')
         with patch('yadinassi.execution.direct.python_direct._compile',
                    side_effect=AssertionError('prepared execution recompiled')):
-            vm.execute_prepared(plan)
-        self.assertEqual(observed, ['3', '17'])
+            with self.assertRaisesRegex(PythonDirectUnsupported, 'routine binding changed; prepare again'):
+                vm.execute_prepared(plan)
+        self.assertEqual(observed, ['3'])
+        refreshed=vm.prepare('R=StrLen("abc"); Message(R);')
+        vm.execute_prepared(refreshed)
+        vm.execute('Function StrLen(Val X) Return 18; EndFunction')
+        vm.execute_prepared(refreshed)
+        self.assertEqual(observed, ['3', '17', '18'])
 
     def test_pure_prefix_preserves_decimal_counter_rounding(self):
         start = '99999999999999999999999999999999999999'

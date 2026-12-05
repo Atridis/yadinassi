@@ -57,6 +57,21 @@ def _registry_key(state,row):
     return id(row)
 
 
+def _registry_store(state, row):
+    key = _registry_key(state, row)
+    entries = state[2]
+    previous = entries.get(key)
+    if previous is not None:
+        if previous() is not row:
+            raise ValueError('ValueTree row identity reused')
+        return
+    if len(entries) >= _MAX_ROWS:
+        raise ValueError('ValueTree registry row limit')
+    def expired(dead):
+        state[3] = True
+    entries[key] = ref(row, expired)
+
+
 class _RowRegistry:
     __slots__=('__weakref__',)
     __slotnames__=[]
@@ -87,15 +102,9 @@ class _RowRegistry:
         if saved is None or saved() is not row:raise KeyError('Missing ValueTree row')
         return None
     def __setitem__(self,row,value):
-        state=_registry_state(self);key=_registry_key(state,row)
-        if value is not None:raise ValueError('Invalid ValueTree registry value')
-        previous=state[2].get(key)
-        if previous is not None:
-            if previous() is not row:raise ValueError('ValueTree row identity reused')
-            return
-        if len(state[2])>=_MAX_ROWS:raise ValueError('ValueTree registry row limit')
-        def expired(dead):state[3]=True
-        state[2][key]=ref(row,expired)
+        if value is not None:
+            raise ValueError('Invalid ValueTree registry value')
+        _registry_store(_registry_state(self), row)
     def __delitem__(self,row):
         state=_registry_state(self);key=_registry_key(state,row)
         saved=state[2].get(key)
@@ -679,11 +688,29 @@ class BSLValueTreeRow(BSLObject):
         self.collection = collection
         self.tree = collection.tree
         self.parent = collection.parent
-        self.depth = 0 if self.parent is None else self.parent.depth + 1
+        if self.parent is None:
+            self.depth = 0
+        else:
+            depth = self.parent.depth
+            if type(depth) is not int:
+                from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+                raise BoundaryViolation('invalid ValueTree parent depth')
+            self.depth = depth + 1
+            if self.depth > _MAX_DEPTH:
+                raise ValueError("ДеревоЗначений: превышена глубина Yadinassi")
         # Immutable string defaults are shared; never allocate padded strings
         # once per row (which would bypass the bounded column-default budget).
-        self.cells = {c: c.default if type(c.default) is str else _default(c.value_type)
-                      for c in self.tree.columns.items}
+        cells = {}
+        for column in self.tree.columns.items:
+            value = column.default
+            if type(value) is not str:
+                description = column.value_type
+                if type(description) is not BSLTypeDescription:
+                    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+                    raise BoundaryViolation('foreign ValueTree default descriptor')
+                value = _default(description)
+            cells[column] = value
+        self.cells = cells
         self.rows = BSLValueTreeRowCollection(self.tree, self)
         self._deleted = False
         _direct_tree_record(self,self.tree,self.collection,self.parent,self.rows)
@@ -930,12 +957,15 @@ class BSLValueTreeRowCollection(BSLObject):
             return BSLValueTreeRowCollection.insert(target, index)
         self._live()
         position = _position(index, len(self.items), True)
-        self.tree._budget(len(self.tree._all_rows) + 1, len(self.tree.columns.items))
-        if self.parent is not None and self.parent.depth + 1 > _MAX_DEPTH:
-            raise ValueError("ДеревоЗначений: превышена глубина Yadinassi")
+        # Count and publish through the same owned registry entry. In
+        # particular do not invoke registry.__len__ before its ABI check.
+        state = _registry_state(self.tree._all_rows)
+        if state[1]() is not self.tree:
+            raise ValueError('Foreign ValueTree registry owner')
+        self.tree._budget(len(state[2]) + 1, len(self.tree.columns.items))
         row = BSLValueTreeRow(self)
+        _registry_store(state, row)
         self.items.insert(position, row)
-        self.tree._all_rows[row] = None
         return row
 
     _bsl_value_insert = _bsl_proc_insert = insert
@@ -1817,7 +1847,7 @@ _DIRECT_TREE_SCHEMA_BINDINGS = tuple((vars(_direct_qualifiers), name, value)
 _ROW_REGISTRY_ABI = tuple((cls,cls.__mro__,tuple(vars(cls).items()))
     for cls in (_RowRegistry,BSLValueTreeRow,BSLObject))
 _ROW_REGISTRY_BINDINGS = tuple((name,globals()[name]) for name in
-    ('_registry_hooks','_registry_state','_registry_key','_registry_owned',
+    ('_registry_hooks','_registry_state','_registry_key','_registry_store','_registry_owned',
      '_registry_owned_entries','_registry_matches_graph','_RowRegistry',
      '_ROW_REGISTRY_STATE','_DIRECT_TREE_ORIGINS','ref'))
 from enum import Enum as _DirectEnum
