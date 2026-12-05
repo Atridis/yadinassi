@@ -1,3 +1,4 @@
+from yadinassi import Interpreter
 from yadinassi.types.errors import BSLRuntimeError
 'Independent adversarial regressions for experimental service admission.'
 import os
@@ -5,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from tests.direct_boundary_compile import compile_boundary
-from yadinassi.types.values import HostFunction
+from yadinassi.types.values import BSLObject, HostFunction
 from yadinassi.execution.codegen.direct_boundaries import BoundaryContext, BoundaryViolation, HostMembers
 
 class NakedReviewRegressions(unittest.TestCase):
@@ -14,8 +15,16 @@ class NakedReviewRegressions(unittest.TestCase):
         events = []
         obj = SimpleNamespace(callback=lambda: events.append('called'))
         ctx = BoundaryContext(members=[HostMembers(obj, readable=('callback',))])
-        with self.assertRaises(BoundaryViolation):
-            compile_boundary('(obj.callback)();').run({'obj': obj}, context=ctx)
+        ctx.enter()
+        try:
+            self.assertIs(ctx.get_member(obj, 'callback'), obj.callback)
+            with self.assertRaisesRegex(BoundaryViolation, 'unregistered host member'):
+                ctx.resolve_member(obj, 'callback')
+        finally:
+            ctx.leave()
+        ctx._services['arg'] = lambda: events.append('argument')
+        with self.assertRaisesRegex(BSLRuntimeError, 'Метод объекта не обнаружен: callback'):
+            compile_boundary('(obj.callback)(Arg());').run({'obj': obj}, context=ctx)
         self.assertEqual(events, [])
 
     def test_service_return_does_not_implicitly_grant_callable_capability(self):
@@ -73,10 +82,17 @@ class NakedReviewRegressions(unittest.TestCase):
 
     def test_grouped_registered_member_is_allowed(self):
         events = []
-        obj = SimpleNamespace(callback=lambda: events.append('called'))
-        ctx = BoundaryContext(members=[HostMembers(obj, callable=('callback',))])
-        compile_boundary('(obj.callback)();').run({'obj': obj}, context=ctx)
-        self.assertEqual(events, ['called'])
+        class Receiver(BSLObject):
+            def get_member(self, name):
+                if name.casefold() == 'callback':
+                    return HostFunction('Callback', lambda value: events.append(value))
+                return super().get_member(name)
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.register_type('Receiver', Receiver)
+        vm.execute('Obj=New Receiver;(Obj.Callback)(7);Obj.Callback(8);')
+        self.assertEqual(events, [7, 8])
 
     def test_map_entry_value_reads_and_live_values_with_boundaries(self):
         source = 'm=New Map;m.Insert("a",1);m.Insert("b",2);s=0;For Each p In m Do s=s+p.Value;m.Insert("b",9);EndDo;result=s;'
@@ -95,8 +111,10 @@ class NakedReviewRegressions(unittest.TestCase):
         with self.assertRaises(BoundaryViolation):
             compile_boundary('r=obj.Value;').run({'obj': obj}, context=BoundaryContext())
         source = 'm=New Map;m.Insert("a",1);For Each p In m Do p.Value=9;EndDo;'
-        with self.assertRaises(BoundaryViolation):
-            compile_boundary(source).run({}, context=BoundaryContext())
+        program = compile_boundary(source)
+        with self.assertRaisesRegex(BSLRuntimeError, 'Свойство недоступно для записи: Value'):
+            program.run({}, context=BoundaryContext())
+        self.assertEqual(program.last_state['m'].get('a'), 1)
 
     def test_service_only_and_byref_registered_routines(self):
         source = 'Function F(x) Return x+1;EndFunction result=F(3);'

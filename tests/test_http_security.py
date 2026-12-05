@@ -11,7 +11,6 @@ from yadinassi import Interpreter, BSLError
 from yadinassi.http import http_client as http
 from yadinassi.http import http_security as api
 from yadinassi.collections.maps import BSLMap
-from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.types.type_values import type_of
 from yadinassi.types.values import BSLType
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
@@ -190,8 +189,18 @@ Message(C.Port); Message(C.IsSecure); Message(Tls.СертификатКлиен
                 Returned=Tls.CertificationAuthorityCertificates;
                 Proxy=C.Proxy; Secure=C.SecureConnection;
             """)
-            with self.assertRaises(PythonDirectUnsupported):
-                vm.execute('New FileCertificationAuthorityCertificates("unused.pem")')
+            paths = []
+            file_vm = Interpreter(allow_extensions=True)
+            self.addCleanup(file_vm.close)
+            file_vm.register_function('FilePath', lambda: paths.append('evaluated') or 'unused.pem')
+            for constructor in ('FileCertificationAuthorityCertificates',
+                                'СертификатыУдостоверяющихЦентровФайл'):
+                with self.subTest(constructor=constructor):
+                    with self.assertRaisesRegex(BoundaryViolation, 'unregistered host service'):
+                        vm.execute(f'New {constructor}("unused.pem")')
+                    with self.assertRaisesRegex(BoundaryViolation, 'unregistered host service'):
+                        file_vm.execute(f'New {constructor}(FilePath())')
+                    self.assertEqual(paths, [])
             for code in ('New OpenSSLSecureConnection(,FileCa)',
                          'New OpenSSLSecureConnection(Undefined,Undefined)'):
                 with self.subTest(code=code), self.assertRaises(BSLError):

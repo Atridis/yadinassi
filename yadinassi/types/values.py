@@ -316,7 +316,16 @@ def to_string(value: object) -> str:
         return result + ("," + fraction if separator else "")
     if isinstance(value, BSLArray):
         return "Массив"
-    return str(value)
+    # Python presentation can call host code. Do not publish its result, or
+    # resume BSL after an exception, if that code retired the active VM.
+    from yadinassi.execution.codegen.native_targets import current_resource_boundary
+    boundary = current_resource_boundary()
+    if boundary is None:
+        return str(value)
+    try:
+        return str(value)
+    finally:
+        boundary._check_effect()
 
 
 # Definition-time identity for canonical direct String adaptation.

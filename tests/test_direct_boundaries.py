@@ -1,4 +1,6 @@
+from yadinassi import Interpreter
 from yadinassi.types.errors import BSLRuntimeError
+from yadinassi.types.values import BSLObject, HostFunction
 import os
 import unittest
 from decimal import Decimal
@@ -21,8 +23,15 @@ class NakedBoundaryIntegrationTests(unittest.TestCase):
     def test_denied_private_method_before_argument_effect(self):
         events = []
         ctx = BoundaryContext(services={'Host': lambda: events.append(1)})
-        with self.assertRaises(BoundaryViolation):
-            self.run_program('obj.secret(Host());', ctx, {'obj': SimpleNamespace(secret=lambda x: None)})
+        obj = SimpleNamespace(secret=lambda x: events.append('private method'))
+        ctx.enter()
+        try:
+            with self.assertRaisesRegex(BoundaryViolation, 'unregistered host member'):
+                ctx.resolve_member(obj, 'secret')
+        finally:
+            ctx.leave()
+        with self.assertRaisesRegex(BSLRuntimeError, 'Метод объекта не обнаружен: secret'):
+            self.run_program('obj.secret(Host());', ctx, {'obj': obj})
         self.assertEqual(events, [])
 
     def test_denied_private_write_before_rhs_effect(self):
@@ -75,25 +84,37 @@ class NakedBoundaryIntegrationTests(unittest.TestCase):
         self.assertEqual(obj.value, 7)
 
     def test_explicit_constructor_and_members_execute(self):
+        events = []
 
-        class Box:
-
+        class Box(BSLObject):
             def __init__(self, value):
                 self.value = value
 
+            def get_member(self, name):
+                if name.casefold() == 'count':
+                    return HostFunction('Count', self.count)
+                return super().get_member(name)
+
             def count(self):
+                events.append('method')
                 return self.value
-        events = []
-        ctx = BoundaryContext()
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
 
         def constructor(value):
             events.append(value)
-            box = Box(value)
-            ctx.expose(HostMembers(box, callable=('count',)))
-            return box
-        ctx._services['new:box'] = constructor
-        self.assertEqual(self.run_program('b=New Box(7);r=b.Count();', ctx, constructors=('Box',))['r'], 7)
-        self.assertEqual(events, [7])
+            return Box(value)
+
+        vm.register_type('Box', constructor)
+        self.assertEqual(vm.execute('B=New Box(7);B.Count()'), 7)
+        self.assertEqual(events, [7, 'method'])
+        plain = Interpreter()
+        self.addCleanup(plain.close)
+        plain.variables['b'] = vm.variables['b']
+        with self.assertRaisesRegex(BSLRuntimeError, 'Метод объекта не обнаружен'):
+            plain.execute('B.Count()')
+        self.assertEqual(events, [7, 'method'])
 
     def test_constructor_declaration_is_not_permission(self):
         with self.assertRaises(BoundaryViolation):
@@ -163,9 +184,14 @@ class NakedBoundaryIntegrationTests(unittest.TestCase):
                 events.append('unauthorized iterator')
                 return iter(())
         for source in ('obj.Add(7);', 'r=obj.Count();', 'r=obj[0];', 'obj[0]=7;', 'For Each p In obj Do EndDo;'):
-            with self.assertRaises(BoundaryViolation):
-                compile_boundary(source).run({'obj': Host()}, context=BoundaryContext())
-            self.assertEqual(events, [], source)
+            with self.subTest(source=source):
+                if source in ('obj.Add(7);', 'r=obj.Count();'):
+                    denied = self.assertRaisesRegex(BSLRuntimeError, 'Метод объекта не обнаружен')
+                else:
+                    denied = self.assertRaises(BoundaryViolation)
+                with denied:
+                    compile_boundary(source).run({'obj': Host()}, context=BoundaryContext())
+                self.assertEqual(events, [])
 
     def test_decimal_subclass_cannot_invoke_numeric_hooks(self):
         events = []

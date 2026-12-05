@@ -687,6 +687,9 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         helpers['_BindEmbeddedObject'] = bind_embedded_object
     if compiler.uses_property_receiver:
         from .direct_property_receiver import property_receiver
+        if compiler.embedded_factory_methods:
+            from functools import partial
+            property_receiver = partial(property_receiver, embedded=True)
         helpers['_PropertyReceiver'] = property_receiver
     if async_bodies:
         from yadinassi.application.async_runtime import AwaitRequest

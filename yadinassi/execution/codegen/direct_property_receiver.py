@@ -153,7 +153,7 @@ def _explicit_sqlite_extension(context):
             and context.vm.allow_extensions)
 
 
-def property_receiver(context, value, *, write=False, key=None):
+def property_receiver(context, value, *, write=False, key=None, embedded=False):
     kind = type(value)
     if kind is _DirectStructure:
         return value
@@ -649,6 +649,10 @@ def property_receiver(context, value, *, write=False, key=None):
         record = source_field(value)
         if record is not None:
             return record
+    if embedded:
+        from yadinassi.execution.direct.python_direct_embedded_objects import Fields, owns
+        if owns(context, value):
+            return Fields(context, value)
     raise BoundaryViolation('direct property receiver is not integrated')
 
 class _VerifiedDatabaseFields:

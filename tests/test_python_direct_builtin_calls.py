@@ -20,7 +20,11 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         vm.variables['s'] = 'Яa😀'
         plan = vm.prepare('R=0; For I=1 To 20 Do R=R+StrLen(S)+СтрДлина(S); EndDo; U=Upper(S); L=Лев(S,2);')
         profile = cProfile.Profile()
-        profile.runcall(vm.execute_prepared, plan)
+        with patch('yadinassi.execution.codegen.native_targets.current_resource_boundary',
+                   side_effect=AssertionError('ordinary string must not check host presentation')):
+            profile.runcall(vm.execute_prepared, plan)
+            vm.execute('Numeric=StrLen(123);')
+        self.assertEqual(vm.variables['numeric'], Decimal(3))
         self.assertEqual(vm.variables['r'], Decimal(160))
         self.assertEqual(vm.variables['u'], 'ЯA😀')
         self.assertEqual(vm.variables['l'], 'Яa')
@@ -76,15 +80,29 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         self.assertEqual(effects, [])
 
     def test_dynamic_string_coercion_remains_a_host_boundary(self):
-        vm = self.vm()
-        class ClosesInterpreter:
-            def __str__(self):
-                vm.close()
-                return 'abc'
-        vm.variables['s'] = ClosesInterpreter()
-        with self.assertRaises(BoundaryViolation):
-            vm.execute('R=StrLen(S); After=True;')
-        self.assertNotIn('after', vm.variables)
+        for call in ('StrLen(S)', 'ВРег(S)', 'TrimAll(S)'):
+            for prepared, raises in ((False, False), (True, False), (True, True)):
+                with self.subTest(call=call, prepared=prepared, raises=raises):
+                    vm = self.vm()
+                    events = []
+
+                    class ClosesInterpreter:
+                        def __str__(self):
+                            events.append('presentation')
+                            vm.close()
+                            if raises:
+                                raise ValueError('presenter failed')
+                            return ' abc '
+
+                    vm.variables['s'] = ClosesInterpreter()
+                    source = f'Try R={call}; Except Caught=True; EndTry; After=True;'
+                    with self.assertRaises(BoundaryViolation):
+                        if prepared:
+                            vm.execute_prepared(vm.prepare(source))
+                        else:
+                            vm.execute(source)
+                    self.assertEqual(events, ['presentation'])
+                    self.assertTrue({'r', 'caught', 'after'}.isdisjoint(vm.variables))
 
     def test_output_callback_can_rebind_a_later_call_in_plain_mode(self):
         """The host callback cannot replace a plain intrinsic call."""

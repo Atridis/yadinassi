@@ -125,6 +125,58 @@ class InterpreterExtensionPolicyTests(unittest.TestCase):
             other.execute('Box.Получить(3)')
         self.assertEqual(seen, ['Получить', 'Получить'])
 
+    def test_registered_factory_fields_respect_owner_and_operand_order(self):
+        from decimal import Decimal
+        from yadinassi.types.values import BSLObject
+
+        events = []
+
+        class Box(BSLObject):
+            def __init__(self):
+                self.counter = Decimal(3)
+
+            def get_member(self, name):
+                if name.casefold() == 'значение':
+                    events.append(('read', name))
+                    return self.counter
+                return super().get_member(name)
+
+            def set_member(self, name, value):
+                if name.casefold() == 'значение':
+                    events.append(('write', name, type(value)))
+                    self.counter = value
+                else:
+                    super().set_member(name, value)
+
+        vm = self.interpreter(allow_extensions=True)
+        vm.register_type('PyBox', Box)
+        vm.execute('B=New PyBox;')
+        vm.register_function('Receiver', lambda: events.append('receiver') or vm.variables['b'])
+        vm.register_function('Rhs', lambda: events.append('rhs') or 7)
+        plan = vm.prepare('Receiver().Значение=Rhs(); B.ЗНАЧЕНИЕ')
+        self.assertEqual(vm.execute_prepared(plan), Decimal(7))
+        self.assertEqual(events, ['receiver', 'rhs', ('write', 'Значение', Decimal),
+                                  ('read', 'ЗНАЧЕНИЕ')])
+
+        for extensions in (False, True):
+            other = self.interpreter(allow_extensions=extensions)
+            if extensions:
+                other.register_type('PyBox', Box)
+                other.register_function('Rhs', lambda: events.append('foreign rhs') or 8)
+            other.variables['b'] = vm.variables['b']
+            with self.assertRaises(BoundaryViolation):
+                other.execute('B.Значение')
+            with self.assertRaises(BoundaryViolation):
+                other.execute('B.Значение=' + ('Rhs();' if extensions else '8;'))
+        self.assertEqual(len(events), 4)
+
+        vm.register_function('Stop', lambda: events.append('close') or vm.close())
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('Try B.Значение=Stop(); Except Caught=True; EndTry; After=1;')
+        self.assertEqual(events[4:], ['close'])
+        self.assertEqual(vm.variables['b'].counter, Decimal(7))
+        self.assertTrue({'caught', 'after'}.isdisjoint(vm.variables))
+
     def test_prepared_contract_does_not_cross_modes(self):
         plain = self.interpreter()
         extended = self.interpreter(allow_extensions=True)
