@@ -322,8 +322,7 @@ EndFunction""")
 Function ReadName()
  Items = Metadata.Catalogs;
  First = Items.Get(0);
- Full = First.FullName;
- Return Full() + ":" + Items[1].Name;
+ Return First.FullName() + ":" + Items[1].Name;
 EndFunction
 &AtServerNoContext
 Function Receive(Val Item)

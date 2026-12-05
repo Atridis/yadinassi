@@ -107,8 +107,10 @@ class DirectHostValuesTests(unittest.TestCase):
 
     def test_subclasses_private_members_and_arbitrary_receivers_reject(self):
         class ArraySubclass(BSLArray): pass
+        class FixedSubclass(BSLFixedArray): pass
         class ResultSubclass(BSLRegexResult): pass
-        for value,expression in ((ArraySubclass(),'A.Count()'),(ResultSubclass('a',1,1,()),'A.Value'),(object(),'A.Anything')):
+        for value,expression in ((ArraySubclass(),'A.Count()'),(FixedSubclass(BSLArray()),'A.Count()'),
+                                 (ResultSubclass('a',1,1,()),'A.Value'),(object(),'A.Anything')):
             vm=Interpreter();vm.variables['a']=value
             with self.subTest(value=type(value).__name__), self.assertRaises(BoundaryViolation):vm.execute(expression)
         for expression in ('A.items','A._groups','A.__class__'):
@@ -116,11 +118,20 @@ class DirectHostValuesTests(unittest.TestCase):
             with self.subTest(expression=expression),self.assertRaises(BSLRuntimeError):vm.execute(expression)
 
     def test_owner_close_during_array_method_is_checked(self):
-        vm=Interpreter()
-        class Item:
-            def __eq__(self,other):vm.close();return False
-        array=BSLArray();array.add(Item());vm.variables['a']=array;vm.variables['needle']=Item()
-        with self.assertRaises(BoundaryViolation):vm.execute('A.Find(needle);')
+        vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close)
+        calls=[]
+        def needle():
+            calls.append('needle')
+            vm.close()
+            return Decimal(1)
+        vm.register_function('Needle',needle)
+        vm.execute('A=New Array; A.Add(1);')
+        self.assertEqual(vm.execute('A.Find(1)'), Decimal(0))
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('Try R=A.Find(Needle()); Except Caught=True; EndTry;')
+        self.assertEqual(calls,['needle'])
+        self.assertNotIn('r',vm.variables)
+        self.assertNotIn('caught',vm.variables)
 
 
 class DirectHostArrayDatabaseTests(unittest.TestCase):

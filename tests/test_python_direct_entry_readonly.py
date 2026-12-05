@@ -74,7 +74,9 @@ N=M.Count();'''
 
     def test_counterfeit_class_rebinding_cannot_gain_catchable_admission(self):
         class Fake:pass
-        vm=self.vm();pair=Entry('K',Decimal(1));vm.variables['p']=pair
+        vm=self.vm()
+        vm.execute('M=New Map;M.Insert("K",1);For Each P In M Do EndDo;')
+        pair=vm.variables['p']
         with patch('yadinassi.execution.codegen.direct_collections._MapEntry',Fake):
             vm.execute('Try P.Value=2;Except Caught=True;EndTry;')
             self.assertTrue(vm.variables['caught'])

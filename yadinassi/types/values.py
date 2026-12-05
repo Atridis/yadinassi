@@ -8,7 +8,7 @@ from typing import Callable
 
 from yadinassi.temporal.dates import BSLDate
 from .array_index import array_delete_offset, array_offset
-from .direct_method_names import DirectMethodNames
+from .direct_method_names import DirectMethodNames, exclude_inherited_native_methods
 
 
 class BSLNull(Enum):
@@ -543,6 +543,12 @@ _MAX_ARRAY_DIMENSIONS = 64
 class BSLArray(_ArrayBase):
     # Stable copyreg cache: ordinary copy/deepcopy must not mutate the class ABI.
     __slotnames__ = []
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        exclude_inherited_native_methods(cls, _ArrayBase)
+        exclude_inherited_native_methods(cls, BSLArray)
+
     def __init__(self, size: object = Decimal(0), *dimensions: object):
         if isinstance(size, BSLFixedArray):
             if dimensions:
@@ -674,6 +680,11 @@ class BSLArray(_ArrayBase):
 
 
 class BSLFixedArray(_ArrayBase, BSLFixedCollection):
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        exclude_inherited_native_methods(cls, _ArrayBase)
+        exclude_inherited_native_methods(cls, BSLFixedArray)
+
     def checked_index(self, index: object, *, inserting: bool = False) -> int:
         if type(index) is int:
             if not 0 <= index < len(self.items) + inserting:
