@@ -250,6 +250,30 @@ class ConfiguredCallsTests(unittest.TestCase):
         app.interpreter.ensure_complete()
         self.assertEqual(output, ['6'])
 
+    def test_configured_async_resume_uses_client_module_without_call_scope_leak(self):
+        source = ('Async Function Step(Val X) Export Message("export starts"); '
+                  'Y=Await X; Message("export resumes"); Return Y+1; EndFunction')
+        app, output = self.app([('Tools', source, {})])
+        app.execute('Async Procedure Work() Message("command starts"); '
+                    'R=Await Tools.Step(5); Message(R); EndProcedure '
+                    'Work(); Message("after start");')
+        self.assertEqual(output, ['command starts', 'export starts', 'after start',
+                                  'export resumes', '6'])
+        app.interpreter.ensure_complete()
+        from yadinassi.execution.direct.python_direct_configuration import _COMMAND_SCOPE
+        self.assertIsNone(_COMMAND_SCOPE.get())
+        app.execute('Message("next command");')
+        self.assertEqual(output[-1], 'next command')
+
+    def test_sync_callback_does_not_start_async_export(self):
+        source = ('Async Procedure Notify(Val R, Val E) Export Message("unexpected"); '
+                  'EndProcedure')
+        app, output = self.app([('Tools', source, {})])
+        app.execute('C=New CallbackDescription("Notify", Tools); '
+                    'Try RunCallback(C); Except Message("rejected"); EndTry;')
+        self.assertEqual(output, ['rejected'])
+        app.interpreter.ensure_complete()
+
     def test_application_exports_persistent_state_and_instance_isolation(self):
         source = 'Function Go() Export Return Next(); EndFunction'
         program = 'Var N;\nFunction Next() Export N=N+1; Return N; EndFunction\nN=0;'
@@ -354,7 +378,10 @@ class ApplicationLifecycleTests(unittest.TestCase):
     def test_shutdown_refuses_messages_async_and_server_calls(self):
         for source in ('Procedure OnExit() Message("bad"); EndProcedure',
                        'Async Procedure Later() Message("bad"); EndProcedure\nProcedure BeforeExit(Cancel, WarningText) Later(); EndProcedure',
-                       'Async Procedure Later() EndProcedure\nProcedure OnExit() Later(); EndProcedure'):
+                       'Async Procedure Later() EndProcedure\nProcedure OnExit() Later(); EndProcedure',
+                       'Function Effect() Message("argument"); Return 1; EndFunction\n'
+                       'Async Procedure Later(Val X) EndProcedure\n'
+                       'Procedure BeforeExit(Cancel, WarningText) Later(Effect()); EndProcedure'):
             app, output = self.prepare(source); app.start()
             with self.subTest(source=source), self.assertRaises(BSLError): app.close()
             self.assertEqual(output, [])

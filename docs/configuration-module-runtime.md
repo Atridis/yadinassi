@@ -64,6 +64,13 @@ scalar routine binding as an explicit module call; it does not admit private
 routines, server crossings or descriptors from another application. The
 descriptor can remain in a command variable but is not a transfer value.
 
+In a client application without a database or configured server exchange,
+a command can use `Async` and `Await` with same-side module exports. The
+existing scheduler resumes the compiled body in a separate command scope;
+its tasks do not inherit a form event, transaction, or remote call context.
+Shutdown refuses async calls before their arguments or bodies run. This
+does not enable async form events or database/server tasks.
+
 ## Common modules and exports
 
 * Common modules contain only procedure/function declarations, no module

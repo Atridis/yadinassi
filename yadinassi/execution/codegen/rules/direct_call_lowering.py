@@ -47,7 +47,11 @@ def local_call(self,key,args,want_value,token):
 
     defaults=tuple(i for i in omitted if params[i].default is not None)
     prefix=defaults[0] if defaults else len(args)
-    lowered=call(bound)
+    # A closing configuration must reject the async call before actuals.
+    if self.configuration_dispatch and args and key in self.async_routines:
+        lowered=call(call(attr(name('_C'),'bind_local_async_call'),name(bound)))
+    else:
+        lowered=call(bound)
     if want_value and returns_literal_text(body):
         lowered.bsl_text_result = True
     if (forwarded is not None and (forwarded >= len(args) or forwarded in defaults)

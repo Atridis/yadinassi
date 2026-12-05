@@ -133,3 +133,92 @@ def bind_context(context, vm):
         return None if procedure else result
 
     context.start_async = start
+
+
+def start_configured(caller, factory, constants, body_key, actuals, procedure):
+    """Run a configured client body with a separate scope for each task."""
+    from .python_direct_configuration import ConfigurationBoundary, _COMMAND_SCOPE
+    from .python_direct_configuration_commands import _Scope
+
+    from .python_direct_form_objects import ACTIVE_EVENT
+
+    caller._check()
+    parent = caller._command_scope
+    app, owner = caller.app, caller.owner
+    if parent is None or not parent.allow_async or ACTIVE_EVENT.get() is not None:
+        raise BoundaryViolation('async requires a configured client command without a database')
+    parent.values(actuals, owner)
+    scheduler, state, routine = owner._scheduler, owner.variables, caller.routine
+    generation = owner._family_generation
+    module = None
+    declaration = None
+    if owner is not parent.root:
+        module = owner._self_module
+        declaration = next(((name, definition, global_export)
+                            for name, definition, global_export in parent.definitions
+                            if app._modules.get((name, 'client')) is module), None)
+        if declaration is None:
+            raise BoundaryViolation('async module was not admitted')
+    parent.async_started = True
+    if not parent.owns_async_context(app, owner):
+        raise BoundaryViolation('configuration command async context changed')
+
+    def run():
+        scope = None
+        boundary = None
+        body = None
+        value, error = None, None
+        try:
+            while True:
+                token = _COMMAND_SCOPE.set(None)
+                try:
+                    if scope is None:
+                        scope = _Scope(app, allow_async=True)
+                    if (owner.variables is not state or owner._family_generation != generation
+                            or owner._scheduler is not scheduler or not scope.owns_async_context(app, owner)):
+                        raise BoundaryViolation('configured async activation changed')
+                    scope.enter()
+                    try:
+                        if body is None:
+                            if module is not None:
+                                name, definition, global_export = declaration
+                                if app._definitions.get(name) is not definition:
+                                    raise BoundaryViolation('configured async module definition changed')
+                                scope.admit_module(name, module,
+                                                   global_definition=definition if global_export else None)
+                            boundary = ConfigurationBoundary(app, owner, routine)
+                            boundary.enter()
+                            body = factory(state, constants, boundary, True)[body_key](*actuals)
+                        boundary._check()
+                        try:
+                            request = body.send(value) if error is None else body.throw(error)
+                        except StopIteration as stop:
+                            boundary._check()
+                            scope.values((stop.value,), owner)
+                            return stop.value
+                        finally:
+                            error = None
+                        boundary._check()
+                    finally:
+                        scope.leave()
+                finally:
+                    _COMMAND_SCOPE.reset(token)
+                try:
+                    value = yield request
+                except GeneratorExit:
+                    raise
+                except BaseException as delivered:
+                    value, error = None, delivered
+        except Exception as failure:
+            converted = convert_error(failure, factory.__code__.co_filename,
+                                      getattr(factory, '_direct_source_text', ''), _context=boundary)
+            if converted is failure:
+                raise
+            raise converted from None
+        finally:
+            if body is not None:
+                body.close()
+                boundary.leave()
+
+    promise = scheduler.start(run(), procedure=procedure)
+    return None if procedure else promise

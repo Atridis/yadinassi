@@ -87,7 +87,7 @@ def _owns_command_transaction(app, owner):
     return True
 
 
-def check_owner(app, owner, *, allow_database=False):
+def check_owner(app, owner, *, allow_database=False, async_scope=None):
     app.require_open()
     root=app.interpreter
     if (owner._family_owner is not root or owner._configuration_runtime is not app
@@ -97,7 +97,8 @@ def check_owner(app, owner, *, allow_database=False):
     if (safe_mode._CURRENT.get() is not None or source_transactions._current.get() is not None
             or (database_transactions._execution.get() is not None
                 and not _owns_command_transaction(app, owner))
-            or root._scheduler.pending or root._scheduler._active_task is not None):
+            or ((root._scheduler.pending or root._scheduler._active_task is not None)
+                and (async_scope is None or not async_scope.owns_async_context(app, owner)))):
         raise BoundaryViolation('direct configuration restricted execution is not connected')
     grant=app._cli_database
     if grant is not None:
@@ -145,6 +146,16 @@ class ConfigurationBoundary(BoundaryContext):
         if scope is not None:scope.check(self.app,self.owner)
         else:check_owner(self.app,self.owner)
         if self.routine is not None:self.app.check_call(self.routine,self.owner)
+    def bind_local_async_call(self, call):
+        if self.app.state in ('before_exit', 'exiting'):
+            raise ValueError('server and asynchronous calls are unavailable during shutdown')
+        return call
+
+    def start_async(self, factory, constants, body_key, actuals, procedure):
+        self.bind_local_async_call(None)
+        from .python_direct_async import start_configured
+        return start_configured(self, factory, constants, body_key, actuals, procedure)
+
     def _enums(self):
         if self._enum_binding is None:self._enum_binding=self._command_scope.enums.bind(self)
         return self._enum_binding
@@ -443,7 +454,8 @@ class ConfigurationBoundary(BoundaryContext):
     def _bind_common(self,value,name,module_name,side,*,global_binding=None):
         routine=value.routine(name);target=value.interpreter
         def admit():
-            self._check();check_owner(self.app,target,allow_database=self._command_scope is not None)
+            self._check();check_owner(self.app,target,allow_database=self._command_scope is not None,
+                                      async_scope=self._command_scope)
             if global_binding is not None:
                 if (self.app.resolve_global(name,self.owner) is not global_binding
                         or global_binding[0] is not routine or global_binding[1] is not target
@@ -456,7 +468,8 @@ class ConfigurationBoundary(BoundaryContext):
             if self._command_scope is not None:self._check()
             if any(not p.by_value for p in routine.parameters):
                 raise BoundaryViolation('direct public common-module byref arguments are not connected')
-            if routine.is_async or routine.is_dual:
+            if (routine.is_dual or routine.is_async and
+                    (self._command_scope is None or not self._command_scope.allow_async)):
                 raise BoundaryViolation('direct common-module async/dual calls are not connected')
         admit()
         reuse_entry=self.app._reuse_routines.get(id(routine))
@@ -483,7 +496,7 @@ class ConfigurationBoundary(BoundaryContext):
                 with self.app.input_delegation(self.owner,target,routine):
                     result=invoke_routine(self.app,target,routine,args)
             else:result=invoke_routine(self.app,target,routine,args)
-            if scope is not None:scope.values((result,))
+            if scope is not None and not routine.is_async:scope.values((result,))
             return result
         def invoke(*args):return invoke_arguments(args)
         def check_argument_count(count):
@@ -564,7 +577,8 @@ def install(app,owner,program,source_text=''):
     app.check_program(program)
     if any(type(n) not in (ast.Routine,ast.Var) for n in program):
         raise BoundaryViolation('direct configured module requires declarations only')
-    if any(type(n) is ast.Routine and (n.is_async or n.is_dual) for n in program):
+    if any(type(n) is ast.Routine and (n.is_dual or n.is_async and n.execution_context!='client')
+           for n in program):
         raise BoundaryViolation('direct configured async/dual routines are not connected')
     owned=_snapshot(program)
     sqlite_names=()
@@ -642,8 +656,10 @@ def invoke_reusable(app,caller,owner,routine,arguments):
 
 def invoke_routine(app,owner,routine,arguments):
     session_owner=owner is app._session_owner
-    check_owner(app,owner,allow_database=_COMMAND_SCOPE.get() is not None or
-                (session_owner and app._client_sqlite is not None));app.check_call(routine,owner)
+    scope=_COMMAND_SCOPE.get()
+    check_owner(app,owner,allow_database=scope is not None or
+                (session_owner and app._client_sqlite is not None),async_scope=scope)
+    app.check_call(routine,owner)
     plan=getattr(owner,'_direct_configuration_plan',None)
     if plan is None:raise BoundaryViolation('unprepared direct configuration routine')
     registry=owner.server_routines if routine.execution_context=='server' else owner.routines

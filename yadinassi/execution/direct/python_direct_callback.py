@@ -214,6 +214,8 @@ def configured_runner(boundary, key, count):
         binding = scope.module_bindings.get(id(module))
         if binding is None or binding[0] != (module_name, 'client') or binding[1] is not module:
             raise BoundaryViolation('callback requires a named client common module')
+        if module.routine(name).is_async:
+            raise ValueError('ОписаниеОповещения требует синхронную подпрограмму')
         operation = boundary.resolve_configuration_member_call(
             module, name, require_value=False, argument_count=2)
         return operation(result, extra)

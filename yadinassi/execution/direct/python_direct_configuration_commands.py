@@ -105,7 +105,7 @@ class _CommandTransactions:
 
 
 class _Scope:
-    def __init__(self,app,*,starting=False):
+    def __init__(self,app,*,starting=False,allow_async=False):
         from yadinassi.configuration.configuration_runtime import ConfigurationApplication
         if type(app) is not ConfigurationApplication:_deny()
         from yadinassi.configuration.configuration_xml import ConfigurationImport
@@ -117,6 +117,9 @@ class _Scope:
         if type(root) is not Interpreter:_deny()
         self.app,self.root=app,root
         self.expected_state='starting' if starting else 'running'
+        self.allow_async=allow_async and not starting and root.database_context is None and app._server_exchange is None
+        self.async_task=root._scheduler._active_task if self.allow_async else None
+        self.async_started=self.async_task is not None
         self.thread=get_ident()
         self.active=False
         self.token=None
@@ -137,6 +140,12 @@ class _Scope:
         self.transaction_database = root.database_context if not starting else None
         self._admit_owner(root)
         self._check_state(app,root)
+
+    def owns_async_context(self,app,owner):
+        return (self.async_started and self.allow_async and app is self.app and get_ident()==self.thread
+                and app.state=='running' and owner.database_context is None
+                and self.root.database_context is None and app._server_exchange is None
+                and self.root._scheduler._active_task is self.async_task)
 
     @property
     def metadata(self):
@@ -287,7 +296,7 @@ class _Scope:
         record=self.owner_records.get(id(owner))
         if record is None or record[0] is not owner:_deny()
         current,plan,code,parameters=record
-        check_owner(app,current,allow_database=True)
+        check_owner(app,current,allow_database=True,async_scope=self)
         if (type(current.variables) is not dict or type(current.functions) is not dict
                 or any(type(key) is not str for key in current.variables)):_deny()
         # Direct generated variable loads currently bypass a per-name boundary.
@@ -307,7 +316,7 @@ class _Scope:
                 or any(type(p) is not ast.Parameter or type(p.name) is not str or type(p.by_value) is not bool for p in routine.parameters)):_deny()
         if type(owner._invocation_bindings) is not dict:_deny()
         if owner._invocation_bindings.get(routine.name.casefold()) is not None:_deny()
-        if (routine.is_async or routine.is_dual or routine.execution_context!='client'
+        if (routine.is_async and not self.allow_async or routine.is_dual or routine.execution_context!='client'
                 or any(not p.by_value for p in routine.parameters)):_unsupported()
         record=self.owner_records.get(id(owner))
         if record is None or record[0] is not owner:_deny()
@@ -359,7 +368,7 @@ class _Scope:
             _deny()
 
 
-def _validate_command(program,app,*,transaction_controls=False):
+def _validate_command(program,app,*,transaction_controls=False,allow_async=False):
     referenced=set()
     routines={}
     dual_server=False
@@ -370,7 +379,7 @@ def _validate_command(program,app,*,transaction_controls=False):
             dual_server=True
             continue
         key=node.name.casefold()
-        if (node.execution_context!='client' or node.is_async or node.exported
+        if (node.execution_context!='client' or node.is_async and not allow_async or node.exported
                 or key in routines or any(not p.by_value or p.default is not None for p in node.parameters)):
             _unsupported()
         routines[key]=node
@@ -434,6 +443,7 @@ def _validate_command(program,app,*,transaction_controls=False):
             if node.name.casefold() in app._definitions:_unsupported()
             return
         if kind is ast.Group:expression(node.expression);return
+        if kind is ast.Await and allow_async:expression(node.operand);return
         if kind is ast.Unary:expression(node.operand);return
         if kind is ast.Binary:
             if (node.operator in ('=','<>') and session_names
@@ -517,10 +527,13 @@ def run_startup_initializer(app,program,text):
 
 def _execute_program(app,program,text,source,*,starting=False):
     if _COMMAND_SCOPE.get() is not None or getattr(app.interpreter,'_direct_active',False):_deny()
-    scope=_Scope(app,starting=starting)
+    from yadinassi.application.async_runtime import Scheduler
+    scheduler=app.interpreter._scheduler
+    allow_async=type(scheduler) is Scheduler and scheduler._active_task is None and not scheduler.pending
+    scope=_Scope(app,starting=starting,allow_async=allow_async)
     app.check_program(program)
     program,referenced=_validate_command(program,app,
-        transaction_controls=scope.transaction_database is not None)
+        transaction_controls=scope.transaction_database is not None,allow_async=scope.allow_async)
     plan=compile_owned(_snapshot(program),retain_generated=False,source_text=text,source_name=source,
         external_names=referenced+metadata.ROOT_NAMES,configuration_dispatch=True,
         configuration_modules=referenced,meter_loops=app._cli_database is None)
@@ -534,6 +547,10 @@ def _execute_program(app,program,text,source,*,starting=False):
             context=ConfigurationBoundary(app,owner)
             with target_context(owner.native_target),localcontext():
                 result=plan.run(owner.variables,context=context)
+                if scope.async_started:
+                    scheduler.run_until_idle()
+                    failure=scheduler.take_procedure_error()
+                    if failure is not None:raise failure
                 scope.check(app,owner)
                 returns_expression = program and type(program[-1]) is ast.ExpressionStatement
                 if returns_expression:scope.values((result,))

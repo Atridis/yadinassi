@@ -174,10 +174,26 @@ class DirectConfigurationCommandTests(unittest.TestCase):
         self.assertEqual(app.execute('Tools.Double(3)'),Decimal(6))
 
     def test_client_reuse_is_lazy_but_async_admission_unchanged(self):
-        app=self.app([('Tools','Function F() Export Return 1;EndFunction',{'ReturnValuesReuse':'DuringSession'})])
+        output = []
+        app = self.app([('Tools', 'Function F() Export Message("cache miss"); Return 1; EndFunction',
+                         {'ReturnValuesReuse': 'DuringSession'})], output.append)
+        self.assertEqual(output, [])
         self.assertEqual(app.execute('Tools.F()'),Decimal(1))
-        with self.assertRaises((ValueError,BoundaryViolation)):
-            self.app([('Tools','Async Function F() Export Return 1;EndFunction',{})])
+        self.assertEqual(app.execute('Tools.F()'),Decimal(1))
+        self.assertEqual(output, ['cache miss'])
+
+        # Plain configured client commands can now await, but an installed
+        # server exchange still puts the command outside that local scope.
+        effects = []
+        files = module_files([('Tools', 'Async Function F() Export Message("task"); Return 1; EndFunction', {})])
+        connected = ConfigurationApplication.from_files(
+            files, side='client', server_exchange=effects.append, output=effects.append)
+        self.addCleanup(connected.close, force=True)
+        self.assertTrue(connected.start())
+        with self.assertRaises((BoundaryViolation, BSLRuntimeError)):
+            connected.execute('Tools.F();')
+        self.assertEqual(effects, [])
+        self.assertEqual(connected.interpreter._scheduler.pending, ())
 
     def test_foreign_scalar_metaclass_and_routine_do_not_run_hooks(self):
         calls=[]
@@ -320,13 +336,15 @@ class DirectConfigurationCommandTests(unittest.TestCase):
         try:
             routine=session.interpreter.routines['event']
             context=FormBoundary(session,routine);context.enter()
-            app=self.app();scope=_Scope(app);scope.enter()
             try:
-                with self.assertRaises(BoundaryViolation):context.checkpoint()
-                with self.assertRaises(BoundaryViolation):FormBoundary(session,routine)
-                self.assertEqual(session._steps,0)
-            finally:scope.leave()
-            context.checkpoint();self.assertEqual(session._steps,1)
+                app=self.app();scope=_Scope(app);scope.enter()
+                try:
+                    with self.assertRaises(BoundaryViolation):context.checkpoint()
+                    with self.assertRaises(BoundaryViolation):FormBoundary(session,routine)
+                    self.assertEqual(session._steps,0)
+                finally:scope.leave()
+                context.checkpoint();self.assertEqual(session._steps,1)
+            finally:context.leave()
         finally:
             session._busy=False;session._gate.release()
 

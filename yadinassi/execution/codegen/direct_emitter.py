@@ -165,6 +165,7 @@ class Emit:
         self.routine_bodies={}
         self.procedures=frozenset()
         self.in_async=False
+        self.async_routines=frozenset()
         self.references=set()
         self.slot_keys={}
         self.boxed_locals={}
@@ -603,6 +604,8 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         from .rules.direct_text_addition import session_writes
         compiler.session_writes=session_writes(nodes)
     compiler.routines={node.name.casefold():compiler.temp() for node in routines}
+    if compiler.configuration_dispatch:
+        compiler.async_routines=frozenset(node.name.casefold() for node in routines if node.is_async)
     # Async parameters are values, including those written without Val.
     routines=[replace(node,parameters=[replace(param,by_value=True) for param in node.parameters])
               if node.is_async else node for node in routines]
