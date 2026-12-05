@@ -27,12 +27,18 @@ class QueryTableTests(unittest.TestCase):
     def test_noncanonical_receivers_and_owners_rejected(self):
         class OtherTable(BSLValueTable):pass
         table=OtherTable();table.columns.add('N',BSLTypeDescription('Number'))
-        row=table.add();row.set_member('N',Decimal(4))
+        row=table.add()
         self.assertIs(type(row),BSLValueTableRow)
-        vm=Interpreter();self.addCleanup(vm.close)
+        with self.assertRaisesRegex(ValueError, 'noncanonical value table owner'):
+            row.set_member('N',Decimal(4))
+        vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close)
+        calls = []
+        vm.register_function('Effect', lambda: calls.append('argument') or 'N')
         vm.variables.update(t=table,r=row)
         with self.assertRaises(BoundaryViolation):vm.execute('T.Count();')
-        with self.assertRaisesRegex(BoundaryViolation,'noncanonical value table owner'):
+        with self.assertRaises(BoundaryViolation):vm.execute('T.Sort(Effect());')
+        self.assertEqual(calls, [])
+        with self.assertRaisesRegex(BSLRuntimeError,'noncanonical value table owner'):
             vm.execute('R.N;')
 
     def test_foreign_row_deleted_row_and_private_attributes(self):

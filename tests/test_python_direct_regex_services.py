@@ -80,21 +80,18 @@ class DirectRegexServicesTests(unittest.TestCase):
 
     def test_regex_binding_released_without_cyclic_gc(self):
         import gc
-        import weakref
         from unittest.mock import patch
         from yadinassi.execution.codegen.direct_boundaries import BoundaryContext
-        original=BoundaryContext.resolve_service;references=[]
-        def capture(context,*args,**kwargs):
-            bound=original(context,*args,**kwargs)
-            references.append(weakref.ref(bound))
-            return bound
-        enabled=gc.isenabled();gc.disable()
+
+        enabled = gc.isenabled()
+        gc.disable()
         try:
-            with patch.object(BoundaryContext,'resolve_service',capture):
-                vm=Interpreter()
-                vm.execute('StrLikeByRegularExpression("a","a");')
-                vm.execute('StrLikeByRegularExpression("a","a",);')
-            self.assertEqual(len(references),2)
-            self.assertTrue(all(reference() is None for reference in references))
+            vm = Interpreter()
+            self.addCleanup(vm.close)
+            with patch.object(BoundaryContext, 'resolve_service',
+                              side_effect=AssertionError('plain regex allocated a service binding')):
+                self.assertIs(vm.execute('(StrLikeByRegularExpression("a","a"))'), True)
+                self.assertIs(vm.execute('(StrLikeByRegularExpression("b","a",))'), False)
         finally:
-            if enabled:gc.enable()
+            if enabled:
+                gc.enable()

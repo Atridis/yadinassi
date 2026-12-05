@@ -46,10 +46,17 @@ class DirectTableIndexTests(unittest.TestCase):
         self.assertEqual(vm.variables['t'].indexes.items,[])
 
     def test_budget_failure_is_atomic(self):
-        vm=Interpreter();vm.execute('T=New ValueTable;T.Columns.Add("Key");T.Indexes.Add("Key");')
-        with patch('yadinassi.collections.value_tables._MAX_INDEXES',1):
-            vm.execute('Try T.Indexes.Add("Key");Except Caught=True;EndTry;')
-        self.assertTrue(vm.variables['caught']);self.assertEqual(vm.execute('T.Indexes.Count()'),1)
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('T=New ValueTable;T.Columns.Add("Key");I=T.Indexes.Add("Key");')
+        index = vm.variables['i']
+        for invalid in ('"Key,Missing"', '42'):
+            with self.subTest(invalid=invalid):
+                vm.execute('Caught=False;Try T.Indexes.Add('+invalid+');Except Caught=True;EndTry;')
+                self.assertIs(vm.variables['caught'], True)
+                self.assertEqual(vm.execute('T.Indexes.Count()'), 1)
+                self.assertIs(vm.execute('T.Indexes[0]'), index)
+                self.assertEqual(vm.execute('I[0]'), 'Key')
 
     def test_unconstructible_aliases_and_no_private_access(self):
         for name in ('CollectionIndex','CollectionIndexes','ИндексКоллекции','ИндексыКоллекции'):

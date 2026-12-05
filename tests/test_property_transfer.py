@@ -473,11 +473,33 @@ class PropertyTransferHostSafetyTests(unittest.TestCase):
                 fill_property_values(target, BSLStructure('Text', 'new'))
 
     def test_target_index_hooks_and_foreign_columns_are_not_called(self):
-        for change in ('hook', 'foreign'):
-            target = row(); index = target.table.indexes.add('Amount')
-            if change == 'hook': index._key = lambda *args: (_ for _ in ()).throw(AssertionError('host index'))
-            else: index.columns[:] = [row().table.columns.items[0]]
-            with self.assertRaises(ValueError): fill_property_values(target, BSLStructure('Amount', D(2)))
+        target = row()
+        index = target.table.indexes.add('Amount')
+        def old_hook(*args):
+            raise AssertionError('retired index callback')
+        index._key = old_hook
+        fill_property_values(target, BSLStructure('Amount', D(2)))
+        self.assertEqual(target.get_member('Amount'), D(2))
+        self.assertIs(target.table.find_rows(BSLStructure('Amount', D(2)))[0], target)
+
+        # The public handle owns column identity; the row write uses the
+        # separate search state. Test both actual boundaries.
+        clean_columns = index._columns
+        index._columns = (row().table.columns.items[0],)
+        with self.assertRaisesRegex(ValueError, 'foreign index column'):
+            index.get_index(0)
+        index._columns = clean_columns
+
+        schema = target.schema
+        search = schema._index_search
+        schema._index_search = object()
+        try:
+            with self.assertRaisesRegex(ValueError, 'noncanonical index declarations'):
+                fill_property_values(target, BSLStructure('Amount', D(3)))
+            self.assertEqual(target.get_member('Amount'), D(2))
+        finally:
+            schema._index_search = search
+        self.assertIs(target.table.find_rows(BSLStructure('Amount', D(2)))[0], target)
 
     def test_exact_qualifier_state_is_checked_without_storage_policy(self):
         class Hostile:

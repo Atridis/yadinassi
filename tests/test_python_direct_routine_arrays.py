@@ -23,9 +23,15 @@ class RoutineArrayTests(TestCase):
                 p.run(state,context=BoundaryContext());self.assertEqual(state['r'],4950)
                 if 'module_names' in options:self.assertEqual(state['a'],123)
     def test_byref_parameters_and_globals_remain_opaque(self):
-        for code in ('Procedure F(a) a=New Array;a.Add(1);EndProcedure F(x);',
+        for code in ('Procedure F(a) a=New Array;a.Add(1);EndProcedure x=0;F(x);',
                      'Var a;Procedure F() a=New Array;a.Add(1);EndProcedure F();'):
-            self.assertIn("'Add', 1, False",self.plan(code).generated_source)
+            with self.subTest(source=code):
+                plan = self.plan(code)
+                self.assertIn('._bsl_proc_add(1)', plan.generated_source)
+                vm = Interpreter()
+                self.addCleanup(vm.close)
+                vm.execute(code)
+                self.assertEqual(list(vm.variables['a' if code.startswith('Var') else 'x']), [1])
         code='Procedure F(a,b) a=New Array;b=42;a.Add(1);EndProcedure x=0;F(x,x);'
         vm=Interpreter()
         try:
@@ -45,7 +51,13 @@ class RoutineArrayTests(TestCase):
         finally:vm.close()
     def test_unknown_val_bounds_and_authority_are_not_assumed_pure(self):
         code='Function F(Val n) a=New Array;For i=0 To n Do a.Add(i);EndDo;Return a.Count();EndFunction r=F(3);'
-        self.assertIn("'Add', 1, False",self.plan(code).generated_source)
+        direct = self.plan(code)
+        self.assertIn('._bsl_proc_add(i)', direct.generated_source)
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute(code)
+        self.assertEqual(vm.variables['r'], 4)
+        self.assertEqual(vm.execute('F(6)'), 7)
         p=self.plan('Function F() '+BODY+' EndFunction r=F();',meter_loops=True)
         self.assertIn('_C.checkpoint()',p.generated_source)
     def test_local_alias_clear_and_error_partial_effects(self):

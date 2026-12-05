@@ -39,11 +39,18 @@ D.AddLine("b"); R=Saved(); N=D.LineCount(); E=New("ТекстовыйДокум�
         class Foreign:
             def get_method(self,*args):calls.append('foreign')
         vm.register_function('Foreign',lambda:Foreign())
-        with self.assertRaises(BoundaryViolation):vm.execute('D=Foreign();D.GetText();')
+        with self.assertRaises(BSLRuntimeError):
+            vm.execute('D=Foreign();Unreachable=D.GetText();')
+        self.assertNotIn('unreachable', vm.variables)
         class Derived(BSLTextDocument):
             def get_method(self,*args):calls.append('derived')
-        vm.register_function('Derived',lambda:Derived())
+        derived = Derived()
+        derived.set_text('Python API')
+        self.assertEqual(derived.get_text(), 'Python API')
+        vm.register_function('Derived',lambda:derived)
         with self.assertRaises(BoundaryViolation):vm.execute('D=Derived();D.GetText();')
+        vm.register_function('Effect', lambda: calls.append('argument') or 'x')
+        with self.assertRaises(BoundaryViolation):vm.execute('D.SetText(Effect());')
         self.assertEqual(calls,[])
 
     def test_mutation_during_arguments_checked_before_text_effect(self):

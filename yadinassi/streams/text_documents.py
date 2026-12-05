@@ -10,6 +10,7 @@ No streams, encoding/UI properties, codecs or cross-context transport.
 from decimal import Decimal
 import re
 
+from yadinassi.types.direct_method_names import exclude_inherited_native_methods
 from yadinassi.types.values import BSLObject, HostFunction
 from . import file_io
 
@@ -88,6 +89,10 @@ def _spans(text):
 
 
 class BSLTextDocument(BSLObject):
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        exclude_inherited_native_methods(cls, BSLTextDocument)
+
     def __init__(self):
         self._text = ""
         self._spans = []

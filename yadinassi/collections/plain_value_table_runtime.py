@@ -6,6 +6,7 @@ relaxed: the compiler/native boundary still admits only these exact classes.
 from decimal import Decimal, ROUND_DOWN
 from itertools import repeat
 from types import MappingProxyType
+from yadinassi.types.direct_method_names import exclude_inherited_native_methods
 from yadinassi.types.values import BSLObject, BSLArray, HostFunction
 from yadinassi.execution.direct.python_direct_plain_array import _DIRECT_PLAIN_ARRAY_TYPE
 from yadinassi.types.type_descriptions import BSLTypeDescription
@@ -580,6 +581,10 @@ class BSLCollectionIndexes(BSLObject):
 
 
 class BSLValueTable(BSLObject):
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        exclude_inherited_native_methods(cls, BSLValueTable)
+
     def __init__(self):
         self._search=SearchIndexes()
         self._bounded_slice_read=False;self._storage=TableStorage(self,BSLValueTableRow)
