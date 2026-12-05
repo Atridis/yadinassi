@@ -102,9 +102,13 @@ class DirectScalarPrefixTests(TestCase):
 
     def test_unproven_suffix_preserves_dynamic_comparison(self):
         vm = self.vm(allow_extensions=True)
-        vm.register_function('Host', lambda: vm.variables.update(r=True, v=1))
-        vm.execute('R=1+2+3+5;Host();T=(R=V);')
-        self.assertIs(vm.variables['t'], False)
+        host_value = [1]
+        vm.register_function('Host', lambda: vm.variables.update(r=True, v=host_value[0]))
+        plan=vm.prepare('R=1+2+3+5;Host();T=(R=V);')
+        for value, expected in ((1, True),(1.0, False)):
+            host_value[0]=value
+            vm.execute_prepared(plan)
+            self.assertIs(vm.variables['t'],expected)
 
     def test_opaque_edges_do_not_preserve_initialization_facts(self):
         vm = self.vm(allow_extensions=True)

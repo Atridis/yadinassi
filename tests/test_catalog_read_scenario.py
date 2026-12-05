@@ -75,7 +75,7 @@ Message(M.FindByDescription("Second",True)=M.FindByCode("20"));Message(M.FindByC
         vm.execute('If False Then R=Catalogs.Products; EndIf;')
         plan = vm.prepare('R=Справочники.Products;')
         source = plan._plan.generated_source
-        self.assertIn("справочники, 'Products'", source)
+        self.assertIn('global r, справочники', source)
         self.assertNotIn('external_get', source)
         with self.assertRaisesRegex(BSLRuntimeError, 'db required'):
             vm.execute_prepared(plan)

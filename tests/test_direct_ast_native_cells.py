@@ -1,3 +1,4 @@
+import ast
 import unittest
 from decimal import Decimal as D
 from yadinassi import Interpreter
@@ -30,7 +31,17 @@ class NativeCellTests(unittest.TestCase):
         vm=self.vm();plan=vm.prepare_program(parse('Procedure Inc(X) X=X+1;EndProcedure R=0;Inc(R);'))
         generated=plan._plan.generated_source
         self.assertNotIn('_source_reference(',generated);self.assertNotIn('_as_ref(',generated)
-        self.assertIn('[0] =',generated);self.assertIn('_native_cells=True',generated)
+        module=ast.parse(generated).body[0]
+        routine=next(stmt for stmt in module.body if isinstance(stmt,ast.FunctionDef))
+        store,=routine.body
+        self.assertIsInstance(store,ast.Assign)
+        target,=store.targets
+        self.assertIsInstance(target,ast.Subscript)
+        self.assertIsInstance(store.value,ast.BinOp)
+        self.assertIsInstance(store.value.op,ast.Add)
+        self.assertEqual(ast.unparse(store.value.left),ast.unparse(target))
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['r'],D(1))
     def test_loop_control_passed_byref_keeps_mutation_semantics(self):
         vm=self.vm();vm.execute('Procedure Jump(X) X=5;EndProcedure R=0;For I=0 To 3 Do Jump(I);R=R+1;EndDo;')
         self.assertEqual(vm.variables['r'],D(1));self.assertEqual(vm.variables['i'],D(6))

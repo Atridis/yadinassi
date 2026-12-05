@@ -36,7 +36,7 @@ class PlainArray(list, DirectMethodNames):
     add=list.append
 
     def _bsl_proc_add(self,value=None):
-        self.append(value)
+        list.append(self,value)
 
     _bsl_proc_add_args = _bsl_proc_add
 

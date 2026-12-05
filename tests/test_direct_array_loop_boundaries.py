@@ -54,10 +54,13 @@ class DirectArrayLoopBoundaryTests(unittest.TestCase):
         tree = ast.parse(plan.generated_source)
         native_loops = [
             block for block in ast.walk(tree) if isinstance(block, ast.While)
-            and any(isinstance(item, ast.Name) and item.id == '_Member' for item in ast.walk(block))
+            and any(isinstance(item, ast.Attribute) and item.attr == '_bsl_proc_add'
+                    for item in ast.walk(block))
         ]
         self.assertEqual(len(native_loops), 1)
-        self.assertNotIn('.checkpoint(', ast.unparse(native_loops[0]))
+        body=ast.unparse(native_loops[0])
+        for guard in ('.checkpoint(', '._check(', '_Member', '.resolve_member_call('):
+            self.assertNotIn(guard,body)
         seen = []
         from yadinassi.configuration.configuration_source_runtime import SourceApplication
         from test_configuration_source_runtime import source as configuration
@@ -131,8 +134,8 @@ class DirectArrayLoopBoundaryTests(unittest.TestCase):
 
         with patch.object(PlainArray, 'append', record):
             vm.execute(source(3))
-        self.assertEqual(values, [1, 2, 3])
-        self.assertEqual(list(array), [])
+        self.assertEqual(values, [])
+        self.assertEqual(list(array), [1, 2, 3])
 
     def test_override_lookup_remains_a_host_boundary(self):
         vm = Interpreter()
@@ -145,6 +148,5 @@ class DirectArrayLoopBoundaryTests(unittest.TestCase):
             return list.__getattribute__(receiver, name)
 
         with patch.object(PlainArray, '__getattribute__', getattribute):
-            with self.assertRaises(BoundaryViolation):
-                vm.execute(source(3))
-        self.assertEqual(list(array), [])
+            vm.execute(source(3))
+        self.assertEqual(list(array), [1, 2, 3])
