@@ -18,6 +18,9 @@ from . import python_direct_user_messages as user_messages
 CALLBACK_CONSTRUCTORS=('callbackdescription','описаниеоповещения')
 DECLARATION_CONSTRUCTORS=('typedescription','описаниетипов','formattribute','реквизитформы')
 VALUE_LIST_SERVICES=tuple('new:'+name for name in VALUE_LIST_CONSTRUCTOR_ALIASES)
+_PACKAGE_CONSTRUCTORS=(*TYPE_QUALIFIER_CONSTRUCTORS, *DECLARATION_CONSTRUCTORS,
+                       *VALUE_LIST_CONSTRUCTOR_ALIASES,
+                       *(name[4:] for name in user_messages.CONSTRUCTOR_SERVICES))
 
 SYSTEM_NAMES = ('thisobject','этотобъект','items','элементы','commands','команды',
                 'parameters','параметры','formfieldtype','видполяформы',
@@ -433,6 +436,7 @@ def prepare_form(session, program, source, attributes, tables, *, install_metada
                             external_names=names,
                             _source_routine_scopes=source_mode,
                             configuration_modules=qualified_modules,
+                            constructor_profile=_PACKAGE_CONSTRUCTORS if session._catalog_server is not None else None,
                             client_server_services=getattr(session, '_direct_form_remote_names', ()))
     if install_metadata and local_server_calls:
         vm=session.interpreter

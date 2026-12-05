@@ -169,7 +169,7 @@ class BSLCatalogSection(BSLObject):
         row._attached = False; self._bytes -= row._bytes
         self._version += 1; self._dirty = True
 
-    def _require_direct_owner(self):
+    def _require_direct_owner(self, *, package_add=False):
         from yadinassi.db.catalog.catalogs import BSLCatalogManager, BSLCatalogObject
         from yadinassi.db.document.document_lines import BSLDocumentLines
         from yadinassi.db.document.documents import BSLDocumentManager, BSLDocumentObject
@@ -188,7 +188,7 @@ class BSLCatalogSection(BSLObject):
                 or owner._sections.get(self._schema.name.casefold()) is not self):
             raise BoundaryViolation('unregistered or foreign database receiver')
         if manager_type is BSLCatalogManager:
-            require_manager_family(manager._catalogs)
+            require_manager_family(manager._catalogs, package_manager=manager if package_add else None)
         else:
             if owner._posting_active is not None:
                 from yadinassi.execution.direct.posting_activation import ACTIVE_POSTING
@@ -200,7 +200,7 @@ class BSLCatalogSection(BSLObject):
             require_manager_family(manager._catalogs, documents=manager._documents)
 
     def _bsl_value_add(self):
-        posting = self._require_direct_owner()
+        posting = self._require_direct_owner(package_add=True)
         row = self.add()
         return row if posting is None else posting._adopt(row, self)
 

@@ -87,7 +87,11 @@ class BSLCatalogReference(BSLObject):
     _bsl_proc_getobject = _bsl_value_getobject
 
     def _bsl_value_isempty(self):
-        # A detached reference keeps its value identity, not a BSL DB API.
+        # The enrolled package gets an emptiness witness without a live reader.
+        if type(self) is BSLCatalogReference and self.get_object is None and self.read_member is None:
+            from yadinassi.execution.direct.python_direct_form_catalog import admit_package_reference
+            if admit_package_reference(self):
+                return self.is_empty()
         self._require_reference_owner()
         return self.is_empty()
 

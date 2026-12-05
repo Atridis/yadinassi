@@ -295,9 +295,26 @@ class FormProcessTests(unittest.TestCase):
                 unenrolled = ReplicatedFormServer(package.source,package.endpoints,
                     handlers=package.handlers,attributes=package.attributes,
                     initial_values=package.initial_values,bindings=package.lifecycle,database_context=context)
-                source = package.source.replace('P = Catalogs', 'Q = New Query; P = Catalogs')
-                with self.assertRaisesRegex(PythonDirectUnsupported,'constructor Query'):
-                    create_server(replace(package,source=source),context)
+                # Validate against the server's constructors, not against
+                # whichever branch the first event happens to execute.
+                for denied in ('Query', 'Запрос', 'TempTablesManager'):
+                    with self.subTest(constructor=denied), self.assertRaisesRegex(
+                            PythonDirectUnsupported, 'constructor '+denied):
+                        declaration = f'Q = New {denied};'
+                        if denied != 'Query':
+                            declaration = f'If False Then {declaration} EndIf;'
+                        source = package.source.replace('P = Catalogs', declaration + ' P = Catalogs')
+                        self.assertNotEqual(source, package.source)
+                        create_server(replace(package,source=source),context)
+                source = package.source.replace('P = Catalogs', 'L = New ValueList; P = Catalogs')
+                admitted = create_server(replace(package,source=source),context)
+                control = FormController(load_client(PRODUCT),admitted.exchange)
+                self.assertIsNone(state(control)['error'])
+                for field,value in (('Code','Allowed'),('Description','Saved')):
+                    self.assertIsNone(event(control,'change','Field'+field,
+                                            value={'type':'String','value':value})['error'])
+                self.assertIsNone(event(control)['error'])
+                self.assertIsNone(event(control,'close')['error'])
                 source = package.source + '\n&AtServerNoContext\nFunction Detached() Return 1; EndFunction'
                 with self.assertRaisesRegex(ValueError,'synchronous module-context routines'):
                     create_server(replace(package,source=source),context)
@@ -312,6 +329,42 @@ class FormProcessTests(unittest.TestCase):
                 vm = Interpreter(database_context=context)
                 try:self.assertTrue(vm.execute('Catalogs.Products.FindByCode("P001").IsEmpty()'))
                 finally:vm.close()
+
+    def test_owned_package_catalog_lookup_returns_only_an_emptiness_witness(self):
+        from dataclasses import replace
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.ui.form_app import create_server
+        package = load_server(PRODUCT)
+        config = load_configuration_directory(PRODUCT/'configuration')
+        with tempfile.TemporaryDirectory() as directory:
+            with SQLiteDBContext.create(Path(directory)/'owned.sqlite',config) as context:
+                vm = Interpreter(database_context=context)
+                try:
+                    vm.execute('P=Catalogs.Products.CreateItem(); P.Code="SEED"; P.Write();')
+                    for i, (operation, allowed) in enumerate((
+                        ('If R.IsEmpty() Then Raise "expected reference"; EndIf;', True),
+                        ('N=R.GetObject();', False),
+                        ('N=R.Description;', False),
+                    )):
+                        with self.subTest(operation=operation):
+                            code = f'CASE{i}'
+                            lookup = 'R=Catalogs.Products.FindByCode("SEED"); '
+                            source = package.source.replace('P = Catalogs',lookup + operation + ' P = Catalogs')
+                            runtime = create_server(replace(package,source=source),context)
+                            client = FormController(load_client(PRODUCT),runtime.exchange)
+                            self.assertIsNone(state(client)['error'])
+                            for field,value in (('Code',code),('Description','Product')):
+                                self.assertIsNone(event(client,'change','Field'+field,
+                                                        value={'type':'String','value':value})['error'])
+                            if allowed:
+                                self.assertIsNone(event(client)['error'])
+                            else:
+                                with self.assertRaises(BoundaryViolation):
+                                    event(client)
+                            self.assertEqual(vm.execute(
+                                f'Catalogs.Products.FindByCode("{code}").IsEmpty()'),not allowed)
+                finally:
+                    vm.close()
 
     def test_owned_package_catalog_indexing_cannot_spell_private_method(self):
         from dataclasses import replace

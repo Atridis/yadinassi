@@ -111,10 +111,21 @@ class PackageCatalogBoundary(FormBoundary):
         return super().set_member(value,name,new_value)
 
 def admit_package_manager(manager):
-    """Use the current, enrolled form server for its catalog create/write."""
+    """Return the current form server for explicitly allowed catalog operations."""
     from .python_direct_form_objects import ACTIVE_EVENT
     context = ACTIVE_EVENT.get()
     if type(context) is not PackageCatalogBoundary or type(manager) is not BSLCatalogManager:
-        return False
+        return None
     context._catalog_owner(manager)
-    return context._catalogs._managers.get(manager._metadata._name.casefold()) is manager
+    if context._catalogs._managers.get(manager._metadata._name.casefold()) is manager:
+        return context
+    return None
+
+
+def admit_package_reference(reference):
+    from .python_direct_form_objects import ACTIVE_EVENT
+    context = ACTIVE_EVENT.get()
+    if type(context) is not PackageCatalogBoundary:
+        return False
+    context._catalog_owner(reference)
+    return True

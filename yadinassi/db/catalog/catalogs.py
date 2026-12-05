@@ -226,7 +226,7 @@ class BSLCatalogManager(BSLObject):
 
     def _bsl_value_createitem(self):
         from yadinassi.execution.direct.python_direct_transactions import require_manager_family
-        require_manager_family(self._catalogs, package_create=self)
+        require_manager_family(self._catalogs, package_manager=self)
         return self.create_item()
 
     _bsl_proc_createitem = _bsl_value_createitem
@@ -358,17 +358,18 @@ class BSLCatalogManager(BSLObject):
     def find_by_code(self,code):
         if type(code) is not str:raise TypeError('String Code required')
         return self._find('code',code)
-    def _require_standalone(self):
+    def _require_standalone(self, *, package=False):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
         from yadinassi.execution.direct.python_direct_transactions import require_manager_family
         if (type(self) is not BSLCatalogManager
                 or self._catalogs._managers.get(self._metadata._name.casefold()) is not self):
             raise BoundaryViolation('unregistered or foreign database receiver')
-        require_manager_family(self._catalogs)
+        return require_manager_family(self._catalogs, package_manager=self if package else None)
 
     def _bsl_value_findbycode(self, code):
-        self._require_standalone()
-        return self.find_by_code(code)
+        boundary = self._require_standalone(package=True)
+        result = self.find_by_code(code)
+        return result if boundary is None else boundary._inert_reference(result)
 
     _bsl_proc_findbycode = _bsl_value_findbycode
 
@@ -530,7 +531,7 @@ class BSLCatalogObject(BSLObject):
         if direct:
             if owner is None:
                 from yadinassi.execution.direct.python_direct_form_catalog import admit_package_manager
-                admitted = admit_package_manager(m)
+                admitted = admit_package_manager(m) is not None
             else:
                 admitted = (owner.catalogs is m._catalogs
                             and m._catalogs._managers.get(m._metadata._name.casefold()) is m)
