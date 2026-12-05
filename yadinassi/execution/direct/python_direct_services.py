@@ -679,7 +679,8 @@ class ServicesBoundary:
                             or factory.function is not implementation
                             or getattr(factory,'_python_extension_factory',False) is not True):
                         raise BoundaryViolation('registered Python constructor changed during argument evaluation')
-                    return constructor(*map(public_number,actuals))
+                    from .python_direct_embedded_objects import remember
+                    return remember(self.vm, constructor(*map(public_number,actuals)))
                 return build
         bound=super().resolve_service(name,*args,**kwargs)
         function=self._services.get(key)

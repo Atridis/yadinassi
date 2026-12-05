@@ -262,6 +262,15 @@ def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
     method = 'add_args' if self.source_dispatch and operation == 'add' and x.arguments else operation
     if operation in ('openstream', 'openfile'):
         method = operation + '_io'
+    if self.embedded_factory_methods and not property_output:
+        # Only interpreters with explicit factory registration lower this bind.
+        registered = self.temp()
+        bind_registered = call('_BindEmbeddedObject', name('_C'),
+                               p.NamedExpr(target=name(registered, True), value=receiver),
+                               literal(c.name), literal(prefix + method), literal(want_value))
+        receiver = name(registered)
+    else:
+        bind_registered = None
     bound = attr(receiver, prefix + method)
     if self.host_extensions and x.arguments and operation in ('find', 'get', 'insert'):
         # An embedded Python argument can mutate a ValueTree's row model before
@@ -271,6 +280,8 @@ def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
                        p.NamedExpr(target=name(embedded, True), value=receiver),
                        literal(operation), literal(want_value))
         bound = p.BoolOp(op=p.Or(), values=[binding, attr(name(embedded), prefix + method)])
+    if bind_registered is not None:
+        bound = p.BoolOp(op=p.Or(), values=[bind_registered, bound])
     if property_output:
         native = call('_OwnsPropertyOutput', name(slot))
         return call(bound, self.expr(x.arguments[0]), self.actual_address(x.arguments[1], native))

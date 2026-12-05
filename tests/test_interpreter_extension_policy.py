@@ -94,6 +94,37 @@ class InterpreterExtensionPolicyTests(unittest.TestCase):
             vm.execute('New PythonType(ReplaceFactory())')
         self.assertEqual(captured, [Decimal(7)])
 
+    def test_registered_objects_keep_identity_and_original_member_names(self):
+        from decimal import Decimal
+        from yadinassi.types.values import BSLObject
+
+        seen = []
+        class Box(BSLObject):
+            def get_member(self, name):
+                seen.append(name)
+                if name.casefold() == 'получить':
+                    return HostFunction(name, lambda arg: (type(arg).__name__, arg))
+                return super().get_member(name)
+
+        obj = Box()
+        vm = self.interpreter(allow_extensions=True)
+        vm.register_type('PyBox', lambda: obj, 'Фабрика')
+        for new in ('New Фабрика', 'New("Фабрика")'):
+            vm.execute('Box = ' + new + ';')
+            self.assertIs(vm.variables['box'], obj)
+            prepared = vm.prepare('Box.Получить(3)')
+            self.assertEqual(vm.execute_prepared(prepared), ('Decimal', Decimal(3)))
+        self.assertEqual(seen, ['Получить', 'Получить'])
+
+        # Merely injecting the same object does not grant member authority in
+        # an unrelated interpreter, even if it has its own registered factory.
+        other = self.interpreter(allow_extensions=True)
+        other.register_type('PyBox', Box)
+        other.variables['box'] = obj
+        with self.assertRaises(BSLRuntimeError):
+            other.execute('Box.Получить(3)')
+        self.assertEqual(seen, ['Получить', 'Получить'])
+
     def test_prepared_contract_does_not_cross_modes(self):
         plain = self.interpreter()
         extended = self.interpreter(allow_extensions=True)

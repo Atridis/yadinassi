@@ -252,6 +252,7 @@ class KnownQueryLoopTests(unittest.TestCase):
             self.vm.prepare_program(parse(source))
 
     def test_replaced_selection_member_runs_once_and_disarms_method_proof(self):
+        """Column projection bypasses Python member hooks in a loop and routine."""
         from yadinassi.db.query.queries import BSLQueryResultSelection
         self.seed()
         source=self.QUERY+'R=0;While S.Next() Do Last=S.Code;R=R+1;EndDo;'
@@ -264,11 +265,13 @@ class KnownQueryLoopTests(unittest.TestCase):
             plan=self.vm.prepare_program(parse(src))
             with self.next_steps() as steps,patch.object(BSLQueryResultSelection,'get_member',replacement):
                 self.vm.execute_prepared(plan)
-            self.assertEqual(visited,[(0,'Code'),(1,'Code'),(2,'Code')])
+            self.assertEqual(visited,[])
+            self.assertEqual([result for _,result in steps],[True,True,True,False])
             self.assertEqual(len(steps),4)
             self.assertEqual(self.vm.variables['r'],Decimal(3))
 
     def test_selection_protocol_guard_does_not_bind_replacement_descriptor(self):
+        """Neither a class nor base-class legacy descriptor binds during the loop."""
         from yadinassi.db.query.queries import BSLQueryResultSelection
         from yadinassi.types.values import BSLObject
         self.seed()
@@ -284,8 +287,8 @@ class KnownQueryLoopTests(unittest.TestCase):
                         return original.__get__(receiver,kind)
                 with self.next_steps() as steps,patch.object(owner,'get_member',TrackingDescriptor()):
                     self.vm.execute_prepared(plan)
-                # A projected column binds only the concrete instance descriptor.
-                self.assertEqual(bindings,[False]*3 if owner is BSLQueryResultSelection else [])
+                # Concrete column access does not bind the retired descriptor.
+                self.assertEqual(bindings,[])
                 self.assertEqual(len(steps),4)  # includes the final false result
                 self.assertEqual((self.vm.variables['r'],self.vm.variables['last']),(Decimal(3),'3'))
 
@@ -391,27 +394,20 @@ class KnownQueryLoopTests(unittest.TestCase):
             self.assertNotIn('r',self.vm.variables)
 
     def test_parameter_hint_does_not_certify_overridden_query_dispatch(self):
+        """Rows follow the live SQL parameter without passing through legacy lookup."""
         from yadinassi.db.query.queries import BSLQuery
         self.seed()
-        source=(self.QUERY.replace('S=','Q.SetParameter("Unused",False);S=',1)+
-                'R=0; While S.Next() Do R=R+1; EndDo;')
+        source=('Q=New Query("SELECT TOP 3 Code FROM Catalog.Склады WHERE Code >= &Min ORDER BY Code");'
+                'Q.SetParameter("Min",MinCode);S=Q.Execute().Select();'
+                'R=0; While S.Next() Do Last=S.Code; R=R+1; EndDo;')
         plan=self.vm.prepare_program(parse(source))
-        self.assertNotIn('_known_query_execute(',plan._plan.generated_source)
-        original=BSLQuery.get_method
-        set_parameter=BSLQuery.set_parameter
-        for prepared in (False,True):
-            observed=[]
-            def dispatch(query,name):
-                observed.append(('bind',name.casefold()))
-                return original(query,name)
-            def set_value(query,name,value):
-                observed.append(('set',name,value))
-                return set_parameter(query,name,value)
-            with (self.next_steps() as steps,
-                  patch.object(BSLQuery,'get_method',dispatch),
-                  patch.object(BSLQuery,'set_parameter',set_value)):
-                if prepared:self.vm.execute_prepared(plan)
-                else:self.vm.execute(source)
-            self.assertEqual(observed,[('set','Unused',False),('bind','execute')])
-            self.assertEqual(len(steps),4)
-            self.assertEqual(self.vm.variables['r'],Decimal(3))
+        with patch.object(BSLQuery, 'get_method',
+                          side_effect=AssertionError('query called obsolete member lookup')) as lookup:
+            for prepared,min_code,rows in ((False,'1',3),(True,'2',2),(True,'3',1)):
+                self.vm.variables['mincode']=min_code
+                with self.next_steps() as steps:
+                    if prepared:self.vm.execute_prepared(plan)
+                    else:self.vm.execute(source)
+                self.assertEqual([result for _,result in steps],[True]*rows+[False])
+                self.assertEqual((self.vm.variables['r'],self.vm.variables['last']),(Decimal(rows),'3'))
+        lookup.assert_not_called()

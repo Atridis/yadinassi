@@ -194,6 +194,7 @@ class Emit:
         self.ordinary_constructors=()
         self.tree_constructors=()
         self.host_extensions=False
+        self.embedded_factory_methods=False
         self.python_functions=frozenset()
         self.python_result_parameters={}
         self.named_services=frozenset()
@@ -570,6 +571,9 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         compiler.invocation_services=frozenset(getattr(vm,'_direct_invocation_ports',()))
         if compiler.host_extensions:
             if not owned and not source_dispatch:
+                compiler.embedded_factory_methods=any(
+                    type(entry) is HostFunction and getattr(entry, '_python_extension_factory', False) is True
+                    for entry in vm.types.values())
                 compiler.python_functions=frozenset(
                     key for key, entry in vm.functions.items()
                     if type(entry) is HostFunction and getattr(entry, '_public_number_arguments', False) is True)
@@ -678,6 +682,9 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     diagnostic_source=parsed_source_lines(nodes,filename) if source_text is None and nodes else source_text
     diagnostic_source=diagnostic_source or ''
     helpers={**_OP,'_Source':diagnostic_source}
+    if compiler.embedded_factory_methods:
+        from yadinassi.execution.direct.python_direct_embedded_objects import bind as bind_embedded_object
+        helpers['_BindEmbeddedObject'] = bind_embedded_object
     if compiler.uses_property_receiver:
         from .direct_property_receiver import property_receiver
         helpers['_PropertyReceiver'] = property_receiver

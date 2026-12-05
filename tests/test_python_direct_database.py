@@ -256,25 +256,21 @@ Procedure ReplaceRef(R) R=Undefined; EndProcedure''')
                 self.assertIs(self.vm.execute_prepared(self.vm.prepare(source)),False)
 
     def test_routine_query_condition_preserves_rebound_method_and_extension_dispatch(self):
+        """Native query methods are the same with and without Python extensions."""
         from yadinassi.db.query.queries import BSLQueryResultSelection
         from yadinassi.syntax.parser import parse
-        from yadinassi.types.values import HostFunction
         source=('Function Work() Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Склады"); '
-                'S=Q.Execute().Select(); If S.Next() Then Return True; EndIf; Return False; EndFunction\nWork()')
-        original=BSLQueryResultSelection.get_method
-        seen=[]
-        def changed(value,name):
-            if name.casefold()=='next':
-                seen.append(name)
-                return HostFunction(name,lambda:False)
-            return original(value,name)
+                'S=Q.Execute().Select(); If S.Next() Then Return S.N; EndIf; Return -1; EndFunction\nWork()')
         for vm in (self.vm,self.interpreter(allow_extensions=True)):
             with self.subTest(extensions=vm is not self.vm):
                 plan=vm.prepare_program(parse(source))
-                with patch.object(BSLQueryResultSelection,'get_method',changed):
-                    self.assertIs(vm.execute_prepared(plan),False)
-                self.assertIs(vm.execute_prepared(plan),True)
-        self.assertEqual(seen,['Next','Next'])
+                before=vm.execute_prepared(plan)
+                self.assertGreaterEqual(before,0)
+                vm.execute('W=Catalogs.Склады.CreateItem(); W.Description="row"; W.Write();')
+                with patch.object(BSLQueryResultSelection, 'get_method',
+                                  side_effect=AssertionError('query called obsolete member lookup')) as lookup:
+                    self.assertEqual(vm.execute_prepared(plan),before+1)
+                lookup.assert_not_called()
 
     def test_module_query_branch_and_routine_transaction_keep_the_active_view(self):
         text='SELECT Code FROM Catalog.Склады WHERE Code = ""17""'
@@ -300,24 +296,20 @@ Procedure ReplaceRef(R) R=Undefined; EndProcedure''')
         self.assertEqual(self.vm.execute(source),0)
 
     def test_prepared_query_uses_rebound_method_protocol_via_original_fallback(self):
+        """A prepared query uses the native cursor without the retired fallback."""
         from yadinassi.db.query.queries import BSLQueryResultSelection
         from yadinassi.syntax.parser import parse
-        from yadinassi.types.values import HostFunction
         vm=self.vm
-        plan=vm.prepare_program(parse('Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Склады"); B=Q.Execute().Select().Next();'))
-        original=BSLQueryResultSelection.get_method
-        calls=[]
-        def changed(value,name):
-            if name.casefold()=='next':
-                calls.append(name)
-                return HostFunction(name,lambda:False)
-            return original(value,name)
-        with patch.object(BSLQueryResultSelection,'get_method',changed):
+        plan=vm.prepare_program(parse(
+            'Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Склады"); '
+            'S=Q.Execute().Select(); B=S.Next(); N=S.N; Exhausted=Not S.Next();'))
+        with patch.object(BSLQueryResultSelection, 'get_method',
+                          side_effect=AssertionError('query called obsolete member lookup')) as lookup:
             vm.execute_prepared(plan)
-        self.assertEqual(calls,['Next'])
-        self.assertIs(vm.variables['b'],False)
-        vm.execute_prepared(plan)
+        lookup.assert_not_called()
         self.assertIs(vm.variables['b'],True)
+        self.assertIs(vm.variables['exhausted'],True)
+        self.assertGreaterEqual(vm.variables['n'],0)
 
     def test_foreign_query_and_query_private_fields_rejected(self):
         self.vm.execute('Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Номенклатура");')
