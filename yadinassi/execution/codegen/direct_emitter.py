@@ -148,6 +148,7 @@ class Emit:
         self.number=0
         self.constants=[]
         self.loop=[]
+        self.loop_string_fields=frozenset()
         self.dispatch=[]
         self.has_jumps=False
         self.goto_labels={}
@@ -346,8 +347,10 @@ class Emit:
             adapted=direct_scalar_lowering.binary(op,l,r)
             if adapted is not None:
                 return adapted
-            if op == '+' and self.session_writes is not None:
+            if op == '+':
                 from .rules import direct_text_addition
+                recurring = direct_text_addition.recurring_field_addition(self,x,l,r)
+                if recurring is not None:return recurring
                 if direct_text_addition.needs_session_addition(self,x,l):
                     return direct_text_addition.session_addition(l,r)
             if op in _BINARY:
@@ -471,11 +474,10 @@ class Emit:
                         self,n,key,read=counter,target=self.var(key,True),
                         assign=lambda value:p.Assign(targets=[self.var(key,True)],value=value))
                 test=p.Compare(left=counter,ops=[p.LtE()],comparators=[last])
-            elif kind is b.While:
-                test=self.condition(n.condition)
             self.loop.append(advance)
-            try:body=self.block(n.body)
+            try:body,repeated_test=direct_flow_lowering.repeated_body(self,n)
             finally:self.loop.pop()
+            if repeated_test is not None:test=repeated_test
             if advance is not None:
                 body.append(advance)
             if kind is b.ForEach:

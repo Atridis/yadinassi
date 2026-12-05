@@ -113,12 +113,29 @@ class LocalFieldsTests(unittest.TestCase):
 
     def test_loop_field_type_changes_are_not_specialized_from_first_iteration(self):
         vm,plan,source=self.prepare(
-            'S=New Structure("N",1); '
-            'For I=1 To 2 Do R=S.N+2; If I=1 Then First=R; EndIf; S.N="x"; EndDo;')
+            'S=New Structure("N,M",1,10); Z=0; '
+            'For I=1 To 2 Do R=S.n+2; Z=Z+S.M; '
+            'If I=1 Then First=R; S.N="x"; EndIf; EndDo;')
         vm.execute_prepared(plan)
         self.assertEqual(vm.variables['first'],D(3))
         self.assertEqual(vm.variables['r'],'x2')
-        self.assertIn('_context.get_member',source)
+        self.assertEqual(vm.variables['z'],D(20))
+        loop = next(node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.While))
+        translated = ast.unparse(loop)
+        self.assertIn("r = _ExtensionAdd(_PropertyReceiver(_C, s)['n'], 2)", translated)
+        self.assertIn("z = z + _PropertyReceiver(_C, s)['M']", translated)
+        self.assertNotIn('_context._check', translated)
+
+    def test_string_field_change_is_visible_in_while_condition_and_each_body(self):
+        for code in (
+            'I=0; While S.N+2<> "x2" Do I=I+1; S.N="x"; EndDo; R=I;',
+            'A=New Array; A.Add(1); A.Add(2); R=0; '
+            'For Each I In A Do R=S.N+2; S.N="x"; EndDo;',
+        ):
+            with self.subTest(code=code):
+                vm,plan,_=self.prepare('S=New Structure("N",1); '+code)
+                vm.execute_prepared(plan)
+                self.assertEqual(vm.variables['r'], D(1) if code.startswith('I=') else 'x2')
 
     def test_dynamic_operand_keeps_owner_revocation_boundary(self):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation

@@ -31,6 +31,16 @@ def block(self,nodes):
     return result
 
 
+def repeated_body(emit, node):
+    previous = emit.loop_string_fields
+    emit.loop_string_fields = previous | direct_text_addition.loop_string_fields(node.body)
+    try:
+        test = emit.condition(node.condition) if type(node) is b.While else None
+        return emit.block(node.body), test
+    finally:
+        emit.loop_string_fields = previous
+
+
 def loop_iterable(emit, value):
     if emit.meter_loops:
         return call('_Metered',name('_C'),value)

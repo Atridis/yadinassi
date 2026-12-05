@@ -62,6 +62,43 @@ def returns_literal_text(body):
             and is_string_literal(assignment.value))
 
 
+def _field_path(node):
+    while type(node) is b.Group:
+        node = node.expression
+    if type(node) is b.Attribute and type(node.object) is b.Name:
+        return node.object.name.casefold(), node.name.casefold()
+    return None
+
+
+def loop_string_fields(body):
+    fields = set()
+    pending = [body]
+    while pending:
+        for statement in pending.pop():
+            kind = type(statement)
+            if kind is b.Assign and type(statement.target) is b.Attribute:
+                if is_string_literal(statement.value):
+                    field = _field_path(statement.target)
+                    if field is not None:
+                        fields.add(field)
+            elif kind is b.If:
+                pending.append(statement.otherwise)
+                pending.extend(branch for _, branch in statement.branches)
+            elif kind is b.Try:
+                pending.extend((statement.body, statement.handler))
+            elif kind in (b.For, b.ForEach, b.While):
+                pending.append(statement.body)
+    return fields
+
+
+def recurring_field_addition(emit, node, left, right):
+    # A field that receives a String in this loop can be numeric on one
+    # iteration and text on the next. Adapt +, not the receiver lookup.
+    if (emit.loop_string_fields and _field_path(node.left) in emit.loop_string_fields):
+        return call('_ExtensionAdd', left, right)
+    return None
+
+
 def _text_fact(node, facts):
     if type(node) is p.Constant and type(node.value) is str:
         return _UTF16_TEXT if _SURROGATE(node.value) else _TEXT
