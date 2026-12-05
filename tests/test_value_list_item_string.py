@@ -279,11 +279,23 @@ print('guarded')
                 called.append('str')
                 return 'opaque'
         owner = vm.variables['l']
-        item = owner.add(Opaque())
-        with self.assertRaises(ValueError):
-            str(item)
-        item.set_member('Presentation', ' ')
-        self.assertEqual(str(item), ' ')
+        count = owner.count()
+        with self.assertRaisesRegex(ValueError, 'тип значения'):
+            owner.add(Opaque())
+        self.assertEqual(owner.count(), count)
+
+        # A supported collection can be stored without promising a String
+        # representation of that value (or calling its Python text hook).
+        from unittest.mock import patch
+        vm.execute('Stored=New Array;Item=L.Add(Stored);')
+        item = vm.variables['item']
+        stored = vm.variables['stored']
+        self.assertIs(item.value, stored)
+        with patch.object(type(stored), '__str__', lambda self: called.append('stored') or 'python'):
+            with self.assertRaisesRegex(ValueError, 'строковое представление'):
+                str(item)
+            item.set_member('Presentation', ' ')
+            self.assertEqual(str(item), ' ')
         self.assertEqual(called, [])
 
 

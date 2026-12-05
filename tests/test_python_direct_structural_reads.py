@@ -328,9 +328,10 @@ class StructuralReadTests(unittest.TestCase):
         vm = self.vm()
         table = BSLValueTable()
         vm.variables['t'] = table
-        self.assertEqual(vm.execute('T.Count()'), 0)
-        with patch.object(BSLValueTable, 'count', lambda self: Decimal(42)):
-            self.assertEqual(vm.execute('T.Count()'), 42)
+        vm.execute('T.Add();')
+        with patch.object(BSLValueTable, 'count', side_effect=AssertionError('retired Python count alias')) as old:
+            self.assertEqual(vm.execute('T.Count()'), Decimal(1))
+        old.assert_not_called()
 
     def test_supplied_table_code_change_before_first_compilation_is_not_blessed(self):
         script = textwrap.dedent("""
@@ -339,9 +340,10 @@ class StructuralReadTests(unittest.TestCase):
             from yadinassi.collections.plain_value_table_runtime import BSLValueTable
             vm = Interpreter()
             vm.variables['t'] = BSLValueTable()
+            vm.variables['t'].add()
             BSLValueTable.count.__code__ = (lambda self: Decimal(42)).__code__
             result = vm.execute('T.Count()')
-            if type(result) is not Decimal or result != 42:
+            if type(result) is not Decimal or result != 1:
                 raise AssertionError(repr(result))
             vm.close()
         """)

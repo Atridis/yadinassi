@@ -229,7 +229,7 @@ class LiveTablePrefixTests(unittest.TestCase):
     def test_invariant_branch_proof_keeps_runtime_decimal_fault(self):
         from decimal import Clamped, localcontext
 
-        source=TABLE.replace('For I=1', 'If 1+1=3 Then Z=T.Copy(); EndIf; For I=1')+'R'
+        source=TABLE.replace('For I=1', 'If 0.1+0.1=3 Then Z=T.Copy(); EndIf; For I=1')+'R'
         vm=self.vm(); plan=vm.prepare(source)
         with localcontext() as ctx:
             ctx.Emax=0; ctx.clamp=1; ctx.traps[Clamped]=True
@@ -366,7 +366,7 @@ class LiveTablePrefixTests(unittest.TestCase):
             def __del__(self):
                 try:
                     state=vm.variables
-                    observed.append((state['t'] is state['alias'], state['snapshot'].count()))
+                    observed.append((state['t'] is state['alias'], 'snapshot' in state))
                     state['t'].get_index(0).set_member('X',Decimal(999))
                 except Exception as error:
                     observed.append(type(error))
@@ -374,9 +374,11 @@ class LiveTablePrefixTests(unittest.TestCase):
         plan=vm.prepare(TABLE+'Alias=T; ZZ=1; Snapshot=T.Copy();')
         self.assertNotIn('_fresh_closed_table',plan._plan.generated_source)
         vm.execute_prepared(plan)
-        self.assertEqual(observed,[(True,20)])
+        self.assertEqual(observed,[(True,False)])
         self.assertEqual(vm.variables['t'].get_index(0).get_member('X'),999)
-        self.assertEqual(vm.variables['snapshot'].get_index(0).get_member('X'),1)
+        self.assertEqual(vm.variables['snapshot'].get_index(0).get_member('X'),999)
+        vm.execute('T[0].X=888;')
+        self.assertEqual(vm.variables['snapshot'].get_index(0).get_member('X'),999)
 
     def test_actual_observer_and_execute_see_and_can_replace_registers(self):
         from decimal import Decimal
@@ -410,12 +412,12 @@ class LiveTablePrefixTests(unittest.TestCase):
         vm=self.vm()
         plan=vm.prepare(TABLE+'Snapshot=T.Copy();')
         self.assertNotIn('_fresh_closed_table',plan._plan.generated_source)
-        copy=BSLValueTable.copy
+        copy=BSLValueTable._bsl_value_copy
         copied=[]
         def observe(table,*args,**kwargs):
             copied.append(table)
             return copy(table,*args,**kwargs)
-        with patch.object(BSLValueTable,'copy',observe):
+        with patch.object(BSLValueTable,'_bsl_value_copy',observe):
             vm.execute_prepared(plan)
         self.assertEqual(len(copied),1)
         self.assertIs(copied[0],vm.variables['t'])
