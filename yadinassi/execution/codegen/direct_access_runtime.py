@@ -8,7 +8,7 @@ from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap, Pl
 from yadinassi.temporal.dates import BSLDate, _DIRECT_EQUALITY_DATE_STATE
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
 from yadinassi.types.array_index import array_offset
-from yadinassi.types.values import BSLObject
+from yadinassi.types.values import BSLObject, _DIRECT_FIXED_COLLECTION_TYPE
 from .direct_boundaries import BoundaryViolation
 from .direct_structure import _DirectStructure
 from .direct_scalar_semantics import _raise_unproven_date_range
@@ -32,37 +32,33 @@ def _require_known_date(value):
 
 
 def equal_arrays(left, right):
-    left_type = type(left)
-    if left_type is int or left_type is Decimal or left_type is str:
-        # These exact types cannot run a host comparator *instead of* an
-        # admitted collection's identity comparison.
+    left_type, right_type = type(left), type(right)
+    # Fixed collections, including objects injected by a host subclass, use
+    # identity on both sides. Comparing them does not grant method access.
+    if left_type is right_type and (left_type is int or left_type is str or left_type is Decimal):
         return left == right
-    right_type = type(right)
-    # Python would otherwise prefer the left operand's comparison, even when
-    # the right operand is a collection with BSL identity semantics.
-    if id(left_type) in _IDENTITY_COMPARISONS:
-        if right_type is _DATE_TYPE:
-            _require_known_date(right)
-        return left is right
-    if id(right_type) in _IDENTITY_COMPARISONS:
+    if (id(left_type) in _IDENTITY_COMPARISONS or id(right_type) in _IDENTITY_COMPARISONS
+            or issubclass(left_type, _DIRECT_FIXED_COLLECTION_TYPE)
+            or issubclass(right_type, _DIRECT_FIXED_COLLECTION_TYPE)):
         if left_type is _DATE_TYPE:
             _require_known_date(left)
+        if right_type is _DATE_TYPE:
+            _require_known_date(right)
         return left is right
     return left == right
 
 
 def unequal_arrays(left, right):
-    left_type = type(left)
-    if left_type is int or left_type is Decimal or left_type is str:
+    left_type, right_type = type(left), type(right)
+    if left_type is right_type and (left_type is int or left_type is str or left_type is Decimal):
         return left != right
-    right_type = type(right)
-    if id(left_type) in _IDENTITY_COMPARISONS:
-        if right_type is _DATE_TYPE:
-            _require_known_date(right)
-        return left is not right
-    if id(right_type) in _IDENTITY_COMPARISONS:
+    if (id(left_type) in _IDENTITY_COMPARISONS or id(right_type) in _IDENTITY_COMPARISONS
+            or issubclass(left_type, _DIRECT_FIXED_COLLECTION_TYPE)
+            or issubclass(right_type, _DIRECT_FIXED_COLLECTION_TYPE)):
         if left_type is _DATE_TYPE:
             _require_known_date(left)
+        if right_type is _DATE_TYPE:
+            _require_known_date(right)
         return left is not right
     return left != right
 

@@ -578,11 +578,12 @@ class FixedCollectionTests(unittest.TestCase):
             with self.subTest(type=base.__name__):
                 first, second = HostFixed(source), HostFixed(source)
                 self.vm.variables.update(first=first, alias=first, second=second,
-                                         ordinary=base(source))
+                                         ordinary=base(source), scalar=1)
                 for left, right, expected in [('first', 'first', True), ('first', 'alias', True),
                                                ('first', 'second', False),
                                                ('first', 'ordinary', False),
-                                               ('ordinary', 'first', False)]:
+                                               ('ordinary', 'first', False),
+                                               ('scalar', 'first', False), ('first', 'scalar', False)]:
                     self.assertIs(self.vm.execute(f'({left} = {right})'), expected)
                     self.assertIs(self.vm.execute(f'({left} <> {right})'), not expected)
                 self.vm.execute('bag = New Array; bag.Add(first); fixedBag = New FixedArray(bag);')

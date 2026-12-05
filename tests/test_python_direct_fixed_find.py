@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.execution.codegen.direct_scalar_semantics import typed_find, UnsupportedScalarSemantics
 from yadinassi.types.values import BSLFixedArray, BSLArray
 from yadinassi.collections.structures import BSLFixedStructure
@@ -63,10 +64,16 @@ class DirectFixedFindTests(unittest.TestCase):
             self.assertEqual(vm.execute('Saved(4)'),Decimal(3))
         self.assertEqual(vm.variables['named'],Decimal(1))
         self.assertEqual(vm.variables['captured'],Decimal(1))
-        # Native stored numerics in this lane are Decimal, not private integers.
-        self.assertTrue(all(type(i) is Decimal for i in list.__iter__(vm.variables['a'])))
-        with self.assertRaisesRegex(Exception,'Ожидается массив'):
+        # The direct array can store integers; the public read still projects
+        # a BSL number, and native Find still distinguishes Boolean keys.
+        self.assertEqual(list(list.__iter__(vm.variables['a'])), [1, 2, 3, 4])
+        out = vm.execute('A[1]')
+        self.assertEqual(out, Decimal(2))
+        self.assertIs(type(out), Decimal)
+        with self.assertRaises(BoundaryViolation):
             vm.execute('Other=A.Add;')
+        self.assertNotIn('other', vm.variables)
+        self.assertEqual(vm.execute('A.Count()'), Decimal(4))
 
     def test_direct_collection_needles_are_identity_only_on_both_receivers(self):
         from yadinassi.execution.direct.python_direct_plain_array import PlainArray

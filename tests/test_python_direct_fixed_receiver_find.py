@@ -109,10 +109,11 @@ class DirectFixedReceiverFindTests(unittest.TestCase):
         from yadinassi.execution.direct import python_direct_fixed_find as fixed_find
         vm=Interpreter();self.addCleanup(vm.close);vm.execute(SETUP)
         plan=vm.prepare('R=F.Find(S);')
-        with patch.object(fixed_find,'_check',wraps=fixed_find._check) as admission:
+        native = BSLFixedArray._bsl_value_find
+        with patch.object(BSLFixedArray, '_bsl_value_find', autospec=True, side_effect=native) as call:
             with patch.object(fixed_find,'captured',side_effect=AssertionError('not a real capture')):
                 vm.execute_prepared(plan)
-        self.assertEqual(admission.call_count,4)  # bind, before/after policy, after comparison
+        call.assert_called_once_with(vm.variables['f'], vm.variables['s'])
         self.assertEqual(vm.variables['r'],0)
 
     def test_allowing_policy_cannot_invalidate_named_or_saved_receiver(self):
@@ -130,11 +131,15 @@ class DirectFixedReceiverFindTests(unittest.TestCase):
                 self.assertEqual(seen,[(operation,'find')])
 
     def test_storage_and_class_overrides_reject_before_hooks(self):
-        vm=Interpreter();vm.execute(SETUP);seen=[]
+        vm=Interpreter();self.addCleanup(vm.close);vm.execute(SETUP);seen=[]
         def hostile(*args):seen.append('hook');raise AssertionError('hook')
-        with patch.object(BSLFixedArray,'items',property(hostile),create=True),self.assertRaises(BoundaryViolation):vm.execute('F.Find(S);')
+        runtime = vm.prepare('R=F.Find(S);')
+        with patch.object(BSLFixedArray,'items',property(hostile),create=True):
+            vm.execute_prepared(runtime)
+            self.assertEqual(vm.variables['r'],0)
         vm.variables['f'].find=hostile
-        with self.assertRaises(BoundaryViolation):vm.execute('F.Find(S);')
+        vm.execute_prepared(runtime)
+        self.assertEqual(vm.variables['r'],0)
         self.assertEqual(seen,[])
 
     def test_exact_capture_does_not_admit_foreign_receiver_or_override(self):

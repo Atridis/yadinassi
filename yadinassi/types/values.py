@@ -674,7 +674,8 @@ class BSLFixedArray(_ArrayBase, BSLFixedCollection):
 
     def _bsl_value_find(self, value: object) -> object:
         from yadinassi.execution.codegen.direct_scalar_semantics import typed_find
-        return typed_find(self.items, value)
+        # Use the backing tuple, not a host descriptor named "items".
+        return typed_find(object.__getattribute__(self, "__dict__")["items"], value)
 
     _bsl_proc_find = _bsl_value_find
 
