@@ -424,11 +424,16 @@ class DateRuntimeTests(unittest.TestCase):
     def test_host_date_subclass_does_not_get_scalar_receiver_diagnostics(self):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
         class ForeignDate(BSLDate):
-            pass
-        self.vm.variables['foreign'] = ForeignDate(0)
-        for expression in ('Foreign.Year', 'Foreign[0]', 'Foreign[0]=1;', 'Foreign.isoformat()'):
+            def isoformat(self):
+                raise AssertionError('Python Date method was called')
+        foreign = ForeignDate(0)
+        self.vm.variables['foreign'] = foreign
+        for expression in ('Foreign.Year', 'Foreign[0]', 'Foreign[0]=1;'):
             with self.subTest(expression=expression), self.assertRaises(BoundaryViolation):
                 self.vm.execute(expression)
+            self.assertIs(self.vm.variables['foreign'], foreign)
+        with self.assertRaisesRegex(BSLError, 'Метод объекта не обнаружен'):
+            self.vm.execute('Foreign.isoformat()')
 
     def test_literals_parse_in_expressions_defaults_eval_and_execute(self):
         self.assertEqual(self.vm.execute("'2024-02-29 12:34:56'"), date(BASE_TEXT))

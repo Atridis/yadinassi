@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import BSLError, Interpreter
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.values import BSLObject
 
 
@@ -288,8 +289,9 @@ class ReferenceArgumentTests(unittest.TestCase):
             def get_member(self, name):
                 raise AssertionError('host getter should not be consulted')
         self.vm.variables['host'] = Host()
-        with self.assertRaisesRegex(BSLError, 'только для структуры'):
+        with self.assertRaisesRegex(BoundaryViolation, 'unregistered host member'):
             self.vm.execute('SetValue(host.value);')
+        self.assertIs(type(self.vm.variables['host']), Host)
 
     def test_imported_forwarding_eval_execute_and_exception(self):
         with tempfile.TemporaryDirectory() as raw:

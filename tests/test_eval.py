@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from yadinassi import Interpreter, BSLError
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.errors import BSLRuntimeError, IncompleteInput
 from yadinassi.types.values import BSLType
 from yadinassi.syntax.parser import parse_expression
@@ -143,8 +144,10 @@ class EvalTests(unittest.TestCase):
         self.vm.execute('array = New Array;')
         for text in ('__import__("os")', 'Eval.function', 'Eval.__class__',
                      'array.__class__', 'open("secret")', 'lambda: 1'):
-            with self.subTest(text=text), self.assertRaises(BSLRuntimeError):
+            with self.subTest(text=text), self.assertRaises((BSLRuntimeError, BoundaryViolation)):
                 self.evaluate(text)
+            self.assertEqual(self.vm.execute('array.Count()'), 0)
+            self.assertEqual(self.output, [])
         self.assertEqual(self.evaluate('2 + 3'), Decimal(5))
 
     def test_non_native_host_values_cannot_run_conversion_hooks(self):

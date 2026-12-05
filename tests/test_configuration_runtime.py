@@ -392,11 +392,27 @@ class ApplicationLifecycleTests(unittest.TestCase):
 
     def test_onexit_cannot_publish_precreated_user_message(self):
         for command in ('M.Message();', 'Send = M.Message; Send();'):
-            app, output = self.prepare('Var M;\nProcedure OnExit() ' + command +
-                ' EndProcedure\nM=New UserMessage; M.Text="bad";')
-            app.start()
-            with self.subTest(command=command), self.assertRaises(BSLError): app.close()
-            self.assertEqual(output, [])
+            with self.subTest(command=command):
+                app, output = self.prepare(
+                    'Var M;\nProcedure OnStart() M=New UserMessage; M.Text="ready"; '
+                    'M.Message(); M.Text="bad"; EndProcedure\n'
+                    'Procedure OnExit() ' + command + ' EndProcedure')
+                app.start()
+                self.assertEqual(output, ['ready'])
+                with self.assertRaisesRegex(BSLError, 'unavailable during application OnExit'):
+                    app.close()
+                self.assertEqual(output, ['ready'])
+
+    def test_user_message_lifecycle_uses_owned_delivery_in_both_languages(self):
+        app, output = self.prepare(
+            'Var M;\nProcedure OnStart() M=New СообщениеПользователю; '
+            'M.Текст="start"; Send=M.Сообщить; Send(); EndProcedure\n'
+            'Procedure BeforeExit(Cancel, WarningText) '
+            'M.Text=M.Текст+"; before exit"; M.Message(); EndProcedure')
+        app.start()
+        self.assertEqual(output, ['start'])
+        self.assertTrue(app.close())
+        self.assertEqual(output, ['start', 'start; before exit'])
 
     def test_lifecycle_handler_cannot_be_replaced_after_validation(self):
         app, output = self.prepare('Procedure BeforeExit(Cancel, WarningText) Message("original"); EndProcedure')

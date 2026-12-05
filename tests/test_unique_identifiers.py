@@ -149,9 +149,12 @@ r.Add(f.Get("{A}")); r.Add(f[other]); r.Add(m.Get(u));
         for expr in ('u.text', 'u.is_filled()'):
             for source in (expr, f'Message({expr});'):
                 with self.subTest(expr=source):
-                    with self.assertRaises(BoundaryViolation) as denied:
-                        self.vm.execute(source)
-                    self.assertIs(type(denied.exception), BoundaryViolation)
+                    if expr == 'u.text':
+                        with self.assertRaises(BoundaryViolation):
+                            self.vm.execute(source)
+                    else:
+                        with self.assertRaisesRegex(BSLError, 'Метод объекта не обнаружен'):
+                            self.vm.execute(source)
                     self.assertEqual(self.output, [])
                     self.assertIs(self.vm.variables['u'], original)
         self.assertEqual(self.vm.execute('Строка(u)'), A)

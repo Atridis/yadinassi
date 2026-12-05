@@ -391,6 +391,10 @@ class Emit:
                     actuals=(literal(None) if type(arg) is b.OmittedArgument else self.expr(arg)
                              for arg in x.arguments)
                     return direct_scalar_lowering.builtin_result(key, call(self.plain_target(key),*actuals))
+                if self.configuration_dispatch and key in self.locals:
+                    stored = direct_user_message_calls.stored(self, key, c.name, x.arguments, want_value)
+                    if stored is not None:
+                        return stored
                 invocation = self.service_call(c.name, x.arguments, want_value)
                 if (key in self.python_functions and key not in self.persistent_services
                         and key not in self.locals and not self.external(key)):

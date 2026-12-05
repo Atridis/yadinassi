@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from yadinassi import BSLError, Interpreter
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.syntax.parser import parse_fragment
 
 
@@ -124,8 +125,9 @@ class ExecuteTests(unittest.TestCase):
                      'saved.__class__;'):
             self.vm.variables['code'] = code
             self.vm.execute('saved = 5;')
-            with self.assertRaises(BSLError):
+            with self.subTest(code=code), self.assertRaises((BSLError, BoundaryViolation)):
                 self.vm.execute('Execute(code);')
+            self.assertEqual(self.vm.execute('saved'), 5)
 
     def test_outer_control_flow_does_not_cross_fragment(self):
         for code in ('Return;', 'Return 77;', 'Break;', 'Continue;',

@@ -130,6 +130,7 @@ class ConfigurationBoundary(BoundaryContext):
         super().__init__()
         self._services=owner.functions
         self.app,self.owner,self.routine=app,owner,routine
+        self.vm=owner
         self._command_scope=_COMMAND_SCOPE.get()
         self._enum_binding=None
         if self._command_scope is not None:
@@ -207,6 +208,11 @@ class ConfigurationBoundary(BoundaryContext):
             if (key in callbacks.NAMES and key not in self.app._global_names
                     and key not in self.app._host_services):
                 return callbacks.configured_runner(self,key,argument_count)
+        if key in ('new:usermessage','new:сообщениепользователю') and self.routine is not None:
+            from .python_direct_user_messages import constructor
+            if argument_count not in (None, 0):
+                raise TypeError('UserMessage constructor requires no arguments')
+            return constructor(self,key)
         if key in ('new:uuid','new:уникальныйидентификатор'):
             from yadinassi.types.unique_identifiers import BSLUUID
             alias=name.split(':',1)[1].casefold()

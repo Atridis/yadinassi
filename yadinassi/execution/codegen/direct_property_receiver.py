@@ -376,7 +376,9 @@ def property_receiver(context, value, *, write=False, key=None):
         from yadinassi.execution.direct import python_direct_user_messages as messages
         from yadinassi.execution.direct.python_direct_services import ServicesBoundary
         from yadinassi.execution.direct.python_direct_forms import FormBoundary
-        if isinstance(context, (ServicesBoundary, FormBoundary)):
+        from yadinassi.execution.direct.python_direct_configuration import ConfigurationBoundary
+        if (isinstance(context, (ServicesBoundary, FormBoundary))
+                or type(context) is ConfigurationBoundary and context.routine is not None):
             return messages.Fields(context, value, key if write else None)
     if id(kind) in _HTTP_SETTING_TYPES:
         if write:

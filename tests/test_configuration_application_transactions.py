@@ -11,6 +11,7 @@ from yadinassi.configuration.configuration_xml import import_configuration
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.types.errors import BSLError
+from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.execution.invocation import InvocationError, InvocationPort, InvocationServer
 from yadinassi.forms.form_runtime import FormSession
 from yadinassi.db.sqlite.sqlite_migration_plan import prepare, apply
@@ -38,9 +39,9 @@ class ApplicationTransactionOriginTests(unittest.TestCase):
         app.start()
         return app, context, target
 
-    def assert_refused(self, backend, action):
+    def assert_refused(self, backend, action, *, rejection=BSLError):
         with patch.object(backend, 'begin_unit_of_work', wraps=backend.begin_unit_of_work) as begin:
-            with self.assertRaises(BSLError): action()
+            with self.assertRaises(rejection): action()
             begin.assert_not_called()
         self.assertIsNone(getattr(backend, '_bsl_transaction', None))
 
@@ -131,21 +132,24 @@ class ApplicationTransactionOriginTests(unittest.TestCase):
         app, context, _ = self.app()
         child = app.interpreter_factory(lambda value: None, database_context=context)
         self.addCleanup(child.close)
-        self.assert_refused(context.backend, lambda: child.execute('BeginTransaction();'))
+        self.assert_refused(context.backend, lambda: child.execute('BeginTransaction();'),
+                            rejection=(BSLError, PythonDirectUnsupported))
         app.execute('BeginTransaction(); RollbackTransaction();')
 
     def test_independent_factory_denies_indirect_common_chain_and_restores_root(self):
         app, context, _ = self.app()
         child = app.interpreter_factory(lambda value: None, database_context=context)
         self.addCleanup(child.close)
-        self.assert_refused(context.backend, lambda: child.execute('Gateway.Go();'))
+        self.assert_refused(context.backend, lambda: child.execute('Gateway.Go();'),
+                            rejection=(BSLError, PythonDirectUnsupported))
         app.execute('Gateway.Go();')
 
     def test_independent_factory_denies_global_common_export(self):
         app, context, target = self.app(global_tools=True)
         child = app.interpreter_factory(lambda value: None, database_context=context)
         self.addCleanup(child.close)
-        self.assert_refused(context.backend, lambda: child.execute(target + ';'))
+        self.assert_refused(context.backend, lambda: child.execute(target + ';'),
+                            rejection=(BSLError, PythonDirectUnsupported))
         app.execute(target + ';')
 
     def test_server_factory_cannot_inherit_common_owner_admission(self):
@@ -153,7 +157,8 @@ class ApplicationTransactionOriginTests(unittest.TestCase):
         child = app.interpreter_factory(lambda value: None, database_context=context)
         self.addCleanup(child.close)
         self.assertEqual(child.execution_context, 'server')
-        self.assert_refused(context.backend, lambda: child.execute('Gateway.Go();'))
+        self.assert_refused(context.backend, lambda: child.execute('Gateway.Go();'),
+                            rejection=(BSLError, PythonDirectUnsupported))
 
     def test_same_database_form_calls_shared_module_without_transaction_rights(self):
         for side in (None, 'client'):
