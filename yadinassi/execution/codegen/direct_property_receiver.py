@@ -534,6 +534,10 @@ def property_receiver(context, value, *, write=False, key=None):
             value._require_standalone()
             raise ValueError('Поля выборки недоступны для записи')
         return value
+    if kind is BSLCatalogs or kind is BSLCatalogObject or kind is BSLCatalogSectionRow:
+        from yadinassi.execution.direct.python_direct_form_catalog import PackageCatalogBoundary
+        if type(context) is PackageCatalogBoundary:
+            return _VerifiedDatabaseFields(context, value, key if write else None)
     if ((kind is BSLCatalogReference or kind is BSLDocumentReference)
             and context.policy is None
             and (getattr(context, '_known_method_db', False)

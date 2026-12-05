@@ -27,6 +27,11 @@ class PackageCatalogBoundary(FormBoundary):
         self._catalog_enrollment = session._catalog_server
         self._database_owner, self._backend, self._catalogs = self._catalog_enrollment
 
+    def leave(self):
+        # A saved context must not retain the server's create/write admission.
+        self.revoke()
+        super().leave()
+
     def _check_effect(self):
         self._check()
         owner = self.owner
@@ -104,3 +109,12 @@ class PackageCatalogBoundary(FormBoundary):
         if type(value) is BSLCatalogObject or type(value) is BSLCatalogSectionRow:
             return self.resolve_set_member(value,name)(new_value)
         return super().set_member(value,name,new_value)
+
+def admit_package_manager(manager):
+    """Use the current, enrolled form server for its catalog create/write."""
+    from .python_direct_form_objects import ACTIVE_EVENT
+    context = ACTIVE_EVENT.get()
+    if type(context) is not PackageCatalogBoundary or type(manager) is not BSLCatalogManager:
+        return False
+    context._catalog_owner(manager)
+    return context._catalogs._managers.get(manager._metadata._name.casefold()) is manager

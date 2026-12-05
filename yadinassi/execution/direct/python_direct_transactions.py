@@ -199,9 +199,13 @@ def check_current_root_if_present(backend):
     owner.check_catalog_family()
     return owner
 
-def require_manager_family(catalogs, *, documents=None):
+def require_manager_family(catalogs, *, documents=None, package_create=None):
     """Authorize only the managers issued to the active SQLite boundary."""
     owner = _STORAGE_OWNER.get()
+    if owner is None and package_create is not None:
+        from .python_direct_form_catalog import admit_package_manager
+        if admit_package_manager(package_create):
+            return
     if owner is not None and type(owner) not in (_Owner, _StorageActivation):
         from .python_direct_configuration_sqlite import SQLiteReadRoutine
         if type(owner) is SQLiteReadRoutine:

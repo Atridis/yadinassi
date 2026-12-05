@@ -226,7 +226,7 @@ class BSLCatalogManager(BSLObject):
 
     def _bsl_value_createitem(self):
         from yadinassi.execution.direct.python_direct_transactions import require_manager_family
-        require_manager_family(self._catalogs)
+        require_manager_family(self._catalogs, package_create=self)
         return self.create_item()
 
     _bsl_proc_createitem = _bsl_value_createitem
@@ -527,10 +527,16 @@ class BSLCatalogObject(BSLObject):
         sqlite_backend = type(m._backend) is SQLiteCatalogBackend
         from yadinassi.execution.direct.python_direct_transactions import check_current_root_if_present
         owner = check_current_root_if_present(m._backend)
-        if direct and (owner is None or owner.catalogs is not m._catalogs
-                       or m._catalogs._managers.get(m._metadata._name.casefold()) is not m):
-            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
-            raise BoundaryViolation('unregistered or foreign database receiver')
+        if direct:
+            if owner is None:
+                from yadinassi.execution.direct.python_direct_form_catalog import admit_package_manager
+                admitted = admit_package_manager(m)
+            else:
+                admitted = (owner.catalogs is m._catalogs
+                            and m._catalogs._managers.get(m._metadata._name.casefold()) is m)
+            if not admitted:
+                from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+                raise BoundaryViolation('unregistered or foreign database receiver')
         caps=m._backend.capabilities()
         from yadinassi.db.database_transactions import current
         active = current(m._backend)
