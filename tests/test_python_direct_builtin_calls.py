@@ -56,6 +56,7 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         self.assertEqual(vm.variables['r'], 'custom:abc')
 
     def test_changed_builtin_registry_is_checked_at_actual_call_not_in_dead_branch(self):
+        """Intrinsic calls never consult the host registry, live or dead."""
         vm = self.vm()
         live = vm.prepare('R=StrLen("abc");')
         dead = vm.prepare('If False Then R=StrLen("abc"); EndIf; R=5;')
@@ -63,8 +64,8 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         vm.functions['strlen'].function = lambda s: effects.append(s)
         vm.execute_prepared(dead)
         self.assertEqual(vm.variables['r'], Decimal(5))
-        with self.assertRaises(BoundaryViolation):
-            vm.execute_prepared(live)
+        vm.execute_prepared(live)
+        self.assertEqual(vm.variables['r'], Decimal(3))
         self.assertEqual(effects, [])
 
     def test_dynamic_string_coercion_remains_a_host_boundary(self):
@@ -79,6 +80,7 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         self.assertNotIn('after', vm.variables)
 
     def test_output_callback_can_rebind_a_later_call_in_plain_mode(self):
+        """The host callback cannot replace a plain intrinsic call."""
         attempts = []
 
         def output(_message):
@@ -86,10 +88,9 @@ class DirectBuiltinCallsTests(unittest.TestCase):
 
         vm = self.vm(output=output)
         vm.variables['s'] = 'abc'
-        with self.assertRaises(BoundaryViolation):
-            vm.execute('Message("rebind"); R=StrLen(S);')
+        vm.execute('Message("rebind"); R=StrLen(S);')
         self.assertEqual(attempts, [])
-        self.assertNotIn('r', vm.variables)
+        self.assertEqual(vm.variables['r'], Decimal(3))
 
     def test_eval_and_execute_use_the_live_bsl_routine(self):
         vm = self.vm()
@@ -111,6 +112,7 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         self.assertEqual(vm.variables['r'], Decimal(41))
 
     def test_pure_prefix_does_not_capture_suffix_after_output(self):
+        """Both intrinsic calls stay direct across an output callback."""
         observed = []
 
         def output(message):
@@ -119,10 +121,9 @@ class DirectBuiltinCallsTests(unittest.TestCase):
 
         vm = self.vm(output=output)
         plan = vm.prepare('R=StrLen("abc"); Message("tail"); S=StrLen("abcd");')
-        with self.assertRaises(BoundaryViolation):
-            vm.execute_prepared(plan)
+        vm.execute_prepared(plan)
         self.assertEqual(observed, [('tail', Decimal(3))])
-        self.assertNotIn('s', vm.variables)
+        self.assertEqual(vm.variables['s'], Decimal(4))
 
     def test_prepared_pure_prefix_declines_new_routine_binding(self):
         observed = []

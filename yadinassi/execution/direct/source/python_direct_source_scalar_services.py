@@ -1,16 +1,29 @@
 """Canonical local text operations with no Python callback on exact strings."""
+from types import MappingProxyType
+
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.execution.direct.python_direct_services import builtin_binding
-from yadinassi.execution.direct.python_direct_pure_builtins import _ABI
+from yadinassi.text import strings
 from yadinassi.types.values import HostFunction
 from . import python_direct_source_xdto_local as local
 
 
+_LOCAL_TEXT_OPERATIONS = (
+    strings.string_length, strings.line_count, strings.upper, strings.lower,
+    strings.trim_left, strings.trim_right, strings.trim_all, strings.is_blank,
+)
+_LOCAL_TEXT = MappingProxyType({
+    name.casefold(): function
+    for primary, function, english in strings.BUILTINS
+    if function in _LOCAL_TEXT_OPERATIONS
+    for name in (primary, english)
+})
+
+
 def resolve(boundary, key, *, require_value=False, allow_references=False, argument_count=None):
-    spec = _ABI.get(key)
-    if spec is None or spec[1] != 1 or argument_count not in (None, 1) or not boundary._local_scalars():
+    impl = _LOCAL_TEXT.get(key)
+    if impl is None or argument_count not in (None, 1) or not boundary._local_scalars():
         return None
-    impl = spec[0]
     vm = boundary.vm
     # Local BSL declarations keep precedence; misses retain the normal path.
     routines = vm.server_routines if boundary.side == 'server' else vm.routines

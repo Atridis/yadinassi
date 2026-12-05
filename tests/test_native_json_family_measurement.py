@@ -6,7 +6,6 @@ import unittest
 from unittest import mock
 
 from yadinassi import Interpreter
-from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.syntax.parser import parse
 import native_1c_json_family_contract as wire
 import native_1c_json_family_replay as replay
@@ -61,18 +60,18 @@ class JSONFamilyMeasurementTests(unittest.TestCase):
         self.assertFalse(any(row['status'] == 'observer-error' for row in wire.validate_output(raw)))
 
     def test_missing_local_capability_fails_before_publishing_an_observation(self):
-        # Artificial registry removal is a boundary denial, not a BSL action error.
+        """Local JSON is intrinsic, not a registry capability."""
         out = []
         vm = Interpreter(out.append)
         self.addCleanup(vm.close)
-        vm.functions.pop('прочитатьjson')
-        vm.functions.pop('readjson')
-        vm.functions.pop('записатьjson')
-        vm.functions.pop('writejson')
-        with self.assertRaisesRegex(BoundaryViolation, 'unregistered host service: прочитатьjson'):
-            vm.execute('Target=ПрочитатьJSON(Неопределено); Message("unreachable");')
-        self.assertNotIn('target', vm.variables)
-        self.assertEqual(out, [])
+        for name in ('прочитатьjson', 'readjson', 'записатьjson', 'writejson'):
+            vm.functions.pop(name)
+        vm.execute('W=New JSONWriter; W.SetString(); WriteJSON(W, 42);'
+                   'Text=W.Close(); R=New JSONReader; R.SetString(Text);'
+                   'Target=ПрочитатьJSON(R); Message(Target);')
+        self.assertEqual(vm.variables['text'], '42')
+        self.assertEqual(vm.variables['target'], 42)
+        self.assertEqual(out, ['42'])
 
     def test_catchable_action_failure_is_not_available(self):
         from yadinassi.formats.json.json_processing import BSLJSONReader

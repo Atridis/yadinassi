@@ -6,7 +6,6 @@ import unittest
 from unittest import mock
 
 from yadinassi import Interpreter
-from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.syntax.parser import parse
 import native_1c_file_io_family_contract as wire
 import native_1c_tree_profiles as profiles
@@ -62,16 +61,15 @@ class FILE_IOFamilyMeasurementTests(unittest.TestCase):
         self.assertFalse(any(row['status'] == 'observer-error' for row in wire.validate_output(raw)))
 
     def test_missing_local_capability_fails_before_publishing_an_observation(self):
-        # Artificial registry removal is a boundary denial, not a BSL action error.
+        """Local Base64 is intrinsic, not a registry capability."""
         out = []
         vm = Interpreter(out.append)
         self.addCleanup(vm.close)
         vm.functions.pop('base64value')
         vm.functions.pop('base64значение')
-        with self.assertRaisesRegex(BoundaryViolation, 'unregistered host service: base64value'):
-            vm.execute('Target=Base64Value("AA=="); Message("unreachable");')
-        self.assertNotIn('target', vm.variables)
-        self.assertEqual(out, [])
+        vm.execute('A=Base64Value("AA=="); B=Base64Значение("AQ==");'
+                   'Message(Base64String(A)); Message(Base64String(B));')
+        self.assertEqual(out, ['AA==', 'AQ=='])
 
     def test_action_failure_still_cleans_owned_paths(self):
         from yadinassi.streams.file_io import BSLTextWriter
