@@ -483,6 +483,14 @@ class _ArrayBase(BSLObject, DirectMethodNames):
     # Stable copyreg cache: ordinary copy/deepcopy must not mutate the class ABI.
     __slotnames__ = []
 
+    def __setattr__(self, name, value):
+        # Native BSL method aliases belong to the class, not host instance
+        # attributes. Reject shadowing on the write, leaving calls untouched.
+        if name.startswith(('_bsl_proc_', '_bsl_value_')):
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('cannot replace an array BSL method on an instance')
+        object.__setattr__(self, name, value)
+
     def __iter__(self):
         return iter(self.items)
 
@@ -554,8 +562,10 @@ class BSLArray(_ArrayBase):
             if dimensions:
                 raise TypeError("Копирование массива ожидает один аргумент")
             # The platform recursively converts direct fixed-array elements.
-            self.items = [BSLArray(item) if isinstance(item, BSLFixedArray) else item
-                          for item in size.items]
+            object.__setattr__(self, "items", [
+                BSLArray(item) if isinstance(item, BSLFixedArray) else item
+                for item in size.items
+            ])
             return
         sizes = (size, *dimensions)
         if len(sizes) > _MAX_ARRAY_DIMENSIONS:
@@ -590,12 +600,12 @@ class BSLArray(_ArrayBase):
             items = []
             for _ in range(widths[depth]):
                 child = object.__new__(BSLArray)
-                child.items = create(depth + 1)
+                object.__setattr__(child, "items", create(depth + 1))
                 items.append(child)
             return items
 
         # Publish only the complete shape; failed validation leaves self intact.
-        self.items: list[object] = create(0)
+        object.__setattr__(self, "items", create(0))
 
     def get(self, index: object) -> object:
         items = self.items
@@ -708,7 +718,7 @@ class BSLFixedArray(_ArrayBase, BSLFixedCollection):
     def __init__(self, source: object):
         if not isinstance(source, BSLArray):
             raise TypeError("ФиксированныйМассив ожидает массив")
-        self.items = self._freeze_items(source, set())
+        object.__setattr__(self, "items", self._freeze_items(source, set()))
 
     @staticmethod
     def _freeze_items(source: BSLArray, active: set[int]) -> tuple[object, ...]:
@@ -727,7 +737,7 @@ class BSLFixedArray(_ArrayBase, BSLFixedCollection):
             for item in source.items:
                 if isinstance(item, BSLArray):
                     snapshot = object.__new__(BSLFixedArray)
-                    snapshot.items = BSLFixedArray._freeze_items(item, active)
+                    object.__setattr__(snapshot, "items", BSLFixedArray._freeze_items(item, active))
                     item = snapshot
                 items.append(item)
             return tuple(items)

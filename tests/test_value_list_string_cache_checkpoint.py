@@ -22,7 +22,9 @@ from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
 from yadinassi.collections.structures import BSLStructure
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
-from yadinassi.types.values import BSLArray, HostFunction
+from yadinassi.types.values import BSLArray
+from yadinassi.execution.codegen.direct_structure import _DirectStructure
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,9 +107,9 @@ def blob(data):
 
 
 def plain(value):
-    if type(value) is BSLArray:
-        return [plain(item) for item in value.items]
-    if type(value) is BSLStructure:
+    if type(value) in (BSLArray, PlainArray):
+        return [plain(item) for item in value]
+    if type(value) in (BSLStructure, _DirectStructure):
         return {pair.key: plain(pair.value) for pair in value}
     return value
 
@@ -136,35 +138,60 @@ class Instrumentation:
     Membership, not truthiness, distinguishes a cached empty string from a miss.
     """
     def __init__(self, initialize='list', invalidate='lazy', copy='fresh',
-                 fail=None, text=None, truthy_miss=False, helper_mutation=None):
+                 fail=None, text=None, truthy_miss=False, helper_mutation=None, field_error=None):
         self.initialize, self.invalidate, self.copy_policy = initialize, invalidate, copy
         self.fail, self.text, self.truthy_miss = fail, text, truthy_miss
         self.cache = weakref.WeakKeyDictionary()
         self.events, self.actions, self.outputs = [], [], []
+        self.field_error = field_error
         self.vm = Interpreter(self.outputs.append, allow_extensions=True)
-        self.vm.register_function('Строка', self.stringify, 'String')
-        self.vm.register_function('ЗначениеВСтрокуВнутр', self.write, 'ValueToStringInternal')
+        self.vm.register_function('ObserveListText', self.stringify)
+        self.vm.register_function('ObserveListWrite', self.write)
+        self.vm.register_function('ObserveListAction', self.action)
+        self.vm.register_function('ObserveItemRead', self.read_item)
         helpers = helper_source()
         if helper_mutation:
             helpers = helpers.replace(
                 'Функция ПоляКэшаСписка(Знач Список)\n',
                 'Функция ПоляКэшаСписка(Знач Список)\n' + helper_mutation, 1)
+        helpers, strings = re.subn(r'(?<!\w)Строка\(', 'ObserveListText(', helpers)
+        helpers, serialized = re.subn(r'(?<!\w)ЗначениеВСтрокуВнутр\(', 'ObserveListWrite(', helpers)
+        helpers, actions = re.subn(
+            r'(?<!\w)Список\.(Add|Insert|Delete|Clear|LoadValues|Move|SortByValue|SortByPresentation|FillChecks|Copy)\(',
+            lambda m: f'ObserveListAction(Список, "{m[1]}"' + ('' if helpers[m.end()] == ')' else ', '),
+            helpers)
+        if (strings, serialized, actions) != (1, 1, 26):
+            raise AssertionError((strings, serialized, actions))
+        if field_error is not None:
+            helpers, reads = re.subn(
+                r'\((Элемент)\.(Value|Presentation|Check)\)',
+                lambda m: f'(ObserveItemRead({m[1]}, "{m[2].lower()}"))',
+                helpers)
+            if reads != 4:
+                raise AssertionError(reads)
         self.vm.execute(helpers)
+
+    def read_item(self, item, name):
+        if type(item) is not BSLValueListItem:
+            raise TypeError('expected a real value list item')
+        if name == self.field_error:
+            raise ValueError('synthetic field read failure')
+        return getattr(item, name)
 
     @staticmethod
     def reject_raw(value):
         if type(value) in (BSLValueList, BSLValueListItem):
             raise AssertionError('raw list/item serialization is forbidden')
-        if type(value) is BSLArray:
-            for item in value.items:
+        if type(value) in (BSLArray, PlainArray):
+            for item in value:
                 Instrumentation.reject_raw(item)
-        if type(value) is BSLStructure:
+        if type(value) in (BSLStructure, _DirectStructure):
             for pair in value:
                 Instrumentation.reject_raw(pair.value)
 
     def write(self, value):
         self.reject_raw(value)
-        return serialization.value_to_string_internal(value)
+        return serialization._direct_value_to_string_internal(value)
 
     def stringify(self, value):
         if type(value) is BSLValueListItem:
@@ -196,46 +223,43 @@ class Instrumentation:
 
     def __enter__(self):
         self.stack = ExitStack()
-        original = BSLValueList.get_method
-        harness = self
-        methods = {'add', 'insert', 'delete', 'clear', 'loadvalues', 'move',
-                   'sortbyvalue', 'sortbypresentation', 'fillchecks', 'copy'}
-
-        def get_method(owner, name):
-            method = original(owner, name)
-            key = name.casefold()
-            if key not in methods:
-                return method
-
-            def action(*args):
-                before = rows(owner)
-                try:
-                    result = method(*args)
-                except Exception:
-                    harness.actions.append((key, id(owner), before, rows(owner), 'error'))
-                    raise
-                harness.actions.append((key, id(owner), before, rows(owner), 'ok'))
-                if key == 'copy':
-                    if harness.copy_policy == 'eager':
-                        harness.cache[result] = rendered(rows(result))
-                    elif harness.copy_policy == 'inherited' and owner in harness.cache:
-                        harness.cache[result] = harness.cache[owner]
-                elif owner in harness.cache:
-                    if harness.invalidate == 'eager':
-                        harness.cache[owner] = rendered(rows(owner))
-                    elif harness.invalidate == 'lazy':
-                        del harness.cache[owner]
-                elif harness.initialize == 'insert' and key in ('add', 'insert'):
-                    harness.cache[owner] = rendered(rows(owner))
-                return result
-
-            return HostFunction(name, action, returns_value=method.returns_value)
-
-        self.stack.enter_context(patch.object(BSLValueList, 'get_method', get_method))
         return self
 
+    def action(self, owner, name, *args):
+        methods = {'add':'add', 'insert':'insert', 'delete':'delete', 'clear':'clear',
+                   'loadvalues':'load_values', 'move':'move',
+                   'sortbyvalue':'sort_by_value', 'sortbypresentation':'sort_by_presentation',
+                   'fillchecks':'fill_checks', 'copy':'copy'}
+        if type(owner) is not BSLValueList:
+            raise TypeError("expected a real value list")
+        key = name.casefold()
+        method = getattr(owner, methods[key])
+        before = rows(owner)
+        try:
+            result = method(*args)
+        except Exception:
+            self.actions.append((key, id(owner), before, rows(owner), 'error'))
+            raise
+        self.actions.append((key, id(owner), before, rows(owner), 'ok'))
+        if key == 'copy':
+            if self.copy_policy == 'eager':
+                self.cache[result] = rendered(rows(result))
+            elif self.copy_policy == 'inherited' and owner in self.cache:
+                self.cache[result] = self.cache[owner]
+        elif owner in self.cache:
+            if self.invalidate == 'eager':
+                self.cache[owner] = rendered(rows(owner))
+            elif self.invalidate == 'lazy':
+                del self.cache[owner]
+        elif self.initialize == 'insert' and key in ('add', 'insert'):
+            self.cache[owner] = rendered(rows(owner))
+        return result
+
     def __exit__(self, *args):
-        self.stack.__exit__(*args)
+        try:
+            self.stack.__exit__(*args)
+        finally:
+            self.vm.close()
 
     def run(self, expression):
         return plain(self.vm.execute(expression))
@@ -554,7 +578,7 @@ class ValueListStringCacheCheckpointTests(unittest.TestCase):
     def test_logs_and_cache_do_not_keep_owners_alive(self):
         with Instrumentation(initialize='item') as h:
             owner = BSLValueList()
-            item = owner.get_method('Add')(Decimal(7), 'live')
+            item = h.action(owner, 'Add', Decimal(7), 'live')
             ref = weakref.ref(owner)
             h.stringify(item)
             h.stringify(owner)
@@ -593,29 +617,23 @@ class ValueListStringCacheCheckpointTests(unittest.TestCase):
                 self.assertEqual(failed['Second']['Status'], 'error' if failure == 'list' else 'ok')
 
     def test_field_count_id_and_iteration_errors_do_not_hide_string_observations(self):
-        original = BSLValueListItem.get_member
         for index, field in enumerate(('value', 'presentation', 'check')):
-            def read(item, name):
-                if name.casefold() == field:
-                    raise ValueError('synthetic field failure')
-                return original(item, name)
-            with self.subTest(field=field), Instrumentation() as h:
-                with patch.object(BSLValueListItem, 'get_member', read):
-                    result = h.run('ДействиеКэшаСписка("DeleteError")')
+            with self.subTest(field=field), Instrumentation(field_error=field) as h:
+                result = h.run('ДействиеКэшаСписка("DeleteError")')
                 for phase in ('Initial', 'Before', 'AfterAction', 'Between', 'After'):
                     self.assertEqual(result[phase]['Items'][0][index], '[' + field + '-error]')
                     self.assertEqual(result[phase]['Items'][0][3], 0)
                 self.assertEqual(result['Status'], 'error')
                 self.assertEqual(result['First']['Status'], 'ok')
                 self.assertEqual(result['Second']['Status'], 'ok')
-        for target, method, marker in [(BSLValueListItem, 'get_id', '[id-error]'),
-                                       (BSLValueList, 'count', '[error]'),
+        for target, method, marker in [(BSLValueListItem, '_bsl_value_getid', '[id-error]'),
+                                       (BSLValueList, '_bsl_value_count', '[error]'),
                                        (BSLValueList, '__iter__', '[iteration-error]')]:
             with self.subTest(method=method), Instrumentation() as h:
                 with patch.object(target, method, side_effect=ValueError('synthetic read failure')):
                     result = h.run('ИнициализацияКэшаСписка("value", "none")')
                 state = result['Before']
-                self.assertEqual(state['Count'] if method == 'count' else
+                self.assertEqual(state['Count'] if method == '_bsl_value_count' else
                                  state['Items'][0] if method == '__iter__' else
                                  state['Items'][0][3], marker)
                 self.assertEqual(result['First']['Status'], 'ok')
@@ -623,12 +641,7 @@ class ValueListStringCacheCheckpointTests(unittest.TestCase):
                 self.assertEqual(result['Second']['Status'], 'ok')
 
     def test_failed_scalar_value_read_does_not_skip_later_initialization_cases(self):
-        original = BSLValueListItem.get_member
-        def fail_value(item, name):
-            if name.casefold() == 'value':
-                raise ValueError('synthetic Value getter failure')
-            return original(item, name)
-        with Instrumentation() as h, patch.object(BSLValueListItem, 'get_member', fail_value):
+        with Instrumentation(field_error='value') as h:
             result = h.run('НачалоКэшаСписка()')
             self.assertEqual(list(result), list(INITIAL))
             self.assertEqual(result['ValueScalar']['Trigger'],

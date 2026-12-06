@@ -64,8 +64,10 @@ def _freeze(source,active):
         # same backing list. Use the canonical descriptor, not user iteration.
         values = source.items if type(source) is BSLArray else list.__iter__(source)
         result = object.__new__(BSLFixedArray)
-        result.items = tuple(_freeze(value,active) if id(type(value)) in _MUTABLE_ARRAY_IDS else value
-                             for value in values)
+        object.__setattr__(result, "items", tuple(
+            _freeze(value,active) if id(type(value)) in _MUTABLE_ARRAY_IDS else value
+            for value in values
+        ))
         return result
     finally:active.remove(identity)
 

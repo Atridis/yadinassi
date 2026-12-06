@@ -182,10 +182,16 @@ class DirectMethodDefaultTests(unittest.TestCase):
         with self.assertRaises(BSLError):
             vm.execute('F.Add(7);')
 
+        from yadinassi.types.values import BSLArray
+
         seen = []
-        vm.variables['f']._bsl_value_count = lambda: seen.append(True)
-        with self.assertRaises(BoundaryViolation):
-            vm.execute('R=F.Count();')
+        vm.variables['boxed'] = BSLArray()
+        for value in (vm.variables['f'], vm.variables['boxed']):
+            for alias in ('_bsl_value_count', '_bsl_proc_count'):
+                with self.subTest(value=type(value).__name__, alias=alias):
+                    with self.assertRaisesRegex(BoundaryViolation, 'cannot replace an array BSL method'):
+                        setattr(value, alias, lambda: seen.append(True))
+        self.assertEqual(vm.execute('F.Count() + Boxed.Count()'), Decimal(1))
         self.assertEqual(seen, [])
 
 
