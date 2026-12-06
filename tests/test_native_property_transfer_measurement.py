@@ -2,6 +2,7 @@
 from decimal import Decimal
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -10,6 +11,7 @@ from yadinassi import Interpreter
 from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
 from yadinassi.syntax.parser import parse
 from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
+from yadinassi.execution.codegen.direct_structure import _DirectStructure
 from yadinassi.collections.value_tables import BSLValueTableRow
 from yadinassi.collections.value_trees import BSLValueTreeRow
 
@@ -27,30 +29,51 @@ def noop(*args):
     pass
 
 
-def configure(vm, action):
-    vm.register_function('FillPropertyValues', action, 'ЗаполнитьЗначенияСвойств', returns_value=False)
+def configure(vm, action, source):
+    # The registered callback stands in only at the synthetic action sites.
+    # The pinned 1C source and every observation remain unchanged.
+    observed, count = re.subn(r'(?<!\w)(?:FillPropertyValues|ЗаполнитьЗначенияСвойств)\(',
+                              'ObserveTransfer(', source)
+    if count != 16:
+        raise AssertionError("synthetic transfer action inventory changed")
+    vm.register_function('ObserveTransfer', action, returns_value=False)
+    vm.execute(observed)
 
 
 def emit(action=noop):
     output = []
-    vm = Interpreter(output.append, native_target=LINUX_8_3_27_1508)
-    configure(vm, action)
-    vm.execute(SOURCE)
+    vm = Interpreter(output.append, native_target=LINUX_8_3_27_1508, allow_extensions=True)
+    try:
+        configure(vm, action, SOURCE)
+    finally:
+        vm.close()
     return ('\n'.join(output) + '\n').encode('ascii')
 
 
 def case_record(case, action=noop):
-    vm = Interpreter(native_target=LINUX_8_3_27_1508)
-    configure(vm, action)
-    vm.execute(HELPERS)
-    vm.execute(f'Result = PVProbe({case});')
-    payload = vm.variables['result'].encode('ascii')
+    vm = Interpreter(native_target=LINUX_8_3_27_1508, allow_extensions=True)
+    try:
+        configure(vm, action, HELPERS)
+        payload = vm.execute(f'PVProbe({case})').encode('ascii')
+    finally:
+        vm.close()
     line = f'PV-{case:02}: ['.encode() + payload + b']\n'
     # Independent fixed synthetic filler records are not semantic expectations.
     snapshot = b'U_' * 10 + b'S0------S0------A0-U_U_'
     lines = [f'PV-{n:02}: [S/'.encode() + b'/'.join([snapshot] * 3) + b']\n' for n in range(1, 49)]
     lines[case - 1] = line
     return wire.validate_output(wire.CALIBRATION + b''.join(lines))[case - 1]
+
+
+def field(value, name):
+    return value[name] if type(value) is _DirectStructure else value.get_member(name)
+
+
+def assign(value, name, member):
+    if type(value) is _DirectStructure:
+        value[name] = member
+    else:
+        value.set_member(name, member)
 
 
 class PropertyTransferObserverTests(unittest.TestCase):
@@ -83,7 +106,7 @@ class PropertyTransferObserverTests(unittest.TestCase):
             self.assertEqual(row['snapshots'][2]['shared'], 'A1')
 
     def test_fixed_cross_container_directions_reach_action_unchanged(self):
-        kinds = {BSLStructure: 'Structure', BSLFixedStructure: 'FixedStructure',
+        kinds = {BSLStructure: 'Structure', _DirectStructure: 'Structure', BSLFixedStructure: 'FixedStructure',
                  BSLValueTableRow: 'ValueTableRow', BSLValueTreeRow: 'ValueTreeRow'}
         for case in range(5, 15):
             seen = []
@@ -103,7 +126,7 @@ class PropertyTransferObserverTests(unittest.TestCase):
 
     def test_action_failure_records_partial_writes_without_error_text(self):
         def partial(target, source, *args):
-            target.set_member('First', source.get_member('First'))
+            assign(target, 'First', field(source, 'First'))
             raise ValueError('PRIVATE message must not escape')
         row = case_record(5, partial)
         self.assertEqual(row['status'], 'action-error')
@@ -117,7 +140,7 @@ class PropertyTransferObserverTests(unittest.TestCase):
 
     def test_normal_setter_index_updates_and_order_are_observable(self):
         def copy(target, source, *args):
-            target.set_member('First', source.get_member('First'))
+            assign(target, 'First', field(source, 'First'))
         row = case_record(5, copy)
         before, after, _ = row['snapshots']
         self.assertEqual(before['target_shape'], 'T32-1100')
@@ -126,7 +149,7 @@ class PropertyTransferObserverTests(unittest.TestCase):
 
     def test_shallow_reference_mutation_distinguishes_copy_from_alias(self):
         def alias(target, source, *args):
-            target.set_member('Last', source.get_member('Last'))
+            assign(target, 'Last', field(source, 'Last'))
         for case in (47, 48):
             observed = case_record(case, alias)['snapshots']
             self.assertEqual(observed[1]['target'][1], 'A0')
@@ -135,16 +158,16 @@ class PropertyTransferObserverTests(unittest.TestCase):
             def cloned(target, source, *args):
                 from yadinassi.types.values import BSLArray
                 value = BSLArray()
-                value.items = list(source.get_member('Last').items)
-                target.set_member('Last', value)
+                value.items = list(field(source, 'Last').items)
+                assign(target, 'Last', value)
             copied = case_record(case, cloned)['snapshots']
             self.assertEqual(copied[1]['target'][1], 'A2')
             self.assertEqual(copied[2]['target'][1], 'A2')
 
     def test_readonly_source_identity_and_scalar_cells_are_observed_separately(self):
         def copy(target, source, *args):
-            target.set_member('Parent', source.get_member('Parent'))
-            target.set_member('Rows', source.get_member('Rows'))
+            assign(target, 'Parent', field(source, 'Parent'))
+            assign(target, 'Rows', field(source, 'Rows'))
         row = case_record(45, copy)
         self.assertEqual(row['status'], 'ok')
         before, after, _ = row['snapshots']
@@ -163,7 +186,7 @@ class PropertyTransferObserverTests(unittest.TestCase):
 
     def test_unknown_observer_value_is_not_mislabeled_action_failure(self):
         def unsupported(target, source, *args):
-            target.set_member('Last', 'PRIVATE OUTSIDE FINITE DOMAIN')
+            assign(target, 'Last', 'PRIVATE OUTSIDE FINITE DOMAIN')
         row = case_record(5, unsupported)
         self.assertEqual((row['status'], row['stage']), ('observer-error', 2))
         raw = emit(unsupported)

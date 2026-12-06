@@ -1,14 +1,15 @@
 """Observer fault injection only; synthetic actions are not native Move answers."""
 from contextlib import contextmanager
+import cProfile
 import hashlib
+import re
 from decimal import Decimal as D
 from pathlib import Path
 import unittest
-from unittest import mock
 
 from yadinassi import Interpreter, BSLError
 from yadinassi.collections.value_trees import BSLValueTreeRowCollection as Rows, BSLValueTreeColumnCollection as Columns
-from yadinassi.types.values import HostFunction
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from scripts import native_1c_tree_move_contract as contract
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +31,7 @@ def helpers():
 class MoveObserverTests(unittest.TestCase):
     def setUp(self):
         self.vm = Interpreter()
+        self.addCleanup(self.vm.close)
         self.vm.execute(helpers())
 
     def state(self, mode=5):
@@ -44,13 +46,22 @@ class MoveObserverTests(unittest.TestCase):
 
     @contextmanager
     def witness(self, callback, returns_value=True):
-        original = Rows.get_method
-        def method(receiver, name):
-            if name.casefold() in ('move', 'сдвинуть'):
-                return HostFunction(name, lambda *args: callback(receiver, args), returns_value=returns_value)
-            return original(receiver, name)
-        with mock.patch.object(Rows, 'get_method', method):
+        # Change only synthetic action sites, never the committed probe or
+        # the actual methods used by fixture construction and observation.
+        source, count = re.subn(
+            r'Rows\.(Сдвинуть|mOvE|Move)\(', 'ObserveRowMove(Rows, ', helpers())
+        self.assertEqual(count, 5)
+        original = self.vm
+        vm = Interpreter(allow_extensions=True)
+        vm.register_function('ObserveRowMove', lambda receiver, *args: callback(receiver, args),
+                             returns_value=returns_value)
+        try:
+            vm.execute(source)
+            self.vm = vm
             yield
+        finally:
+            self.vm = original
+            vm.close()
 
     def test_missing_method_is_valid_measurement_not_semantic_answer(self):
         # Preserve the original missing-method control after runtime support.
@@ -61,37 +72,44 @@ class MoveObserverTests(unittest.TestCase):
         self.assertTrue(all(outcome == b'0' for _, outcome, _ in decoded))
 
     def test_fresh_modes_and_retained_order_are_observed(self):
-        with mock.patch.object(Rows, 'clear', side_effect=AssertionError('must not clear')):
-            for mode, expected in ((0, '-----'), (1, 'A----'), (5, 'ABCDE')):
-                self.state(mode)
-                self.assertEqual(self.observe(), expected)
+        profile = cProfile.Profile()
+        for mode, expected in ((0, '-----'), (1, 'A----'), (5, 'ABCDE')):
+            profile.runcall(self.state, mode)
+            self.assertEqual(profile.runcall(self.observe), expected)
+        clear = {Rows.clear.__code__, Rows._bsl_proc_clear.__code__}
+        self.assertFalse(any(entry.code in clear for entry in profile.getstats()))
         s = self.state()
-        s.get_member('Tree').rows.items.reverse()
-        s.get_member('Nodes').items[0].rows.items.reverse()
+        s['Tree'].rows.items.reverse()
+        s['Nodes'].items[0].rows.items.reverse()
         self.assertEqual(self.observe(), 'CBAED')
 
     def test_schema_topology_identity_and_scalar_corruption_reject(self):
         mutations = [
-            lambda s: s.get_member('Tree').columns.add('Extra'),
-            lambda s: setattr(s.get_member('Columns').items[0], 'name', 'ID'),
-            lambda s: setattr(s.get_member('Columns').items[0], 'title', 'other'),
-            lambda s: setattr(s.get_member('Columns').items[0], 'width', D(1)),
-            lambda s: s.get_member('Tree').rows.add(),
-            lambda s: s.get_member('Nodes').items[1].rows.add(),
-            lambda s: s.get_member('Tree').rows.items.__setitem__(1, s.get_member('Nodes').items[0]),
-            lambda s: setattr(s.get_member('Nodes').items[3], 'parent', None),
-            lambda s: setattr(s.get_member('Nodes').items[0], 'tree', s.get_member('Nodes').items[0]),
-            lambda s: s.get_member('Nodes').items[0].set_member('Id', True),
-            lambda s: s.get_member('Nodes').items[0].set_member('Id', '1'),
-            lambda s: s.get_member('Nodes').items[0].set_member('Id', D(2)),
-            lambda s: setattr(s.get_member('Nodes').items[0], '_deleted', True),
-            lambda s: setattr(s.get_member('Tree'), 'columns', Columns(s.get_member('Tree'))),
-            lambda s: s.get_member('Views').items.__setitem__(0, Rows(s.get_member('Tree'))),
+            lambda s: s['Tree'].columns.add('Extra'),
+            lambda s: setattr(s['Columns'].items[0], 'name', 'ID'),
+            lambda s: setattr(s['Columns'].items[0], 'title', 'other'),
+            lambda s: setattr(s['Columns'].items[0], 'width', D(1)),
+            lambda s: s['Tree'].rows.add(),
+            lambda s: s['Nodes'].items[1].rows.add(),
+            lambda s: s['Tree'].rows.items.__setitem__(1, s['Nodes'].items[0]),
+            lambda s: setattr(s['Nodes'].items[3], 'parent', None),
+            lambda s: setattr(s['Nodes'].items[0], 'tree', s['Nodes'].items[0]),
+            lambda s: s['Nodes'].items[0].set_member('Id', True),
+            lambda s: s['Nodes'].items[0].set_member('Id', '1'),
+            lambda s: s['Nodes'].items[0].set_member('Id', D(2)),
+            lambda s: setattr(s['Nodes'].items[0], '_deleted', True),
+            lambda s: setattr(s['Tree'], 'columns', Columns(s['Tree'])),
+            lambda s: s['Views'].items.__setitem__(0, Rows(s['Tree'])),
         ]
         for index, mutate in enumerate(mutations):
             with self.subTest(index=index):
                 s = self.state(); mutate(s)
-                with self.assertRaises(BSLError):
+                boundary = {7: 'ValueTree provenance changed',
+                            8: 'foreign ValueTree row',
+                            13: 'ValueTree provenance changed'}
+                expected = (self.assertRaisesRegex(BoundaryViolation, boundary[index])
+                            if index in boundary else self.assertRaises(BSLError))
+                with expected:
                     self.observe()
 
     def test_action_success_and_error_remain_distinct(self):
