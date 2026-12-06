@@ -22,7 +22,7 @@ from .direct_errors import handled_error, parsed_source_lines, reraise_handled
 from .direct_resources import bounded_array
 from .direct_structure import _DirectStructure, new_structure
 from . import direct_slot_adapters as slots
-from yadinassi.execution.direct.python_direct_names import CHARS_ALIASES, NAMES as SYSTEM_NAMES
+from yadinassi.execution.direct.python_direct_names import CHARS_ALIASES, DIRECT_FIELD_NAMES, NAMES as SYSTEM_NAMES
 from yadinassi.types.errors import BSLRuntimeError
 from .direct_live_state import UNSET, missing, source_reference, host_reference as live_host_reference, _ForwardReference
 from .direct_boundaries import BoundaryViolation, _MISSING as _SERVICE_MISSING
@@ -194,6 +194,7 @@ class Emit:
         self.ordinary_constructors={}
         self.constructor_bindings={}
         self.direct_constructor_registry=None
+        self.plain_static_names=False
         self.tree_constructors=()
         self.host_extensions=False
         self.embedded_factory_methods=False
@@ -329,7 +330,10 @@ class Emit:
                 if key in SYSTEM_NAMES and not self.owned:
                     if key in CHARS_ALIASES:
                         return call(attr(name('_C'),'character_namespace'),literal(key))
-                    return self.opaque(SYSTEM_NAMES[key])
+                    node = self.opaque(SYSTEM_NAMES[key])
+                    if self.plain_static_names and key in DIRECT_FIELD_NAMES:
+                        node.bsl_direct_field_namespace = True
+                    return node
             return self.var(x.name)
         if type(x) is b.Group:return self.expr(x.expression,want_value)
         if type(x) is b.Await:
@@ -586,9 +590,10 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         compiler.ordinary_constructors=ORDINARY_CONSTRUCTORS
         compiler.tree_constructors=CONSTRUCTOR_NAMES
         if (compiler.plain_calls and not owned and not source_dispatch
-                and not configuration_dispatch and vm._family_owner is vm
-                and constructor_profile is vm._builtin_types):
-            compiler.direct_constructor_registry = vm.types
+                and not configuration_dispatch and vm._family_owner is vm):
+            compiler.plain_static_names = True
+            if constructor_profile is vm._builtin_types:
+                compiler.direct_constructor_registry = vm.types
 
     compiler.reference_services={key for key,module in getattr(vm,'_direct_routine_modules',{}).items()
                                  if module.signatures[key][3]}

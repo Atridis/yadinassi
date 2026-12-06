@@ -34,8 +34,12 @@ def index_assignment(emit, target, value):
 
 
 def field(emit, node):
-    emit.uses_property_receiver = True
-    receiver = call('_PropertyReceiver', name('_C'), emit.expr(node.object))
+    receiver = emit.expr(node.object)
+    # Only the resolved language singleton is direct; a variable with the
+    # same spelling, a write and a checked context keep their own behavior.
+    if not getattr(receiver, 'bsl_direct_field_namespace', False):
+        emit.uses_property_receiver = True
+        receiver = call('_PropertyReceiver', name('_C'), receiver)
     return p.Subscript(value=receiver, slice=literal(node.name), ctx=p.Load())
 
 

@@ -24,6 +24,44 @@ class DirectSystemNamesTests(unittest.TestCase):
         self.assertEqual(vm.variables['s'], 3)
         self.assertEqual(vm.variables['n'], 1)
 
+    def test_direct_static_field_subscriptions(self):
+        expressions = (
+            ('JSONLineBreak', 'None'),
+            ('ПереносСтрокJSON', 'Нет'),
+            ('SearchDirection', 'FromEnd'),
+            ('RoundMode', 'Round15as10'),
+            ('PositionInStream', 'Begin'),
+            ('TextEncoding', 'UTF8'),
+        )
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        for namespace, member in expressions:
+            with self.subTest(namespace=namespace):
+                plan = vm.prepare(f'{namespace}.{member}')
+                self.assertNotIn('_PropertyReceiver', plan._plan.generated_source)
+                self.assertIs(vm.execute_prepared(plan), NAMES[namespace.casefold()][member])
+        with self.assertRaises(BSLRuntimeError):
+            vm.execute('JSONLineBreak.__class__')
+
+    def test_static_subscription_does_not_rebind_shadows_or_writes(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('Var JSONLineBreak; JSONLineBreak = New Structure("None", 7); JSONLineBreak.None')
+        self.assertEqual(vm.execute_prepared(plan), 7)
+        self.assertIn('_PropertyReceiver', plan._plan.generated_source)
+        vm.output = lambda value: self.fail('read-only write evaluated its RHS')
+        with self.assertRaises(BSLRuntimeError):
+            vm.execute('Function Side() Message("effect"); Return 1; EndFunction '
+                       'ПереносСтрокJSON.Нет = Side();')
+        for source, error in (('XMLSpace.Preserve', BoundaryViolation),
+                              ('XMLValidationType.None', BoundaryViolation),
+                              ('XMLStringProcessing.None', BSLRuntimeError)):
+            with self.subTest(source=source), self.assertRaises(error):
+                vm.execute(source)
+        extension = Interpreter(allow_extensions=True)
+        self.addCleanup(extension.close)
+        self.assertIn('_PropertyReceiver', extension.prepare('JSONLineBreak.None')._plan.generated_source)
+
     def test_known_iterators_and_public_index(self):
         vm = Interpreter()
         vm.execute('N=0; For Each V In SearchDirection Do N=N+1; EndDo; T=Chars["Таб"];')

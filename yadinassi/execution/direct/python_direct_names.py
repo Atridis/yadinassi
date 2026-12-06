@@ -69,6 +69,14 @@ NAMES = MappingProxyType({
     )
     for alias in aliases
 })
+# In standalone BSL these namespaces implement their public property
+# subscription directly. Character names retain their own binding rule;
+# XML forms/processing and unported XML namespaces have different contracts.
+_NON_SUBSCRIPT_FIELDS = frozenset(map(id, (
+    CHARS, XML_FORMS, XML_STRING_PROCESSING, XML_SPACES, XML_VALIDATION_TYPES,
+)))
+DIRECT_FIELD_NAMES = frozenset(key for key, value in NAMES.items()
+                               if id(value) not in _NON_SUBSCRIPT_FIELDS)
 VALUES = tuple(NAMES.values())
 # VALUES retains these immutable singletons, so their identities cannot be reused.
 VALUE_IDS = frozenset(map(id, VALUES))
