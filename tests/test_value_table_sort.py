@@ -107,6 +107,24 @@ class NativeSortTests(unittest.TestCase):
             with self.subTest(dataset=dataset, order=order, comparator=comparator):
                 observe_native_case(self, self.vm, case)
 
+    def test_stable_text_order_on_historical_bsl_input(self):
+        # Separate stable product contract from exact native tie permutations.
+        # IDs 2 and 3 of the boundary probe are emoji; the other three keys
+        # have the same strict order in both captured native builds.
+        cases = [case for case in NATIVE_CASES if case[:3] in ADVISORY_ORDER_CASES]
+        expected = {
+            ('locale', 'Key'): [14, 15, 6, 7, 9, 8, 10, 11, 12, 13, 2, 4, 3, 5, 1, 17, 16],
+            ('locale', 'Key Desc'): [16, 1, 17, 3, 5, 2, 4, 13, 12, 11, 10, 8, 6, 7, 9, 15, 14],
+            ('utf16-boundary', 'Key'): [1, 4, 5],
+            ('utf16-boundary', 'Key Desc'): [5, 4, 1],
+        }
+        for case in cases:
+            with self.subTest(case=case[:3]):
+                actual = observe_native_case(self, self.vm, case)
+                if case[0] == 'utf16-boundary':
+                    actual = [identifier for identifier in actual if identifier not in (2, 3)]
+                self.assertEqual(actual, expected[case[:2]])
+
     def test_pinned_dataset_and_license_are_exact(self):
         data_dir = ROOT / 'yadinassi/data'
         data = (data_dir / sort_collation.TABLE_NAME).read_bytes()
@@ -241,7 +259,8 @@ class NativeSortTests(unittest.TestCase):
                    'x' * 4097, 'a\u0301')
         table = table_for(*strings)
         table.sort('Key')
-        self.assertEqual([row.get_member('Key') for row in table.rows], sorted(strings))
+        self.assertEqual([row.get_member('Key') for row in table.rows],
+                         [strings[i] for i in (8, 1, 3, 7, 0, 6, 4, 2, 5)])
         large, small = D('1e5000'), D('-1e5000')
         table = table_for(large, D(0), small)
         rows = list(table.rows)
@@ -294,13 +313,22 @@ class NativeSortTests(unittest.TestCase):
         for row, value in zip(original, values):
             self.assertIs(row.get_member('Key'), value)
 
-    def test_lightweight_sort_preserves_trailing_spaces(self):
-        table = table_for('a', 'a' + ' ' * 4096)
-        short, long = table.rows
-        table.sort('Key Desc')
-        self.assertEqual(table.rows,[long, short])
-        table.sort('Key Asc')
-        self.assertEqual(table.rows,[short, long])
+    def test_lightweight_sort_preserves_trailing_space_ties_and_original_values(self):
+        short_value, long_value = 'a', 'A' + ' ' * 4096
+        for order in ('Key Asc', 'Key Desc'):
+            for values in ((short_value, long_value), (long_value, short_value)):
+                table = table_for(*values)
+                before = list(table.rows)
+                table.sort(order)
+                self.assertEqual(list(map(id, table.rows)), list(map(id, before)))
+                self.assertEqual([row.get_member('Key') for row in table.rows], list(values))
+
+    def test_sort_key_preserves_distinct_primary_prefixes(self):
+        keys = ['a\0', 'á', 'a', 'a\0\0', '\ue000', '\U0010ffff', '𐀀']
+        table = table_for(*keys)
+        table.sort('Key')
+        self.assertEqual([row.get_member('Key') for row in table.rows],
+                         [keys[i] for i in (2, 1, 0, 3, 6, 4, 5)])
 
     def test_all_columns_validate_before_any_mutation(self):
         class Opaque:
@@ -335,8 +363,8 @@ class DirectScalarSortTests(unittest.TestCase):
                   'True', '"A"', '-1', '1.0', 'False', 'Date(2023,1,1)',
                   '"a"', '"á"')
         for direction, expected in (
-                ('Asc', [4, 2, 9, 5, 7, 1, 8, 6, 0, 11, 12, 10, 3]),
-                ('Desc', [3, 10, 12, 0, 11, 6, 1, 8, 7, 5, 9, 2, 4])):
+                ('Asc', [4, 2, 9, 5, 7, 1, 8, 0, 6, 11, 12, 10, 3]),
+                ('Desc', [3, 10, 12, 0, 6, 11, 1, 8, 7, 5, 9, 2, 4])):
             with self.subTest(direction=direction):
                 vm = Interpreter()
                 self.addCleanup(vm.close)

@@ -76,6 +76,22 @@ class AssociativeOrderTests(unittest.TestCase):
         with self.assertRaises(ValueError):signature(bad)
 
 
+
+def sort_record(order):
+    return (b'\n  Status={"S","ok"}\n  Order=['
+            + b'; '.join(b'{"N",%d}' % i for i in order)
+            + b']\n  FirstIndex={"N",%d}' % order.index(1)
+            + b'\n  FirstID={"N",1}\n  SameRow={"B",1}\n')
+
+
+_STABLE_SORT_ORDERS = {
+    591: (14, 15, 6, 7, 9, 8, 10, 11, 12, 13, 2, 4, 3, 5, 1, 17, 16),
+    592: (16, 1, 17, 3, 5, 2, 4, 13, 12, 11, 10, 8, 6, 7, 9, 15, 14),
+    636: (1, 4, 2, 3, 5),
+    637: (5, 3, 2, 4, 1),
+}
+
+
 class BoundProfileTests(unittest.TestCase):
     def records(self):
         from tests.test_native_1c_map_contract import records
@@ -86,8 +102,12 @@ class BoundProfileTests(unittest.TestCase):
         for ordinal,label in relation._CHECKS_EXTRA.items():rows[ordinal-1]=(label,b'true')
         pairs=((string('First'),scalar('N',b'1')),(string('Second'),scalar('U')))
         for ordinal,label in relation._PINNED_EXTRA.items():
-            payload=(extract_payload(NATIVE_SUFFIX,label).encode('utf-8')
-                     if label in relation.DESCRIPTOR_HISTORY_LABELS else mapping(pairs,STRUCTURE))
+            if ordinal in _STABLE_SORT_ORDERS:
+                payload = sort_record(_STABLE_SORT_ORDERS[ordinal])
+            elif label in relation.DESCRIPTOR_HISTORY_LABELS:
+                payload = extract_payload(NATIVE_SUFFIX, label).encode('utf-8')
+            else:
+                payload = mapping(pairs, STRUCTURE)
             rows[ordinal-1]=(label,payload)
         return rows
     def compare(self,left,right=None,source=None):
@@ -104,6 +124,31 @@ class BoundProfileTests(unittest.TestCase):
         self.assertEqual(result['profile'],'associative-order-v2')
         self.assertEqual(result['byte_equal_records'],1021)
         self.assertEqual(result['accepted_labels'],['internal.structure.order-ab.payload','internal.structure.order-ab.roundtrip.payload'])
+    def test_sort_variances_do_not_hide_bad_order_or_identity(self):
+        runtime = self.records()
+        native = list(runtime)
+        for ordinal, order in {
+            591: (14, 15, 6, 7, 9, 8, 10, 11, 12, 13, 2, 4, 5, 3, 1, 17, 16),
+            636: (3, 1, 4, 5, 2),
+        }.items():
+            native[ordinal - 1] = (native[ordinal - 1][0], sort_record(order))
+        result = self.compare(native, runtime)
+        self.assertEqual(result['status'], 'equivalent', result)
+        self.assertEqual(result['accepted_labels'],
+                         ['table.ops.sort.locale-asc', 'table.ops.sort.utf16-boundary-asc'])
+        for ordinal, payload in (
+            (591, native[590][1]),  # valid native tie permutation is not stable
+            (591, sort_record((15, 14, *_STABLE_SORT_ORDERS[591][2:]))),
+            (636, sort_record((1, 5, 2, 3, 4))),
+            (636, sort_record((1, 4, 2, 2, 5))),
+            (636, runtime[635][1].replace(b'FirstIndex={"N",0}', b'FirstIndex={"N",1}')),
+            (636, runtime[635][1].replace(b'SameRow={"B",1}', b'SameRow={"B",0}')),
+        ):
+            with self.subTest(ordinal=ordinal, payload=payload):
+                changed = list(runtime)
+                changed[ordinal - 1] = (changed[ordinal - 1][0], payload)
+                self.assertEqual(self.compare(native, changed)['reason'], 'ineligible_difference')
+
     def test_source_unknown_field_record_moves_and_content_changes_reject(self):
         rows=self.records()
         self.assertEqual(self.compare(rows,source='0'*64)['reason'],'source_mismatch')

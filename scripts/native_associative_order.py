@@ -1,7 +1,7 @@
 """Lossless payload comparison; callers explicitly choose allowed codec fields.
 
-Only pair order in the four associative container types is ignored. No output
-rewriting, global string decoding, runtime decoder, or inferred object identity.
+Allow named associative pair permutations and enforce the stable ValueTable
+contract on four measured records. No output rewriting or runtime decoder.
 The historical typed-map-order-v1 profile remains unchanged.
 """
 # The native host injects its securely fresh-loaded grammar before exec.
@@ -54,6 +54,48 @@ HISTORICAL_PAYLOAD_LABELS = frozenset(
 )
 
 
+
+# Use fixture IDs, not the runtime sorter, to verify the approved stable order.
+# At most two emoji IDs are omitted from the *comparison of ranks*, never from
+# the completeness, type, first-index, or identity checks on either output.
+_SORT_FIELDS = {
+    'table.ops.sort.locale-asc': (17, ((14,), (15,), (6, 7, 9), (8,),
+        (10,), (11,), (12,), (13,), (2, 4), (3, 5), (1, 17), (16,)), ()),
+    'table.ops.sort.locale-desc': (17, ((16,), (1, 17), (3, 5), (2, 4),
+        (13,), (12,), (11,), (10,), (8,), (6, 7, 9), (15,), (14,)), ()),
+    'table.ops.sort.utf16-boundary-asc': (5, ((1,), (4,), (5,)), (2, 3)),
+    'table.ops.sort.utf16-boundary-desc': (5, ((5,), (4,), (1,)), (2, 3)),
+}
+
+
+def stable_sort_record(label, native, actual):
+    size, groups, emoji = _SORT_FIELDS[label]
+    expected = tuple(identifier for group in groups for identifier in group)
+    ranks = {identifier: rank for rank, group in enumerate(groups) for identifier in group}
+    prefix = b'\n  Status={"S","ok"}\n  Order=['
+    suffix = b'\n  FirstID={"N",1}\n  SameRow={"B",1}\n'
+    for payload, stable in ((native, False), (actual, True)):
+        if not payload.startswith(prefix) or not payload.endswith(suffix):
+            return False
+        items, separator, first_index = payload[len(prefix):-len(suffix)].partition(b']\n  FirstIndex=')
+        if not separator:
+            return False
+        entries = {b'{"N",%d}' % identifier: identifier for identifier in range(1, size + 1)}
+        try:
+            order = [entries[entry] for entry in items.split(b'; ')]
+        except KeyError:
+            return False
+        if len(order) != size or len(set(order)) != size or first_index != b'{"N",%d}' % order.index(1):
+            return False
+        ranked = tuple(identifier for identifier in order if identifier not in emoji)
+        if stable:
+            if ranked != expected:
+                return False
+        elif any(ranks[a] > ranks[b] for a, b in zip(ranked, ranked[1:])):
+            return False
+    return True
+
+
 def compare_historical_collections(native, actual, source):
     from scripts.native_historical_replay import (
         git_blob, HISTORICAL_COLLECTIONS_BLOB, HISTORICAL_COLLECTIONS_OUTPUT_BLOB,
@@ -78,9 +120,14 @@ def compare_historical_collections(native, actual, source):
                     raise ValueError('typed_difference')
                 if a[1] != b[1]:
                     accepted.append(a[0])
+            elif a[0] in _SORT_FIELDS:
+                if not stable_sort_record(a[0], a[2], b[2]):
+                    raise ValueError('ineligible_difference')
+                if a[1] != b[1]:
+                    accepted.append(a[0])
             elif a[1] != b[1]:
                 raise ValueError('ineligible_difference')
-        if not HISTORICAL_PAYLOAD_LABELS.issubset({a[0] for a in left}):
+        if not (HISTORICAL_PAYLOAD_LABELS | _SORT_FIELDS.keys()).issubset({a[0] for a in left}):
             raise ValueError('record_mismatch')
         result.update(status='equivalent', accepted_labels=accepted)
     except (grammar._Reject, ValueError, TypeError) as error:
@@ -192,7 +239,7 @@ PROFILE = 'associative-order-v2'
 SOURCE_SHA256 = grammar.SOURCE_SHA256
 RECORD_COUNT = grammar.RECORD_COUNT
 REASONS = grammar.REASONS
-ELIGIBLE_LABELS = tuple(sorted(HISTORICAL_PAYLOAD_LABELS | DESCRIPTOR_HISTORY_LABELS))
+ELIGIBLE_LABELS = tuple(sorted(HISTORICAL_PAYLOAD_LABELS | DESCRIPTOR_HISTORY_LABELS | _SORT_FIELDS.keys()))
 _CHECKS_EXTRA = {296: 'internal.structure.order-ab.roundtrip.type',
                  297: 'internal.structure.order-ab.roundtrip.count',
                  300: 'internal.structure.order-ba.roundtrip.type',
@@ -201,6 +248,8 @@ _PINNED_EXTRA = {295: 'internal.structure.order-ab.payload',
                  298: 'internal.structure.order-ab.roundtrip.payload',
                  299: 'internal.structure.order-ba.payload',
                  302: 'internal.structure.order-ba.roundtrip.payload'}
+_SORT_ORDINALS = dict(zip((591, 592, 636, 637), _SORT_FIELDS))
+_PINNED_EXTRA.update(_SORT_ORDINALS)
 _PINNED_EXTRA.update({822 + index: 'table.descriptor-key.codec-' + kind + '-' + variant
                      for index, (variant, kind) in enumerate(
                          (variant, kind) for variant in ('single', 'unequal', 'duplicate-equal')
@@ -211,7 +260,7 @@ def compare_collections(native, actual, source_sha256):
     """Source-bound full-run relation; original output hashes stay caller-owned.
 
     v1 remains separate. This v2 adds only the named Structure codec records and
-    descriptor codec-write fields, not arbitrary string or XML normalization.
+    descriptor codec-write fields and the four named sort records.
     """
     result = {'status': 'rejected', 'profile': PROFILE, 'records': 0,
               'byte_equal_records': 0, 'accepted_labels': [], 'reason': 'none'}
@@ -251,6 +300,10 @@ def compare_collections(native, actual, source_sha256):
                     raise grammar._Reject('unsupported_payload')
                 if x != y:
                     raise grammar._Reject('typed_difference')
+                seen.add(label)
+            elif label in _SORT_FIELDS:
+                if not stable_sort_record(label, a[2], b[2]):
+                    raise grammar._Reject('ineligible_difference')
                 seen.add(label)
             elif a[1] != b[1]:
                 raise grammar._Reject('ineligible_difference')

@@ -148,6 +148,15 @@ def _registry_owned_entries(registry, owner):
     return entries if state[1]() is owner and type(entries) is dict else None
 
 
+def _registered_row(registry, owner, row, _states=_ROW_REGISTRY_STATE, _ref=ref):
+    # One private identity lookup, without dispatching to registry or row hooks.
+    state = _states.get(id(registry))
+    if state is None or state[3] or state[0]() is not registry or state[1]() is not owner:
+        return False
+    saved = state[2].get(id(row))
+    return type(saved) is _ref and saved() is row
+
+
 def _registry_matches_graph(registry, owner, seen):
     # The synchronous caller holds every traversed row alive. Admit the registry
     # again after the graph walk, then consume only private exact id/weakref
@@ -924,19 +933,16 @@ class BSLValueTreeRowCollection(BSLObject):
         if target is not None:
             return BSLValueTreeRowCollection.get(target, index)
         self._live()
-        return self.items[_position(index, len(self.items))]
-
-    _bsl_value_count = _bsl_proc_count = count
-    get_index = get
-
-    def _bsl_value_get(self, index):
-        row = BSLValueTreeRowCollection.get(self, index)
-        if type(row) is not BSLValueTreeRow or row.tree is not self.tree:
+        row = self.items[_position(index, len(self.items))]
+        if (type(row) is not BSLValueTreeRow or row.tree is not self.tree
+                or row.collection is not self or row._deleted is not False
+                or not _registered_row(self.tree._all_rows, self.tree, row)):
             from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
-            raise BoundaryViolation('foreign ValueTree row')
+            raise BoundaryViolation('foreign or detached ValueTree row')
         return row
 
-    _bsl_proc_get = _bsl_value_get
+    _bsl_value_count = _bsl_proc_count = count
+    get_index = _bsl_value_get = _bsl_proc_get = get
 
     def set_index(self, index, value):
         raise ValueError("Строки дерева недоступны для замены")

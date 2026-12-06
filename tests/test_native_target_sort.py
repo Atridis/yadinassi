@@ -114,16 +114,13 @@ def input_ids(size, insertion):
 
 
 
-# Independent expected weights for the fixture's actual labels. Non-Russian
-# labels retain their Python order; Russian case variants share a weight.
-_EXPECTED_KEY_ORDER = (' ', '!', 'A', 'a', 'a ', 'a-1', 'a1', 'a10',
-                       'a2', 'á', 'е', 'ё', 'я', '😀')
+# The ranks above describe ties and distinct keys independently of the sorter.
+# Use input order for ties, not the historical native tie permutations.
+_FIXTURE_RANK = dict(zip(KEYS, RANKS))
 
 
 def fixture_key(label):
-    if label in ('Е', 'Ё', 'Я'):
-        label = label.lower()
-    return _EXPECTED_KEY_ORDER.index(label)
+    return _FIXTURE_RANK[label]
 
 
 def python_order(size, insertion, mode):
@@ -355,7 +352,8 @@ class NativeTargetSortTests(unittest.TestCase):
         values = ['中', 'a\t', '😂', 'a😀', '😁a', '\ue000x', '\ud800', 'x' * 4097]
         table = table_for(values)
         table.sort('Key')
-        self.assertEqual([row.get_member('Key') for row in table.rows], sorted(values))
+        self.assertEqual([row.get_member('Key') for row in table.rows],
+                         [values[i] for i in (1, 3, 7, 0, 6, 4, 2, 5)])
 
     def test_rejected_secondary_key_does_not_publish_partial_sort(self):
         table, original = probe_table(18, 'forward')

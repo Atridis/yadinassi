@@ -133,7 +133,8 @@ class PlainTableStorageTests(unittest.TestCase):
             sorted_values = [row.get_value('Name') for row in rows]
             self.assertEqual([v for v in sorted_values if v in russian], russian)
             self.assertEqual([v for v in sorted_values if v not in russian],
-                             sorted(['A', 'a', 'á', 'ѐ', '😀'], reverse=descending))
+                             (['A', 'a', 'á', 'ѐ', '😀'] if not descending
+                              else ['😀', 'ѐ', 'á', 'A', 'a']))
             for row in rows:
                 self.assertIs(row, original[row.get_value('Name')])
 

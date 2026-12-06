@@ -101,7 +101,12 @@ class AssociativeHostTests(unittest.TestCase):
             relation = full.associative_contract()
         self.assertEqual(relation.SOURCE_SHA256, full.COLLECTIONS_SOURCE_SHA256)
         self.assertIsNot(relation.grammar, poison)
-        self.assertEqual(len(relation.ELIGIBLE_LABELS), 18)
+        self.assertEqual(len(relation.ELIGIBLE_LABELS), 22)
+        self.assertEqual(
+            {label for label in relation.ELIGIBLE_LABELS if label.startswith('table.ops.sort.')},
+            {'table.ops.sort.locale-asc', 'table.ops.sort.locale-desc',
+             'table.ops.sort.utf16-boundary-asc', 'table.ops.sort.utf16-boundary-desc'},
+        )
 
     def test_raw_metadata_or_profile_claim_tamper_rejects(self):
         original, _ = self.compare()

@@ -1,10 +1,18 @@
 # Lightweight Table sorting and historic order
 
-The lightweight string key orders the 33 Russian letters alphabetically
-(`Е`, `Ё`, `Ж`) and treats their uppercase and lowercase forms as equivalent.
-Other characters are unchanged in the key; this is not a locale collation.
-Equal keys retain input order. Single-column sorting passes its key function
-directly to Python's `sorted` and replaces the rows only after success.
+ValueTable uses a single stable sort on all platforms. Its text key orders
+the 33 Russian letters alphabetically (`Е`, `Ё`, `Ж`), ignores case for
+Russian and Latin letters and treats trailing ASCII spaces as ties on
+nonblank keys. Canonically accented Latin characters sort with their base
+letters, with accents used to break ties between different spellings. BMP
+private-use characters follow assigned supplementary characters. This is
+not a complete locale collation; emoji rank may differ from 1C.
+
+Rows equal on all requested columns retain input order in either direction.
+An explicit secondary column still breaks ties. Single-column sorting
+passes its key to Python's `sorted` and replaces rows only after success.
+The key does not change row values, BSL string equality or relational
+operators.
 
 Blocking `test_native_target_sort` checks all 96 Python orders, record/cell/owner
 and metadata preservation, numeric ordering and callback rejection. The readonly
@@ -23,7 +31,16 @@ difference at low priority; it does not suppress other failing tests.
 
 For the strict oracle use
 `python -m unittest tests.compatibility_native_table_sort -v`.
-It remains red on historical mismatches. Runtime and fixtures are unchanged.
+It still reports exact historical mismatches; reference bytes are unchanged.
+
+The authenticated Collections replay applies the stable policy only to its
+four named ValueTable sort observations. It requires every original row
+ID exactly once, success and preserved row identity, and checks the stated
+position of the first input row against the output. Distinct observed keys
+must have the measured rank on both sides; yadinassi must additionally
+preserve the original order of ties. The two emoji IDs in the boundary
+probe may move, but the other three IDs must retain their measured order.
+All other observations still use their existing comparison rules.
 
 ## New Latin diacritics capture (not an oracle yet)
 

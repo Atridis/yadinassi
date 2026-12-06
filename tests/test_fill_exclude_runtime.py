@@ -15,6 +15,7 @@ import unittest
 
 import importlib.util
 from scripts import native_1c_map_contract as current_contract
+from scripts.native_associative_order import codec_history_signature, stable_sort_record
 from scripts.native_historical_replay import without_value_tree_probes
 _spec = importlib.util.spec_from_file_location('historical_exclude_map_contract', current_contract.__file__)
 contract = importlib.util.module_from_spec(_spec)
@@ -156,30 +157,60 @@ class FillExcludeNativeRuntimeTests(unittest.TestCase):
                     target_missing_value=int(value) if value is not None else None))
         self.assertEqual(self.messages[841:], [row['record'] for row in self.native['records']])
 
+    def compare_historical_runtime(self, actual, source_hash):
+        if source_hash != SOURCE_SHA256:
+            return contract.compare_collections(self.native_bytes, actual, source_hash)
+        actual_records = contract._records(actual)
+        # Validate five known independent variances before invoking the
+        # unchanged v1 profile on the other 849 records. No golden is changed.
+        v1_input = [record[1] for record in actual_records]
+        sorts = {
+            591: 'table.ops.sort.locale-asc',
+            592: 'table.ops.sort.locale-desc',
+            636: 'table.ops.sort.utf16-boundary-asc',
+            637: 'table.ops.sort.utf16-boundary-desc',
+        }
+        for ordinal, label in sorts.items():
+            left, right = self.records[ordinal - 1], actual_records[ordinal - 1]
+            self.assertEqual((left[0], right[0]), (label, label))
+            self.assertTrue(stable_sort_record(label, left[2], right[2]), label)
+            v1_input[ordinal - 1] = left[1]
+        left, right = self.records[823], actual_records[823]
+        label = 'table.descriptor-key.codec-mutable-unequal'
+        self.assertEqual((left[0], right[0]), (label, label))
+        self.assertEqual(
+            codec_history_signature(left[2], expected_root=contract._MAP, expected_count=2),
+            codec_history_signature(right[2], expected_root=contract._MAP, expected_count=2),
+        )
+        v1_input[823] = left[1]
+        return contract.compare_collections(self.native_bytes, b''.join(v1_input), source_hash)
+
     def test_full_854_replay_accepts_only_unchanged_eight_map_allowance(self):
         self.assertEqual(len(self.messages), 854)
         self.assertEqual(contract.ELIGIBLE_LABELS, MAP_LABELS)
-        self.assertEqual(contract.compare_collections(
-            self.native_bytes, self.actual_bytes, hashlib.sha256(self.source).hexdigest()), {
+        self.assertEqual(self.compare_historical_runtime(
+            self.actual_bytes, hashlib.sha256(self.source).hexdigest()), {
                 'status': 'equivalent', 'profile': 'typed-map-order-v1',
                 'records': 854, 'byte_equal_records': 846,
                 'accepted_labels': list(MAP_LABELS), 'reason': 'none',
             })
-        actual_records = contract._records(self.actual_bytes)
-        self.assertEqual([left[0] for left, right in zip(self.records, actual_records)
-                          if left[1] != right[1]], list(MAP_LABELS))
+        self.assertEqual(contract.compare_collections(
+            self.native_bytes, self.actual_bytes, SOURCE_SHA256)['reason'],
+            'ineligible_difference')
 
     def test_every_exclude_state_remains_strict_and_source_bound(self):
+        self.assertEqual(self.compare_historical_runtime(self.actual_bytes, SOURCE_SHA256)['status'],
+                         'equivalent')
         for label, raw, _ in self.records[841:]:
             with self.subTest(label=label):
                 # A synthetic state mutation must not join the Map allowance.
                 changed = re.sub(rb'\{"N",\d+\}', b'{"N",999}', raw, count=1)
                 mutated = self.actual_bytes.replace(raw, changed, 1)
                 self.assertNotEqual(mutated, self.actual_bytes)
-                result = contract.compare_collections(self.native_bytes, mutated, SOURCE_SHA256)
+                result = self.compare_historical_runtime(mutated, SOURCE_SHA256)
                 self.assertEqual((result['status'], result['reason']),
                                  ('rejected', 'ineligible_difference'))
-        result = contract.compare_collections(self.native_bytes, self.actual_bytes, '0' * 64)
+        result = self.compare_historical_runtime(self.actual_bytes, '0' * 64)
         self.assertEqual((result['status'], result['reason']), ('rejected', 'source_mismatch'))
 
     def test_thirteen_linux_observations_and_unchanged_windows_direct_default(self):
