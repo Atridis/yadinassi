@@ -529,6 +529,10 @@ def property_receiver(context, value, *, write=False, key=None, embedded=False):
         if kind is BSLInformationRegisters:
             return _StandaloneManagerField(context, value, write=write)
         return _VerifiedDatabaseFields(context, value, key if write else None)
+    if id(kind) in _REGISTER_TYPES:
+        from yadinassi.execution.direct.python_direct_configuration_sqlite import SQLiteReadRoutine
+        if type(context) is SQLiteReadRoutine and context._register_access(value):
+            return _VerifiedDatabaseFields(context, value, key if write else None)
     if ((kind is BSLCatalogSelection or kind is BSLDocumentSelection)
             and getattr(context, '_known_method_db', False) and context.policy is None):
         if write:

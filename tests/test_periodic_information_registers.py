@@ -201,26 +201,8 @@ class PeriodicRegisterTests(unittest.TestCase):
 
 class PeriodicConfigurationRuntimeTests(unittest.TestCase):
     def test_explicit_module_runtime_and_v9_query_share_validated_schema(self):
-        from test_register_configuration_runtime import combined_files
-        from yadinassi.configuration.configuration_modules import MODULE_RUNTIME
-        from yadinassi.configuration.configuration_runtime import ConfigurationApplication
-        files=combined_files()
-        files['InformationRegisters/Prices.xml']=files['InformationRegisters/Prices.xml'].replace(b'Nonperiodical',b'Day')
-        config=import_configuration(files,numbering_policy='decimal_v1',module_runtime=MODULE_RUNTIME)
-        with tempfile.TemporaryDirectory() as folder:
-            context=SQLiteDBContext.create(Path(folder)/'app.sqlite',config)
-            try:
-                self.assertEqual(context.backend.storage_version,9)
-                out=[];app=ConfigurationApplication.from_database(context,output=out.append)
-                app.interpreter.execute('R=InformationRegisters.Prices.CreateRecordManager();'
-                    'R.Period=Date(2024,1,2,12,0,0);R.Item="A";R.Region="North";'
-                    'R.Price=Tools.Double(5);R.Enabled=True;R.Write();'
-                    'Q=New Query("SELECT Price FROM InformationRegister.Prices.SliceLast(&At)");'
-                    'Q.SetParameter("At",Date(2024,1,2));'
-                    'S=Q.Execute().Select();S.Next();Message(S.Price);')
-                self.assertEqual(out,['10'])
-                self.assertEqual(context.backend.export_configuration(),files)
-            finally:context.close()
+        from test_register_configuration_runtime import check_register_cli, register_cli_fixture
+        check_register_cli(self, register_cli_fixture(periodic=True), 9)
 
     def test_module_canonical_import_rejects_forged_periodicity(self):
         from test_register_configuration_runtime import combined_files

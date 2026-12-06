@@ -1,10 +1,14 @@
 """Integration of explicit module execution with owned v8 register schemas."""
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from yadinassi import BSLRuntimeError
+from yadinassi.cli import main
 from yadinassi.configuration.configuration_modules import MODULE_RUNTIME
 from yadinassi.configuration.configuration_runtime import ConfigurationApplication
 from yadinassi.configuration.configuration_xml import import_configuration
@@ -22,26 +26,74 @@ def combined_files():
     return files
 
 
+def register_cli_fixture(*, periodic=False):
+    files = combined_files()
+    if periodic:
+        name = 'InformationRegisters/Prices.xml'
+        files[name] = files[name].replace(b'Nonperiodical', b'Day')
+    period = 'R.Period=Date(2024,1,2,12,0,0);' if periodic else ''
+    prepare = ('R=InformationRegisters.Prices.CreateRecordManager();' + period
+               + 'R.Item="A";R.Region="North";R.Price=Tools.Double(5);R.Enabled=True;')
+    table = 'InformationRegister.Prices.SliceLast(&At)' if periodic else 'InformationRegister.Prices'
+    parameter = 'Q.SetParameter("At",Date(2024,1,2));' if periodic else ''
+    read = (f'Q=New Query("SELECT Price FROM {table}");' + parameter
+            + 'S=Q.Execute().Select();If S.Next() Then Message(S.Price); EndIf;')
+    module = ('Procedure Put() Export ' + prepare + 'R.Write();' + read + ' EndProcedure\n'
+              + 'Procedure ReadBack() Export ' + read + ' EndProcedure\n'
+              + 'Procedure DeleteRecord() Export ' + prepare + 'R.Delete(); EndProcedure\n'
+              + 'Function BorrowRecord() Export Return InformationRegisters.Prices.CreateRecordManager(); EndFunction')
+    modules = module_files([('RegisterActions', module, {})])
+    files['Configuration.xml'] = files['Configuration.xml'].replace(
+        b'</ChildObjects>', b'<CommonModule>RegisterActions</CommonModule></ChildObjects>')
+    files.update({k: v for k, v in modules.items() if k.startswith('CommonModules/')})
+    return files
+
+
+def check_register_cli(test, files, storage_version):
+    config = import_configuration(files, numbering_policy='decimal_v1', module_runtime=MODULE_RUNTIME)
+    test.assertEqual(len(config.information_registers), 1)
+    test.assertEqual(len(config.common_modules), 2)
+
+    def run(path, command):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = main(['--f', str(path), '--module-runtime', MODULE_RUNTIME, '-c', command])
+        return status, out.getvalue(), err.getvalue()
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'application.sqlite'
+        context = SQLiteDBContext.create(path, config)
+        try:
+            test.assertEqual(context.backend.storage_version, storage_version)
+            if storage_version == 8:
+                app = ConfigurationApplication.from_database(context)
+                try:
+                    test.assertTrue(app.start())
+                    with test.assertRaisesRegex(BSLRuntimeError, 'InformationRegisters'):
+                        app.execute('RegisterActions.Put();')
+                finally:
+                    app.close(force=True)
+        finally:
+            context.close()
+        test.assertEqual(run(path, 'RegisterActions.Put();'), (0, '10\n', ''))
+        if storage_version == 8:
+            status, stdout, stderr = run(path, 'RegisterActions.BorrowRecord();')
+            test.assertEqual((status, stdout), (1, ''))
+            test.assertIn('scalar modules', stderr)
+            status, stdout, stderr = run(path, 'RegisterActions.DeleteRecord();')
+            test.assertEqual((status, stdout), (1, ''))
+            test.assertIn('no standalone information register activation', stderr)
+        test.assertEqual(run(path, 'RegisterActions.ReadBack();'), (0, '10\n', ''))
+        context = SQLiteDBContext(path)
+        try:
+            test.assertEqual(context.backend.export_configuration(), files)
+        finally:
+            context.close()
+
+
 class RegisterConfigurationRuntimeTests(unittest.TestCase):
     def test_explicit_runtime_keeps_v8_records_and_query(self):
-        files = combined_files()
-        config = import_configuration(files, numbering_policy='decimal_v1', module_runtime=MODULE_RUNTIME)
-        self.assertEqual(len(config.information_registers), 1)
-        self.assertEqual(len(config.common_modules), 1)
-        with tempfile.TemporaryDirectory() as folder:
-            context = SQLiteDBContext.create(Path(folder) / 'application.sqlite', config)
-            try:
-                self.assertEqual(context.backend.storage_version, 8)
-                out = []
-                app = ConfigurationApplication.from_database(context, output=out.append)
-                app.interpreter.execute('R=InformationRegisters.Prices.CreateRecordManager();'
-                    'R.Item="A";R.Region="North";R.Price=Tools.Double(5);R.Enabled=True;R.Write();'
-                    'Q=New Query("SELECT Price FROM InformationRegister.Prices");'
-                    'S=Q.Execute().Select();S.Next();Message(S.Price);')
-                self.assertEqual(out, ['10'])
-                self.assertEqual(context.backend.export_configuration(), files)
-            finally:
-                context.close()
+        check_register_cli(self, register_cli_fixture(), 8)
 
     def test_runtime_rejects_register_schema_mismatch_and_closes_view(self):
         config = import_configuration(combined_files(), numbering_policy='decimal_v1', module_runtime=MODULE_RUNTIME)

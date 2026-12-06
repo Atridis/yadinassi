@@ -597,6 +597,10 @@ def install(app,owner,program,source_text=''):
     session_owner=owner is app._session_owner
     if (app._cli_database or app._client_sqlite) is not None and not session_owner:
         from .python_direct_configuration_sqlite import NAMES as sqlite_names
+    if (app._cli_database is not None and not session_owner and owner.execution_context == 'client'
+            and app.configuration.information_registers):
+        from .python_direct_configuration_sqlite import REGISTER_NAMES
+        sqlite_names += REGISTER_NAMES
     if session_owner:
         from .python_direct_configuration_sessions import NAMES
         external_names=NAMES

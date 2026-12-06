@@ -10,13 +10,27 @@ from yadinassi.types.values import HostFunction
 from yadinassi.types.values import BSLObject
 from yadinassi.db.catalog.catalog_backend import BackendError
 
-def _require_register(value):
+def _require_register(value, implementation=None):
     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
     from yadinassi.execution.direct.python_direct_database import _REGISTER_TYPES, _check_register_owner
-    from yadinassi.execution.direct.python_direct_transactions import _Owner, _ROOT_OWNER
+    from yadinassi.execution.direct.python_direct_transactions import _Owner, _ROOT_OWNER, _STORAGE_OWNER
 
     owner = _ROOT_OWNER.get()
     if type(owner) is not _Owner or id(type(value)) not in _REGISTER_TYPES:
+        # These two direct aliases are also used in the explicitly selected
+        # managed SQLite CLI. Reuse its live storage owner; do not install a
+        # standalone transaction owner for a configured routine.
+        if owner is None and (
+            (type(value) is BSLInformationRegisterManager
+             and implementation is BSLInformationRegisterManager.create_record_manager)
+            or (type(value) is BSLInformationRegisterRecordManager
+                and implementation is BSLInformationRegisterRecordManager.write)
+        ):
+            from yadinassi.execution.direct.python_direct_configuration_sqlite import SQLiteReadRoutine
+            context = _STORAGE_OWNER.get()
+            if type(context) is SQLiteReadRoutine and context._register_access(value):
+                context._catalog_owner(value)
+                return
         raise BoundaryViolation('no standalone information register activation')
     owner.check_origin()
     _check_register_owner(owner.vm, owner.information_registers, value)
@@ -35,7 +49,7 @@ def _register_slot(implementation):
 
 def _register_noargs(implementation):
     def call(value):
-        _require_register(value)
+        _require_register(value, implementation)
         return implementation(value)
     return call
 

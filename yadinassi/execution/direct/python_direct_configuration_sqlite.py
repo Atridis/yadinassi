@@ -1,8 +1,12 @@
-"""SQL reads and detached catalog buffers inside an owned common routine."""
+"""Owned configuration SQL reads, plus explicit CLI information-register writes."""
 from types import MethodType
 
 from yadinassi.db.catalog.catalogs import BSLCatalogs, BSLCatalogManager, BSLCatalogObject
 from yadinassi.db.catalog.catalog_types import BSLCatalogReference, BSLCatalogType
+from yadinassi.db.registers.information_registers import (
+    BSLInformationRegisters, BSLInformationRegisterManager, BSLInformationRegisterRecordManager,
+)
+from yadinassi.temporal.dates import date
 from yadinassi.db.query.queries import BSLQuery, BSLQueryResult, BSLQueryResultSelection
 from yadinassi.db.query.query_packages import BSLTempTablesManager, TEMP_TABLE_MANAGER_NAMES
 from yadinassi.execution.codegen.direct_boundaries import BoundaryContext, BoundaryViolation
@@ -16,12 +20,13 @@ from .python_direct_fill import resolve_fill
 from .python_direct_transactions import _STORAGE_OWNER
 
 NAMES = ('catalogs','справочники','metadata','метаданные')
+REGISTER_NAMES = ('informationregisters', 'регистрысведений')
 _QUERY = ('query','запрос')
 CONSTRUCTORS = _QUERY + TEMP_TABLE_MANAGER_NAMES
 
 _READERS = frozenset(map(id, (BSLCatalogs, BSLCatalogManager, BSLCatalogObject,
     BSLCatalogReference, BSLQuery, BSLQueryResult, BSLQueryResultSelection, BSLTempTablesManager)))
-# No persistence call is exposed on the editable in-memory catalog buffer.
+# The ordinary routine grants no writes, including for detached catalog buffers.
 _METHODS = {
     BSLCatalogs: ('__getitem__',),
     BSLCatalogManager: ('findbycode','найтипокоду','findbydescription','найтипонаименованию',
@@ -48,12 +53,17 @@ class SQLiteReadRoutine(ConfigurationBoundary, CatalogBoundary):
         # The command still checks the complete admitted scope at its normal
         # boundaries. Receiver operations use only the live database owner.
         self._verify_context = False
+        scope = self._command_scope
+        if (app._cli_database is not None and scope is not None
+                and scope.expected_state == 'running' and self._side == 'client'
+                and app.configuration.information_registers):
+            self._register_root = owner._information_registers
 
     def enter(self):
         super().enter()
         self._check_effect()
-        # Native methods acquire the admitted common module, not a standalone
-        # transaction owner. Durable writes still require a different boundary.
+        # Native methods acquire this admitted routine without acquiring
+        # standalone or explicit transaction ownership.
         self._storage_token = _STORAGE_OWNER.set(self)
         self._storage_activation = self
 
@@ -86,13 +96,19 @@ class SQLiteReadRoutine(ConfigurationBoundary, CatalogBoundary):
                 or self._catalogs._metadata is not self.owner._metadata._catalogs):
             raise BoundaryViolation('client configuration SQLite activation changed')
 
+    def _register_access(self, value):
+        return (self._register_root is not None and type(value) in (
+            BSLInformationRegisters, BSLInformationRegisterManager, BSLInformationRegisterRecordManager))
+
     def _catalog_owner(self,value,*,verify=True):
-        if id(type(value)) not in _READERS:
+        if id(type(value)) not in _READERS and not self._register_access(value):
             raise BoundaryViolation('unsupported client configuration database receiver')
         return super()._catalog_owner(value,verify=verify)
 
     def external_get(self,name):
         key = name.casefold()
+        if key in REGISTER_NAMES and self._register_root is not None:
+            return CatalogBoundary.external_get(self, key)
         if key in NAMES[:2]:
             self._check_effect()
             return self._catalogs
@@ -119,7 +135,7 @@ class SQLiteReadRoutine(ConfigurationBoundary, CatalogBoundary):
         return super().bind_declaration_call(value,name)
 
     def get_member(self,value,name):
-        if id(type(value)) in _READERS:
+        if id(type(value)) in _READERS or self._register_access(value):
             if name.startswith('_'):raise BoundaryViolation('private configuration database member')
             result=CatalogBoundary.get_member(self,value,name)
             if type(result) is HostFunction:
@@ -128,6 +144,12 @@ class SQLiteReadRoutine(ConfigurationBoundary, CatalogBoundary):
         return super().get_member(value,name)
 
     def resolve_member(self,value,name):
+        if self._register_access(value):
+            key = name.casefold()
+            if (type(value) is BSLInformationRegisterManager and key in ('createrecordmanager','создатьменеджерзаписи')
+                    or type(value) is BSLInformationRegisterRecordManager and key in ('write','записать')):
+                return CatalogBoundary.resolve_member(self,value,name)
+            raise BoundaryViolation('configuration register method not connected: '+name)
         if id(type(value)) in _READERS:
             if name.casefold() not in _METHODS[type(value)]:
                 raise BoundaryViolation('configuration database method not connected: '+name)
@@ -135,15 +157,16 @@ class SQLiteReadRoutine(ConfigurationBoundary, CatalogBoundary):
         return super().resolve_member(value,name)
 
     def resolve_member_call(self,value,name,*,require_value=False,omitted=()):
-        if id(type(value)) in _READERS:
+        if id(type(value)) in _READERS or self._register_access(value):
             if omitted:raise TypeError('configuration database methods do not accept omitted arguments')
-            if require_value and name.casefold() in ('setparameter','установитьпараметр','close','закрыть'):
+            if require_value and name.casefold() in ('setparameter','установитьпараметр','close','закрыть','write','записать'):
                 raise TypeError('Процедура не возвращает значение: '+name)
             return self.resolve_member(value,name)
         return super().resolve_member_call(value,name,require_value=require_value,omitted=omitted)
 
     def resolve_set_member(self,value,name):
-        if type(value) is BSLCatalogObject and not name.startswith('_'):
+        if (type(value) is BSLCatalogObject or (type(value) is BSLInformationRegisterRecordManager
+                and self._register_access(value))) and not name.startswith('_'):
             return CatalogBoundary.resolve_set_member(self,value,name)
         if type(value) is BSLQuery and name.casefold() in ('text','текст','temptablesmanager','менеджервременныхтаблиц'):
             return CatalogBoundary.resolve_set_member(self,value,name)
@@ -154,6 +177,14 @@ class SQLiteReadRoutine(ConfigurationBoundary, CatalogBoundary):
 
     def resolve_service(self,name,*args,**kwargs):
         key=name.casefold()
+        if key in ('date', 'дата') and self._register_root is not None:
+            self._check_effect()
+            binding = self._services.get(key)
+            if (type(binding) is not HostFunction or binding.function is not date
+                    or binding.returns_value is not True or type(binding.reference_parameters) is not frozenset
+                    or binding.reference_parameters):
+                raise BoundaryViolation('configuration date requires canonical binding')
+            return date
         if key.startswith('new:') and key[4:] in CONSTRUCTORS:
             key=key[4:]
             expected=_DIRECT_QUERY_FACTORY_ABI if key in _QUERY else _DIRECT_TEMP_TABLE_FACTORY_ABI
