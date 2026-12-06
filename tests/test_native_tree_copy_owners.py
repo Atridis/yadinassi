@@ -1,19 +1,31 @@
 """Structural Rows-owner labels, never synthetic claims about native Copy."""
 import unittest
-from unittest import mock
 from scripts import native_1c_tree_copy_contract as wire
 from scripts import native_1c_tree_access_probe as probe
 from test_native_tree_copy_measurement import SOURCE, emit, emit_capture, maximum_output, maximum_snapshot, synthetic_method
-from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection
-from yadinassi.types.values import BSLObject
+from yadinassi.collections.value_trees import BSLValueTreeRowCollection
 
 
-class FreshRows(BSLValueTreeRowCollection):
-    """Synthetic access wrapper; underlying mutations still hit the real collection."""
-    def __init__(self, target): self.target=target
-    def __iter__(self):return iter(self.target)
-    def get_member(self,name):return self.target.get_member(name)
-    def get_method(self,name):return self.target.get_method(name)
+def fresh_rows(rows):
+    view = BSLValueTreeRowCollection(rows.tree, rows.parent)
+    view.items = rows.items
+    return view
+
+
+def repeated_rows_access(source):
+    # Only equality/identity observations see a fresh synthetic view. Setup
+    # and mutations still operate on the real collections.
+    for formal, owner in (
+        ('RootRows','Tree'), ('OtherRootRows','Other'),
+        ('ChildRows','Row'), ('OtherChildRows','OtherRow'),
+        ('RightValue','Tree'), ('RightValue','Row'),
+    ):
+        expr = f'{formal} = {owner}.Rows;'
+        if source.count(expr) != 1:
+            raise AssertionError(f'changed repeated Rows probe: {expr}')
+        source = source.replace(expr, f'{formal} = ObserveFreshRows({owner}.Rows);')
+    source = source.replace('RootRows.Add()', 'Tree.Rows.Add()')
+    return source
 
 
 class CopyOwnerLabelTests(unittest.TestCase):
@@ -55,35 +67,28 @@ class CopyOwnerLabelTests(unittest.TestCase):
                     wire.validate_payload(('S/'+'/'.join([changed]*3)).encode(),3)
 
     def test_fresh_rows_access_no_longer_consumes_identity_registry(self):
-        tree_get=BSLValueTree.get_member;row_get=BSLValueTreeRow.get_member
-        def tree_member(value,name):
-            got=tree_get(value,name)
-            return FreshRows(got) if name.casefold() in ('rows','строки') else got
-        def row_member(value,name):
-            got=row_get(value,name)
-            return FreshRows(got) if name.casefold() in ('rows','строки') else got
-        old=SOURCE.replace('TCId(T, Registry); // Structural root Rows owner label, not wrapper identity.',
-                           'TCId(T.Rows, Registry);').replace('TCId(R, Registry); // Structural child Rows owner label, not wrapper identity.',
-                           'TCId(R.Rows, Registry);')
-        with mock.patch.object(BSLValueTree,'get_member',tree_member),mock.patch.object(BSLValueTreeRow,'get_member',row_member),mock.patch.object(BSLValueTree,'get_method',synthetic_method('deep')):
-            previous=emit_capture(old)
-            self.assertIn(b'TC-5: [XM15G01]\n',previous)
-            current=emit_capture()
-            record,main=probe.split_capture(current)
-            # Synthetic wrapper model reproduces only the independently observed
-            # equality pattern; deep Copy here remains a test stub, not evidence.
-            self.assertEqual(record,b'TC-P: [TFTFTFTFTTFTFFTFFTTFTTF]\n')
-            cases=wire.validate_output(main)
-            self.assertEqual([case['status'] for case in cases],['S']*9)
-            self.assertTrue(all(len(case['identities'])<62 for case in cases))
-            for case in cases:
-                for snapshot in case['snapshots']:
-                    self.assertEqual(snapshot['rows_owner'],snapshot['tree'])
-                    for row in snapshot['nodes']:self.assertEqual(row.children_owner,row.row)
+        current = repeated_rows_access(SOURCE)
+        old = current.replace(
+            'TCId(T, Registry); // Structural root Rows owner label, not wrapper identity.',
+            'TCId(ObserveFreshRows(T.Rows), Registry);').replace(
+            'TCId(R, Registry); // Structural child Rows owner label, not wrapper identity.',
+            'TCId(ObserveFreshRows(R.Rows), Registry);')
+        action = synthetic_method('deep')
+        previous = emit_capture(old, action=action, fresh_rows=fresh_rows)
+        self.assertIn(b'TC-5: [XM15G01]\n', previous)
+        record, main = probe.split_capture(emit_capture(current, action=action, fresh_rows=fresh_rows))
+        self.assertEqual(record, b'TC-P: [TFTFTFTFTTFTFFTFFTTFTTF]\n')
+        cases = wire.validate_output(main)
+        self.assertEqual([case['status'] for case in cases], ['S'] * 9)
+        self.assertTrue(all(len(case['identities']) < 62 for case in cases))
+        for case in cases:
+            for snapshot in case['snapshots']:
+                self.assertEqual(snapshot['rows_owner'], snapshot['tree'])
+                for row in snapshot['nodes']:
+                    self.assertEqual(row.children_owner, row.row)
 
     def test_labels_follow_identity_not_sibling_position(self):
-        with mock.patch.object(BSLValueTree,'get_method',synthetic_method('deep')):
-            case=wire.validate_output(emit())[4]
+        case=wire.validate_output(emit(action=synthetic_method('deep')))[4]
         observed={}
         for snapshot in case['snapshots']:
             for row in snapshot['nodes']:

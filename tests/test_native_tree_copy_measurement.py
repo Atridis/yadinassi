@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 import re
 import unittest
-from unittest.mock import patch
 from yadinassi import Interpreter
 from yadinassi.collections.value_trees import BSLValueTree
-from yadinassi.types.values import HostFunction
+from yadinassi.types.values import BSLArray
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from scripts import native_1c_tree_copy_contract as wire
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,9 +15,27 @@ SOURCE = (ROOT / 'integrational_tests/measurements/tree_copy.bsl').read_text(enc
 HELPERS = SOURCE[:SOURCE.index('Сообщить("TC-P:')]
 
 
-def emit_capture(source=SOURCE):
+def instrument_copy(vm, source, action):
+    source, count = re.subn(r'T\.(Copy|Скопировать)\((\)?)',
+                            lambda m: f'ObserveCopy(T, "{m[1]}"' + (')' if m[2] else ', '), source)
+    if count != 3:
+        raise AssertionError(f'changed Copy probe actions: {count}')
+    vm.register_function('ObserveCopy', action)
+    vm.execute(source)
+
+
+def emit_capture(source=SOURCE, *, action=None, fresh_rows=None):
     output = []
-    Interpreter(output.append).execute(source)
+    vm = Interpreter(output.append, allow_extensions=action is not None or fresh_rows is not None)
+    try:
+        if fresh_rows is not None:
+            vm.register_function('ObserveFreshRows', fresh_rows)
+        if action is None:
+            vm.execute(source)
+        else:
+            instrument_copy(vm, source, action)
+    finally:
+        vm.close()
     return ('\n'.join(output) + '\n').encode('ascii')
 
 
@@ -29,8 +47,8 @@ def capture(main):
     return PROBE_RECORD + main
 
 
-def emit(source=SOURCE):
-    raw = emit_capture(source)
+def emit(source=SOURCE, *, action=None):
+    raw = emit_capture(source, action=action)
     if raw.startswith(b'TC-P: ['):
         from scripts.native_1c_tree_access_probe import split_capture
         return split_capture(raw)[1]
@@ -39,13 +57,9 @@ def emit(source=SOURCE):
 
 def emit_missing_capture():
     """Explicit absent-method stub retains the observer's negative regression."""
-    original = BSLValueTree.get_method
-    def absent(tree, name):
-        if name.casefold() in ('copy', 'скопировать'):
-            raise ValueError('Метод не найден: ' + name)
-        return original(tree, name)
-    with patch.object(BSLValueTree, 'get_method', absent):
-        return emit_capture()
+    def absent(tree, name, *args):
+        raise ValueError('Метод не найден: ' + name)
+    return emit_capture(action=absent)
 
 
 def maximum_capture():
@@ -53,38 +67,36 @@ def maximum_capture():
 
 
 def synthetic_method(mode):
-    original = BSLValueTree.get_method
-
-    def get(tree, name):
-        if name.casefold() not in ('copy', 'скопировать'):
-            return original(tree, name)
-
-        def action(*args):
-            # Test harness only. Deliberately accepts case9's extra argument.
-            if mode == 'identity':
-                return tree
-            result = copy.deepcopy(tree)
-            if mode in ('shallow', 'outer'):
-                def pairs(a, b):
-                    for old, new in zip(a, b):
-                        yield old, new
-                        yield from pairs(old.rows, new.rows)
-                arrays = {}
-                for old, new in pairs(tree.rows, result.rows):
-                    for old_col, new_col in zip(tree.columns.items, result.columns.items):
-                        value = old.cells[old_col]
-                        if type(value).__name__ == 'BSLArray':
-                            if mode == 'shallow':
-                                new.cells[new_col] = value
-                            else:
-                                if id(value) not in arrays:
-                                    cloned = copy.copy(value)
-                                    cloned.items = list(value.items)
-                                    arrays[id(value)] = cloned
-                                new.cells[new_col] = arrays[id(value)]
+    def action(tree, name, *args):
+        # Test harness only; accepts the extra argument in case 9.
+        if mode == 'identity':
+            return tree
+        result = BSLValueTree.copy(tree)
+        if mode == 'shallow':
             return result
-        return HostFunction(name, action)
-    return get
+
+        def pairs(old_rows, new_rows):
+            for old, new in zip(old_rows, new_rows):
+                yield old, new
+                yield from pairs(old.rows, new.rows)
+
+        arrays = {}
+        for old, new in pairs(tree.rows, result.rows):
+            for old_col, new_col in zip(tree.columns.items, result.columns.items):
+                value = old.cells[old_col]
+                if type(value) in (BSLArray, PlainArray):
+                    if mode == 'deep':
+                        clone = copy.deepcopy(value, arrays)
+                    else:
+                        if id(value) not in arrays:
+                            clone = copy.copy(value)
+                            if type(value) is BSLArray:
+                                clone.items = list(value.items)
+                            arrays[id(value)] = clone
+                        clone = arrays[id(value)]
+                    new.cells[new_col] = clone
+        return result
+    return action
 
 
 def maximum_snapshot(case):
@@ -120,8 +132,7 @@ class CopyObserverTests(unittest.TestCase):
             self.assertIsNone(r['snapshots'][2])
 
     def test_synthetic_deep_copy_exercises_every_success_path(self):
-        with patch.object(BSLValueTree, 'get_method', synthetic_method('deep')):
-            raw = emit()
+        raw = emit(action=synthetic_method('deep'))
         results = wire.validate_output(raw)
         self.assertEqual([r['status'] for r in results], ['S'] * 9)
         self.assertEqual([len(r['snapshots']) for r in results], [x[2] for x in wire.LIMITS])
@@ -137,8 +148,7 @@ class CopyObserverTests(unittest.TestCase):
     def test_outer_and_nested_array_aliasing_are_distinguishable(self):
         results = {}
         for mode in ('deep', 'shallow', 'outer'):
-            with patch.object(BSLValueTree, 'get_method', synthetic_method(mode)):
-                result = wire.validate_output(emit())[6]['snapshots']
+            result = wire.validate_output(emit(action=synthetic_method(mode)))[6]['snapshots']
             results[mode] = result
         def cell(snaps, index):
             return snaps[index]['nodes'][0][6][0]
@@ -153,8 +163,8 @@ class CopyObserverTests(unittest.TestCase):
     def test_same_tree_return_is_not_fabricated_as_independent(self):
         # Case6 cannot mutate identical source/result schemas successfully;
         # examine the no-mutation case to establish observable identity.
-        with patch.object(BSLValueTree, 'get_method', synthetic_method('identity')):
-            raw = emit(HELPERS + 'Сообщить("TC-3: [" + TCProbe(3) + "]");')
+        raw = emit(HELPERS + 'Сообщить("TC-3: [" + TCProbe(3) + "]");',
+                   action=synthetic_method('identity'))
         r = wire.validate_payload(raw[len(b'TC-3: ['):-2], 3)
         self.assertEqual(r['snapshots'][1], r['snapshots'][2])
 
@@ -210,15 +220,10 @@ class CopyObserverTests(unittest.TestCase):
 
     def test_both_aliases_and_extra_argument_are_executed(self):
         calls = []
-        original = BSLValueTree.get_method
-        def get(tree, name):
-            if name.casefold() in ('copy','скопировать'):
-                def action(*args):
-                    calls.append((name, args)); raise ValueError('synthetic private path /not/exported')
-                return HostFunction(name, action)
-            return original(tree, name)
-        with patch.object(BSLValueTree, 'get_method', get):
-            raw = emit()
+        def action(tree, name, *args):
+            calls.append((name, args))
+            raise ValueError('synthetic private path /not/exported')
+        raw = emit(action=action)
         self.assertNotIn(b'not/exported', raw)
         self.assertEqual(len(calls), 9)
         self.assertEqual(calls[7], ('Скопировать', ()))

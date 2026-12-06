@@ -1,12 +1,11 @@
 """Synthetic observer validity, never native FillValues semantic evidence."""
 import hashlib
+import re
 from decimal import Decimal
 from pathlib import Path
 import unittest
 from unittest import mock
 from yadinassi import Interpreter
-from yadinassi.types.values import HostFunction
-from yadinassi.collections.value_trees import BSLValueTreeRowCollection as Rows
 from scripts import native_1c_tree_fill_contract as contract
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,17 +19,24 @@ def vm(source=HELPERS):
     return value
 
 
+def observed_source(source):
+    source, count = re.subn(
+        r'(S\.(?:Tree|Nodes\[[03]\])\.Rows)\.(?:FillValues|зАпОлНиТьЗнАчЕнИя)\((\)?)',
+        lambda m: f'ObserveFill({m[1]}' + (')' if m[2] else ', '), source)
+    if count != 23:
+        raise AssertionError(f'changed FillValues probe actions: {count}')
+    return source
+
+
 class FillObserverTests(unittest.TestCase):
     def test_all32_fixtures_and_calibration_without_action(self):
         output = []
-        value = Interpreter(output.append)
-        original = Rows.get_method
-        def missing(rows, name):
-            if name.casefold() in ('fillvalues', 'заполнитьзначения'):
-                raise ValueError('synthetic unavailable action')
-            return original(rows, name)
-        with mock.patch.object(Rows, 'get_method', missing):
-            value.execute(SOURCE)
+        def missing(*args):
+            raise ValueError('synthetic unavailable action')
+        value = Interpreter(output.append, allow_extensions=True)
+        self.addCleanup(value.close)
+        value.register_function('ObserveFill', missing)
+        value.execute(observed_source(SOURCE))
         raw = ('\n'.join(output) + '\n').encode('ascii')
         observations = contract.validate_output(raw)
         self.assertEqual(len(observations), 32)
@@ -39,15 +45,11 @@ class FillObserverTests(unittest.TestCase):
         self.assertEqual(len(raw), 6107)
 
     def run_action(self, action, case=2):
-        original = Rows.get_method
-        def method(rows, name):
-            if name.casefold() in ('fillvalues', 'заполнитьзначения'):
-                return HostFunction(name, lambda *args: action(rows, args))
-            return original(rows, name)
-        with mock.patch.object(Rows, 'get_method', method):
-            value = vm()
-            value.execute(f'Result=TreeFillProbe({case});')
-        return value.variables['result']
+        value = Interpreter(allow_extensions=True)
+        self.addCleanup(value.close)
+        value.register_function('ObserveFill', lambda rows, *args: action(rows, args))
+        value.execute(observed_source(HELPERS))
+        return value.execute(f'TreeFillProbe({case})')
 
     def test_success_and_partial_write_exception_remain_distinct(self):
         def write(rows, args):
@@ -188,10 +190,11 @@ class APIControls(unittest.TestCase):
                   'Недостаточно фактических параметров (FillValues)':'A',
                   "missing 1 required positional argument: 'value'":'A',
                   'private-path or arbitrary diagnostic':'O'}
-        for text,expected in messages.items():
-            with mock.patch.object(Interpreter,'_error_description',lambda self:text):
-                vm=Interpreter();vm.execute(HELPERS+'Result=TreeFillErrorClass(ОписаниеОшибки());')
-                self.assertEqual(vm.variables['result'],expected)
+        value = vm()
+        self.addCleanup(value.close)
+        for text, expected in messages.items():
+            value.variables['diagnostic'] = text
+            self.assertEqual(value.execute('TreeFillErrorClass(Diagnostic)'), expected)
         self.assertNotIn('Сообщить(Text)',SOURCE)
 
     def test_malformed_control_records_rejected(self):

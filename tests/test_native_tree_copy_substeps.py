@@ -1,25 +1,26 @@
 """Finite observer faults; deliberately synthetic, never native Copy answers."""
 import unittest
-from pathlib import Path
-from unittest import mock
 from yadinassi import Interpreter
-from yadinassi.collections.value_trees import BSLValueTree
 from scripts import native_1c_tree_copy_diagnostics as d
 from scripts import native_1c_tree_copy_contract as contract
-from test_native_tree_copy_measurement import SOURCE, HELPERS, emit, synthetic_method, maximum_output
+from test_native_tree_copy_measurement import SOURCE, HELPERS, emit, synthetic_method, maximum_output, instrument_copy
 import test_native_tree_profile_budget as budget
 
 
 class CopySubstepDiagnostics(unittest.TestCase):
     def test_each_mutation_or_snapshot_checkpoint_reports_only_fixed_code(self):
-        with mock.patch.object(BSLValueTree,'get_method',synthetic_method('deep')):
-            for step in d.CASE5_STEPS:
-                marker=f'Stage = "M{step}";'
-                self.assertEqual(HELPERS.count(marker),1)
-                source=HELPERS.replace(marker,marker+' ВызватьИсключение "PRIVATE-SOURCE-ERROR";',1)
-                vm=Interpreter();vm.execute(source);vm.execute('Result = TCProbe(5);')
-                self.assertEqual(vm.variables['result'],'XM'+step)
-                self.assertNotIn('PRIVATE',vm.variables['result'])
+        for step in d.CASE5_STEPS:
+            marker=f'Stage = "M{step}";'
+            self.assertEqual(HELPERS.count(marker),1)
+            source=HELPERS.replace(marker,marker+' ВызватьИсключение "PRIVATE-SOURCE-ERROR";',1)
+            vm=Interpreter(allow_extensions=True)
+            try:
+                instrument_copy(vm, source, synthetic_method('deep'))
+                result = vm.execute('TCProbe(5)')
+            finally:
+                vm.close()
+            self.assertEqual(result,'XM'+step)
+            self.assertNotIn('PRIVATE',result)
 
     def test_both_identity_comparisons_rethrow_instead_of_false(self):
         for expression in ('Missing = (V = Неопределено);','Same = (V = Candidate);'):
@@ -75,8 +76,8 @@ class CopySubstepDiagnostics(unittest.TestCase):
         original=original.replace(second,'        Если V = Registry[I] Тогда Возврат Сред("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", I + 1, 1); КонецЕсли;',1)
         for step in d.CASE5_STEPS: original=original.replace(f'Stage = "M{step}"; ','')
         for mode in ('deep','shallow','outer'):
-            with mock.patch.object(BSLValueTree,'get_method',synthetic_method(mode)):
-                self.assertEqual(emit(),emit(original))
+            action = synthetic_method(mode)
+            self.assertEqual(emit(action=action),emit(original, action=action))
         self.assertEqual(len(maximum_output()),6746)
         self.assertEqual(max(map(len,d.DIAGNOSTIC_CATEGORIES)),30)
 
