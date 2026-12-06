@@ -870,8 +870,14 @@ def execute(owner,program):
     if any(type(n) is ast.Import for n in _nodes(program)):
         raise ValueError('direct source imports are not integrated')
     for n in declarations:
-        if type(n) is ast.Routine and (n.is_async or n.is_dual or not n.module_context):
-            raise ValueError('direct source async/dual/NoContext routine is not integrated')
+        if type(n) is ast.Routine:
+            if n.is_async:
+                from yadinassi.types.errors import BSLError
+                token = n.token
+                raise BSLError('asynchronous routines are not supported in source commands',
+                               token.source, token.line, token.column)
+            if n.is_dual or not n.module_context:
+                raise ValueError('direct source dual/NoContext routine is not integrated')
         if n.execution_context!=owner._logical_side:
             raise ValueError('direct source mixed-side declarations are not integrated')
     declared={name.casefold() for n in declarations if type(n) is ast.Var for name in n.names}

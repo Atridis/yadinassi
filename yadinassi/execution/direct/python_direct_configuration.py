@@ -479,9 +479,10 @@ class ConfigurationBoundary(BoundaryContext):
             if self._command_scope is not None:self._check()
             if any(not p.by_value for p in routine.parameters):
                 raise BoundaryViolation('direct public common-module byref arguments are not connected')
-            if (routine.is_dual or routine.is_async and
-                    (self._command_scope is None or not self._command_scope.allow_async)):
-                raise BoundaryViolation('direct common-module async/dual calls are not connected')
+            if routine.is_dual:
+                raise BoundaryViolation('direct common-module dual calls are not connected')
+            if routine.is_async and (self._command_scope is None or not self._command_scope.allow_async):
+                raise ValueError('asynchronous common-module calls are not supported from this entry point')
         admit()
         reuse_entry=self.app._reuse_routines.get(id(routine))
         reusable=(global_binding is None and reuse_entry is not None and reuse_entry[0] is routine and routine.is_function)

@@ -120,9 +120,20 @@ Main();''')
         require_external_access('outside source execution')
 
     def test_asynchronous_call_from_safe_scope_refused(self):
-        _, vm, _ = self.vm()
-        with self.assertRaisesRegex(BSLError, 'asynchronous'):
-            vm.execute('Async Function Child() Return 1; EndFunction; Procedure Main() SetSafeMode(True); Child(); EndProcedure; Main();')
+        _, vm, output = self.vm()
+        with self.assertRaisesRegex(BSLError, 'asynchronous') as failure:
+            vm.execute(
+                'Message("unexpected");\n'
+                'Async Function Child() Return 1; EndFunction;\n'
+                'Procedure Main() SetSafeMode(True); Child(); EndProcedure; Main();',
+                'source_command.bsl',
+            )
+        self.assertEqual((failure.exception.source, failure.exception.line), ('source_command.bsl', 2))
+        self.assertEqual(output, [])
+        self.assertNotIn('child', vm.routines)
+        self.assertFalse(vm._scheduler.pending)
+        vm.execute('Message(SafeMode());')
+        self.assertEqual(output, ['Нет'])
 
     def test_source_sessions_do_not_share_counter(self):
         first, vm, _ = self.vm(allow_extensions=True)

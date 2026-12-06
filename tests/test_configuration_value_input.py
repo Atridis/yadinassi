@@ -462,7 +462,9 @@ EndFunction
 Async Procedure Later(Val Values, Val Completion) Export Ask(Values,Completion); EndProcedure
 Procedure Ask(Val Values, Val Completion) '''+command+' EndProcedure').encode()
             _, app, _ = self.host(files); owner = self.open(app)
-            self.event(app, owner)
+            result = self.event(app, owner)
+            self.assertEqual(result['form']['result']['error'], 'event_failed')
+            self.assertFalse(app.application.interpreter.pending_promises)
             self.assertFalse(app.inputs); self.assertFalse(app.owner_inputs)
             self.assertEqual(self.extra(app, owner).get('Calls'), 0)
 
