@@ -1,11 +1,6 @@
 """Exact source NoContext authority and scalar calls under observed strict execution."""
 import unittest
-from unittest.mock import patch
-from yadinassi import Interpreter
 from yadinassi.execution.execution_policy import execution_backend_policy
-from yadinassi.forms.source_forms import _SourceNoContextInterpreter
-from yadinassi.forms.form_runtime import FormLimitError
-from yadinassi.syntax.parser import parse
 
 
 class CompiledSourceNoContextTests(unittest.TestCase):
@@ -22,12 +17,18 @@ class CompiledSourceNoContextTests(unittest.TestCase):
 
     def test_inline_nocontext_node_budget_precedes_literal_execution(self):
         from test_source_forms import SourceNoContextTests
-        fixture=SourceNoContextTests()
-        with execution_backend_policy('python-direct'):
-            controller=fixture.controller()
-            vm=controller.nocontext.prototype
-            program=parse('42;')
-            vm._source_call_budget[0]=100000
-            with self.assertRaisesRegex(FormLimitError,'Source NoContext execution limit'):
-                vm.execute_program(program)
-            self.assertEqual(vm._source_call_budget[0],100001)
+        fixture = SourceNoContextTests()
+        # Meter the actual detached routine, not its inactive prototype.
+        # The literal is only returned if the loop completes.
+        for same_server in (False, True):
+            for iterations, expected_error in ((99_990, None), (100_001, 'event_failed')):
+                with self.subTest(same_server=same_server, iterations=iterations), execution_backend_policy('python-direct'):
+                    controller = fixture.controller(
+                        f'For I=1 To {iterations} Do EndDo; Return "completed";',
+                        server_call=same_server,
+                    )
+                    self.addCleanup(controller.application.close)
+                    result = fixture.run_command(controller)
+                    self.assertEqual(result['error'], expected_error)
+                    attributes = dict(controller.client.session.snapshot().attributes)
+                    self.assertEqual(attributes['Greeting'], 'completed' if expected_error is None else 'initial')
