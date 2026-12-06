@@ -263,12 +263,65 @@ class ConfigurationBoundary(BoundaryContext):
         if allow_references:invoke.requires_reference=call.requires_reference
         return invoke
 
+    def _bind_application_export_origin(self, root):
+        scope = self._command_scope
+
+        def check():
+            if scope is None or self.owner is not root:
+                raise BoundaryViolation('application export requires its owning client command')
+
+        return check
+
+    def _bind_application_export(self, key, binding, require_value, argument_count):
+        from .python_direct_configuration_commands import _Scope
+
+        app = self.app
+        routine, root = binding
+        origin = self._bind_application_export_origin(root)
+        plan = root._direct_configuration_plan
+        entries = parameter_entries(plan, routine)
+
+        def check():
+            self._check()
+            origin()
+            if (app._globals.get((key, 'client')) is not binding or root is not app.interpreter
+                    or root.database_context is not None or root.execution_context != 'client'
+                    or root._direct_configuration_plan is not plan
+                    or root.routines.get(key) is not routine or not routine.exported
+                    or routine.execution_context != 'client' or routine.is_async or routine.is_dual
+                    or parameter_entries(plan, routine) is not entries):
+                raise BoundaryViolation('application export binding changed')
+            if (len(routine.parameters) != len(entries) or any(
+                    p is not saved or p.by_value is not True or by_value is not True
+                    or default is not None or p.default is not None
+                    for p, (saved, _, by_value, default, _) in zip(routine.parameters, entries))):
+                raise BoundaryViolation('application export requires required Val parameters')
+
+        check()
+        if require_value and not routine.is_function:
+            raise TypeError('Процедура не возвращает значение: '+routine.name)
+        if argument_count is not None and argument_count != len(entries):
+            raise TypeError('configuration argument count mismatch')
+
+        def invoke(*values):
+            check()
+            values = tuple(map(public_number, values))
+            _Scope.literals(values)
+            result = invoke_routine(app, root, routine, values)
+            _Scope.literals((result,))
+            return result
+
+        invoke.requires_reference = lambda index: False
+        return invoke
+
     def _global_export(self,name,require_value,argument_count):
         from yadinassi.runtime import Interpreter
         selected=self.app.resolve_global(name,self.owner)
         if type(selected) is not tuple or len(selected)!=2 or type(selected[1]) is not Interpreter:
             raise BoundaryViolation('invalid global common-module binding')
         routine,target=selected
+        if target is self.app.interpreter:
+            return self._bind_application_export(name, selected, require_value, argument_count)
         issued=getattr(target,'_direct_global_module',None)
         if type(issued) is not tuple or len(issued)!=2 or type(issued[0]) is not str:
             raise BoundaryViolation('prebound global common-module export required')

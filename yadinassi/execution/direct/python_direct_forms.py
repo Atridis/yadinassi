@@ -126,6 +126,21 @@ class FormBoundary(ConfigurationBoundary):
         construct.requires_reference=lambda index:False
         return construct
 
+    def _bind_application_export_origin(self, root):
+        from .python_direct_form_objects import ACTIVE_EVENT
+
+        session = self.session
+        enrollment = session._owned_form_enrollment
+
+        def check():
+            if (ACTIVE_EVENT.get() is not self or not session._busy or session.closed
+                    or enrollment is None or session._owned_form_enrollment is not enrollment
+                    or self.app.side != 'client' or self.app.state != 'running'
+                    or self.database is not None or self.owner.execution_context != 'client'):
+                raise BoundaryViolation('application export requires the active owned client form')
+
+        return check
+
     def resolve_service(self,*args,**kwargs):
         if args and args[0].startswith('new:'):
             name=args[0][4:].casefold()
@@ -259,7 +274,14 @@ class FormBoundary(ConfigurationBoundary):
                 and (key := args[0].casefold()) in self.app._global_names):
             self._check()
             return self._global_export(key, kwargs.get('require_value', False), kwargs.get('argument_count'))
-        if self.owner._configuration_runtime is not None:return ConfigurationBoundary.resolve_service(self,*args,**kwargs)
+        if self.owner._configuration_runtime is not None:
+            if (args and self.owner.execution_context == 'client'
+                    and (key := args[0].casefold()) not in self._services):
+                binding = self.app._globals.get((key, 'client'))
+                if binding is not None and binding[1] is self.app.interpreter:
+                    return self._bind_application_export(key, binding, kwargs.get('require_value', False),
+                                                         kwargs.get('argument_count'))
+            return ConfigurationBoundary.resolve_service(self,*args,**kwargs)
         return BoundaryContext.resolve_service(self,*args,**kwargs)
 
     def resolve_member_call(self,value,name,*,require_value=False,omitted=()):

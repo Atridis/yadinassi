@@ -496,16 +496,53 @@ class AdditionalConfigurationBoundaryTests(unittest.TestCase):
         self.assertEqual(app.interpreter.variables["result"], 4)
 
     def test_host_interpreter_binding_reuses_module_state_and_exports(self):
-        output = []
-        app = ConfigurationApplication.from_files(module_files([CLIENT], application=
-            'Var N; Function Next() Export N=N+1; Return N; EndFunction\nN=0;'), output=output.append)
-        self.addCleanup(app.close, force=True); app.start()
+        from configuration_form_results_fixture import sources
+        from test_configuration_form_results import HostFixture
+
+        class FormHost(HostFixture, unittest.TestCase):
+            pass
+
+        files = sources(opening="""
+            If Greeting="2" Then
+                PrivateHelper(Next(100));
+            Else
+                Greeting=String(Tools.Double(Next(1)));
+            EndIf;
+        """)
+        files['Ext/ManagedApplicationModule.bsl'] = b"""
+            Var N;
+            Function Next(Val Increment) Export
+                N=N+Increment;
+                Return N;
+            EndFunction
+            Procedure PrivateHelper(Val Ignored)
+                N=1000;
+            EndProcedure
+            N=0;
+        """
+        files.update({path: data for path, data in module_files([CLIENT]).items()
+                      if path.startswith('CommonModules/')})
+        host = FormHost()
+        self.addCleanup(host.doCleanups)
+        _, controller, _ = host.host(files)
+        sid = host.open(controller)
+
+        # Binding a raw activation still does not authorize arbitrary commands.
+        app = controller.application
         child = app.interpreter._activation_interpreter()
         child._scheduler = app.interpreter._scheduler
         app.bind_interpreter(child)
-        child.execute('Message(Tools.Double(Next()));')
-        app.execute('Message(Next());')
-        self.assertEqual(output, ['2', '2'])
+        with self.assertRaises(PythonDirectUnsupported):
+            child.execute('Next(100);')
+
+        response = host.event(controller, sid)
+        self.assertIsNone(response['form']['result']['error'], response)
+        self.assertEqual(host.greeting(controller, sid), '2')
+        with self.assertRaises(BoundaryViolation):
+            host.event(controller, sid)
+        self.assertEqual(app.interpreter.variables['n'], 1)
+        app.execute('Next(1);')
+        self.assertEqual(app.interpreter.variables['n'], 2)
 
     def test_rebinding_foreign_application_is_rejected(self):
         first = ConfigurationApplication.from_files(module_files([CLIENT]))
