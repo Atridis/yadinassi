@@ -13,14 +13,19 @@ _MAP_DATE_TYPE, _MAP_DATE_BOUNDARY = _DIRECT_EQUALITY_DATE_STATE
 _FIXED_MAP, _FIXED_MAP_STORAGE, _CANONICAL_VALUE_KEY_TYPES, _SINGLETON_KEY_TYPES = _DIRECT_FIXED_MAP_SNAPSHOT
 
 
+def _name_sink_origin(storage):
+    from .direct_live_state import _SlotReference, _ForwardReference
+    if type(storage) is _ForwardReference:
+        # True: BSL name; False: BSL member/index; None: Python-owned Reference.
+        return getattr(storage.reference, '_direct_name_sink', None)
+    return storage is None or type(storage) in (_Cell, _SlotReference)
+
+
 def _host_name_reference(getter,setter,name,storage=None):
     try:getter()
     except NameError:raise ValueError('Переменная или функция не определена: '+name) from None
-    from .direct_live_state import _SlotReference, _ForwardReference
     result=_CanonicalReference(getter,setter)
-    result._direct_name_sink=(storage is None or type(storage) in (_Cell,_SlotReference)
-        or (type(storage) is _ForwardReference and type(storage.reference) is _CanonicalReference
-            and getattr(storage.reference,'_direct_name_sink',False) is True))
+    result._direct_name_sink=_name_sink_origin(storage)
     return result
 
 def _host_omission_error():

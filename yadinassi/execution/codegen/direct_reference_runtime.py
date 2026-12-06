@@ -126,11 +126,13 @@ def fragment_reference(read,write):
 def host_reference(address, context=None):
     kind=type(address)
     read,write=address.get,address.set
-    forwarded_name=(kind is _ForwardReference and type(address.reference) is Reference
-                    and getattr(address.reference,'_direct_name_sink',False) is True)
+    if kind is _ForwardReference:
+        origin = getattr(address.reference, '_direct_name_sink', None)
+    else:
+        origin = kind is _SlotReference or (kind is Address and address.name_sink)
     # BSL name addresses have their own lending checks when an imported or dual
     # routine uses them. Rechecking the suspended caller would reject the lend.
-    if (kind is _ForwardReference and not forwarded_name
+    if (kind is _ForwardReference and origin is not True
             and context is not None and context._verify_context):
         def guarded_get():
             context._check_effect()
@@ -149,9 +151,7 @@ def host_reference(address, context=None):
         result=Reference(guarded_get,guarded_set)
     else:
         result=Reference(read,write)
-    result._direct_name_sink=(kind is _SlotReference
-        or kind is Address and address.name_sink
-        or forwarded_name)
+    result._direct_name_sink=origin
     return result
 
 

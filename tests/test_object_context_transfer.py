@@ -128,17 +128,24 @@ x=New Structure("N",1); old=x; Forward(x);
     def test_forwarded_property_val_is_explicitly_outside_named_storage_slice(self):
         self.vm.execute('''
 &AtServer
-Function Server(Val P) Message("entered"); Return P; EndFunction
-Procedure Forward(P) Message(Server(P)); EndProcedure
-x=New Structure("N",1);
+Function Server(Val P, Val Ignored) Message("entered"); Return P; EndFunction
+Function Later(Val N) Message("actual"); Return N; EndFunction
+Procedure Forward(P) Message(Server(P, Later(0))); EndProcedure
+Procedure ForwardAgain(P) Forward(P); EndProcedure
+Procedure ForwardExecute(P) Execute("Message(Server(P, Later(0)));"); EndProcedure
+x=New Structure("N",1); a=New Array; a.Add(2);
 ''')
-        with self.assertRaisesRegex(BSLError, 'ссылок на свойства'):
-            self.vm.execute('Forward(x.N);')
-        self.assertEqual(self.messages, [])
-        self.assertEqual(self.vm.variables['x'].get('N'), Decimal(1))
-        self.assertEqual(self.vm.execution_context, 'client')
-        # A direct Val property expression is already a value, not forwarded storage.
-        self.assertEqual(self.vm.execute('Server(x.N)'), Decimal(1))
+        for wrapper in ('Forward', 'ForwardAgain', 'ForwardExecute'):
+            for actual in ('x.N', 'a[0]'):
+                with self.subTest(wrapper=wrapper, actual=actual):
+                    with self.assertRaisesRegex(BSLError, 'ссылок на свойства'):
+                        self.vm.execute(f'{wrapper}({actual});')
+                    self.assertEqual(self.messages, ['actual'])
+                    self.messages.clear()
+                    self.assertEqual(self.vm.execution_context, 'client')
+        # A direct Val expression is already a value, not forwarded storage.
+        self.assertEqual(self.vm.execute('Server(x.N, 0)'), Decimal(1))
+        self.assertEqual(self.vm.execute('Server(a[0], 0)'), Decimal(2))
 
     def test_cycle_rejects_before_body_without_replacing_caller(self):
         self.vm.execute('''

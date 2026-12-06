@@ -229,7 +229,7 @@ class FormBoundary(ConfigurationBoundary):
                 unpacked=[]
                 for value in values:
                     if type(value) is _LateNamedValue:
-                        try:value=value.reference.get()
+                        try:value=value.read()
                         finally:check()
                     unpacked.append(public_number(value))
                 def output(message):

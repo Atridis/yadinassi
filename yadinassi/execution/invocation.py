@@ -239,7 +239,7 @@ def resolve_direct_invocation(context,key,entry,*,require_value=False,argument_c
         values=[]
         for argument in arguments:
             if type(argument) is _LateNamedValue:
-                try:argument=argument.reference.get()
+                try:argument=argument.read()
                 finally:check()
             values.append(argument)
         output=vm.output

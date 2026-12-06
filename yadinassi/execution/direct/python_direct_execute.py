@@ -1,6 +1,6 @@
 """Direct statement fragments over live addresses and private temporary names."""
 from yadinassi.types.values import Reference
-from yadinassi.execution.codegen.direct_collections import _Cell, _UNSET_REF
+from yadinassi.execution.codegen.direct_collections import _Cell, _UNSET_REF, _name_sink_origin
 from yadinassi.execution.codegen.direct_live_state import _SlotReference, _ForwardReference, missing
 from .python_direct_fragment_cache import FragmentUnitCache
 
@@ -12,9 +12,7 @@ def local_exists(value):
 def local_binding(getter,setter,exists,storage=None):
     if not exists():return None
     ref=Reference(getter,setter)
-    ref._direct_name_sink=(storage is None or type(storage) in (_Cell,_SlotReference)
-        or (type(storage) is _ForwardReference and type(storage.reference) is Reference
-            and getattr(storage.reference,'_direct_name_sink',False) is True))
+    ref._direct_name_sink=_name_sink_origin(storage)
     return ref
 
 
@@ -70,7 +68,7 @@ class FragmentScope:
         self._check()
         ref=self._reference(name)
         result=Reference(lambda:self._get(ref),lambda value:self._set(ref,value))
-        result._direct_name_sink=getattr(ref,'_direct_name_sink',False) is True
+        result._direct_name_sink=getattr(ref,'_direct_name_sink',None)
         return result
     def _reference(self,name):
         if name in self.bindings:return self.bindings[name]

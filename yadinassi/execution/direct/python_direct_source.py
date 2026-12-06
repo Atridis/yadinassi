@@ -337,7 +337,7 @@ class SourceBoundary(ServicesBoundary,BoundaryContext):
                         try:ref.set(new_value)
                         finally:self._check()
                     wrapped=Reference(get,put)
-                    wrapped._direct_name_sink=getattr(value,'_direct_name_sink',False) is True
+                    wrapped._direct_name_sink=getattr(value,'_direct_name_sink',None)
                     guarded.append(wrapped)
                 else:guarded.append(value)
             return bound(*guarded)

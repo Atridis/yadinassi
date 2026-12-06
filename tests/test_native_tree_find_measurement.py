@@ -1,5 +1,4 @@
 """Fixed inputs and independent instrumentation, never native expected answers."""
-from contextlib import ExitStack
 from decimal import Decimal as D
 import hashlib
 import json
@@ -9,10 +8,11 @@ import re
 import unittest
 from unittest import mock
 
-from yadinassi import BSLError, Interpreter
+from native_tree_observer_fixture import SearchObserverFixture
+from yadinassi import BSLError
 from yadinassi.syntax.parser import parse
-from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection
-from yadinassi.types.values import BSLArray, HostFunction
+from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeRow
+from yadinassi.types.values import BSLArray
 from scripts.native_historical_replay import without_tree_find_probes, without_tree_unload_probes
 import test_native_1c_full_stage as fixtures
 from test_native_tree_findrows_measurement import fragments as old_fragments, PRESENT
@@ -44,25 +44,13 @@ def quoted(text):
     return '"' + text.replace('"', '""') + '"'
 
 
-class FindInstrumentationTests(unittest.TestCase):
+class FindInstrumentationTests(SearchObserverFixture, unittest.TestCase):
     def setUp(self):
         self.output = []
-        self.vm = Interpreter(self.output.append)
-        self.vm.execute(PRESENT + old_fragments()[0] + fragments()[0])
+        self.install_observer(PRESENT + old_fragments()[0] + fragments()[0], ('Find', 'Найти'))
 
     def probe(self, expression, kind='base', change='none'):
         return self.vm.execute('TreeFindProbe(' + ', '.join(map(quoted, (expression, kind, change))) + ')')
-
-    def witness(self, callback):
-        stack = ExitStack()
-        for cls in (BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection):
-            original = cls.get_method
-            def method(receiver, name, original=original):
-                if name.casefold() in ('find', 'найти'):
-                    return HostFunction(name, lambda *args: callback(receiver, name, args))
-                return original(receiver, name)
-            stack.enter_context(mock.patch.object(cls, 'get_method', method))
-        return stack
 
     def test_fixed_inputs_fresh_setup_exact_argument_routing(self):
         helper, calls = fragments()
@@ -103,7 +91,7 @@ class FindInstrumentationTests(unittest.TestCase):
     def test_row_observer_records_identity_parent_level_and_mark(self):
         self.vm.execute('S = TreeSearchFresh("base");')
         s = self.vm.variables['s']
-        self.vm.variables['r'] = s.get_member('A11')
+        self.vm.variables['r'] = s['A11']
         self.assertEqual(self.vm.execute('TreeFindResult(R,S)'), 'row:6:parent=n4:level=n2:owner=b1:mark=base')
         other = BSLValueTree(); other.columns.add('Id'); other.columns.add('Mark')
         foreign = other.rows.add(); foreign.set_member('Id',D(1)); foreign.set_member('Mark','base')
@@ -113,12 +101,12 @@ class FindInstrumentationTests(unittest.TestCase):
             self.vm.variables['r'] = result
             self.assertEqual(self.vm.execute('TreeFindResult(R,S)'),expected)
         for value in (D(0),D(7),D('1.5'),'1'):
-            s.get_member('A').set_member('Id',value)
-            self.vm.variables['r'] = s.get_member('A')
+            s['A'].set_member('Id',value)
+            self.vm.variables['r'] = s['A']
             with self.assertRaises(BSLError): self.vm.execute('TreeFindResult(R,S)')
 
     def test_setup_action_change_and_observer_failures_remain_distinct(self):
-        with mock.patch.object(BSLValueTreeRowCollection,'add',side_effect=ValueError('PRIVATE-setup')):
+        with self.failing_setup():
             self.assertEqual(self.probe('S.Tree.Rows.Find("hit")'),'setup-error')
         def failure(receiver, alias, args):
             receiver.tree.rows.items[0].set_member('Mark','from-result')
@@ -147,7 +135,7 @@ class FindInstrumentationTests(unittest.TestCase):
         self.vm.execute('S = TreeSearchFresh("base");')
         s=self.vm.variables['s']
         for name in ('A','B','B1','A1','A2','A11'):
-            row=s.get_member(name)
+            row=s[name]
             for field in ('Id','Key','Group'): row.set_member(field,'~'*16)
             row.set_member('Mark','from-source')
         state=self.vm.execute('TreeSearchState(S)')

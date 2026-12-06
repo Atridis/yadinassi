@@ -206,7 +206,7 @@ def _resolve(parent, owner, routine, *, session,require_value=False,
                 caller()
             if type(value) is _LateNamedValue:
                 parent._check()
-                value = value.reference.get()
+                value = value.read()
                 parent._check()
             values.append(value)
         caller()

@@ -219,6 +219,12 @@ class _LateNamedValue:
     __slots__=('reference',)
     def __init__(self,reference):self.reference=reference
 
+    def read(self):
+        reference = self.reference
+        if type(reference) is not Reference or getattr(reference, '_direct_name_sink', None) is False:
+            raise TypeError('Межконтекстный поздний аргумент Знач не поддерживает передачу ссылок на свойства и индексы')
+        return reference.get()
+
 
 def resolve_server(parent,module,name,*,require_value,allow_references,allow_omissions=False,non_name_actuals=()):
     vm=parent.vm
@@ -278,10 +284,10 @@ def resolve_server(parent,module,name,*,require_value,allow_references,allow_omi
                 outputs.append((i,value))
         # Named byref actuals are storage: read only after all argument effects.
         def read_argument(index,value):
-            reference=value.reference if type(value) is _LateNamedValue else value if index in copyout_references else None
-            if reference is None:return value
+            late = type(value) is _LateNamedValue
+            if not late and index not in copyout_references:return value
             parent._check()
-            try:return reference.get()
+            try:return value.read() if late else value.get()
             finally:parent._check()
         packet=transfer([read_argument(i,value) for i,value in enumerate(arguments)],standalone_arrays=True)
         # Omission positions are call metadata, not values admitted by transfer.
