@@ -271,15 +271,20 @@ class ConfigurationBoundary(BoundaryContext):
         routine,target=selected
         issued=getattr(target,'_direct_global_module',None)
         if type(issued) is not tuple or len(issued)!=2 or type(issued[0]) is not str:
-            raise BoundaryViolation('client global common-module export required')
+            raise BoundaryViolation('prebound global common-module export required')
         module_name,definition=issued
-        if definition is None:
+        side = self.owner.execution_context
+        scope = self._command_scope
+        if (definition is not self.app._definitions.get(module_name) or definition is None
+                or self.app._modules.get((module_name, side)) is not target._self_module):
             raise BoundaryViolation('invalid global common-module definition')
-        self._command_scope.admit_module(module_name,target._self_module,global_definition=definition)
-        bound=self._bind_common(target._self_module,name,module_name,'client',global_binding=selected)
+        if scope is not None:
+            scope.admit_module(module_name,target._self_module,global_definition=definition)
+        bound=self._bind_common(target._self_module,name,module_name,side,global_binding=selected)
         if require_value and not bound.returns_value:
             raise TypeError('Процедура не возвращает значение: '+name)
-        if argument_count is not None:bound.check_argument_count(argument_count)
+        if argument_count is not None and scope is not None:
+            bound.check_argument_count(argument_count)
         bound.requires_reference=lambda index:False
         return bound
     def resolve_callable(self,value,*,require_value=False,allow_references=False,_extension_value=False):

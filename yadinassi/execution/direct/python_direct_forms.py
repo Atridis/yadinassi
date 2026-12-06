@@ -255,6 +255,10 @@ class FormBoundary(ConfigurationBoundary):
                 self._check()
                 return result
             return create
+        if (args and self.app is not None and self.owner.execution_context == 'server'
+                and (key := args[0].casefold()) in self.app._global_names):
+            self._check()
+            return self._global_export(key, kwargs.get('require_value', False), kwargs.get('argument_count'))
         if self.owner._configuration_runtime is not None:return ConfigurationBoundary.resolve_service(self,*args,**kwargs)
         return BoundaryContext.resolve_service(self,*args,**kwargs)
 
