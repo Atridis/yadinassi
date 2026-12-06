@@ -5,14 +5,17 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from yadinassi import Interpreter, BSLRuntimeError
-from yadinassi.catalog_backend import BackendError
-from yadinassi.configuration_xml import import_configuration
-from yadinassi.configuration_runtime import ConfigurationApplication
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.metadata import BSLMetadata, is_metadata_collection
+from yadinassi.db.catalog.catalog_backend import BackendError
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+from yadinassi.configuration.configuration_xml import import_configuration
+from yadinassi.configuration.configuration_source import import_source
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.configuration.metadata import BSLMetadata, is_metadata_collection
 from sqlite_catalog_fixture import configuration_files
 from test_document_configuration_xml import document_files
 from test_information_registers import register_files
@@ -21,17 +24,46 @@ from configuration_runtime_fixture import module_files
 
 
 class MetadataGraphTests(unittest.TestCase):
-    def runtime(self, files=None):
+    def runtime(self, files=None, *, allow_extensions=False):
         directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
         context = SQLiteDBContext.create(Path(directory.name)/'app.sqlite',import_configuration(files or configuration_files()))
         self.addCleanup(context.close)
-        vm = Interpreter(database_context=context); self.addCleanup(vm.close)
+        vm = Interpreter(allow_extensions=allow_extensions, database_context=context); self.addCleanup(vm.close)
         return vm, context
 
     def test_configuration_name_and_empty_presentation(self):
         vm,_ = self.runtime()
         self.assertEqual(vm.execute('Metadata.Name'),'OwnedApplication')
         self.assertEqual(vm.execute('Метаданные.Синоним + Metadata.Comment'),'')
+
+    def test_standalone_metadata_reads_issued_graph_without_server_revalidation(self):
+        vm, _ = self.runtime()
+        other, _ = self.runtime()
+        with patch('yadinassi.execution.direct.python_direct_live_metadata.check',
+                   side_effect=AssertionError('unexpected server metadata validation')):
+            self.assertEqual(vm.execute('Метаданные.Справочники.Products.ПолноеИмя()'),
+                             'Справочник.Products')
+            self.assertEqual(vm.execute('Metadata.Catalogs.Products.Attributes.Count()'), Decimal(5))
+            self.assertEqual(vm.execute('Metadata.Catalogs.Products.Attributes[0].Name'), 'Text')
+            vm.execute('Names=""; For Each M In Metadata.Catalogs.Products.Attributes Do Names=Names+M.Name+";"; EndDo;')
+            self.assertEqual(vm.execute('Names'), 'Text;Amount;Active;Stamp;Category;')
+            vm.set_variable('ForeignMetadata', other._metadata)
+            with self.assertRaisesRegex(BoundaryViolation, 'foreign live metadata receiver'):
+                vm.execute('ForeignMetadata.Catalogs')
+
+    def test_metadata_rejects_write_before_value_evaluation(self):
+        attached, _ = self.runtime()
+        plain = Interpreter()
+        self.addCleanup(plain.close)
+        for vm in (plain, attached):
+            vm.execute('Var Effects; Effects=0; Function Effect() Effects=Effects+1; Return "x"; EndFunction')
+            for target in ('Metadata.Name', 'Metadata.Documents.Missing'):
+                with self.subTest(database=vm is attached, target=target):
+                    with self.assertRaisesRegex(BSLRuntimeError, 'read-only'):
+                        vm.execute(f'{target}=Effect();')
+                    self.assertEqual(vm.execute('Effects'), Decimal(0))
+            self.assertEqual(vm.execute('Effect()'), 'x')
+            self.assertEqual(vm.execute('Effects'), Decimal(1))
 
     def test_attribute_collection_does_not_include_standard_fields(self):
         vm,_ = self.runtime()
@@ -202,13 +234,17 @@ class MetadataGraphTests(unittest.TestCase):
 
     def test_common_module_registry_without_database(self):
         source='Function Fields() Export Return Metadata.Name; EndFunction'
-        app=ConfigurationApplication.from_files(module_files([('Tools',source,{})])); self.addCleanup(app.close)
+        files = module_files([('Tools', source, {})])
+        files.setdefault('Ext/ManagedApplicationModule.bsl', b'')
+        app = SourceApplication(import_source(files))
+        self.addCleanup(app.close)
+        app.start()
         vm=app.interpreter
         self.assertEqual(vm.execute('Metadata.CommonModules.Get(0).FullName()'),'ОбщийМодуль.Tools')
         self.assertTrue(vm.execute('Metadata.CommonModules.Contains(Metadata.FindByFullName("CommonModule.Tools"))'))
         vm.execute('N=0; For Each M In Metadata.CommonModules Do N=N+1; EndDo;')
         self.assertEqual(vm.execute('N'),Decimal(1))
-        self.assertEqual(vm.execute('Tools.Fields()'),app.configuration.name)
+        self.assertEqual(vm.execute('Tools.Fields()'),app.source.name)
 
     def test_current_generation_mismatch_is_rejected(self):
         vm,_=self.runtime(document_files());vm.execute('Metadata.Catalogs.Count()')
@@ -261,6 +297,81 @@ class MetadataGraphTests(unittest.TestCase):
         vm,_=self.runtime()
         vm.execute('&AtServerNoContext\nFunction Check() D=Metadata.Catalogs.Products.Attributes.Category.Type; Return D.ContainsType(Type("CatalogRef.Categories")); EndFunction')
         self.assertTrue(vm.execute('Check()'))
+
+    def test_server_metadata_does_not_revalidate_the_graph_on_each_access(self):
+        vm, _ = self.runtime()
+        vm.execute("""&AtServerNoContext
+Function Check()
+    Items = Metadata.Catalogs;
+    Return Items[0].Name + ":" + Items.Get(1).Name;
+EndFunction
+&AtServerNoContext
+Function ReturnCollection()
+    Return Metadata.Catalogs;
+EndFunction""")
+        with patch('yadinassi.execution.direct.python_direct_live_metadata.check',
+                   side_effect=AssertionError('unexpected full metadata proof')):
+            self.assertEqual(vm.execute('Check()'), 'Categories:Products')
+            with self.assertRaisesRegex(BSLRuntimeError, 'Межконтекстная передача'):
+                vm.execute('ReturnCollection()')
+
+    def test_server_can_read_but_not_transfer_live_metadata(self):
+        vm,_=self.runtime()
+        vm.execute("""
+&AtServerNoContext
+Function ReadName()
+ Items = Metadata.Catalogs;
+ First = Items.Get(0);
+ Return First.FullName() + ":" + Items[1].Name;
+EndFunction
+&AtServerNoContext
+Function Receive(Val Item)
+ Message("before reading the received value");
+ Return Item.Name;
+EndFunction
+&AtServerNoContext
+Function ReturnMetadata()
+ Return Metadata.Catalogs.Products;
+EndFunction
+""")
+        self.assertEqual(vm.execute('ReadName()'),'Справочник.Categories:Products')
+        effects=[]
+        with patch.object(vm,'output',effects.append):
+            with self.assertRaisesRegex(BSLRuntimeError,'Межконтекстная передача'):
+                vm.execute('Receive(Metadata.Catalogs.Products)')
+            with self.assertRaisesRegex(BSLRuntimeError,'Межконтекстная передача'):
+                vm.execute('ReturnMetadata()')
+        self.assertEqual(effects,[])
+        self.assertEqual(vm.execute('ReadName()'),'Справочник.Categories:Products')
+
+    def test_local_server_to_nocontext_preserves_logical_metadata_provenance(self):
+        vm,_=self.runtime()
+        vm.execute("""&AtServerNoContext
+Function ReadFields()
+ Return Metadata.Catalogs.Products.Attributes.Count();
+EndFunction
+&AtServer
+Function Forward()
+ Return ReadFields();
+EndFunction""")
+        self.assertEqual(vm.execute('Forward()'),Decimal(5))
+
+    def test_server_rejects_foreign_metadata_graph(self):
+        vm,context=self.runtime()
+        independent=Interpreter(database_context=context)
+        self.addCleanup(independent.close)
+        independent.execute('Metadata.Catalogs.Products.Name')
+        vm.execute('&AtServerNoContext\nFunction ReadName() Return Metadata.Catalogs.Products.Name; EndFunction')
+        with patch.object(vm,'_metadata',independent._metadata):
+            with self.assertRaises(BoundaryViolation):vm.execute('ReadName()')
+        self.assertEqual(vm.execute('ReadName()'),'Products')
+
+    def test_plain_server_calls_do_not_enter_metadata_proof(self):
+        vm,_=self.runtime()
+        vm.execute('&AtServerNoContext\nFunction Twice(Val N) Return N+N; EndFunction')
+        with patch('yadinassi.execution.direct.python_direct_live_metadata.check',
+                   side_effect=AssertionError('unexpected metadata proof')):
+            self.assertEqual(vm.execute('Twice(9)'),Decimal(18))
 
     def test_source_bytes_not_changed_by_graph_read(self):
         vm,context=self.runtime(document_files())

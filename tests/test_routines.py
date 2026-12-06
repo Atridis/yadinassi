@@ -1,9 +1,11 @@
 """The initial, zero-parameter subset of BSL module routines."""
 from decimal import Decimal
+from pathlib import Path
+import tempfile
 import unittest
 
 from yadinassi import BSLError, Interpreter
-from yadinassi.errors import IncompleteInput
+from yadinassi.types.errors import IncompleteInput
 from yadinassi.syntax.parser import parse
 
 
@@ -13,17 +15,29 @@ class RoutineTests(unittest.TestCase):
         self.vm = Interpreter(output=self.output.append)
 
     def test_function_procedure_forward_call_export_and_aliases(self):
-        self.vm.execute('''
+        module = '''
             Процедура Показать() Экспорт
                 Сообщить(оТвЕт());
             КонецПроцедуры
             Function Ответ() Export
                 Return 42;
             EndFunction
-            Показать(); Ответ();
-        ''')
+        '''
+        self.vm.execute(module + 'Показать(); Ответ();')
         self.assertEqual(self.output, ['42'])
-        self.assertTrue(self.vm.routines['ответ'].exported)
+
+        output = []
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'Side.bsl').write_text(module, encoding='utf-8')
+            vm = Interpreter(output=output.append)
+            try:
+                result = vm.execute('// #Import Side.bsl\nSide.пОкАзАтЬ(); Side.оТвЕт()',
+                                    str(root / 'Main.bsl'))
+            finally:
+                vm.close()
+        self.assertEqual(output, ['42'])
+        self.assertEqual(result, Decimal(42))
 
     def test_declarations_do_not_execute_bodies(self):
         self.vm.execute('Процедура P() Сообщить("bad"); КонецПроцедуры')
@@ -69,6 +83,32 @@ class RoutineTests(unittest.TestCase):
         with self.assertRaisesRegex(BSLError, 'не определена'):
             self.vm.execute('F()')
         self.assertEqual(self.vm.variables['x'], Decimal(7))
+
+    def test_routine_lexical_bindings_do_not_use_implicit_root_slots(self):
+        implicit = 'Function F() Return x; EndFunction x=7; F()'
+        explicit = 'Var x; Function F() Return x; EndFunction x=7; F()'
+        local = 'Function F() Var x; x=99; Return x; EndFunction x=7; F()'
+        borrowed = ('Procedure Set(ByRefSlot, Val Late) ByRefSlot=Late; EndProcedure '
+                    'Function Later() Message("late"); Return 42; EndFunction '
+                    'Procedure F() Set(x,Later()); EndProcedure x=7; F();')
+        for prepared in (False, True):
+            for source, expected in ((implicit, None), (borrowed, None), (explicit, 7), (local, 99)):
+                with self.subTest(prepared=prepared, source=source):
+                    messages = []
+                    vm = Interpreter(output=messages.append)
+                    self.addCleanup(vm.close)
+                    plan = vm.prepare(source)
+                    def run():
+                        return vm.execute_prepared(plan) if prepared else vm.execute(source)
+                    if expected is None:
+                        with self.assertRaisesRegex(BSLError, 'не определена'):
+                            run()
+                        self.assertEqual(messages, [])
+                    else:
+                        self.assertEqual(run(), expected)
+                        self.assertNotIn('_MissingSlot', plan._plan.generated_source)
+                        self.assertIn('return x', plan._plan.generated_source)
+                    self.assertEqual(vm.execute('x'), 7)
 
     def test_fresh_locals_and_no_caller_scope_leak(self):
         self.vm.execute('''

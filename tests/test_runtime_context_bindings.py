@@ -1,19 +1,23 @@
 """VM-local helpers with shared family/context metadata and isolated external roots."""
+from contextlib import closing
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 
 from yadinassi import Interpreter
-from yadinassi.configuration_modules import MODULE_RUNTIME
-from yadinassi.configuration_runtime import ConfigurationApplication
-from yadinassi.configuration_xml import import_configuration
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.values import HostFunction
+from yadinassi.configuration.configuration_modules import MODULE_RUNTIME
+from yadinassi.configuration.configuration_xml import import_configuration
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+from yadinassi.types.values import HostFunction
 from configuration_runtime_fixture import module_files, SERVER
 import test_catalog_queries as catalog_fixtures
 
 
 BODY = '''
 Ref = Catalogs.Categories.FindByCode("01");
+If Ref.Description <> "target" Then Raise "reference read owner"; EndIf;
 If TypeOf(Ref) <> Type("CatalogRef.Categories") Then Raise "type owner"; EndIf;
 If ТипЗнч(Ref) <> Тип("СправочникСсылка.Categories") Then Raise "alias owner"; EndIf;
 Q = New Query("SELECT Ref FROM Catalog.Categories WHERE Ref=&Target");
@@ -30,7 +34,8 @@ Return P.Category = Ref;
 
 
 class RuntimeContextBindingTests(unittest.TestCase):
-    setUp = catalog_fixtures.CatalogQueryTests.setUp
+    def setUp(self):
+        catalog_fixtures.CatalogQueryTests.setUp(self, allow_extensions=True)
     tearDown = catalog_fixtures.CatalogQueryTests.tearDown
 
     def load(self, source=BODY):
@@ -61,6 +66,15 @@ class RuntimeContextBindingTests(unittest.TestCase):
                 self.vm.execute('&' + directive + '\nFunction Check()\n' + BODY + '\nEndFunction')
                 self.assertTrue(self.vm.execute('Check()'))
                 self.assertEqual(self.vm.execution_context, 'client')
+
+    def test_sqlite_server_storage_without_enabling_python_extensions(self):
+        from contextlib import closing
+
+        with closing(Interpreter(database_context=self.context)) as plain:
+            plain.execute('&AtServerNoContext\nFunction Check()\n' + BODY + '\nEndFunction')
+            self.assertIs(plain.execute('Check()'), True)
+            self.assertIs(plain.execute_prepared(plain.prepare('Check()')), True)
+            self.assertEqual(plain.execution_context, 'client')
 
     def test_imported_server_activation_does_not_keep_ancestor_binding(self):
         path = Path(self.temp.name) / 'Gateway.bsl'
@@ -114,8 +128,24 @@ class RuntimeContextBindingTests(unittest.TestCase):
         independent = Interpreter(database_context=self.context)
         self.addCleanup(independent.close)
         child.variables['foreign'] = independent.execute('New TempTablesManager')
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(BoundaryViolation, 'foreign temporary-table manager'):
             child.execute('Q=New Query("SELECT Ref FROM Catalog.Categories");Q.TempTablesManager=Foreign;Q.Execute();')
+
+    def test_nested_other_interpreter_does_not_borrow_active_sqlite_managers(self):
+        from contextlib import closing
+
+        self.vm.execute('Saved=Catalogs.Categories;')
+        with closing(Interpreter()) as unrelated:
+            unrelated.variables['foreign'] = self.vm.variables['saved']
+
+            def nested():
+                with self.assertRaisesRegex(BoundaryViolation, 'foreign database receiver'):
+                    unrelated.execute('Foreign.FindByCode("01");')
+                return True
+
+            self.vm.register_function('TryUnrelated', nested)
+            self.assertIs(self.vm.execute('TryUnrelated()'), True)
+            self.assertFalse(self.vm.execute('Catalogs.Categories.FindByCode("01").IsEmpty()'))
 
     def test_same_family_reference_flows_through_assignment_fill_and_query(self):
         child = self.load()
@@ -139,17 +169,20 @@ class RuntimeContextBindingTests(unittest.TestCase):
         for flags in ({}, SERVER, {'Global': 'true'}):
             with self.subTest(flags=flags):
                 files = module_files([('Tools', 'Function Check() Export\n' + BODY + '\nEndFunction', flags)])
-                config = import_configuration(files, module_runtime=MODULE_RUNTIME)
+                config = import_configuration(files, numbering_policy='decimal_v1', module_runtime=MODULE_RUNTIME)
                 path = Path(self.temp.name) / ('common-' + str(len(flags)) + '.sqlite')
-                with SQLiteDBContext.create(path, config) as context:
-                    app = ConfigurationApplication(config, database_context=context)
-                    try:
-                        app.start()
-                        app.interpreter.execute('C=Catalogs.Categories.CreateItem();C.Code="01";C.Write();')
-                        call = 'Check()' if flags.get('Global') == 'true' else 'Tools.Check()'
-                        self.assertTrue(app.interpreter.execute(call))
-                    finally:
-                        app.interpreter.close()
+                with SQLiteDBContext.create(path, config) as context, closing(Interpreter(database_context=context)) as seed:
+                    seed.execute('C=Catalogs.Categories.CreateItem(); C.Code="01"; '
+                                 'C.Description="target"; C.Write();')
+                call = 'Check()' if flags.get('Global') == 'true' else 'Tools.Check()'
+                result = subprocess.run([sys.executable, '-m', 'yadinassi', '--f', str(path),
+                                         '--module-runtime', MODULE_RUNTIME, '-c', 'Message(' + call + ');'],
+                                        capture_output=True, encoding='utf-8', timeout=15)
+                self.assertEqual((result.returncode, result.stdout.strip(), result.stderr), (0, 'Да', ''))
+                with SQLiteDBContext(path) as reopened, closing(Interpreter(database_context=reopened)) as fresh:
+                    self.assertEqual(reopened.backend.export_configuration(), files)
+                    self.assertEqual(fresh.execute('Catalogs.Categories.FindByCode("01").Description'),
+                                     'target')
 
 
 if __name__ == '__main__': unittest.main()

@@ -12,7 +12,7 @@ from scripts.native_historical_replay import (
     without_fill_exclude_order_probes,
 )
 from yadinassi import Interpreter
-from yadinassi.native_targets import (
+from yadinassi.execution.codegen.native_targets import (
     LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, current_native_target,
 )
 
@@ -149,27 +149,30 @@ class FillExcludeOrderCheckpointTests(unittest.TestCase):
             ('missing', 'first', 'last', 'copy'),
         )
 
-        def observe_and_mutate(target, source, include, exclude):
+        def observe_and_mutate(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             self.assertEqual(exclude, 'Missing')
-            self.assertEqual(tuple(source._items), expected_orders[len(retained)])
-            self.assertEqual([value for _, value in target._items.values()], [1, 2, 3])
-            self.assertEqual({key: value for key, (_, value) in source._items.items()},
-                             {'first': 10, 'last': 20, 'copy': 30, 'missing': 40})
+            self.assertEqual(tuple(name.casefold() for name, _ in source.items()),
+                             expected_orders[len(retained)])
+            self.assertEqual([value for _, value in target.items()], [1, 2, 3])
+            self.assertEqual(dict(source.items()),
+                             {'First': 10, 'Last': 20, 'Copy': 30, 'Missing': 40})
             for previous in retained:
                 self.assertIsNot(target, previous[0])
                 self.assertIsNot(source, previous[1])
             retained.append((target, source))
-            target._items['copy'] = ('Copy', target._items['copy'][1] * 100)
-            source._items['copy'] = ('Copy', source._items['copy'][1] * 100)
+            target['copy'] *= 100
+            source['copy'] *= 100
             raise ValueError('synthetic failure after mutation')
 
         outer = ''.join(f'{name} = "outer-{index}";\n' for index, name in enumerate(LOCALS))
         observer = ''.join(f'Сообщить({name});\n' for name in LOCALS)
         probe = PRESENTATION + self.helper + outer + self.body + 'ПроверитьПозициюИсключения("first");\n' + observer
         rows = []
-        with patch('yadinassi.runtime.fill_property_values', observe_and_mutate):
-            Interpreter(rows.append).execute(probe)
+        with patch('yadinassi.execution.direct.python_direct_fill.fill', observe_and_mutate):
+            vm = Interpreter(rows.append)
+            self.addCleanup(vm.close)
+            vm.execute(probe)
         self.assertEqual(len(retained), 3)
         self.assertEqual(rows[-5:], [f'outer-{index}' for index in range(5)])
         for row in rows[:3]:
@@ -178,34 +181,36 @@ class FillExcludeOrderCheckpointTests(unittest.TestCase):
 
     def test_three_synthetic_policies_are_distinguished_without_native_expectations(self):
         # Deliberately synthetic alternatives, not assertions about 1C's internals.
-        def upfront_validation(target, source, include, exclude):
+        def upfront_validation(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             self.assertEqual(exclude, 'Missing')
             raise ValueError('synthetic missing target property')
 
-        def copy_then_validate(target, source, include, exclude):
+        def copy_then_validate(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             self.assertEqual(exclude, 'Missing')
-            for key, (name, _) in tuple(target._items.items()):
-                if key in source._items:
-                    target._items[key] = name, source._items[key][1]
+            for name, _ in tuple(target.items()):
+                if name in source:
+                    target[name] = source[name]
             raise ValueError('synthetic missing target property')
 
-        def source_insertion_order_traversal(target, source, include, exclude):
+        def source_insertion_order_traversal(target, source, include, exclude, *, _context):
             self.assertIsNone(include)
             self.assertEqual(exclude, 'Missing')
-            for key, (_, value) in source._items.items():
-                if key not in target._items:
+            for name, value in source.items():
+                if name not in target:
                     raise ValueError('synthetic missing target property')
-                target._items[key] = target._items[key][0], value
+                target[name] = value
 
         probe = (PRESENTATION + self.old_helper + self.helper + self.body
                  + 'ПроверитьСписокИсключения("source-only.missing", "source-only", "Missing");\n')
         results = []
         for policy in (upfront_validation, copy_then_validate, source_insertion_order_traversal):
             rows = []
-            with patch('yadinassi.runtime.fill_property_values', policy):
-                Interpreter(rows.append).execute(probe)
+            with patch('yadinassi.execution.direct.python_direct_fill.fill', policy):
+                vm = Interpreter(rows.append)
+                self.addCleanup(vm.close)
+                vm.execute(probe)
             self.assertEqual(tuple(row.split(':', 1)[0] for row in rows), LABELS + (LAST_LABEL,))
             results.append(rows)
         self.assertEqual(len({tuple(rows) for rows in results}), 3)

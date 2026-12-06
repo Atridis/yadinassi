@@ -3,18 +3,18 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 from test_source_catalog_records import package
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.source_catalog_store import SourceCatalogStore
-from yadinassi.errors import BSLError
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
+from yadinassi.types.errors import BSLError
 
 class SourceCatalogQueryTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.path=Path(tmp.name)/'q.sqlite'
-    def run_body(self,body, *, rows=True, constants=False):
-        source=package(body)
+    def run_body(self,body, *, rows=True, constants=False, session_routines=''):
+        source=package(body, session_routines=session_routines)
         if constants:
             from test_source_constant_store import configuration
-            from yadinassi.configuration_source import import_source
+            from yadinassi.configuration.configuration_source import import_source
             files={e.path:e.content for e in configuration().files}
             files.update({e.path:e.content for e in source.files if e.path!='Configuration.xml'})
             source=import_source(files)
@@ -36,6 +36,21 @@ class SourceCatalogQueryTests(unittest.TestCase):
         _,out=self.query('SELECT COUNT(*) AS X FROM Catalog.Items',rows=False);self.assertEqual(out,['0'])
     def test_count(self):
         _,out=self.query('SELECT COUNT(*) AS X FROM Catalog.Items');self.assertEqual(out,['2'])
+    def test_direct_local_query_execute_and_package(self):
+        _, out = self.run_body(
+            'Q=New Query; Q.Текст="SELECT Code FROM Catalog.Items WHERE Code = &Value"; '
+            'Q.УстановитьПараметр("Value","missing"); Message(Q.Выполнить().IsEmpty()); '
+            'Q.SetParameter("Value","2"); Message(Q.Execute().IsEmpty()); '
+            'Message(Q.ВыполнитьПакет().Count());')
+        self.assertEqual(out, ['Да', 'Нет', '1'])
+    def test_direct_query_rejects_extra_actuals_before_effects(self):
+        _, out = self.run_body(
+            'Q=New Query("SELECT Code FROM Catalog.Items"); '
+            'Try Q.Execute(Effect()); Except Message("single"); EndTry; '
+            'Try Q.ВыполнитьПакет(Effect()); Except Message("batch"); EndTry; '
+            'Message(Q.Выполнить().IsEmpty()); Message(Q.ExecuteBatch().Count());',
+            session_routines='Function Effect() Message("effect"); Return True; EndFunction')
+        self.assertEqual(out, ['single', 'batch', 'Нет', '1'])
     def test_self_join(self):
         _,out=self.query('SELECT A.Description AS X FROM Catalog.Items AS A INNER JOIN Catalog.Items AS B ON A.Ref=B.Ref ORDER BY A.Code');self.assertEqual(out,['Alpha','Beta'])
     def test_union(self):
@@ -74,21 +89,21 @@ class SourceCatalogQueryTests(unittest.TestCase):
     def test_combined_transaction_snapshot(self):
         _,out=self.run_body('BeginTransaction(); Constants.Flag.Set(False); O=Catalogs.Items.CreateItem(); O.Code="3"; O.Write(); Q=New Query("SELECT COUNT(*) AS X FROM Catalog.Items AS A INNER JOIN Constants AS C ON C.Flag=FALSE"); S=Q.Execute().Select(); S.Next(); Message(S.X); RollbackTransaction(); S=Q.Execute().Select(); S.Next(); Message(S.X);',constants=True);self.assertEqual(out,['3','0'])
     def test_binding_rejects_foreign_application(self):
-        from yadinassi.source_query_references import make_binding
+        from yadinassi.db.query.source_query_references import make_binding
         app,_=self.run_body('');other=SourceApplication(package());self.addCleanup(other.close)
         binding=make_binding(app,app.interpreter._catalogs,'Items')
         with self.assertRaises(TypeError):binding.value(other.references.ref('Catalog','Items',self.ids[0]))
     def test_binding_rejects_forged_callback(self):
         from dataclasses import replace
-        from yadinassi.source_query_references import make_binding
+        from yadinassi.db.query.source_query_references import make_binding
         app,_=self.run_body('');binding=make_binding(app,app.interpreter._catalogs,'Items');ref=app.references.ref('Catalog','Items',self.ids[0])
         with self.assertRaises(TypeError):binding.value(replace(ref,read_member=lambda r,n:'fake'))
     def test_binding_closed_owner(self):
-        from yadinassi.source_query_references import make_binding
+        from yadinassi.db.query.source_query_references import make_binding
         app,_=self.run_body('');binding=make_binding(app,app.interpreter._catalogs,'Items');ref=app.references.ref('Catalog','Items',self.ids[0]);app.close()
         with self.assertRaises(ValueError):binding.value(ref)
     def test_query_rejects_foreign_caller(self):
-        from yadinassi.source_constant_queries import SourceConstantQuery
+        from yadinassi.db.query.source_constant_queries import SourceConstantQuery
         app,_=self.run_body('');other=SourceApplication(package());self.addCleanup(other.close);other.start();other.interpreter._context_stack.append('server')
         query=SourceConstantQuery(app.interpreter,app,'SELECT Code FROM Catalog.Items')
         with self.assertRaises(ValueError):query.read(other.interpreter)

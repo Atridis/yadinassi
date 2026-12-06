@@ -6,8 +6,8 @@ from decimal import Decimal as D
 from contextlib import ExitStack
 ROOT=Path(__file__).resolve().parents[1]
 from yadinassi import Interpreter,BSLError
-from yadinassi.values import BSLObject
-from yadinassi.value_trees import BSLValueTree,BSLValueTreeRow,BSLValueTreeRowCollection,BSLValueTreeColumnCollection
+from yadinassi.types.values import BSLObject
+from yadinassi.collections.value_trees import BSLValueTree,BSLValueTreeRow,BSLValueTreeRowCollection,BSLValueTreeColumnCollection
 START='// Begin bounded ValueTree LoadColumn helpers (measurement only; no native answers).\n';END='// End bounded ValueTree LoadColumn helpers.\n\n'
 def helper():
  s=(ROOT/'integrational_tests/tests/collections.bsl').read_text(encoding='utf-8-sig');return START+s.split(START,1)[1].split(END,1)[0]+END
@@ -85,8 +85,12 @@ class RowsConsistencyTests(unittest.TestCase):
      original=view.items[0];other=BSLValueTreeRow(original.collection);other.cells=dict(original.cells);view.items[0]=other
     with self.assertRaises(BSLError):self.snapshot()
  def test_cell_changes_are_observed_and_unknown_values_rejected(self):
-  s=self.setup();before=self.snapshot();s.get_member('Nodes').items[0].set_member('Id',D(7));self.assertNotEqual(self.snapshot(),before)
-  s.get_member('Nodes').items[0].set_member('Id',D(8))
+  fixture=self.setup()
+  row=fixture['Nodes'][0]
+  before=self.snapshot()
+  row.set_member('Id',D(7))
+  self.assertNotEqual(self.snapshot(),before)
+  row.set_member('Id',D(8))
   with self.assertRaises(BSLError):self.snapshot()
  def test_row_owner_parent_and_columns_guards_unchanged(self):
   for mutate in (

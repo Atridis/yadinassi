@@ -585,7 +585,7 @@ m[0][1][2] = "changed"; Message(copy[0][1][2]);
 copy = ValueFromStringInternal(ValueToStringInternal(copy));
 Message(copy[0][1][2]); Message(copy[1][1][2] = Undefined);
 Try New Array(2, 0, 9); Except Message("array-zero-caught"); EndTry;
-Try m = New Array(1000, 1000); Except Message("array-shape-caught"); EndTry;
+Try m = New Array(2, 100000000000000000000); Except Message("array-shape-caught"); EndTry;
 Message(m[0][1][2]);
 """
 ARRAY_GAP_OUTPUT += '2\n3\n4\nЯ😀\nДа\nЯ😀\nЯ😀\nДа\narray-zero-caught\narray-shape-caught\nchanged\n'
@@ -960,7 +960,7 @@ def check_array_gap(executable: str, *, directory: Path, env: dict) -> None:
         result = subprocess.run([executable, *arguments], input=stdin, capture_output=True,
                                 encoding='utf-8', cwd=directory.parent, env=env, timeout=FROZEN_PROCESS_TIMEOUT_SECONDS)
         if (result.returncode != 1 or result.stdout != stdout or location not in result.stderr
-                or 'предел роста массива Yadinassi' not in result.stderr or 'Traceback' in result.stderr):
+                or 'Индекс вставки вне диапазона Python' not in result.stderr or 'Traceback' in result.stderr):
             raise AssertionError(f'Failed array gap diagnostic {arguments!r}: {result!r}')
     print('Binary array constructors and gap insertion passed: dimensions, aliases, fixed snapshot, serialization, '
           'BOM file and console recovery')

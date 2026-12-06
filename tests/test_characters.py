@@ -1,10 +1,11 @@
 """Native PR30 character regressions plus explicitly broader robustness tests."""
 
+import ast
 from decimal import Decimal, Inexact, Rounded, ROUND_UP, localcontext
 import unittest
 
 from yadinassi import BSLError, Interpreter
-from yadinassi.strings import character, character_code
+from yadinassi.text.strings import character, character_code
 
 
 class CharacterTests(unittest.TestCase):
@@ -57,11 +58,272 @@ class CharacterTests(unittest.TestCase):
             with self.subTest(expression=expression):
                 self.assertEqual(self.vm.execute(expression), Decimal(-1))
 
+    def test_literal_string_pairs_are_direct_python_without_losing_bsl_conversion(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('A="abc"+"def"; B="ёж"+"🙂"; C="x"+2; D=20+22;')
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[k] for k in ('a', 'b', 'c', 'd')],
+                         ['abcdef', 'ёж🙂', 'x2', 42])
+        tree = ast.parse(plan._plan.generated_source)
+        assignments = {node.targets[0].id: node.value for node in ast.walk(tree)
+                       if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+        self.assertTrue(all(isinstance(assignments[k], ast.BinOp) for k in ('a', 'b', 'd')))
+        self.assertEqual(assignments['c'].func.id, '_String')
+
+    def test_stored_plain_string_pairs_keep_direct_addition(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('A="ёж"; B="🙂"; C=A+B; Plain=C+"!"; Mixed=A+2; N=19+23;')
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[k] for k in ('plain', 'mixed', 'n')], ['ёж🙂!', 'ёж2', 42])
+        source = plan._plan.generated_source
+        self.assertIn('c = a + b', source)
+        self.assertIn("plain = c + '!'", source)
+        self.assertEqual(source.count('_String('), 1)
+
+    def test_raw_surrogate_literals_still_rejoin(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        for script in (f'R="{chr(55357)}"+"{chr(56832)}"; R',
+                       f'A="{chr(55357)}"; B="{chr(56832)}"; R=A+B; R'):
+            with self.subTest(script=repr(script)):
+                plan = vm.prepare(script)
+                self.assertEqual(vm.execute_prepared(plan), '😀')
+                self.assertIn('_String(', plan._plan.generated_source)
+
     def test_native_surrogate_pair(self):
         self.assertEqual(self.vm.execute('Char(55357) + Символ(56832)'), '😀')
         self.assertEqual(self.vm.execute('CharCode("😀", 1)'), Decimal(55357))
         self.assertEqual(self.vm.execute('КодСимвола("😀", 2)'), Decimal(56832))
         self.assertEqual(self.vm.execute('СтрДлина(Char(55357) + Char(56832))'), Decimal(2))
+
+    def test_message_outputs_adjacent_utf16_units_as_one_character(self):
+        output = []
+        vm = Interpreter(output.append)
+        self.addCleanup(vm.close)
+        vm.execute('Halves=New Array; Halves.Add(Left("🙂",1)); '
+                   'Halves.Add(Right("🙂",1)); Message(Halves[0]+Halves[1]);')
+        self.assertEqual(output, ['🙂'])
+        vm.execute('Message(Halves[0]);')
+        self.assertEqual(output[-1], chr(55357))
+
+    def test_concat_joins_utf16_across_runtime_and_static_values(self):
+        for prepared in (False, True):
+            for expression in (
+                'Char(55357) + Char(56832)',
+                'Left("😀", 1) + Right("😀", 1)',
+                'Mid("A😀B", 2, 1) + Сред("A😀B", 3, 1)',
+                'A + B',
+            ):
+                with self.subTest(prepared=prepared, expression=expression):
+                    vm = Interpreter()
+                    self.addCleanup(vm.close)
+                    vm.execute('A = Char(55357); B = Char(56832);')
+                    source = 'Result = ' + expression + ';'
+                    if prepared:
+                        vm.execute_prepared(vm.prepare(source))
+                    else:
+                        vm.execute(source)
+                    self.assertEqual(vm.variables['result'], '😀')
+                    self.assertEqual(vm.execute('Char(56832) + Char(55357)'), '\ude00\ud83d')
+
+    def test_stored_utf16_builtin_results_rejoin_in_the_same_block(self):
+        for left, right in (('Char(55357)', 'Символ(56832)'),
+                            ('Left("😀", 1)', 'Right("😀", 1)')):
+            with self.subTest(left=left, right=right):
+                vm = Interpreter()
+                self.addCleanup(vm.close)
+                plan = vm.prepare(f'A={left}; B={right}; Alias=A; R=Alias+B; N=19+23;')
+                vm.execute_prepared(plan)
+                self.assertEqual(vm.variables['r'], '😀')
+                self.assertEqual(vm.variables['n'], 42)
+                source = plan._plan.generated_source
+                self.assertIn('n = 19 + 23', source)
+                self.assertEqual(source.count('_String('), 1)
+
+    def test_stored_text_composes_at_each_addition_in_a_chain(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('A=Left("😀",1); B=Right("😀",1); '
+                          'R=(A+B)+2; N=(19+23)+1; '
+                          'P="ab"; Q="cd"; Plain=(P+Q)+"!";')
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[k] for k in ('r', 'n', 'plain')],
+                         ['😀2', 43, 'abcd!'])
+        generated = plan._plan.generated_source
+        self.assertIn('n = 19 + 23 + 1', generated)
+        self.assertIn("plain = p + q + '!'", generated)
+        self.assertIn('r = _String(_String(a, b), 2)', generated)
+
+    def test_stored_text_uses_the_same_rule_in_return_and_tail_expression(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        for program, expected in (
+                ('A=Left("😀",1); B=Right("😀",1); A+B', '😀'),
+                ('Function F() A="value: "; Return A+2; EndFunction F()', 'value: 2'),
+                ('Function F() A="left"; B="right"; Return A+B; EndFunction F()', 'leftright')):
+            with self.subTest(program=program):
+                plan = vm.prepare(program)
+                self.assertEqual(vm.execute_prepared(plan), expected)
+                self.assertIn('return a + b' if expected == 'leftright' else 'return _String(',
+                              plan._plan.generated_source)
+
+    def test_builtin_string_with_numeric_suffix_needs_only_the_text_adapter(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('A=Строка(2); Stored=A+4; Inline=String(2)+4; '
+                          'Plain=String(2)+"!"; Pair=String(2)+Строка(4); '
+                          'B=Строка(4); StoredPair=A+B; N=19+23;')
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[k] for k in ('stored','inline','plain','pair','storedpair','n')],
+                         ['24', '24', '2!', '24', '24', 42])
+        self.assertEqual(plan._plan.generated_source.count('_String('), 2)
+
+    def test_string_with_scalar_literal_preserves_direct_neighboring_additions(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        source = ('N=19+23; B=String(2); '
+                  'Empty=B+Undefined; Stored=B+2.25; Text=B+"!"; '
+                  'Flag=Строка(2)+Истина; Fraction=String(2)+(-1.5); '
+                  'Number=1.5+2.5;')
+        plan = vm.prepare(source)
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[key] for key in
+                          ('n', 'flag', 'empty', 'fraction', 'stored', 'text', 'number')],
+                         [42, '2Да', '2', '2-1,5', '22,25', '2!', Decimal(4)])
+        generated = plan._plan.generated_source
+        self.assertEqual(generated.count('_String('), 4)
+        self.assertIn('n = 19 + 23', generated)
+        self.assertIn("text = b + '!'", generated)
+        self.assertRegex(generated, r'number = _K\[\d+\] \+ _K\[\d+\]')
+
+    def test_builtin_utf16_join_does_not_wrap_numeric_addition_or_shadowed_names(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare(
+            'Text = ЛеВ("😀", 1) + ПраВ("😀", 1); '
+            'N = 19 + 23; '
+            'Function Char(Val Code) Return Code; EndFunction '
+            'Shadowed = Char(2) + 3;'
+        )
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['text'], '😀')
+        self.assertEqual(vm.variables['n'], Decimal(42))
+        self.assertEqual(vm.variables['shadowed'], Decimal(5))
+        tree = ast.parse(plan._plan.generated_source)
+        sums = [node for node in ast.walk(tree)
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)]
+        self.assertEqual(len(sums), 2)
+        self.assertTrue(any(isinstance(node.left, ast.Call) for node in sums))
+        self.assertEqual(sum(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                             and node.func.id == '_String' for node in ast.walk(tree)), 1)
+
+    def test_dynamic_add_evaluates_operands_once_in_order(self):
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                output = []
+                vm = Interpreter(output.append)
+                self.addCleanup(vm.close)
+                source = (
+                    'Function First(Val Input) Message("left"); Return Input; EndFunction '
+                    'Function Second(Val Input) Message("right"); Return Input; EndFunction '
+                    'Joined = First(Char(55357)) + Second(Char(56832)); '
+                    'Mixed = First("x") + 2; Numeric = First(19) + Second(23);'
+                )
+                if prepared:
+                    vm.execute_prepared(vm.prepare(source))
+                else:
+                    vm.execute(source)
+                self.assertEqual(output, ['left', 'right', 'left', 'left', 'right'])
+                self.assertEqual(vm.variables['joined'], '😀')
+                self.assertEqual(vm.variables['mixed'], 'x2')
+                self.assertEqual(vm.variables['numeric'], Decimal(42))
+
+    def test_forwarded_string_adapts_addition_not_the_routine_or_numeric_loop(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare(
+            'Function Pass(Val X) Return X; EndFunction '
+            'Function Changed(Val X) X=7; Return X; EndFunction '
+            'Text=Pass("x")+2+3; ChangedValue=Changed("x")+2; '
+            'L=0; R=0; For I=1 To 4 Do L=Pass(I)+L; R=R+Pass(I); EndDo;')
+        source = plan._plan.generated_source
+        tree = ast.parse(source)
+        loop = next(node for node in ast.walk(tree) if isinstance(node, ast.While))
+        self.assertNotIn('_ExtensionAdd', ast.unparse(loop))
+        self.assertEqual(sum(isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+                             for node in ast.walk(loop)), 2)
+        vm.execute_prepared(plan)
+        self.assertEqual([vm.variables[name] for name in ('text', 'changedvalue', 'l', 'r')],
+                         ['x23', Decimal(9), Decimal(10), Decimal(10)])
+
+    def test_direct_routine_string_defaults_and_literal_returns_keep_string_addition(self):
+        cases = (
+            ('Function Pass(Val X="d") Return X; EndFunction', 'Pass()', 'd2'),
+            ('Function Pass(Val X="d", Val Y=0) Return X; EndFunction', 'Pass(,5)', 'd2'),
+            ('Function Pass(Val X) Return "d"; EndFunction', 'Pass(4)', 'd2'),
+            ('Function Pass(Val X) X="d"; Return X; EndFunction', 'Pass(4)', 'd2'),
+            ('Function Pass(Val X=3) Return X; EndFunction', 'Pass()', Decimal(5)),
+            ('Function Pass(Val X="d") Return X; EndFunction', 'Pass(4)', Decimal(6)),
+        )
+        for declaration, expression, expected in cases:
+            for prepared in (False, True):
+                with self.subTest(expression=expression, declaration=declaration, prepared=prepared):
+                    vm = Interpreter()
+                    try:
+                        source = declaration + ' R=' + expression + '+2;'
+                        plan = vm.prepare(source)
+                        if isinstance(expected, Decimal):
+                            self.assertNotIn('_ExtensionAdd', plan._plan.generated_source)
+                        if prepared:
+                            vm.execute_prepared(plan)
+                        else:
+                            vm.execute(source)
+                        self.assertEqual(vm.variables['r'], expected)
+                    finally:
+                        vm.close()
+
+    def test_default_string_return_is_adapted_in_call_arguments_and_conditions(self):
+        seen = []
+        vm = Interpreter(output=seen.append)
+        self.addCleanup(vm.close)
+        plan = vm.prepare(
+            'Function Pass(Val X="d") Return X; EndFunction '
+            'Message(Pass()+2+3); A=New Array; A.Add(Pass()+3); '
+            'If Pass()+4="d4" Then R=1; EndIf;')
+        vm.execute_prepared(plan)
+        self.assertEqual(seen, ['d23'])
+        self.assertEqual(vm.execute('A[0]'), 'd3')
+        self.assertEqual(vm.variables['r'], Decimal(1))
+
+    def test_known_numeric_loop_uses_direct_add(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        source = (
+            'Function Inc(Val X) Return X + 1; EndFunction '
+            'R = 0; For I = 1 To 4 Do R = R + Inc(I); EndDo;'
+        )
+        plan = vm.prepare(source)
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['r'], Decimal(14))
+        tree = ast.parse(plan._plan.generated_source)
+        routine_adds = [node.value for node in ast.walk(tree) if isinstance(node, ast.Return)
+                        and isinstance(node.value, ast.BinOp) and isinstance(node.value.op, ast.Add)]
+        self.assertTrue(any(isinstance(add.left, ast.Name) and isinstance(add.right, ast.Constant)
+                            and add.right.value == 1 for add in routine_adds))
+        loop = next(node for node in ast.walk(tree) if isinstance(node, ast.While))
+        self.assertTrue(any(isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp)
+                            and isinstance(node.value.op, ast.Add)
+                            and isinstance(node.value.right, ast.Call) for node in loop.body))
+        self.assertFalse(any(isinstance(node, ast.Name) and node.id in ('_String', '_concatenate')
+                             for node in ast.walk(loop)))
+
+    def test_concat_keeps_existing_reassembly_inside_an_operand(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.variables["value"] = "a\ud83d\ude00b"
+        self.assertEqual(vm.execute('Value + "!"'), "a😀b!")
 
     def test_character_composes_with_utf16_string_operations(self):
         self.assertEqual(self.vm.execute('CharCode("A😀B", 4)'), Decimal(66))

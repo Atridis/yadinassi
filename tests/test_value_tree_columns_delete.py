@@ -2,9 +2,9 @@
 from decimal import Decimal as D
 import unittest
 from yadinassi import Interpreter
-from yadinassi.errors import BSLRuntimeError
-from yadinassi.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, target_context
-from yadinassi.value_trees import BSLValueTree
+from yadinassi.types.errors import BSLRuntimeError
+from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, target_context
+from yadinassi.collections.value_trees import BSLValueTree
 
 
 class Poison:
@@ -109,6 +109,16 @@ class DeletePolicyTests(unittest.TestCase):
             self.assertEqual((c.name,c.title,c.width), ('Key','P',D(9)))
             with self.assertRaises(ValueError): c.get_member('Title')
             self.assertEqual(len(t._all_rows),3)
+
+    def test_windows_expression_reuses_the_column_mutation(self):
+        for method in ('Delete', 'Удалить'):
+            with self.subTest(method=method):
+                vm = Interpreter(native_target=WINDOWS_8_3_27_2342)
+                self.addCleanup(vm.close)
+                vm.execute('T=New ValueTree;T.Columns.Add("Key");T.Columns.Add("Other");')
+                vm.execute('R=T.Columns.'+method+'(0); Left=T.Columns.Get(0).Name;')
+                self.assertIsNone(vm.variables['r'])
+                self.assertEqual(vm.variables['left'], 'Other')
 
     def test_procedure_policy_before_argument_evaluation(self):
         for method in ('Delete', 'Удалить'):

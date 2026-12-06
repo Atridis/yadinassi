@@ -1,16 +1,18 @@
 """Source-only safe counters and execution boundaries, not native captures."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from test_configuration_source_runtime import source
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.errors import BSLError
-from yadinassi.safe_mode import require_external_access
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.types.errors import BSLError
+from yadinassi.execution.safe_mode import require_external_access
 
 
 class SourceSafeModeTests(unittest.TestCase):
-    def vm(self):
+    def vm(self, *, allow_extensions=False):
         output = []
-        app = SourceApplication(source(), output=output.append)
+        app = SourceApplication(source(), output=output.append, allow_extensions=allow_extensions)
         self.addCleanup(app.close)
         app.start()
         return app, app.interpreter, output
@@ -77,7 +79,7 @@ Main(); Message(SafeMode());''')
             vm.execute('SetSafeMode(True);')
 
     def test_real_effect_boundary_denies_before_effect(self):
-        _, vm, output = self.vm()
+        _, vm, output = self.vm(allow_extensions=True)
         effects = []
         def external():
             require_external_access('test effect')
@@ -88,6 +90,28 @@ Main(); Message(SafeMode());''')
         self.assertEqual(output, ['denied'])
         vm.execute('External();')
         self.assertEqual(effects, ['effect'])
+
+    def test_text_document_io_uses_existing_safe_mode_boundary(self):
+        _, vm, output = self.vm()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'text.txt'
+            path.write_bytes(b'original')
+            filename = str(path).replace('"', '""')
+            vm.execute(f'''Procedure Main()
+D=New TextDocument;
+D.SetText("changed");
+SetSafeMode(True);
+Try D.Write("{filename}"); Except Message("write denied"); EndTry;
+Try D.Read("{filename}", , ""); Except Message("read denied"); EndTry;
+Message(D.GetText());
+EndProcedure
+Main();''')
+            self.assertEqual(output, ['write denied', 'read denied', 'changed'])
+            self.assertEqual(path.read_bytes(), b'original')
+            vm.execute(f'D=New TextDocument; D.Read("{filename}", , ""); Message(D.GetText()); '
+                       f'D.SetText("allowed"); D.Write("{filename}", , "");')
+            self.assertEqual(output[-1], 'original')
+            self.assertEqual(path.read_bytes().decode('utf-8-sig'), 'allowed')
 
     def test_guard_context_does_not_leak_outside_execution(self):
         _, vm, _ = self.vm()
@@ -101,7 +125,7 @@ Main(); Message(SafeMode());''')
             vm.execute('Async Function Child() Return 1; EndFunction; Procedure Main() SetSafeMode(True); Child(); EndProcedure; Main();')
 
     def test_source_sessions_do_not_share_counter(self):
-        first, vm, _ = self.vm()
+        first, vm, _ = self.vm(allow_extensions=True)
         second, other, output = self.vm()
         def foreign():
             other.execute('Message(SafeMode());')

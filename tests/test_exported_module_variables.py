@@ -104,6 +104,23 @@ class ExportedModuleVariableTests(unittest.TestCase):
         self.assertEqual(self.vm.execute('ThisObject.Value'), Decimal(61))
         self.assertEqual(self.vm.execute('public.Read()'), Decimal(61))
 
+    def test_self_alias_fields_use_exported_storage_during_execute(self):
+        self.initialize(MODULE + """
+            Var Result; public = ThisObject;
+            Try Message(public.Value); Except Message("alias-closed"); EndTry;
+        """)
+        self.assertEqual(self.output, ['alias-closed'])
+        self.vm.execute('Execute("Result = public.Unset = Undefined;");')
+        self.assertTrue(self.vm.execute('Result'))
+        self.vm.execute('Execute("public.Value = 61;");')
+        self.assertEqual(self.vm.execute('Value'), Decimal(61))
+        self.assertEqual(self.vm.execute('public.Value'), Decimal(61))
+        for code in ('public.Private', 'public.Missing', 'public.interpreter',
+                     'public.Private = 59;', 'public.Missing = 59;'):
+            with self.subTest(code=code), self.assertRaisesRegex(BSLError, 'Поле объекта не обнаружено'):
+                self.vm.execute(code)
+        self.assertEqual(self.vm.execute('Private'), Decimal(19))
+
     def test_unshadowed_self_names_are_read_only_and_parameter_rebinding_does_not_replace_them(self):
         self.initialize('Procedure Replace(argument) argument = 7; EndProcedure')
         for name in ('ThisObject', 'ЭтотОбъект'):
@@ -203,6 +220,29 @@ class ExportedModuleVariableTests(unittest.TestCase):
         self.assertEqual(self.vm.execute('copy[0].N'), Decimal(7))
         self.assertEqual(self.vm.execute('ThisObject.List[0].Value'), Decimal(23))
         self.assertTrue(self.vm.execute('ThisObject.List[0].Check'))
+
+    def test_plain_value_list_holes_preserve_defaults_and_normalize_explicit_presentation(self):
+        self.initialize('Var Items Export; Items=New ValueList;')
+        self.vm.execute('''
+            Added=ThisObject.Items.Add(23, , True, );
+            Inserted=ThisObject.Items.Вставить(0, , Undefined, , );
+        ''')
+        self.assertEqual(self.vm.execute('Added.Presentation'), '')
+        self.assertTrue(self.vm.execute('Added.Check'))
+        self.assertIsNone(self.vm.execute('Added.Picture'))
+        self.assertIsNone(self.vm.execute('Inserted.Value'))
+        # Explicit Undefined remains a value, but the public list constructor
+        # normalizes it to an empty Presentation (native list.add.invalid).
+        self.assertEqual(self.vm.execute('Inserted.Presentation'), '')
+        self.assertFalse(self.vm.execute('Inserted.Check'))
+        with self.assertRaisesRegex(BSLError, 'пометка'):
+            self.vm.execute('ThisObject.Items.Insert(1, , , Undefined, );')
+        self.assertTrue(self.vm.execute('(ThisObject.Items[0]=Inserted)'))
+        self.assertTrue(self.vm.execute('(ThisObject.Items[1]=Added)'))
+        self.vm.execute('Function Touch() Raise "must not evaluate"; EndFunction')
+        with self.assertRaisesRegex(BSLError,'обязательного аргумента'):
+            self.vm.execute('ThisObject.Items.Insert(, Touch());')
+        self.assertEqual(self.vm.execute('ThisObject.Items.Count()'),2)
 
     def test_private_unknown_and_python_attributes_remain_closed_for_reads_writes_and_calls(self):
         self.initialize()
@@ -320,6 +360,50 @@ class ImportedExportedVariableTests(unittest.TestCase):
                      'Package.Side.Private', 'Package.Unknown.Value', 'Package.Side.Items.__dict__'):
             with self.subTest(code=code), self.assertRaises(BSLError):
                 self.vm.execute(code)
+
+    def test_exported_array_uses_native_operations_in_both_languages(self):
+        self.execute('// #Import Side.bsl\nSide.Items.Вставить(0,7); '
+                     'Side.Items.Set(0,8); Side.Items.Добавить(9);')
+        self.assertEqual(self.vm.execute('Side.Items.Количество()'), 3)
+        self.assertEqual(self.vm.execute('Side.Items.Получить(0)'), 8)
+        self.assertEqual(self.vm.execute('Side.Items.Найти(9)'), 2)
+
+    def test_imported_data_chain_binds_the_receiver_before_argument_effects(self):
+        self.write('Package/Collections.bsl', '''
+Var Box Export; L=New Array; Box=New Structure("Items",L);
+Function Replace(Val V) Export Box.Items=New Array; Return V; EndFunction
+''')
+        self.execute('// #Import Package\nSaved=Package.Collections.Box.Items; '
+                     'Package.Collections.Box.Items.Add(Package.Collections.Replace(7));')
+        self.assertEqual(self.vm.execute('Saved[0]'),7)
+        self.assertEqual(self.vm.execute('Package.Collections.Box.Items.Count()'),0)
+        self.vm.execute('Package.Collections.Box.Items = Saved;')
+        self.assertEqual(self.vm.execute('Package.Collections.Box.Items.Count()'),1)
+
+    def test_imported_nested_property_reference_stays_on_one_receiver(self):
+        self.write('Side.bsl', MODULE+'''
+Var Box Export; Box=New Structure("Field",1);
+Function Rebind() Export Box=New Structure("Field",2); Return Undefined; EndFunction
+''')
+        self.execute('// #Import Side.bsl\nSaved=Side.Box; '
+                     'Procedure Put(Field, Val Marker) Field=41; EndProcedure '
+                     'Put(Side.Box.Field, Side.Rebind());')
+        self.assertEqual(self.vm.execute('Saved.Field'),41)
+        self.assertEqual(self.vm.execute('Side.Box.Field'),2)
+        self.vm.execute('Side.Box.Field=17;')
+        self.assertEqual(self.vm.execute('Side.Box.Field'),17)
+
+    def test_private_imported_chains_reject_before_actuals_and_exported_defaults_work(self):
+        self.write('Side.bsl', MODULE+'Var PrivateItems; PrivateItems=New Array;')
+        self.execute('// #Import Side.bsl\nFunction Touch() Raise "must not evaluate"; EndFunction')
+        for code,error in (
+                ('Side.PrivateItems.Add(Touch());','Поле объекта'),
+                ('Side.Items.append(Touch());','Метод объекта'),
+                ('Side.Items.Add(, Touch());','количество аргументов')):
+            with self.subTest(code=code),self.assertRaisesRegex(BSLError,error):
+                self.vm.execute(code)
+        self.assertEqual(self.vm.execute('Side.Items.Count()'),1)
+        self.assertEqual(self.vm.execute('Side.Defaults(, "C")'), 'AC')
 
     def test_imported_table_and_list_optional_arguments_use_real_field_storage(self):
         self.write('Package/Collections.bsl', '''

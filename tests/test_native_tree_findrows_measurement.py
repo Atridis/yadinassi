@@ -11,8 +11,8 @@ from unittest import mock
 
 from yadinassi import BSLError, Interpreter
 from yadinassi.syntax.parser import parse
-from yadinassi.values import BSLArray, BSLFixedArray, HostFunction
-from yadinassi.value_trees import BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection
+from yadinassi.types.values import BSLArray, BSLFixedArray, HostFunction
+from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection
 from scripts.native_historical_replay import without_tree_find_probes, without_tree_findrows_probes, without_value_tree_probes
 import test_native_1c_full_stage as fixtures
 
@@ -147,12 +147,13 @@ class TreeSearchInstrumentationTests(unittest.TestCase):
 
     def test_complete_ascii_observer_bound_includes_state_and_two_results(self):
         self.vm.execute('S = TreeSearchFresh("base");')
-        setup = self.vm.variables['s']
+        assignments = []
+        long_text = '~' * 16
         for name in ('A', 'B', 'B1', 'A1', 'A2', 'A11'):
-            row = setup.get_member(name)
             for field in ('Id', 'Key', 'Group'):
-                row.set_member(field, '~' * 16)
-            row.set_member('Mark', 'from-source')
+                assignments.append(f'S.{name}.{field} = "{long_text}";')
+            assignments.append(f'S.{name}.Mark = "from-source";')
+        self.vm.execute('\n'.join(assignments))
         state = self.vm.execute('TreeSearchState(S)')
         # 7 one-digit local counts, 6 rows x 3 bounded ASCII cells + marks.
         self.assertEqual(len(state), 14 + 6 * (1 + 65 + 1 + 65 + 1 + 65 + 1 + 11))

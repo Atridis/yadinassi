@@ -3,9 +3,9 @@
 from dataclasses import fields
 
 from . import ast
-from ..errors import BSLError, IncompleteInput
+from yadinassi.types.errors import BSLError, IncompleteInput
 from .lexer import Lexer, Token
-from ..values import NULL
+from yadinassi.types.values import NULL
 
 
 PRECEDENCE = {
@@ -14,6 +14,33 @@ PRECEDENCE = {
     "+": 4, "-": 4,
     "*": 5, "/": 5, "%": 5,
 }
+
+
+def reject_loop_local_var(token: Token) -> None:
+    """Report an invalid procedural declaration at its Var token."""
+    raise BSLError("Объявление переменной внутри цикла подпрограммы недопустимо",
+                   token.source, token.line, token.column)
+
+
+def validate_supplied_loop_declarations(statements: list[ast.Node]) -> None:
+    """Apply the source rule to routine bodies provided as ASTs."""
+    stack = [(node.body, False) for node in reversed(statements) if type(node) is ast.Routine]
+    while stack:
+        value, in_loop = stack.pop()
+        kind = type(value)
+        if kind in (list, tuple):
+            stack.extend((item, in_loop) for item in reversed(value))
+        elif kind in (ast.For, ast.ForEach, ast.While):
+            stack.append((value.body, True))
+        elif kind is ast.If:
+            stack.append((value.otherwise, in_loop))
+            stack.extend((body, in_loop) for _, body in reversed(value.branches))
+        elif kind is ast.Try:
+            stack.extend(((value.handler, in_loop), (value.body, in_loop)))
+        elif kind is ast.Var and in_loop:
+            reject_loop_local_var(value.token)
+
+
 class Parser:
     def __init__(self, tokens: list[Token], compilation_context: str | None = None):
         self.compilation_context = compilation_context
@@ -316,6 +343,8 @@ class Parser:
             self.pos += 1
             return ast.Break(token) if token.kind == "BREAK" else ast.Continue(token)
         if self.accept("VAR"):
+            if self.routine_kind is not None and self.loop_depth:
+                reject_loop_local_var(token)
             if self.compilation_context == "server" and self.routine_kind is None and self.block_depth:
                 self.fail("Объявления внутри серверного инициализатора не поддерживаются")
             names = []
@@ -572,6 +601,17 @@ def parse(text: str, source: str = "<строка>", *,
         tokens = Lexer(text, source, execution_context=profile,
                        compilation_profile=compilation_profile).tokens()
         dual.extend(Parser(tokens, profile).parse())
+    dual = [node for node in dual if isinstance(node, ast.Routine) and node.is_dual]
+    if dual:
+        by_position = {}
+        for node in dual:
+            token = node.token
+            by_position.setdefault((token.line, token.column), []).append(node)
+        for family in by_position.values():
+            if len(family) == 1:
+                # Only the preprocessor may produce a lone variant. Keep its
+                # provenance off the ordinary Routine schema.
+                family[0]._dual_single_side = True
     return [node for node in client if not (
         isinstance(node, (ast.Routine, ast.Var)) and node.execution_context == "server"
     )] + [node for node in server if (
@@ -579,7 +619,7 @@ def parse(text: str, source: str = "<строка>", *,
         isinstance(node, (ast.Routine, ast.Var)) and node.execution_context == "server"
     )] + [node for node in nocontext if (
         isinstance(node, ast.Routine) and not node.module_context
-    )] + [node for node in dual if isinstance(node, ast.Routine) and node.is_dual]
+    )] + dual
 
 
 def parse_expression(text: str, source: str = "<Вычислить>") -> ast.Node:

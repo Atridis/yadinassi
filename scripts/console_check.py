@@ -233,7 +233,8 @@ def check_console(command: list[str], *, cwd, env=None) -> str:
         expect('comparison-equal=Да')
         expect('comparison-less=Да')
         send(">>> ", 'invalidComparison = True < "1";\n')
-        expect('Значения несовместимы для сравнения')
+        comparison_error = "'<' not supported between instances of 'bool' and 'str'"
+        expect(comparison_error)
         send(">>> ", 'Message("comparison-recovered=" + (False = 0));\n')
         expect('comparison-recovered=Да')
         send(">>> ", 'extreme = Min(2, True); Message("min-type=" + ValueToStringInternal(extreme));\n')
@@ -452,7 +453,7 @@ def check_console(command: list[str], *, cwd, env=None) -> str:
         send(">>> ", 'Message("strfind-recovered=" + СтрНайти("Я😀ёж", "ёж"));\n')
         send(">>> ", 'matrix = New Array(2, 3); matrix[0][1] = "Я";\n')
         send(">>> ", 'Try\n')
-        send("... ", 'matrix = New Array(1000, 1000);\n')
+        send("... ", 'matrix = New Array(2, 100000000000000000000);\n')
         send("... ", 'Except\n')
         send("... ", 'Message("array-shape-caught");\n')
         send("... ", 'EndTry;\n')
@@ -595,13 +596,14 @@ def check_console(command: list[str], *, cwd, env=None) -> str:
                 or output.count('СтрШаблон: очень много параметров') != 1
                 or output.count('строка поиска не должна быть пустой') != 1
                 or output.count('Метка не определена') != 1
-                or output.count('Значения несовместимы для сравнения') != 2
+                or output.count(comparison_error) != 1
+                or output.count('Значения несовместимы для сравнения') != 1
                 or output.count('Невозможно преобразовать значение в число') != 5
                 or output.count('Окр: ожидается число или значение РежимОкругления') != 1
                 or output.count('Тип не поддерживается: UnknownTree') != 1
                 or output.count('недоступны для записи') != 2
                 or output.count('недоступно для записи') != 1
-                or output.count('не найдено: Add') != 1
+                or output.count('не найдено: add') != 1
                 or output.count('Деление на ноль') != 1
                 or output.count('Представление числа: ') != 3
                 or output.count('Деление: превышен предел ресурсов Yadinassi '

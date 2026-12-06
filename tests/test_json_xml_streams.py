@@ -1,5 +1,6 @@
 """Borrowed-stream JSON/XML composition; local profile, not native captures."""
 import codecs
+from contextlib import closing
 from decimal import Decimal as D
 import json
 from pathlib import Path
@@ -9,14 +10,14 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from yadinassi import BSLError, Interpreter
-from yadinassi.binary_streams import (BSLMemoryStream as Memory, BSLBinaryDataBuffer as Buffer,
+from yadinassi.streams.binary_streams import (BSLMemoryStream as Memory, BSLBinaryDataBuffer as Buffer,
     BSLFileStream as FileStream, BSLFileOpenMode as Mode, BSLFileAccess as Access,
     BSLPositionInStream as Origin)
-from yadinassi.file_io import BSLBinaryData, BSLTextEncoding
-from yadinassi.json_processing import (BSLJSONReader as JSONReader, BSLJSONWriter as JSONWriter,
-    BSLJSONWriterSettings as JSONSettings, read_json)
-from yadinassi.xml_io import BSLXMLReader as XMLReader, BSLXMLReaderSettings
-from yadinassi.xml_writer import BSLXMLWriter as XMLWriter, BSLXMLWriterSettings as XMLSettings
+from yadinassi.streams.file_io import BSLBinaryData, BSLTextEncoding
+from yadinassi.formats.json.json_processing import (BSLJSONReader as JSONReader, BSLJSONWriter as JSONWriter,
+    BSLJSONWriterSettings as JSONSettings, BSLJSONLineBreak, read_json)
+from yadinassi.formats.xml.xml_io import BSLXMLReader as XMLReader, BSLXMLReaderSettings
+from yadinassi.formats.xml.xml_writer import BSLXMLWriter as XMLWriter, BSLXMLWriterSettings as XMLSettings
 
 
 def memory(data=b''):
@@ -36,6 +37,36 @@ def xml_value(writer, text='Привет <&> 😀'):
 
 
 class JSONXMLStreamTests(unittest.TestCase):
+    def test_json_close_cannot_adopt_a_host_opened_stream(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        sink, writer = Memory(), JSONWriter()
+        writer.open_stream(sink)
+        writer.write_value(9)
+        vm.variables['w'] = writer
+        with self.assertRaises(BSLError):
+            vm.execute('W.Close();')
+        self.assertEqual(sink.size(), 0)
+        writer.close()
+        self.assertEqual(content(sink), b'9')
+
+    def test_json_close_cannot_adopt_a_host_opened_file(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        with tempfile.TemporaryDirectory(prefix='json-owned-file-') as directory:
+            path = Path(directory) / 'host.json'
+            writer = JSONWriter()
+            writer.open_file(str(path))
+            try:
+                writer.write_value(7)
+                vm.variables['w'] = writer
+                with self.assertRaises(BSLError):
+                    vm.execute('W.Close();')
+                self.assertEqual(path.read_bytes(), b'')
+            finally:
+                writer.close()
+            self.assertEqual(path.read_bytes(), b'7')
+
     def test_json_encoding_bom_roundtrip(self):
         for encoding, codec in [('UTF-8', 'utf-8'), ('UTF-16', 'utf-16-le'), ('UTF-16BE', 'utf-16-be')]:
             for bom in (False, True):
@@ -76,7 +107,7 @@ class JSONXMLStreamTests(unittest.TestCase):
             with self.subTest(encoding=encoding), self.assertRaises((TypeError, ValueError)):
                 r.open_stream(s, encoding)
             self.assertEqual(s.current_position(), 0)
-        with patch('yadinassi.json_processing.MAX_TEXT', 3), self.assertRaises(ValueError):
+        with patch('yadinassi.formats.json.json_processing.MAX_TEXT', 3), self.assertRaises(ValueError):
             r.open_stream(s)
         self.assertEqual(s.current_position(), 0); s.close()
 
@@ -196,7 +227,7 @@ R=New JSONReader; R.OpenStream(S); V2=ReadJSON(R,False,"When"); R.Close();
         with self.assertRaises(UnicodeError): r.open_stream(s, encoding='UTF-8')
         self.assertEqual(s.current_position(), 0); s.close()
         s = memory(b'<r/>')
-        with patch('yadinassi.xml_io.MAX_XML_BYTES', 3), self.assertRaises(ValueError): r.open_stream(s)
+        with patch('yadinassi.formats.xml.xml_io.MAX_XML_BYTES', 3), self.assertRaises(ValueError): r.open_stream(s)
         self.assertEqual(s.current_position(), 0); s.close()
 
     def test_xml_reader_close_releases_snapshot_not_stream(self):
@@ -288,6 +319,23 @@ Q=New XMLReader; Q.OpenStream(S2,,,); Q.Read(); Name=Q.Name;''')
             for call in ('W.OpenStream(,)', 'R.OpenStream(,)', 'X.OpenStream(,)', 'Q.OpenStream(,)'):
                 with self.subTest(call=call), self.assertRaises(BSLError): vm.execute(call)
         finally: vm.close()
+
+    def test_stream_holes_keep_explicit_writer_settings_and_reader_encoding(self):
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared), closing(Interpreter()) as vm:
+                run = (lambda code: vm.execute_prepared(vm.prepare(code))) if prepared else vm.execute
+                vm.variables['cfg'] = JSONSettings(BSLJSONLineBreak.WINDOWS, padding_symbols='  ')
+                for encoding in ('Undefined', ''):
+                    with self.subTest(json_encoding=encoding):
+                        run(f'S=New MemoryStream; W=New JSONWriter; W.OpenStream(S,{encoding},True,Cfg); '
+                            'W.WriteStartArray(); W.WriteValue("Привет"); W.WriteEndArray(); W.Close();')
+                        self.assertEqual(content(vm.variables['s']), codecs.BOM_UTF8 + '[\r\n  "Привет"\r\n]'.encode())
+                for defaults in ('Undefined,Undefined', ','):
+                    with self.subTest(xml_defaults=defaults):
+                        vm.variables['s'] = memory('<root>Привет</root>'.encode('cp1251'))
+                        run(f'R=New XMLReader; R.OpenStream(S,{defaults},"windows-1251"); '
+                            'R.Read(); R.Read(); Result=R.Value;')
+                        self.assertEqual(vm.variables['result'], 'Привет')
 
     def test_optional_stream_receiver_factory_is_not_evaluated(self):
         vm = Interpreter(lambda _: None)

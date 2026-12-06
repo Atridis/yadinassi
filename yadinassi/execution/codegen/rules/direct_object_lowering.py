@@ -1,0 +1,288 @@
+"""Object and namespace behavior outside the ordinary Python value lane."""
+from yadinassi.syntax import ast as b
+from yadinassi.types.values import NULL
+from ..direct_python_ast import _node, attr, call, literal, name
+from .direct_reference_lowering import SELF_NAMES
+from . import direct_user_message_calls
+from . import direct_member_omissions, direct_named_routine_call
+import ast as p
+
+
+def standalone_metadata_read(emit, key):
+    # Without a DB, only a *read* of an unbound Metadata alias gets the
+    # detached namespace. Ordinary assignments and local declarations win.
+    bound = p.Compare(left=literal(key), ops=[p.In()], comparators=[name('_S')])
+    return p.IfExp(test=bound, body=emit.var(key), orelse=emit.read_external(key))
+
+
+def index(self,x):
+    receiver,key=self.expr(x.object),self.expr(x.index)
+    target=x.object
+    while type(target) is b.Group:target=target.expression
+    null_literal=type(target) is b.Literal and target.value is NULL
+    if null_literal or self.meter_loops or self.source_dispatch or self.configuration_dispatch:
+        return _node(call(call('_OwnedIndex',name('_C'),receiver),key),x.token)
+    return _node(call('_ReadBracket',name('_C'),receiver,key),x.token)
+
+
+def index_assignment(emit, target, value):
+    receiver, key = emit.expr(target.object), emit.expr(target.index)
+    if emit.meter_loops or emit.source_dispatch or emit.configuration_dispatch:
+        return [p.Expr(value=call('_OwnedSetIndex',name('_C'),value,receiver,key))]
+    # Evaluate receiver, key and RHS before validating the target.
+    return [p.Expr(value=call('_WriteBracket',name('_C'),receiver,key,value))]
+
+
+def field(emit, node):
+    emit.uses_property_receiver = True
+    receiver = call('_PropertyReceiver', name('_C'), emit.expr(node.object))
+    return p.Subscript(value=receiver, slice=literal(node.name), ctx=p.Load())
+
+
+def field_assignment(emit, node, value):
+    emit.uses_property_receiver = True
+    # Bind the receiver before evaluating RHS, as for other BSL lvalues.
+    slot = emit.temp()
+    receiver = call('_PropertyReceiver', name('_C'), emit.expr(node.object), write=literal(True), key=literal(node.name))
+    target = p.Subscript(value=name(slot), slice=literal(node.name), ctx=p.Store())
+    return [p.Assign(targets=[name(slot, True)], value=receiver),
+            p.Assign(targets=[target], value=value)]
+
+
+_ALIASES = {
+    'найтипокоду': 'findbycode', 'получитьобъект': 'getobject', 'пустая': 'isempty',
+    'получитьссылку': 'getref', 'найтипономеру': 'findbynumber', 'найтипонаименованию': 'findbydescription',
+    'уникальныйидентификатор': 'uuid',
+    'сообщить': 'message', 'установитьданные': 'setdata',
+    'получитьфоновоезадание': 'getbackgroundjob',
+    'установитьпараметр': 'setparameter', 'выполнить': 'execute', 'выполнитьпакет': 'executebatch',
+    'выбрать': 'select', 'следующий': 'next',
+    'установитьдействие': 'setaction', 'получитьдействие': 'getaction',
+    'размер': 'size', 'существует': 'exists', 'этофайл': 'isfile', 'этокаталог': 'isdirectory',
+    'перейти': 'seek', 'текущаяпозиция': 'currentposition', 'перевернуть': 'reverse',
+    'установитьтолькочтение': 'setreadonly', 'установитьразмер': 'setsize', 'копироватьв': 'copyto',
+    'получитьпотоктолькодлячтения': 'getreadonlystream', 'открытьпотокдлячтения': 'openstreamforread',
+    'добавитьфайл': 'appendfile', 'записатьбайт': 'writebyte',
+    'получитьсрез': 'getslice', 'соединить': 'concat', 'сброситьбуферы': 'flush',
+    'закрытьиполучитьдвоичныеданные': 'closeandgetbinarydata', 'получитьдвоичныеданные': 'getbinarydata',
+    'получитьбуфердвоичныхданных': 'getbinarydatabuffer', 'прочитатьбайт': 'readbyte',
+    'прочитатьвбуфердвоичныхданных': 'readintobinarydatabuffer', 'исходныйпоток': 'sourcestream',
+    'разделитьначастипо': 'splitinpartsof', 'записатьсимволы': 'writechars',
+    'целевойпоток': 'targetstream',
+    'записатьбуфердвоичныхданных': 'writebinarydatabuffer',
+    'прочитатьцелое16': 'readint16', 'прочитатьцелое32': 'readint32', 'прочитатьцелое64': 'readint64',
+    'записатьцелое16': 'writeint16', 'записатьцелое32': 'writeint32', 'записатьцелое64': 'writeint64',
+    'извлечь': 'extract', 'извлечьвсе': 'extractall',
+    'установитьтелоизстроки': 'setbodyfromstring',
+    'установитьтелоиздвоичныхданных': 'setbodyfrombinarydata', 'установитьимяфайлатела': 'setbodyfilename',
+    'получитьимяфайлатела': 'getbodyfilename', 'получитьтелокакстроку': 'getbodyasstring',
+    'получитьтелокакдвоичныеданные': 'getbodyasbinarydata', 'получитьтелокакпоток': 'getbodyasstream',
+    'вызватьhttpметод': 'callhttpmethod', 'отправитьдляобработки': 'post',
+    'изменить': 'patch', 'получитьзаголовки': 'head',
+    'порт': 'port', 'сервер': 'server', 'пользователь': 'user', 'пароль': 'password',
+    'использоватьаутентификациюос': 'useosauthentication',
+    'открыть': 'open', 'открытьпоток': 'openstream', 'открытьфайл': 'openfile',
+    'прочитатьстроку': 'readline', 'записатьстроку': 'writeline',
+    'прочитатьдо': 'readto', 'пропуститьдо': 'skipto', 'разделить': 'split', 'прочитатьсимволы': 'readchars',
+    'пустой': 'isempty', 'выгрузить': 'unload',
+    'записать': 'write', 'этоновый': 'isnew', 'содержит': 'contains',
+    'найтипотипу': 'findbytype', 'найтипополномуимени': 'findbyfullname', 'полноеимя': 'fullname',
+    'пустаяссылка': 'emptyref', 'создатьэлемент': 'createitem',
+    'создатьдокумент': 'createdocument',
+    'создатьгруппу': 'createfolder', 'метаданные': 'metadata',
+    'создатьменеджерзначения': 'createvaluemanager', 'создатьнабор': 'createset',
+    'установитьссылкунового': 'setnewobjectref',
+    'создатьменеджерзаписи': 'createrecordmanager', 'создатьнаборзаписей': 'createrecordset',
+    'срезпоследних': 'slicelast', 'срезпервых': 'slicefirst', 'получитьпоследнее': 'getlast',
+    'получитьпервое': 'getfirst', 'выбран': 'selected',
+    'количество': 'count', 'вграница': 'ubound', 'добавить': 'add',
+    'очистить': 'clear', 'получить': 'get', 'установить': 'set',
+    'получитьгруппы': 'getgroups',
+    'привестизначение': 'adjustvalue', 'скопироватьколонки': 'copycolumns',
+    'содержиттип': 'containstype',
+    'прочитатьxml': 'readxml',
+    'записатьxml': 'writexml',
+    'прочитатьjson': 'readjson',
+    'записатьjson': 'writejson',
+    'создать': 'create',
+    'добавитьдочерний': 'appendchild', 'узелидентичен': 'issamenode',
+    'получитьатрибут': 'getattribute', 'установитьатрибут': 'setattribute',
+    'установитьсоответствиепространстваимен': 'setnamespacemapping',
+    'тип': 'type', 'фабрика': 'factory', 'свойства': 'properties', 'владеющеесвойство': 'owningproperty',
+    'установлено': 'isset', 'получитьсписок': 'getlist', 'получитьxdto': 'getxdto',
+    'проверить': 'validate', 'сбросить': 'unset', 'этопотомок': 'isdescendant',
+    'получитьтекст': 'gettext', 'количествострок': 'linecount', 'получитьстроку': 'getline',
+    'установитьтекст': 'settext', 'добавитьстроку': 'addline',
+    'вставитьстроку': 'insertline', 'заменитьстроку': 'replaceline', 'удалитьстроку': 'deleteline',
+    'заполнитьзначения': 'fillvalues', 'загрузитьколонку': 'loadcolumn', 'свернуть': 'groupby',
+    'установитьстроку': 'setstring', 'закрыть': 'close', 'количествоатрибутов': 'attributecount',
+    'записатьначалоэлемента': 'writestartelement', 'записатьконецэлемента': 'writeendelement',
+    'записатьатрибут': 'writeattribute', 'записатьтекст': 'writetext',
+    'прочитатьатрибут': 'readattribute', 'первыйатрибут': 'firstattribute',
+    'следующийатрибут': 'nextattribute', 'перейтиксодержимому': 'movetocontent',
+    'записатьначалоатрибута': 'writestartattribute', 'записатьконецатрибута': 'writeendattribute',
+    'записатьобъявлениеxml': 'writexmldeclaration', 'записатьсекциюcdata': 'writecdatasection',
+    'записатькомментарий': 'writecomment', 'записатьинструкциюобработки': 'writeprocessinginstruction',
+    'записатьсоответствиепространстваимен': 'writenamespacemapping', 'найтипрефикс': 'lookupprefix',
+    'записатьбезобработки': 'writeraw', 'записатьтекущий': 'writecurrent',
+    'записатьначаломассива': 'writestartarray', 'записатьконецмассива': 'writeendarray',
+    'записатьзначение': 'writevalue', 'прочитать': 'read', 'пропустить': 'skip',
+    'записатьначалообъекта': 'writestartobject', 'записатьконецобъекта': 'writeendobject',
+    'записатьимясвойства': 'writepropertyname',
+    'показатьвыборэлемента': 'showchooseitem',
+    'индекс': 'indexof', 'найтипоидентификатору': 'findbyid',
+    'найтипозначению': 'findbyvalue', 'получитьидентификатор': 'getid',
+    'скопировать': 'copy', 'выгрузитьзначения': 'unloadvalues',
+    'загрузитьзначения': 'loadvalues', 'сдвинуть': 'move',
+    'заполнитьпометки': 'fillchecks', 'сортироватьпозначению': 'sortbyvalue',
+    'сортироватьпопредставлению': 'sortbypresentation', 'владелец': 'owner', 'типы': 'types',
+    'вставить': 'insert', 'удалить': 'delete', 'найти': 'find', 'найтистроки': 'findrows', 'выгрузитьколонку': 'unloadcolumn', 'итог': 'total', 'сортировать': 'sort', 'свойство': 'property',
+}
+
+
+def member_call(self, x, c, want_value):
+    omitted = self.omissions(x.arguments)
+    root = c.object
+    while type(root) is b.Group:
+        root = root.expression
+    if (self.current_module and not self.owned and type(root) is b.Name
+            and root.name.casefold() in SELF_NAMES
+            and root.name.casefold() not in self.locals
+            and root.name.casefold() not in self.module_declarations):
+        options = {'require_value': literal(want_value), 'argument_count': literal(len(x.arguments))}
+        if omitted:
+            options['local_omissions'] = literal(True)
+        bound = call(attr(name('_C'), 'resolve_public_module_call'), self.expr(root), literal(c.name), **options)
+        return self.bound_call(bound, x.arguments, omitted, references=True)
+    manager_export = direct_named_routine_call.lower_indexed_manager_export(self, root, c.name, x.arguments, omitted, want_value)
+    if manager_export is not None:
+        return manager_export
+    qualifier = root
+    while type(qualifier) in (b.Group, b.Attribute):
+        qualifier = qualifier.expression if type(qualifier) is b.Group else qualifier.object
+    if self.source_dispatch and type(qualifier) is b.Name and self.external(qualifier.name.casefold()):
+        bound = call(attr(name('_C'), 'resolve_source_member'), self.expr(c.object), literal(c.name),
+                     require_value=literal(want_value), argument_count=literal(len(x.arguments)),
+                     allow_references=literal(True))
+        return self.bound_call(bound, x.arguments, omitted, references=True, crossing=True, shapes=True)
+    if (self.configuration_modules and type(root) is b.Name
+            and (module := root.name.casefold()) in self.configuration_modules and self.external(module)):
+        # Calls to declared modules are the command's real binding boundary.
+        # Other member calls still go directly to the concrete Python methods.
+        if self.source_scopes:
+            bound = call(attr(name('_C'), 'resolve_source_member'), self.expr(root), literal(c.name),
+                         require_value=literal(want_value), argument_count=literal(len(x.arguments)),
+                         allow_references=literal(True))
+            return self.bound_call(bound, x.arguments, omitted, references=True, crossing=True, shapes=True)
+        bound = call(attr(name('_C'), 'resolve_configuration_member_call'), self.expr(root), literal(c.name),
+                     require_value=literal(want_value), omitted=literal(tuple(omitted)),
+                     argument_count=literal(len(x.arguments)), declared_module=literal(module))
+        # The bound module already owns the omission positions; Python
+        # receives None as a placeholder, not a second omission protocol.
+        return call(bound, *(literal(None) if i in omitted else self.expr(arg)
+                             for i, arg in enumerate(x.arguments)))
+    if self.configuration_dispatch and not omitted:
+        # Configuration metadata reads use scope-issued tokens, not ordinary
+        # Python objects. Other methods are still emitted as concrete calls.
+        declaration = root
+        while type(declaration) in (b.Group, b.Attribute, b.Index, b.Call):
+            if type(declaration) is b.Group:
+                declaration = declaration.expression
+            elif type(declaration) is b.Call:
+                declaration = declaration.callee
+            else:
+                declaration = declaration.object
+        if (type(declaration) is b.Name
+                and declaration.name.casefold() in ('metadata', 'метаданные', 'enums', 'перечисления')
+                and self.external(declaration.name.casefold())):
+            bound = call(attr(name('_C'), 'bind_declaration_call'), self.expr(c.object), literal(c.name))
+            return call(bound, *(self.expr(arg) for arg in x.arguments))
+    if self.shadows:
+        shadow = direct_named_routine_call.lower_shadowed_manager_export(
+            self, root, c.name, x.arguments, omitted, want_value,
+            lambda: _concrete_member_call(self, x, c, want_value, omitted))
+        if shadow is not None:
+            return shadow
+    folded = c.name.casefold()
+    if folded in self.record_module_exports:
+        # Only names declared Export in this source configuration get a bind.
+        # Ordinary receivers with the same spelling keep the normal Python call.
+        receiver, bound = self.temp(), self.temp()
+        record = p.NamedExpr(target=name(receiver, True), value=self.expr(c.object))
+        binding = call(attr(name('_C'), 'bind_declared_record_export'), record, literal(folded),
+                       literal(want_value), literal(len(x.arguments)))
+        resolved = p.NamedExpr(target=name(bound, True), value=binding)
+        return p.IfExp(test=p.Compare(left=resolved, ops=[p.IsNot()], comparators=[literal(None)]),
+                       body=self.bound_call(name(bound), x.arguments, omitted, references=True),
+                       orelse=_concrete_member_call(self, x, c, want_value, omitted, name(receiver)))
+    return _concrete_member_call(self, x, c, want_value, omitted)
+
+
+def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
+    def receiver_expr():
+        return self.expr(c.object) if receiver_ast is None else receiver_ast
+
+    folded = c.name.casefold()
+    operation = _ALIASES.get(folded, folded)
+    prefix = '_bsl_value_' if want_value else '_bsl_proc_'
+    message = direct_user_message_calls.member(self, c.object, operation, x.arguments, want_value, omitted, receiver_ast=receiver_ast)
+    if message is not None:
+        return message
+    if omitted:
+        return direct_member_omissions.lower_omissions(self, c.object, x.arguments, omitted, prefix, operation, receiver_ast=receiver_ast)
+    if operation == 'showchooseitem':
+        # An exact form-command entry point, not an ordinary list method.
+        bound = call('_BindValueListChoice', name('_C'), receiver_expr(),
+                     literal(len(x.arguments)), literal(want_value))
+        return call(bound, *(self.expr(arg) for arg in x.arguments))
+    receiver = direct_member_omissions.bind_receiver_arity(self, operation, receiver_expr(), len(x.arguments))
+    if self.source_dispatch and (
+            (x.arguments and operation in (
+                'write', 'read', 'isnew', 'getobject', 'next', 'execute', 'executebatch',
+                'clear', 'count'))
+            or (len(x.arguments) != 1 and operation in ('get', 'delete'))):
+        # Preserve source storage rejection before evaluating invalid actuals.
+        receiver = call(attr(name('_C'), 'source_storage_call_receiver'), receiver,
+                        literal(operation), literal(len(x.arguments)))
+    if self.catalog_budget and not x.arguments:
+        # BeforeWrite's references read through its existing writer view;
+        # its tabular section is the candidate buffer, not a root receiver.
+        if operation == 'getobject':
+            return call(attr(name('_C'), 'preparation_read_object'), receiver)
+        if operation == 'count':
+            return call(attr(name('_C'), 'preparation_count'), receiver)
+    if self.catalog_budget and operation == 'unloadcolumn' and len(x.arguments) == 1:
+        return call(attr(name('_C'), 'preparation_unload_column'), receiver, self.expr(x.arguments[0]))
+    property_output = operation == 'property' and len(x.arguments) == 2
+    if property_output:
+        slot = self.temp()
+        receiver = p.NamedExpr(target=name(slot, True), value=receiver)
+    # Add with supplied arguments is still a concrete method lookup. A source
+    # section refuses that slot before Python starts evaluating the arguments.
+    method = 'add_args' if self.source_dispatch and operation == 'add' and x.arguments else operation
+    if operation in ('openstream', 'openfile'):
+        method = operation + '_io'
+    if self.embedded_factory_methods and not property_output:
+        # Only interpreters with explicit factory registration lower this bind.
+        registered = self.temp()
+        bind_registered = call('_BindEmbeddedObject', name('_C'),
+                               p.NamedExpr(target=name(registered, True), value=receiver),
+                               literal(c.name), literal(prefix + method), literal(want_value))
+        receiver = name(registered)
+    else:
+        bind_registered = None
+    bound = attr(receiver, prefix + method)
+    if self.host_extensions and x.arguments and operation in ('find', 'get', 'insert'):
+        # An embedded Python argument can mutate a ValueTree's row model before
+        # these calls. Normal BSL still invokes the concrete slot directly.
+        embedded = self.temp()
+        binding = call('_BindEmbeddedRowsOperation', name('_C'),
+                       p.NamedExpr(target=name(embedded, True), value=receiver),
+                       literal(operation), literal(want_value))
+        bound = p.BoolOp(op=p.Or(), values=[binding, attr(name(embedded), prefix + method)])
+    if bind_registered is not None:
+        bound = p.BoolOp(op=p.Or(), values=[bind_registered, bound])
+    if property_output:
+        native = call('_OwnsPropertyOutput', name(slot))
+        return call(bound, self.expr(x.arguments[0]), self.actual_address(x.arguments[1], native))
+    return call(bound, *(self.expr(arg) for arg in x.arguments))

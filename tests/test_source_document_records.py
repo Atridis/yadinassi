@@ -4,13 +4,13 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 import test_source_catalog_definitions as fixture
-from yadinassi.configuration_source import import_source
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.source_document_definitions import source_document_definitions
-from yadinassi.source_document_store import SourceDocumentStore
-from yadinassi.source_catalog_store import SourceCatalogStore
-from yadinassi.dates import BSLDate
-from yadinassi.errors import BSLError
+from yadinassi.configuration.configuration_source import import_source
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.document.source_document_definitions import source_document_definitions
+from yadinassi.db.document.source_document_store import SourceDocumentStore
+from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
+from yadinassi.temporal.dates import BSLDate
+from yadinassi.types.errors import BSLError
 
 BASE='<Name>Invoice</Name><NumberType>String</NumberType><NumberLength>9</NumberLength><NumberPeriodicity>Nonperiodical</NumberPeriodicity><CheckUnique>true</CheckUnique><Autonumbering>false</Autonumbering><Posting>Deny</Posting>'
 def package(body='',props=BASE,children='',extra=None):
@@ -74,11 +74,31 @@ class SourceDocumentRecordTests(unittest.TestCase):
     def test_bsl_cycle(self):
         _,out=self.run_app('O=Documents.Invoice.CreateDocument(); Message(O.IsNew()); O.Number="A"; O.Date=Date(2026,1,1); O.Write(); Message(O.IsNew()); P=O.Ref.GetObject(); Message(P.Number); Message(P.Posted); S=Documents.Invoice.Select(); Message(S.Next()); Message(S.Number);')
         self.assertEqual(out,['Да','Нет','A','Нет','Да','A'])
+    def test_load_local_document_reference(self):
+        identity = uuid4()
+        source = package(
+            f'R=Documents.Invoice.GetRef(New UUID("{identity}")); '
+            'P=R.GetObject(); Message("loaded");')
+        store = self.store(source)
+        store.write_document('Invoice', identity, 0, self.values())
+        store.close()
+        out = []
+        app = SourceApplication(source, existing_scratch_database=self.path,
+                                source_document_records=True, output=out.append)
+        self.addCleanup(app.close)
+        app.start()
+        self.assertEqual(out, ['loaded'])
     def test_bsl_direct_fields(self):
         _,out=self.run_app('O=Documents.Invoice.CreateDocument(); O.Number="A"; O.Date=Date(2026,1,1); O.Write(); Message(O.Ref.Number);')
         self.assertEqual(out,['A'])
     def test_bsl_posted_readonly(self):
         with self.assertRaises(BSLError):self.run_app('O=Documents.Invoice.CreateDocument(); O.Posted=True;')
+    def test_reference_metadata_is_neutral_in_safe_mode(self):
+        _, out = self.run_app(
+            'R=Documents.Invoice.EmptyRef(); SetSafeMode(True); '
+            'Message(R.Metadata().Name); Message(R.Метаданные().Name);')
+        self.assertEqual(out, ['Invoice', 'Invoice'])
+
     def test_bsl_safe_mode(self):
         with self.assertRaises(BSLError):self.run_app('SetSafeMode(True); O=Documents.Invoice.CreateDocument();')
     def test_bsl_ref_readonly(self):

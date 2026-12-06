@@ -20,7 +20,7 @@ SOURCE = SOURCE_PATH.read_text(encoding='utf-8')
 
 def emit(*, missing=False, source=SOURCE):
     out = []
-    vm = Interpreter(out.append)
+    vm = Interpreter(out.append, allow_extensions=True)
     if missing:
         def unavailable(*args):
             raise ValueError('injected unavailable factory')
@@ -67,9 +67,44 @@ class XDTOFamilyMeasurementTests(unittest.TestCase):
 
     def test_local_runtime_observation_is_not_native_evidence(self):
         raw = emit()
+        baseline = ROOT / 'tests/fixtures/xdto_family/native-initial/native.out'
+        self.assertEqual(raw.splitlines(), baseline.read_bytes().splitlines())
         self.assertEqual(len(wire.require_available(raw)), 40)
         self.assertFalse(any(row['status'] == 'observer-error' for row in wire.validate_output(raw)))
         with self.assertRaises(wire.AvailabilityError): wire.require_available(emit(missing=True))
+
+    def test_standalone_factory_operations_do_not_admit_unissued_factories(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.formats.xml.xdto_io import BSLXDTOFactory
+        effects = []
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.variables['f'] = BSLXDTOFactory()
+        vm.register_function('Mark', lambda: effects.append(True) or 'string')
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('T=F.Type("http://www.w3.org/2001/XMLSchema",Mark());')
+        self.assertEqual(effects, [])
+
+    def test_file_factory_string_codecs_do_not_write_to_borrowed_sinks(self):
+        from test_xdto_family import factory
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.formats.json.json_processing import BSLJSONWriter
+        from yadinassi.formats.xml.xml_writer import BSLXMLWriter
+        from yadinassi.streams.binary_streams import BSLMemoryStream
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.variables['f'] = factory()
+        vm.execute('O=F.Create(F.Type("urn:test","Box"));')
+        for writer, action in ((BSLXMLWriter(), 'F.WriteXML(W,O);'),
+                               (BSLJSONWriter(), 'F.WriteJSON(W,O);')):
+            with self.subTest(action=action):
+                stream = BSLMemoryStream()
+                writer.open_stream(stream)
+                vm.variables['w'] = writer
+                with self.assertRaises(BoundaryViolation):
+                    vm.execute(action)
+                self.assertEqual(stream.size(), 0)
 
     def test_action_failure_still_cleans_owned_paths(self):
         original = 'F=CreateXDTOFactory(Path);'
@@ -80,7 +115,7 @@ class XDTOFamilyMeasurementTests(unittest.TestCase):
         self.assertFalse(any(row['status'] == 'observer-error' for row in records))
 
     def test_unexpected_children_are_not_recursively_swept(self):
-        import yadinassi.file_io as files
+        import yadinassi.streams.file_io as files
         original = files.create_directory
         def create_with_sentinel(path):
             original(path)
@@ -88,7 +123,7 @@ class XDTOFamilyMeasurementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='xdto-unexpected-') as tmp, \
                 mock.patch('tempfile.gettempdir', return_value=tmp):
             output = []
-            vm = Interpreter(output.append)
+            vm = Interpreter(output.append, allow_extensions=True)
             vm.register_function('СоздатьКаталог', create_with_sentinel, 'CreateDirectory', returns_value=False)
             vm.execute(SOURCE)
             roots = list(Path(tmp).iterdir())
@@ -106,7 +141,7 @@ class XDTOFamilyMeasurementTests(unittest.TestCase):
             sentinel = root / 'keep.bin'
             sentinel.write_bytes(b'owned-sentinel')
             output = []
-            vm = Interpreter(output.append)
+            vm = Interpreter(output.append, allow_extensions=True)
             vm.register_function('ПолучитьИмяВременногоФайла', lambda *args: str(root), 'GetTempFileName')
             vm.execute(SOURCE)
             self.assertEqual(list(root.iterdir()), [sentinel])
