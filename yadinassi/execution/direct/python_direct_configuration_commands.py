@@ -235,11 +235,20 @@ class _Scope:
         for value in values:
             if not cls.literal(value):_deny()
 
-    def values(self,values,owner=None,*,module_storage=False):
+    def values(self,values,owner=None,*,module_storage=False,return_to=None):
         for value in values:
             if self.literal(value) or type(value) is int:continue
             if enums.transfer_value(value):
                 self.enums.check_transfer(self.root if owner is None else owner, value)
+            elif return_to is not None:
+                from yadinassi.db.catalog.catalog_types import BSLCatalogReference
+                from .python_direct_configuration_sqlite import SQLiteReadRoutine
+
+                # A reference can return to another read routine in the same
+                # database. It cannot escape through the scalar command API.
+                if type(return_to) is not SQLiteReadRoutine or type(value) is not BSLCatalogReference:
+                    _deny()
+                return_to._catalog_owner(value)
             elif not (module_storage and callbacks.is_configured_description(value)):_deny()
 
     def enter(self):

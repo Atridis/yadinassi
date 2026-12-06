@@ -128,6 +128,8 @@ class DirectConfigurationSQLiteTests(unittest.TestCase):
         app, _ = self.make(
             'R=Catalogs.Categories.EmptyRef();'
             'Return TypeOf(R)=Type("CatalogRef.Categories") And '
-            'TypeOf(Enums.Status.Active)=Type("EnumRef.Status");',
+            'TypeOf(Enums.Status.Active)=Type("EnumRef.Status") And '
+            'Metadata.FindByType(TypeOf(R)).Name="Categories" And '
+            'Metadata.FindByType(TypeOf(Enums.Status.Active)).Name="Status";',
             with_enums=True)
         self.assertTrue(app.execute('Tools.Check()'))

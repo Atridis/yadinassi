@@ -56,16 +56,23 @@ def require_standalone(value, method=None):
         boundary = current_resource_boundary()
         if boundary is not None and boundary.vm is owner.vm and isinstance(boundary, LiveMetadataBoundary):
             return _bind(boundary, value, method)
+    catalog_metadata = None
     if type(owner) is _StorageActivation and owner.active and not owner.vm.allow_extensions:
         owner.check_origin()
         owner.check_catalog_family()
-    elif (type(owner) is not _Owner or not owner.active or owner.vm.allow_extensions
+    elif type(owner) is not _Owner:
+        from .python_direct_configuration_sqlite import SQLiteReadRoutine
+        if type(owner) is not SQLiteReadRoutine:
+            raise BoundaryViolation('foreign live metadata receiver')
+        owner.check_storage(owner._catalogs, None)
+        catalog_metadata = owner._catalogs._metadata
+    elif (not owner.active or owner.vm.allow_extensions
           or owner.vm._direct_active is not True or owner.vm.database_context is not owner.database
           or owner.vm.execution_context != 'client'):
         raise BoundaryViolation('foreign live metadata receiver')
     root = owner.vm._metadata
     if (id(kind) not in TYPE_IDS or type(root) is not native.BSLMetadata
-            or root._catalogs is not owner.catalog_metadata):
+            or root._catalogs is not (owner.catalog_metadata if catalog_metadata is None else catalog_metadata)):
         raise BoundaryViolation('foreign live metadata receiver')
     current = value
     for _ in range(12):
@@ -97,8 +104,13 @@ def require_standalone(value, method=None):
 def nested_storage(boundary):
     from .python_direct_transactions import _STORAGE_OWNER, _StorageActivation
     scope = _STORAGE_OWNER.get()
-    return (type(scope) is _StorageActivation and scope.active and scope.context is boundary
-            and not scope.vm.allow_extensions and boundary.policy is None)
+    if type(scope) is _StorageActivation:
+        return (scope.active and scope.context is boundary
+                and not scope.vm.allow_extensions and boundary.policy is None)
+    if scope is not boundary:
+        return False
+    from .python_direct_configuration_sqlite import SQLiteReadRoutine
+    return type(scope) is SQLiteReadRoutine
 
 
 def standalone_index(value, operation):

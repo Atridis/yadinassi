@@ -2,7 +2,7 @@
 from types import MethodType
 
 from yadinassi.db.catalog.catalogs import BSLCatalogs, BSLCatalogManager, BSLCatalogObject
-from yadinassi.db.catalog.catalog_types import BSLCatalogReference
+from yadinassi.db.catalog.catalog_types import BSLCatalogReference, BSLCatalogType
 from yadinassi.db.query.queries import BSLQuery, BSLQueryResult, BSLQueryResultSelection
 from yadinassi.db.query.query_packages import BSLTempTablesManager, TEMP_TABLE_MANAGER_NAMES
 from yadinassi.execution.codegen.direct_boundaries import BoundaryContext, BoundaryViolation
@@ -15,7 +15,7 @@ from .python_direct_database import CatalogBoundary
 from .python_direct_fill import resolve_fill
 from .python_direct_transactions import _STORAGE_OWNER
 
-NAMES = ('catalogs','справочники')
+NAMES = ('catalogs','справочники','metadata','метаданные')
 _QUERY = ('query','запрос')
 CONSTRUCTORS = _QUERY + TEMP_TABLE_MANAGER_NAMES
 
@@ -92,10 +92,31 @@ class SQLiteReadRoutine(ConfigurationBoundary, CatalogBoundary):
         return super()._catalog_owner(value,verify=verify)
 
     def external_get(self,name):
-        if name.casefold() in NAMES:
+        key = name.casefold()
+        if key in NAMES[:2]:
             self._check_effect()
             return self._catalogs
         return super().external_get(name)
+
+    def bind_declaration_call(self, value, name):
+        scope = self._command_scope
+        if scope is not None and name.casefold() in ('findbytype','найтипотипу'):
+            readers = scope.metadata
+            if readers.record(self, value)[0] == 'root':
+                enum = (super().bind_declaration_call(value, name)
+                        if self.app.configuration.enumerations else None)
+
+                def find(kind):
+                    readers.record(self, value)
+                    if type(kind) is BSLCatalogType:
+                        self._check_effect()
+                        return self.owner._metadata.find_by_type(kind)
+                    if enum is not None:
+                        return enum(kind)
+                    raise TypeError('FindByType requires a catalog Type in a SQLite read routine')
+
+                return find
+        return super().bind_declaration_call(value,name)
 
     def get_member(self,value,name):
         if id(type(value)) in _READERS:

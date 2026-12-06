@@ -507,7 +507,7 @@ class ConfigurationBoundary(BoundaryContext):
                 with self.app.input_delegation(self.owner,target,routine):
                     result=invoke_routine(self.app,target,routine,args)
             else:result=invoke_routine(self.app,target,routine,args)
-            if scope is not None and not routine.is_async:scope.values((result,))
+            if scope is not None and not routine.is_async:scope.values((result,),return_to=self)
             return result
         def invoke(*args):return invoke_arguments(args)
         def check_argument_count(count):

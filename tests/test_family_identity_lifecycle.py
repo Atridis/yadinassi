@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import weakref
 
 from yadinassi import Interpreter, BSLRuntimeError
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi import cli
 from yadinassi.application.async_runtime import _HostFault
 from yadinassi.configuration.configuration_runtime import ConfigurationApplication
@@ -21,20 +22,37 @@ from configuration_runtime_fixture import module_files
 class FamilyIdentityTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
-        self.files = module_files([('Tools', 'Function Ref() Export Return Catalogs.Categories.EmptyRef(); EndFunction', {})])
+        self.files = module_files([
+            ('Tools', 'Function Ref() Export Return Catalogs.Categories.EmptyRef(); EndFunction', {}),
+            ('Probe', '''
+Function CatalogName() Export
+    Ref = Tools.Ref();
+    P = Catalogs.Products.CreateItem();
+    P.Category = Ref;
+    If P.Category <> Ref Then Raise "reference did not survive assignment"; EndIf;
+    Q = New Query("SELECT Code FROM Catalog.Products WHERE Category=&Ref");
+    Q.SetParameter("Ref", Ref);
+    R = Q.Execute();
+    If R.IsEmpty() Then Raise "reference did not match the stored product"; EndIf;
+    T = TypeOf(Ref);
+    M = Metadata.FindByType(T);
+    Return M.Name;
+EndFunction''', {}),
+        ])
         self.path = Path(self.temp.name) / 'data.sqlite'
         self.context = SQLiteDBContext.create(self.path, import_configuration(self.files, module_runtime=MODULE_RUNTIME))
         self.addCleanup(self.context.close)
         self.root = Interpreter(database_context=self.context, allow_extensions=True); self.addCleanup(self.root.close)
 
     def test_common_module_assignment_query_and_metadata(self):
-        app = ConfigurationApplication.from_files(self.files, database_context=self.context, side='client')
-        self.addCleanup(app.close); app.start()
-        app.execute('P=Catalogs.Products.CreateItem(); P.Category=Tools.Ref(); '
-                    'Q=New Query("SELECT Code FROM Catalog.Products WHERE Category=&Ref"); '
-                    'Q.SetParameter("Ref",Tools.Ref()); R=Q.Execute(); '
-                    'T=TypeOf(Tools.Ref()); M=Metadata.FindByType(T);')
-        self.assertEqual(app.interpreter.variables['m'].get_member('Name'), 'Categories')
+        self.root.execute(
+            'P=Catalogs.Products.CreateItem(); P.Code="RefProbe"; P.Description="Reference probe"; P.Write();')
+        app = ConfigurationApplication.from_database(self.context)
+        self.addCleanup(app.close, force=True)
+        self.assertTrue(app.start())
+        self.assertEqual(app.execute('Probe.CatalogName()'), 'Categories')
+        with self.assertRaisesRegex(BoundaryViolation, 'scalar modules'):
+            app.execute('Tools.Ref()')
 
     def test_file_module_assignment_and_query(self):
         helper=Path(self.temp.name)/'Helper.bsl'
