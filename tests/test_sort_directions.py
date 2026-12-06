@@ -68,6 +68,19 @@ class SortDirectionValueTests(unittest.TestCase):
                             self.assertIs(SORT_DIRECTIONS.get_member(name), expected)
                             self.assertIs(self.vm.execute(spelling + '.' + name), expected)
 
+    def test_native_direction_stays_readable_in_python_embedding(self):
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        for field in ('SortDirection.Desc', 'НаправлениеСортировки.Убыв'):
+            with self.subTest(field=field):
+                self.assertIs(vm.execute(field), DESC)
+                vm.execute('L=New ValueList; L.Add(1); L.Add(2);')
+                plan = vm.prepare(f'L.SortByValue({field}); L[0].Value')
+                self.assertEqual(vm.execute_prepared(plan), 2)
+        for expression in ('SortDirection.__class__', 'SortDirection.Desc=1;'):
+            with self.subTest(expression=expression), self.assertRaises(BSLRuntimeError):
+                vm.execute(expression)
+
     def test_presentations_and_value_type_identity(self):
         for value, text in ((ASC, 'По возрастанию'), (DESC, 'По убыванию')):
             self.assertEqual(to_string(value), text)

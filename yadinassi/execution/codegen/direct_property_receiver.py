@@ -25,7 +25,7 @@ from yadinassi.collections.value_tables import (BSLValueTable, BSLValueTableColu
     BSLValueTableColumnCollection, BSLValueTableRow)
 
 from yadinassi.collections.search_directions import SEARCH_DIRECTIONS
-from yadinassi.collections.sort_directions import BSLSortDirections
+from yadinassi.collections.sort_directions import SORT_DIRECTIONS
 from yadinassi.formats.json.json_processing import (
     BSLJSONReader, BSLJSONWriter, BSLJSONWriterSettings, JSON_LINE_BREAKS, JSON_VALUE_TYPES,
 )
@@ -124,7 +124,6 @@ _FORM_PROPERTY_TYPES = frozenset(map(id, (
 _LOCAL_PROPERTY_TYPES = frozenset(map(id, (
     BSLValueTable, BSLValueTableColumnCollection, BSLValueTableColumn,
     BSLFixedStructure, BSLStructure,
-    BSLSortDirections,
     BSLJSONSerializerSettings,
     BSLTypeDescription,
     BSLAllowedSigns, BSLAllowedLengths, BSLDateFractionsNamespace,
@@ -239,7 +238,7 @@ def property_receiver(context, value, *, write=False, key=None, embedded=False):
         if (isinstance(context, CatalogBoundary) and context.policy is None
                 and context.vm.allow_extensions and context.vm.database_context is None):
             return value
-    if value is CHARS or kind is BSLKeyAndValue:
+    if value is CHARS or value is SORT_DIRECTIONS or kind is BSLKeyAndValue:
         return value
     if kind is BSLRegexGroup or kind is BSLRegexResult or value is SEARCH_DIRECTIONS:
         if getattr(context, '_verify_context', True):

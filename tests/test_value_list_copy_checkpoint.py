@@ -8,6 +8,7 @@ from scripts.native_historical_replay import without_value_tree_probes, FILL_EXC
 from contextlib import ExitStack
 from decimal import Decimal
 import hashlib
+import re
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -17,7 +18,7 @@ from yadinassi.formats.storage import serialization
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
-from yadinassi.types.values import BSLArray, HostFunction
+from yadinassi.types.values import BSLArray
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'integrational_tests/tests/collections.bsl'
@@ -68,6 +69,8 @@ def blob(data):
 
 
 def plain(value):
+    if isinstance(value, list):
+        return [plain(item) for item in value]
     if type(value) is BSLArray:
         return [plain(item) for item in value.items]
     return value
@@ -75,22 +78,69 @@ def plain(value):
 
 def field(value, *names):
     for name in names:
-        value = value.get_member(name)
+        value = value[name]
     return plain(value)
 
 
+def fixture_routine(program, name):
+    matches = re.findall(rf'^(?:Функция|Процедура) {name}\(.*?^Конец(?:Функции|Процедуры)\b',
+                         program, flags=re.M | re.S)
+    if len(matches) != 1:
+        raise AssertionError(name)
+    return matches[0] + '\n'
+
+
 class Instrumentation:
-    def __init__(self, policy='fresh'):
+    def __init__(self, policy='fresh', *, faults=None):
         self.policy = policy
         self.copies, self.owners, self.events, self.outputs = [], [], [], []
         self.vm = Interpreter(output=self.outputs.append, allow_extensions=True)
-        self.vm.register_function('ЗначениеВСтрокуВнутр', self.write, 'ValueToStringInternal')
-        self.vm.execute(source().split('#Область МассивыИСтруктуры', 1)[0])
+        self.vm.register_function('ObserveListCopy', self.copy)
+        self.vm.register_function('ObserveListSnapshotWrite', self.write)
+        program = source()
+        prefix = ''.join(fixture_routine(program, name) for name in (
+            'КомпактноеЗначениеТаблицы', 'ДобавитьПоляВыводаТаблицы',
+            'НаблюдатьТаблицы', 'ПоляЭлементаСписка', 'ПорядокСортировкиСписка',
+        ))
+        helpers = program.split(HELPERS[0], 1)[1].split(HELPERS[1], 1)[0]
+        for name in ('Copy', 'Скопировать'):
+            site = f'Список.{name}()'
+            if helpers.count(site) != 1:
+                raise AssertionError(site)
+            helpers = helpers.replace(site, f'ObserveListCopy(Список, "{name}")', 1)
+        # Only the synthetic fault test uses its named callback; otherwise
+        # the corresponding read/mutation is still emitted as ordinary BSL.
+        sites = {
+            'sort': ('Список.SortByValue()', 'ObserveFault(Список)', 1),
+            'count': ('Итог.Count = Список.Count()', 'Итог.Count = ObserveFault(Список)', 1),
+            'get_id': ('Идентификатор = Элемент.GetID()', 'Идентификатор = ObserveFault(Элемент)', 1),
+            'find_by_id': ('Список.FindByID(', 'ObserveFault(Список, ', 3),
+            'add': ('Список.Add(99, Представление, Истина)', 'ObserveFault(Список, 99, Представление, Истина)', 1),
+        }
+        if faults is not None:
+            operation, callback = faults
+            self.vm.register_function('ObserveFault', callback)
+            if operation == 'value':
+                site = 'Поля.Add(Элемент.Value); Исключение Поля.Add("[value-error]");'
+                if prefix.count(site) != 1:
+                    raise AssertionError(site)
+                prefix = prefix.replace(site, site.replace('Элемент.Value', 'ObserveFault(Элемент)'), 1)
+            else:
+                site, substitution, count = sites[operation]
+                if helpers.count(site) != count:
+                    raise AssertionError(site)
+                helpers = helpers.replace(site, substitution)
+        # The fixture's scalar reporter continues to use the real serializer.
+        site = 'Текст = ЗначениеВСтрокуВнутр(Значение);'
+        if prefix.count(site) != 1:
+            raise AssertionError(site)
+        prefix = prefix.replace(site, 'Текст = ObserveListSnapshotWrite(Значение);', 1)
+        self.vm.execute(prefix + helpers)
 
     def write(self, value):
         if type(value) in (BSLValueList, BSLValueListItem):
             raise AssertionError('raw list/item serialization is forbidden')
-        return serialization.value_to_string_internal(value)
+        return serialization._direct_value_to_string_internal(value)
 
     def copy(self, owner, name):
         self.events.append((name, owner))
@@ -126,18 +176,10 @@ class Instrumentation:
         return result
 
     def __enter__(self):
-        self.stack = ExitStack()
-        original = BSLValueList.get_method
-        harness = self
-        def get_method(owner, name):
-            if name.casefold() in ('copy', 'скопировать'):
-                return HostFunction(name, lambda: harness.copy(owner, name))
-            return original(owner, name)
-        self.stack.enter_context(patch.object(BSLValueList, 'get_method', get_method))
         return self
 
     def __exit__(self, *args):
-        self.stack.__exit__(*args)
+        self.vm.close()
 
     def run(self, kind):
         return self.vm.execute(f'ИсторияКопированияСписка("{kind}")')
@@ -305,7 +347,7 @@ class ValueListCopyCheckpointTests(unittest.TestCase):
         def fail(owner, *args):
             owner.items.reverse()
             raise ValueError('synthetic setup mutation before failure')
-        with Instrumentation() as h, patch.object(BSLValueList, 'sort_by_value', fail):
+        with Instrumentation(faults=('sort', fail)) as h:
             result = h.run('value-asc')
             self.assertEqual(field(result, 'Prepare'), 'error')
             self.assertEqual(field(result, 'Status'), 'not-run')
@@ -314,17 +356,30 @@ class ValueListCopyCheckpointTests(unittest.TestCase):
 
     def test_snapshot_fields_id_find_count_and_iteration_fail_independently(self):
         for failing in ('value', 'get_id', 'find_by_id', 'count', '__iter__'):
-            with self.subTest(failing=failing), Instrumentation() as h:
-                original = getattr(BSLValueListItem if failing in ('value', 'get_id') else BSLValueList,
-                                   'get_member' if failing == 'value' else failing)
-                def fail(owner, *args):
-                    selected = owner._owner_ref() if type(owner) is BSLValueListItem else owner
-                    if selected in h.copies and (failing != 'value' or args[0].casefold() == 'value'):
-                        raise ValueError('synthetic independent observer failure')
-                    return original(owner, *args)
-                cls = BSLValueListItem if failing in ('value', 'get_id') else BSLValueList
-                with patch.object(cls, 'get_member' if failing == 'value' else failing, fail):
+            def fail(owner, *args):
+                selected = owner._owner_ref() if type(owner) is BSLValueListItem else owner
+                if selected in h.copies:
+                    raise ValueError('synthetic independent observer failure')
+                if failing == 'value':
+                    return owner.value
+                return getattr(owner, failing)(*args)
+
+            if failing == '__iter__':
+                # This uses the real Python iteration protocol, not a BSL
+                # method alias captured at class definition time.
+                original = BSLValueList.__iter__
+                def iterate(owner):
+                    if owner in h.copies:
+                        raise ValueError('synthetic iteration failure')
+                    return original(owner)
+                with ExitStack() as stack:
+                    h = stack.enter_context(Instrumentation())
+                    stack.enter_context(patch.object(BSLValueList, '__iter__', iterate))
                     result = h.run('fresh')
+            else:
+                with Instrumentation(faults=(failing, fail)) as h:
+                    result = h.run('fresh')
+            with self.subTest(failing=failing):
                 self.assertEqual(field(result, 'Status'), 'ok')
                 rows = field(result, 'Copy', 'Items')
                 if failing == '__iter__':
@@ -363,18 +418,21 @@ class ValueListCopyCheckpointTests(unittest.TestCase):
             self.assertEqual(field(result, 'SourceNext', 'ID'), 3)
 
     def test_lookup_distinguishes_missing_and_foreign_reference_without_indexof(self):
-        with Instrumentation() as h:
-            owner, other = BSLValueList(), BSLValueList()
-            item = owner.add(Decimal(1))
-            foreign = other.add(Decimal(2))
+        owner, other = BSLValueList(), BSLValueList()
+        item = owner.add(Decimal(1))
+        foreign = other.add(Decimal(2))
+
+        def lookup(current, identifier):
+            if current is owner and identifier == 1:
+                return foreign
+            return current.find_by_id(identifier)
+
+        with Instrumentation(faults=('find_by_id', lookup)) as h:
             h.vm.variables['target'] = owner
-            original = BSLValueList.find_by_id
-            def lookup(current, identifier):
-                if current is owner and identifier == 1:
-                    return foreign
-                return original(current, identifier)
-            with patch.object(BSLValueList, 'find_by_id', lookup), patch.object(
-                    BSLValueList, 'index_of', side_effect=AssertionError('must not use IndexOf')):
+            def unexpected_index(*args):
+                raise AssertionError('must not use IndexOf')
+            with patch.object(BSLValueList, '_bsl_value_indexof', unexpected_index), patch.object(
+                    BSLValueList, '_bsl_proc_indexof', unexpected_index):
                 result = h.vm.execute('СнимокКопированияСписка(Target)')
             self.assertEqual(field(result, 'Find'), [0, -2, -1, -1, -1, -1])
             self.assertTrue(field(result, 'Items')[0][4])
@@ -387,7 +445,7 @@ class ValueListCopyCheckpointTests(unittest.TestCase):
             if len(args) > 1 and args[1] == 'source-next':
                 raise ValueError('synthetic append before failure')
             return result
-        with Instrumentation() as h, patch.object(BSLValueList, 'add', fail):
+        with Instrumentation(faults=('add', fail)) as h:
             result = h.run('fresh')
             self.assertEqual(field(result, 'SourceNext', 'Status'), 'error')
             self.assertEqual(field(result, 'CountsAfterSourceAdd'), [4, 3])
