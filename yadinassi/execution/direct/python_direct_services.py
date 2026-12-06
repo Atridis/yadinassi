@@ -21,6 +21,7 @@ from yadinassi.streams.data_hashing import BSLDataHashing
 from yadinassi.formats.json.json_dates import BSLJSONSerializerSettings
 from yadinassi.formats.json.json_processing import BSLJSONReader, BSLJSONWriter, BSLJSONWriterSettings, read_json, write_json, JSON_LINE_BREAKS
 from . import python_direct_json_memory as json_memory
+from yadinassi.types.unique_identifiers import BSLUUID
 from yadinassi.types.values import HostFunction, BSLFixedArray, NULL, _DIRECT_TO_STRING_ABI
 from yadinassi.db.query.query_packages import BSLTempTablesManager, TEMP_TABLE_MANAGER_NAMES
 from yadinassi.db.query.queries import QUERY_CONSTRUCTOR_SERVICES
@@ -145,6 +146,32 @@ ORDINARY_CONSTRUCTORS = {
     # Authenticated UUID observation: this spelling is rejected, not an alias.
     'uniqueidentifier': None,
 }
+# Static standalone New can bind a built-in Python class at compilation. Only
+# constructor operations that acquire resources, enroll ownership, or need
+# BSL-specific construction stay on their respective runtime paths.
+_CONSTRUCTOR_BOUNDARIES = (
+    BSLTempTablesManager, BSLTextDocument, *_FILE_CONSTRUCTORS,
+    *_FILE_OR_BORROWED_STREAM_CONSTRUCTORS, BSLFile,
+    BSLHTTPConnection, BSLHTTPRequest, *http_security.CONSTRUCTORS.values(),
+    *zip_reader.CONSTRUCTORS.values(), *fixed.FACTORIES, BSLValueStorage, BSLDeflation,
+)
+
+
+STATIC_CONSTRUCTORS = {
+    alias: factory for alias, factory in ORDINARY_CONSTRUCTORS.items()
+    if type(factory) is type and factory not in _CONSTRUCTOR_BOUNDARIES
+}
+STATIC_CONSTRUCTORS.update(uuid=BSLUUID, уникальныйидентификатор=BSLUUID)
+
+
+def static_constructor(alias, argument_count):
+    factory = STATIC_CONSTRUCTORS.get(alias)
+    # A new empty stream is issued to its interpreter for ZIP transport.
+    if factory is BSLMemoryStream and argument_count == 0:
+        return None
+    return factory
+
+
 OPTIONAL_STREAM_CONSTRUCTORS = frozenset(
     name for name,value in ORDINARY_CONSTRUCTORS.items() if value in _STREAM_CONSTRUCTOR_COUNTS)
 

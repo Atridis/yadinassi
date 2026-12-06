@@ -76,8 +76,12 @@ class DirectASTCanonicalConstructorTests(unittest.TestCase):
                 self.addCleanup(vm.close)
                 plan = vm.prepare(source)
                 generated = plan._plan.generated_source
-                self.assertIn("resolve_service('new:valuelist', require_value=True, argument_count=0)()",
-                              generated)
+                if extensions:
+                    self.assertIn("resolve_service('new:valuelist', require_value=True, argument_count=0)()",
+                                  generated)
+                else:
+                    self.assertIn('t = _New_BSLValueList()', generated)
+                    self.assertNotIn('resolve_service', generated)
                 self.assertIn('t._bsl_proc_add(i)', generated)
                 self.assertNotIn('._check(', generated)
                 vm.execute_prepared(plan)
