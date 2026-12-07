@@ -97,6 +97,32 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         self.assertEqual(vm.variables['result'], 'root')
         self.assertEqual(vm.execute('A.Rows.Count()'), 0)
 
+    def test_unopened_text_streams_call_their_classes_directly(self):
+        from unittest.mock import patch
+
+        from yadinassi.streams.file_io import BSLTextReader, BSLTextWriter
+
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('''
+            W = New TextWriter;
+            R = New TextReader;
+            W2 = Новый ЗаписьТекста;
+            R2 = Новый ЧтениеТекста;
+        ''')
+        generated = plan._plan.generated_source
+        self.assertNotIn('resolve_service', generated)
+        with (patch.object(BSLTextReader, 'open', side_effect=AssertionError('constructor opened input')),
+              patch.object(BSLTextWriter, 'open', side_effect=AssertionError('constructor opened output'))):
+            vm.execute_prepared(plan)
+        for name, expected in (('r', BSLTextReader), ('r2', BSLTextReader),
+                               ('w', BSLTextWriter), ('w2', BSLTextWriter)):
+            self.assertIs(type(vm.variables[name]), expected)
+        self.assertIn("resolve_service('new:textreader'", vm.prepare(
+            'R = New TextReader(Path);')._plan.generated_source)
+        self.assertIn("resolve_service('new:записьтекста'", vm.prepare(
+            'W = Новый ЗаписьТекста(Path);')._plan.generated_source)
+
     def test_real_boundaries_keep_their_own_paths(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
