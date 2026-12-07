@@ -88,6 +88,9 @@ def lower(self, x, want_value):
             if archive is not None:
                 return archive
         if registry is not None:
+            stream = lower_static_stream(self, x, key, omitted, ORDINARY_CONSTRUCTORS.get(key))
+            if stream is not None:
+                return stream
             settings = _static_http_settings_class(self, x, key, omitted)
             if settings is not None:
                 return settings
@@ -178,6 +181,49 @@ def lower(self, x, want_value):
                 # Preserve hard denial for explicitly unadmitted resources.
                 return call(attr(context, 'unavailable_constructor'), literal(key))
         return self.service_call('new:'+key,x.arguments,want_value)
+
+
+def lower_static_stream(emit, node, alias, omitted, cls):
+    from yadinassi.execution.direct.python_direct_services import STREAM_SIGNATURES, StreamContext
+    from yadinassi.execution.direct.python_direct_zip_reader import canonical_constructor_wrapper
+    from yadinassi.streams.binary_streams import BSLFileStream, BSLMemoryStream
+    from yadinassi.streams.file_io import BSLBinaryData
+
+    signature = STREAM_SIGNATURES.get(cls)
+    if signature is None:
+        return None
+    required, options, tail_max = signature
+    count = len(node.arguments)
+    if not required <= count <= len(options) + tail_max:
+        return None
+    if any(i < required for i in omitted):
+        return call('_InvalidOmissions')
+    if not emit.host_extensions and cls is BSLMemoryStream and count == 0:
+        # The ordinary empty stream already calls its class with its ZIP owner.
+        return None
+    if emit.host_extensions and not canonical_constructor_wrapper():
+        # Explicit Python HostFunction instrumentation owns its own result.
+        # test_custom_host_wrapper_operates_but_does_not_issue_zip_authority
+        return None
+
+    target = '_New_' + cls.__name__
+    emit.constructor_bindings[target] = cls
+    emit.constructor_bindings['_StreamContext'] = StreamContext
+    context = call('_StreamContext', name('_C'), literal(alias), name(target),
+                   file=literal(cls in (BSLBinaryData, BSLFileStream)),
+                   zip_owner=literal(cls is BSLMemoryStream and not count))
+    actuals = [literal(None) if i in omitted else emit.expr(arg) for i, arg in enumerate(node.arguments)]
+    if cls is BSLBinaryData:
+        temporary = emit.temp()
+        context = p.NamedExpr(target=p.Name(id=temporary, ctx=p.Store()), value=context)
+        actuals[0] = call(attr(name(temporary), 'binary_filename'), actuals[0])
+    keywords = [p.keyword(arg='_direct_stream', value=context)]
+    keywords.extend(p.keyword(arg=option, value=value) for option, value in zip(options, actuals))
+    if len(actuals) > len(options):
+        keywords.append(p.keyword(arg='_direct_tail',
+                                  value=p.Tuple(elts=actuals[len(options):], ctx=p.Load())))
+    return p.Call(func=name(target), args=[], keywords=keywords)
+
 
 
 def _static_zip_class(emit, node, alias):

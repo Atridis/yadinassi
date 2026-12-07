@@ -5,6 +5,7 @@ cleanup. Native calibration of ordinary defaults is a separate evidence gate.
 """
 import base64
 import codecs
+from contextlib import nullcontext
 from decimal import Decimal
 from enum import Enum
 import fnmatch
@@ -244,7 +245,12 @@ class BSLFile(_FileMethods):
 
 
 class BSLBinaryData(_FileMethods):
-    def __init__(self, filename): self._data = _read_bytes(filename)
+    def __init__(self, filename, *, _direct_stream=None):
+        with (_direct_stream.opening(filename) if _direct_stream is not None else nullcontext()):
+            self._data = _read_bytes(filename)
+        if _direct_stream is not None and _direct_stream.zip_owner is not None:
+            from yadinassi.execution.direct.python_direct_zip_reader import remember_binary_data
+            remember_binary_data(self, _direct_stream.zip_owner)
     @classmethod
     def from_bytes(cls, data):
         if type(data) is not bytes or len(data) > MAX_BYTES:
@@ -300,12 +306,15 @@ def string_from_binary(value, encoding=None):
 
 
 class BSLTextReader(_FileMethods):
-    def __init__(self, filename=None, encoding=None, splitter=None, convertible=None, exclusive=None):
+    def __init__(self, filename=None, encoding=None, splitter=None, convertible=None, exclusive=None, *, _direct_stream=None):
         self._text = None; self._position = 0; self._close_noop = False
-        if filename is not None:
-            self.open(filename, encoding, splitter, convertible, exclusive)
-            from .text_streams import is_stream
-            self._close_noop = is_stream(filename)
+        if filename is None and _direct_stream is None:
+            return
+        with (_direct_stream.opening(filename) if _direct_stream is not None else nullcontext()):
+            if filename is not None:
+                self.open(filename, encoding, splitter, convertible, exclusive)
+                from .text_streams import is_stream
+                self._close_noop = is_stream(filename)
     def __str__(self): return 'ЧтениеТекста'
     @_file_errors
     def open(self, filename, encoding=None, splitter=None, convertible=None, exclusive=None):
@@ -365,9 +374,13 @@ class BSLTextReader(_FileMethods):
 
 
 class BSLTextWriter(_FileMethods):
-    def __init__(self, filename=None, encoding=None, splitter=None, append=None, convertible=None):
+    def __init__(self, filename=None, encoding=None, splitter=None, append=None, convertible=None, *, _direct_stream=None):
         self._stream = None
-        if filename is not None: self.open(filename, encoding, splitter, append, convertible)
+        if filename is None and _direct_stream is None:
+            return
+        with (_direct_stream.opening(filename) if _direct_stream is not None else nullcontext()):
+            if filename is not None:
+                self.open(filename, encoding, splitter, append, convertible)
     def __str__(self): return 'ЗаписьТекста'
     @_file_errors
     def open(self, filename, encoding=None, splitter=None, append=None, convertible=None):

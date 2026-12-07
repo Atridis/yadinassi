@@ -153,14 +153,16 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         generated = plan._plan.generated_source
         self.assertNotIn('resolve_service', generated)
         with (patch.object(BSLTextReader, 'open', side_effect=AssertionError('constructor opened input')),
-              patch.object(BSLTextWriter, 'open', side_effect=AssertionError('constructor opened output'))):
+              patch.object(BSLTextWriter, 'open', side_effect=AssertionError('constructor opened output')),
+              patch('yadinassi.streams.file_io.nullcontext',
+                    side_effect=AssertionError('passive constructor entered I/O context'))):
             vm.execute_prepared(plan)
         for name, expected in (('r', BSLTextReader), ('r2', BSLTextReader),
                                ('w', BSLTextWriter), ('w2', BSLTextWriter)):
             self.assertIs(type(vm.variables[name]), expected)
-        self.assertIn("bind_registered_constructor('textreader', _Constructor_BSLTextReader", vm.prepare(
+        self.assertIn("r = _New_BSLTextReader(_direct_stream=_StreamContext(", vm.prepare(
             'R = New TextReader(Path);')._plan.generated_source)
-        self.assertIn("bind_registered_constructor('записьтекста', _Constructor_BSLTextWriter", vm.prepare(
+        self.assertIn("w = _New_BSLTextWriter(_direct_stream=_StreamContext(", vm.prepare(
             'W = Новый ЗаписьТекста(Path);')._plan.generated_source)
 
     def test_compression_settings_are_direct_but_storage_owns_capture(self):

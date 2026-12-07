@@ -232,10 +232,28 @@ def owns_producer(factory):
 def memory_stream_owner(boundary):
     """Admit the ZIP lifetime, without choosing or calling a constructor."""
     boundary._before('call_value', 'потоквпамяти')
+    return constructor_family(boundary, _MEMORY_CLASS)
+
+
+def constructor_family(boundary, cls):
     if _stream_mode(boundary):
-        _producer_abi(_MEMORY_CLASS)
+        _producer_abi(cls)
         return boundary.vm._family_owner
     return None
+
+
+def canonical_constructor_wrapper():
+    return (_HOST_CLASS.__mro__ is _HOST_MRO and _HOST_DICT.get('__call__') is _HOST_CALL
+            and _HOST_CALL.__code__ is _HOST_CALL_CODE
+            and _HOST_CLASS.__getattribute__ is object.__getattribute__
+            and '__getattr__' not in _HOST_DICT and 'function' not in _HOST_DICT)
+
+
+def remember_binary_data(value, owner):
+    backing = _INSTANCE_DICT.__get__(value).get('_data')
+    if type(backing) is not bytes:
+        raise BoundaryViolation('ZIP memory producer did not install canonical backing')
+    _remember(_STREAMS, value, owner, backing)
 
 
 def remember_memory_stream(stream, owner):
@@ -273,10 +291,7 @@ def producer(boundary, name, factory, expected, *, allow_references=False):
                     raise BoundaryViolation('ZIP memory producer binding changed')
                 # Keep ordinary HostFunction wrapping (notably an explicit
                 # Python extension), but never enroll its custom results.
-                issued = (_HOST_CLASS.__mro__ is _HOST_MRO and _HOST_DICT.get('__call__') is _HOST_CALL
-                          and _HOST_CALL.__code__ is _HOST_CALL_CODE
-                          and _HOST_CLASS.__getattribute__ is object.__getattribute__
-                          and '__getattr__' not in _HOST_DICT and 'function' not in _HOST_DICT)
+                issued = canonical_constructor_wrapper()
                 if issued:
                     _producer_abi(expected)
             value = factory(*values)

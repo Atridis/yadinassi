@@ -4,6 +4,7 @@ Existing local regular-file and stream authority only. No new host callbacks,
 network, implicit external codecs or asynchronous workers. !todo: async/Begin,
 ICU-only encodings, malformed byte substitution and exotic stream implementations.
 """
+from contextlib import nullcontext
 from decimal import Decimal
 
 from yadinassi.types.values import BSLArray, BSLFixedArray
@@ -140,23 +141,24 @@ class _DataIO(_FileMethods):
 
 
 class BSLDataReader(_DataIO):
-    def __init__(self, source, encoding=None, order=None, splitter=None, convert=None):
-        self._settings(encoding, order, splitter, convert)
-        if type(source) is str:
-            source = BSLFileStream(source, BSLFileOpenMode.OPEN, BSLFileAccess.READ)
-            self._owned = True
-        elif type(source) is BSLBinaryData:
-            source = binary_data_stream(source); self._owned = True
-        elif type(source) not in _STREAMS: raise TypeError('Ожидается файл, поток или ДвоичныеДанные')
-        try: source._readable()
-        except BaseException:
-            if self._owned: source.close()
-            raise
-        self._stream, self._closed = source, False
-        self._completed = False
-        # Native DF02: assigning ByteOrder changes the property, not the
-        # established default decoder. Explicit method order still overrides it.
-        self._read_order = self._order
+    def __init__(self, source, encoding=None, order=None, splitter=None, convert=None, *, _direct_stream=None):
+        with (_direct_stream.opening(source) if _direct_stream is not None else nullcontext()):
+            self._settings(encoding, order, splitter, convert)
+            if type(source) is str:
+                source = BSLFileStream(source, BSLFileOpenMode.OPEN, BSLFileAccess.READ)
+                self._owned = True
+            elif type(source) is BSLBinaryData:
+                source = binary_data_stream(source); self._owned = True
+            elif type(source) not in _STREAMS: raise TypeError('Ожидается файл, поток или ДвоичныеДанные')
+            try: source._readable()
+            except BaseException:
+                if self._owned: source.close()
+                raise
+            self._stream, self._closed = source, False
+            self._completed = False
+            # Native DF02: assigning ByteOrder changes the property, not the
+            # established default decoder. Explicit method order still overrides it.
+            self._read_order = self._order
     def __str__(self): return 'ЧтениеДанных'
     def _available(self):
         stream = self._open(); stream._readable()
@@ -369,25 +371,28 @@ class BSLDataReader(_DataIO):
 
 
 class BSLDataWriter(_DataIO):
-    def __init__(self, target, encoding=None, order=None, splitter=None, *tail):
-        file = type(target) is str
-        if len(tail) > (3 if file else 2): raise TypeError('Неверные параметры ЗаписьДанных')
-        values = (*tail, None, None, None)
-        append, convert, bom = (values[0], values[1], values[2]) if file else (False, values[0], values[1])
-        append = _bool(append); bom = _bool(bom)
-        self._settings(encoding, order, splitter, convert, writing=True)
-        mark = next((mark for mark, enc in _BOMS if enc == self._codec), b'') if bom else b''
-        if file:
-            target = BSLFileStream(target, BSLFileOpenMode.APPEND if append else BSLFileOpenMode.OPEN_OR_CREATE, BSLFileAccess.WRITE)
-            self._owned = True
-        elif type(target) not in _STREAMS: raise TypeError('Ожидается имя файла или Поток')
-        try:
-            target._writable()
-            if mark and target._state.position == 0: target._write_bytes(mark)
-        except BaseException:
-            if self._owned: target.close()
-            raise
-        self._stream, self._closed = target, False
+    def __init__(self, target, encoding=None, order=None, splitter=None, *tail, _direct_stream=None, _direct_tail=()):
+        if _direct_tail:
+            tail = _direct_tail
+        with (_direct_stream.opening(target) if _direct_stream is not None else nullcontext()):
+            file = type(target) is str
+            if len(tail) > (3 if file else 2): raise TypeError('Неверные параметры ЗаписьДанных')
+            values = (*tail, None, None, None)
+            append, convert, bom = (values[0], values[1], values[2]) if file else (False, values[0], values[1])
+            append = _bool(append); bom = _bool(bom)
+            self._settings(encoding, order, splitter, convert, writing=True)
+            mark = next((mark for mark, enc in _BOMS if enc == self._codec), b'') if bom else b''
+            if file:
+                target = BSLFileStream(target, BSLFileOpenMode.APPEND if append else BSLFileOpenMode.OPEN_OR_CREATE, BSLFileAccess.WRITE)
+                self._owned = True
+            elif type(target) not in _STREAMS: raise TypeError('Ожидается имя файла или Поток')
+            try:
+                target._writable()
+                if mark and target._state.position == 0: target._write_bytes(mark)
+            except BaseException:
+                if self._owned: target.close()
+                raise
+            self._stream, self._closed = target, False
     def __str__(self): return 'ЗаписьДанных'
     def target_stream(self): return _stream_alias(self._open())
     def flush(self): self._open().flush()

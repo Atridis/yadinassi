@@ -3,6 +3,7 @@
 Only explicit BSL types enter this API. No arbitrary Python streams, devices,
 network paths, callbacks, or permission changes are accepted.
 """
+from contextlib import nullcontext
 from decimal import Decimal
 from enum import Enum
 import os
@@ -339,15 +340,18 @@ class BSLStream(_FileMethods):
 
 
 class BSLMemoryStream(BSLStream):
-    def __init__(self, source=None, *, _zip_owner=None):
-        self._closed = self._readonly = False
-        if type(source) is BSLBinaryDataBuffer:
-            self._state = _State(source._view)
-            self._state.capacity = len(source._view)
-            self._state.buffer = source
-        else:
-            if source is not None: _number(source)
-            self._state = _State()
+    def __init__(self, source=None, *, _zip_owner=None, _direct_stream=None):
+        with (_direct_stream.opening() if _direct_stream is not None else nullcontext()):
+            self._closed = self._readonly = False
+            if type(source) is BSLBinaryDataBuffer:
+                self._state = _State(source._view)
+                self._state.capacity = len(source._view)
+                self._state.buffer = source
+            else:
+                if source is not None: _number(source)
+                self._state = _State()
+        if _direct_stream is not None:
+            _zip_owner = _direct_stream.zip_owner
         if _zip_owner is not None:
             from yadinassi.execution.direct.python_direct_zip_reader import remember_memory_stream
             remember_memory_stream(self, _zip_owner)
@@ -397,39 +401,40 @@ def _stream_path(filename):
 
 class BSLFileStream(BSLStream):
     @_file_errors
-    def __init__(self, filename, mode, access=None, buffer_size=None):
-        self._closed = True; self._readonly = False
-        if type(mode) is not BSLFileOpenMode: raise TypeError('Ожидается РежимОткрытияФайла')
-        if type(access) in (int, Decimal):
-            if buffer_size is not None: raise TypeError('Неверные параметры ФайловыйПоток')
-            buffer_size, access = access, None
-        if buffer_size is not None: _number(buffer_size, MAX_BYTES, 1)
-        if access is None: access = BSLFileAccess.READ_WRITE
-        if type(access) is not BSLFileAccess: raise TypeError('Ожидается ДоступКФайлу')
-        writing = access is not BSLFileAccess.READ
-        if not writing and mode in (BSLFileOpenMode.CREATE, BSLFileOpenMode.CREATE_NEW, BSLFileOpenMode.TRUNCATE, BSLFileOpenMode.APPEND):
-            raise ValueError('Режим открытия требует записи')
-        flags = os.O_RDONLY if not writing else (os.O_WRONLY if access is BSLFileAccess.WRITE else os.O_RDWR)
-        if mode in (BSLFileOpenMode.CREATE, BSLFileOpenMode.CREATE_NEW, BSLFileOpenMode.OPEN_OR_CREATE, BSLFileOpenMode.APPEND): flags |= os.O_CREAT
-        if mode is BSLFileOpenMode.CREATE_NEW: flags |= os.O_EXCL
-        flags |= getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
-        require_external_access("open file stream")
-        self._filename = os.path.abspath(_stream_path(filename))
-        fd = os.open(self._filename, flags, 0o666)
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode): raise ValueError('Требуется обычный файл')
-            if info.st_size > MAX_BYTES: raise ValueError('Превышен предел ресурсов Yadinassi')
-            if mode in (BSLFileOpenMode.CREATE, BSLFileOpenMode.TRUNCATE): os.ftruncate(fd, 0)
-            file = os.fdopen(fd, 'rb' if not writing else ('wb' if access is BSLFileAccess.WRITE else 'r+b'), buffering=0)
-            fd = None
-            self._state = _State(file=file)
-            self._state.read = access is not BSLFileAccess.WRITE
-            self._state.write = writing
-            if mode is BSLFileOpenMode.APPEND: self._state.position = info.st_size
-            self._closed = False
-        finally:
-            if fd is not None: os.close(fd)
+    def __init__(self, filename, mode, access=None, buffer_size=None, *, _direct_stream=None):
+        with (_direct_stream.opening(filename) if _direct_stream is not None else nullcontext()):
+            self._closed = True; self._readonly = False
+            if type(mode) is not BSLFileOpenMode: raise TypeError('Ожидается РежимОткрытияФайла')
+            if type(access) in (int, Decimal):
+                if buffer_size is not None: raise TypeError('Неверные параметры ФайловыйПоток')
+                buffer_size, access = access, None
+            if buffer_size is not None: _number(buffer_size, MAX_BYTES, 1)
+            if access is None: access = BSLFileAccess.READ_WRITE
+            if type(access) is not BSLFileAccess: raise TypeError('Ожидается ДоступКФайлу')
+            writing = access is not BSLFileAccess.READ
+            if not writing and mode in (BSLFileOpenMode.CREATE, BSLFileOpenMode.CREATE_NEW, BSLFileOpenMode.TRUNCATE, BSLFileOpenMode.APPEND):
+                raise ValueError('Режим открытия требует записи')
+            flags = os.O_RDONLY if not writing else (os.O_WRONLY if access is BSLFileAccess.WRITE else os.O_RDWR)
+            if mode in (BSLFileOpenMode.CREATE, BSLFileOpenMode.CREATE_NEW, BSLFileOpenMode.OPEN_OR_CREATE, BSLFileOpenMode.APPEND): flags |= os.O_CREAT
+            if mode is BSLFileOpenMode.CREATE_NEW: flags |= os.O_EXCL
+            flags |= getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+            require_external_access("open file stream")
+            self._filename = os.path.abspath(_stream_path(filename))
+            fd = os.open(self._filename, flags, 0o666)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode): raise ValueError('Требуется обычный файл')
+                if info.st_size > MAX_BYTES: raise ValueError('Превышен предел ресурсов Yadinassi')
+                if mode in (BSLFileOpenMode.CREATE, BSLFileOpenMode.TRUNCATE): os.ftruncate(fd, 0)
+                file = os.fdopen(fd, 'rb' if not writing else ('wb' if access is BSLFileAccess.WRITE else 'r+b'), buffering=0)
+                fd = None
+                self._state = _State(file=file)
+                self._state.read = access is not BSLFileAccess.WRITE
+                self._state.write = writing
+                if mode is BSLFileOpenMode.APPEND: self._state.position = info.st_size
+                self._closed = False
+            finally:
+                if fd is not None: os.close(fd)
     def __str__(self): return 'ФайловыйПоток'
     def get_member(self, name):
         if name.casefold() in ('filename', 'имяфайла'): return self._filename

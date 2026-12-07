@@ -40,6 +40,7 @@ from yadinassi.formats.regex import regex_functions
 from yadinassi.text import strings
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation, _SCALAR_TYPE_IDS
 
+from contextlib import contextmanager
 from yadinassi.execution.codegen.direct_collections import _DIRECT_MAP_ENTRY_TYPE as _CanonicalMapEntry, _TypedMap as _DirectMapType
 from yadinassi.execution.codegen.direct_structure import _DirectStructure as _DirectStructureType
 from yadinassi.types.type_values import _DIRECT_TYPE_OF_ABI
@@ -63,9 +64,18 @@ _FILE_EFFECTS = frozenset(map(id, (
 _FILE_CONSTRUCTORS = (BSLBinaryData, BSLFileStream)
 _FILE_OR_BORROWED_STREAM_CONSTRUCTORS = (BSLTextReader, BSLTextWriter, BSLDataReader, BSLDataWriter)
 _STREAM_CONSTRUCTORS = (*_FILE_CONSTRUCTORS, *_FILE_OR_BORROWED_STREAM_CONSTRUCTORS, BSLMemoryStream)
+STREAM_SIGNATURES = {
+    BSLBinaryData: (1, ('filename',), 0),
+    BSLFileStream: (2, ('filename', 'mode', 'access', 'buffer_size'), 0),
+    BSLTextReader: (0, ('filename', 'encoding', 'splitter', 'convertible', 'exclusive'), 0),
+    BSLTextWriter: (0, ('filename', 'encoding', 'splitter', 'append', 'convertible'), 0),
+    BSLDataReader: (1, ('source', 'encoding', 'order', 'splitter', 'convert'), 0),
+    BSLDataWriter: (1, ('target', 'encoding', 'order', 'splitter'), 3),
+    BSLMemoryStream: (0, ('source',), 0),
+}
 _STREAM_CONSTRUCTOR_COUNTS = {
-    BSLTextReader: (0,5), BSLTextWriter: (0,5), BSLMemoryStream: (0,1),
-    BSLFileStream: (2,4), BSLDataReader: (1,5), BSLDataWriter: (1,7),
+    cls: (required, len(options) + tail_max) for cls, (required, options, tail_max) in STREAM_SIGNATURES.items()
+    if cls is not BSLBinaryData
 }
 
 
@@ -228,6 +238,55 @@ def builtin_binding(value, entry):
     return (entry is not None and type(value) is HostFunction and value is entry[0]
             and value.function is entry[1] and value.name is entry[2]
             and value.reference_parameters is entry[3] and value.returns_value is entry[4])
+
+
+class StreamContext:
+    def __init__(self, boundary, alias, cls, *, file=False, zip_owner=False):
+        vm = boundary.vm
+        if not vm.allow_extensions:
+            boundary._check_builtin_registry_entry(vm.types, vm._builtin_types, alias)
+        factory = vm.types.get(alias)
+        if type(factory) is not HostFunction or factory.function is not cls:
+            raise BoundaryViolation('direct constructor requires canonical registration: ' + alias)
+        boundary._validate_host_function(factory, True)
+        if boundary._verify_context:
+            boundary._check()
+        self.boundary, self.alias, self.cls, self.factory = boundary, alias, cls, factory
+        self.file, self.zip_owner = file, None
+        if zip_owner:
+            from .python_direct_zip_reader import constructor_family
+            self.zip_owner = constructor_family(boundary, cls)
+
+    def _verify_binding(self):
+        if (self.boundary.vm.types.get(self.alias) is not self.factory
+                or self.factory.function is not self.cls):
+            raise BoundaryViolation('canonical constructor changed during argument evaluation')
+
+    def binary_filename(self, filename):
+        # A host callback evaluating the filename can replace the allocator.
+        # Authenticate it after that callback, before calling the Python class.
+        self._verify_binding()
+        if type(filename) is str:
+            from .python_direct_zip_reader import constructor_family
+            self.zip_owner = constructor_family(self.boundary, self.cls)
+        return filename
+
+    @contextmanager
+    def opening(self, source=None):
+        boundary = self.boundary
+        check = boundary._verify_context or self.file or source is not None
+        if check:
+            boundary._check_effect()
+        self._verify_binding()
+        boundary._before('call_value', self.factory.name.casefold())
+        self._verify_binding()
+        try:
+            yield
+        except PermissionError as error:
+            raise BoundaryViolation(str(error)) from error
+        finally:
+            if check:
+                boundary._check_effect()
 
 
 class ServicesBoundary:
