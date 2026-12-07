@@ -153,7 +153,7 @@ ORDINARY_CONSTRUCTORS = {
 _CONSTRUCTOR_BOUNDARIES = (
     BSLTempTablesManager, *_FILE_CONSTRUCTORS, BSLDataReader, BSLDataWriter,
     BSLHTTPConnection, *http_security.CONSTRUCTORS.values(),
-    *zip_reader.CONSTRUCTORS.values(), BSLValueStorage, BSLDeflation,
+    *zip_reader.CONSTRUCTORS.values(), BSLValueStorage,
 )
 
 

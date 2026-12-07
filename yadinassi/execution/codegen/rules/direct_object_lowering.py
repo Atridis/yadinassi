@@ -1,4 +1,5 @@
 """Object and namespace behavior outside the ordinary Python value lane."""
+from yadinassi.execution.direct.python_direct_error_info import BSLErrorInfo, _CategoryQuery
 from yadinassi.syntax import ast as b
 from yadinassi.types.values import NULL
 from ..direct_python_ast import _node, attr, call, literal, name
@@ -234,6 +235,21 @@ def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
         return message
     if omitted:
         return direct_member_omissions.lower_omissions(self, c.object, x.arguments, omitted, prefix, operation, receiver_ast=receiver_ast)
+    # Canonical error records store read-only snapshots. Direct attribute
+    # lookup here can invoke a patched Python hook; see
+    # test_snapshot_and_category_queries_do_not_call_python_hooks. Bind this
+    # operation from the snapshot, and leave other receivers to Python.
+    if (operation in ('iserrorofcategory', 'являетсяошибкойкатегории') and len(x.arguments) == 1
+            and not (self.owned or self.source_dispatch or self.configuration_dispatch
+                     or self.host_extensions or self.embedded_factory_methods)):
+        slot = self.temp()
+        receiver = p.NamedExpr(target=name(slot, True), value=receiver_expr())
+        bound = p.IfExp(
+            test=p.Compare(left=call('_ValueType', receiver), ops=[p.Is()],
+                           comparators=[name('_ErrorSnapshotType')]),
+            body=call('_BindErrorCategoryQuery', name(slot)),
+            orelse=attr(name(slot), prefix + operation))
+        return call(bound, self.expr(x.arguments[0]))
     if operation == 'showchooseitem':
         # An exact form-command entry point, not an ordinary list method.
         bound = call('_BindValueListChoice', name('_C'), receiver_expr(),
@@ -290,3 +306,6 @@ def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
         native = call('_OwnsPropertyOutput', name(slot))
         return call(bound, self.expr(x.arguments[0]), self.actual_address(x.arguments[1], native))
     return call(bound, *(self.expr(arg) for arg in x.arguments))
+
+
+HELPERS = {'_BindErrorCategoryQuery': _CategoryQuery, '_ErrorSnapshotType': BSLErrorInfo}

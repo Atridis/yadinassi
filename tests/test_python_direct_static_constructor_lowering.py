@@ -123,6 +123,25 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         self.assertIn("resolve_service('new:записьтекста'", vm.prepare(
             'W = Новый ЗаписьТекста(Path);')._plan.generated_source)
 
+    def test_compression_settings_are_direct_but_storage_owns_capture(self):
+        from unittest.mock import patch
+
+        from yadinassi.streams import data_compression
+
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('Default = New Deflation; Settings = Новый СжатиеДанных(9);')
+        generated = plan._plan.generated_source
+        self.assertIn('default = _New_BSLDeflation()', generated)
+        self.assertIn('settings = _New_BSLDeflation(9)', generated)
+        self.assertNotIn('resolve_service', generated)
+        with patch.object(data_compression.zlib, 'compress', side_effect=AssertionError('settings compressed data')):
+            vm.execute_prepared(plan)
+        self.assertEqual(data_compression.compression_degree(vm.variables['default']), -1)
+        self.assertEqual(data_compression.compression_degree(vm.variables['settings']), 9)
+        vm.execute('Storage = New ValueStorage("data", Settings); Result = Storage.Get();')
+        self.assertEqual(vm.variables['result'], 'data')
+
     def test_real_boundaries_keep_their_own_paths(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

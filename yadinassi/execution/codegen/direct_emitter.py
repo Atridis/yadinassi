@@ -102,6 +102,7 @@ def requires_reference(bound,index):
 
 _OP.update(_RequiresReference=requires_reference,_OwnedIndex=owned_index,_OwnedSetIndex=owned_set_index,_Metered=metered,_OwnedIterable=owned_iterable,_BSLIterable=bsl_iterable,_FieldRef=field_reference,_OwnsPropertyOutput=owns_property_output)
 _OP.update(_WriteBracket=write_bracket,_ReadBracket=read_bracket)
+_OP.update(direct_object_lowering.HELPERS)
 _OP.update(direct_user_message_calls.HELPERS)
 _OP.update(direct_member_omissions.ARITY_HELPERS)
 _OP.update(direct_member_omissions.OMISSION_HELPERS)
