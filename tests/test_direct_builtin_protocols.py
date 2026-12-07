@@ -280,3 +280,37 @@ Main();''')
             app.interpreter.execute(f'W=New TextWriter; W.Open("{filename}"); '
                                     'W.Write("allowed"); W.Close();')
             self.assertEqual(original.read_bytes().decode('utf-8-sig'),'allowed')
+
+
+class BoundBuiltinClassProtocolTests(unittest.TestCase):
+    def test_context_bound_constructors_use_class_in_both_embedding_profiles(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from sqlite_catalog_fixture import configuration_files
+        from yadinassi.application.user_messages import BSLUserMessage
+        from yadinassi.configuration.configuration_xml import import_configuration
+        from yadinassi.db.database_context import SQLiteDBContext
+        from yadinassi.db.query.queries import BSLQuery
+        from yadinassi.db.query.query_packages import BSLTempTablesManager
+
+        bsl = 'Q=New Query("SELECT 1"); T=New TempTablesManager; M=Новый СообщениеПользователю;'
+        for sqlite in (False,True):
+            with TemporaryDirectory() as directory:
+                resource = (SQLiteDBContext.create(Path(directory)/'scratch.sqlite',
+                            import_configuration(configuration_files())) if sqlite else nullcontext())
+                with resource as db:
+                    for extensions in (False, True):
+                        with self.subTest(sqlite=sqlite, extensions=extensions), closing(
+                                Interpreter(database_context=db, allow_extensions=extensions)) as vm:
+                            plan=vm.prepare(bsl)
+                            for name, cls in [('q',BSLQuery),('t',BSLTempTablesManager),('m',BSLUserMessage)]:
+                                self.assertIn(f'{name} = _New_{cls.__name__}(', plan._plan.generated_source)
+                            self.assertNotIn('resolve_service',plan._plan.generated_source)
+                            self.assertNotIn('bind_registered_constructor',plan._plan.generated_source)
+                            vm.execute_prepared(plan)
+                            self.assertIs(type(vm.variables['q']),BSLQuery)
+                            self.assertIs(vm.variables['q']._catalogs,vm._catalogs)
+                            self.assertIs(type(vm.variables['t']),BSLTempTablesManager)
+                            self.assertIs(vm.variables['t']._owner,vm._catalogs._metadata)
+                            self.assertIs(type(vm.variables['m']),BSLUserMessage)

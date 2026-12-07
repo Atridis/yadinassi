@@ -47,10 +47,17 @@ def check_constructor_class():
 
 
 def message_context(context):
-    # Keep the actual callee in generated code. This validates the host
-    # integration, not a service name; the value is the class's real argument.
+    # Validate the host integration and pass its actual context to the class.
     check_constructor_class()
     return context.vm.user_messages
+
+
+def message_context_after_arguments(admission, *args):
+    vm = admission.owner()
+    check_constructor_class()
+    if args:
+        raise TypeError('UserMessage constructor requires no arguments')
+    return vm.user_messages
 
 
 def constructor(context,name,**kwargs):

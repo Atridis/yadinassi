@@ -202,7 +202,11 @@ def _description(column):
 
 
 class BSLQuery(BSLObject):
-    def __init__(self, catalogs, text='', documents=None, information_registers=None, *, _posting=None):
+    def __init__(self, catalogs, text='', documents=None, information_registers=None, *,
+                 _posting=None, _direct_admission=None):
+        if _direct_admission is not None:
+            vm = _direct_admission.owner()
+            catalogs, documents, information_registers = vm._catalogs, vm._documents, vm._information_registers
         if documents is not None and documents._catalogs is not catalogs:
             raise ValueError('Query sources require one interpreter metadata snapshot')
         if information_registers is not None and information_registers._catalogs is not catalogs:

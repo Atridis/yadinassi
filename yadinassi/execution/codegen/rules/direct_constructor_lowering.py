@@ -61,7 +61,6 @@ def lower(self, x, want_value):
             ORDINARY_CONSTRUCTORS, builtin_binding, static_constructor, static_constructor_operation,
         )
         from yadinassi.db.query.queries import QUERY_CONSTRUCTOR_NAMES
-        from yadinassi.execution.direct.python_direct_user_messages import NAMES as message_names
         omitted = self.omissions(x.arguments)
         factory = static_constructor(key, len(x.arguments), has_omissions=bool(omitted),
                                      source_scope=self.source_dispatch)
@@ -119,39 +118,17 @@ def lower(self, x, want_value):
                 return call(target, _source_context=call(boundary_name, name('_C')))
         if self.source_dispatch and factory is not None and _owns_detached_class(factory, len(x.arguments)):
             return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
+        if registry is not None and (self.plain_constructor_context or self.host_extensions):
+            bound_class = _static_context_class(self, x, key, omitted)
+            if bound_class is not None:
+                return bound_class
         if self.plain_constructor_context:
             binding = self.constructor_profile.get(key)
             context = name('_C')
-            if key in QUERY_CONSTRUCTOR_NAMES:
-                if omitted:
-                    return call('_InvalidOmissions')
-                if len(x.arguments) > 1:
-                    return call('_InvalidCallArity', literal(x.name), literal('0 или 1'), literal(len(x.arguments)))
-                from yadinassi.db.query.queries import BSLQuery
-                self.constructor_bindings['_New_BSLQuery'] = BSLQuery
-                vm = attr(context, 'vm')
-                return call('_New_BSLQuery', attr(vm, '_catalogs'),
-                            self.expr(x.arguments[0]) if x.arguments else literal(''),
-                            attr(vm, '_documents'), attr(vm, '_information_registers'))
-            if key in message_names:
-                if x.arguments:
-                    return call('_InvalidCallArity', literal(x.name), literal(0), literal(len(x.arguments)))
-                from yadinassi.application.user_messages import BSLUserMessage
-                from yadinassi.execution.direct.python_direct_user_messages import message_context
-                self.constructor_bindings['_New_BSLUserMessage'] = BSLUserMessage
-                self.constructor_bindings['_CheckedMessageContext'] = message_context
-                return call('_New_BSLUserMessage', call('_CheckedMessageContext', context))
             if key in ORDINARY_CONSTRUCTORS:
                 expected = ORDINARY_CONSTRUCTORS[key]
                 if expected is None:
                     return call('_Nonconstructible', literal(x.name), literal(True))
-                from yadinassi.db.query.query_packages import BSLTempTablesManager
-                if expected is BSLTempTablesManager:
-                    if x.arguments:
-                        return call('_InvalidCallArity', literal(x.name), literal(0), literal(len(x.arguments)))
-                    self.constructor_bindings['_New_BSLTempTablesManager'] = BSLTempTablesManager
-                    return call('_New_BSLTempTablesManager',
-                                attr(attr(attr(context, 'vm'), '_catalogs'), '_metadata'))
                 from yadinassi.streams.binary_streams import BSLMemoryStream
                 if expected is BSLMemoryStream and not x.arguments:
                     from yadinassi.execution.direct.python_direct_zip_reader import memory_stream_owner
@@ -182,6 +159,61 @@ def lower(self, x, want_value):
                 # Preserve hard denial for explicitly unadmitted resources.
                 return call(attr(context, 'unavailable_constructor'), literal(key))
         return self.service_call('new:'+key,x.arguments,want_value)
+
+
+def _static_context_class(emit, node, key, omitted):
+    from yadinassi.db.query.queries import BSLQuery, QUERY_CONSTRUCTOR_NAMES
+    from yadinassi.db.query.query_packages import BSLTempTablesManager, TEMP_TABLE_MANAGER_NAMES
+    from yadinassi.execution.direct import python_direct_user_messages as messages
+    from yadinassi.execution.direct.python_direct_services import ContextConstructorAdmission
+    from yadinassi.runtime import _DIRECT_QUERY_FACTORY_ABI
+
+    args = node.arguments
+    context = name('_C')
+    vm = attr(context, 'vm')
+    if key in QUERY_CONSTRUCTOR_NAMES:
+        if omitted:
+            return call('_InvalidOmissions')
+        if len(args) > 1:
+            return call('_InvalidCallArity', literal(node.name), literal('0 или 1'), literal(len(args)))
+        target = '_New_BSLQuery'
+        emit.constructor_bindings[target] = BSLQuery
+        text = emit.expr(args[0]) if args else literal('')
+        if emit.host_extensions:
+            emit.constructor_bindings['_AdmitContextConstructor'] = ContextConstructorAdmission
+            emit.constructor_bindings['_QueryRegistrationABI'] = _DIRECT_QUERY_FACTORY_ABI
+            # Admission precedes the potentially effectful text. The actual
+            # owner is obtained inside Query after the argument is evaluated.
+            admission = call('_AdmitContextConstructor', context, literal(key), name('_QueryRegistrationABI'))
+            return call(target, literal(None), _direct_admission=admission, text=text)
+        return call(target, attr(vm, '_catalogs'), text,
+                    attr(vm, '_documents'), attr(vm, '_information_registers'))
+    if key in TEMP_TABLE_MANAGER_NAMES:
+        if args:
+            return call('_InvalidCallArity', literal(node.name), literal(0), literal(len(args)))
+        target = '_New_BSLTempTablesManager'
+        emit.constructor_bindings[target] = BSLTempTablesManager
+        return call(target, attr(attr(vm, '_catalogs'), '_metadata'))
+    if key in messages.NAMES:
+        target = '_New_BSLUserMessage'
+        emit.constructor_bindings[target] = messages.BSLUserMessage
+        if emit.host_extensions:
+            if omitted:
+                return call('_InvalidOmissions')
+            emit.constructor_bindings['_AdmitContextConstructor'] = ContextConstructorAdmission
+            emit.constructor_bindings['_MessageRegistrationABI'] = messages._FACTORY
+            emit.constructor_bindings['_MessageContextAfterArguments'] = messages.message_context_after_arguments
+            admission = call('_AdmitContextConstructor', context, literal(key), name('_MessageRegistrationABI'))
+            # Even invalid explicit operands run in embedding. A callback may
+            # invalidate the registration before the arity error is reported.
+            owner = call('_MessageContextAfterArguments', admission, *(emit.expr(arg) for arg in args))
+            return call(target, owner)
+        if args:
+            return call('_InvalidCallArity', literal(node.name), literal(0), literal(len(args)))
+        emit.constructor_bindings['_CheckedMessageContext'] = messages.message_context
+        return call(target, call('_CheckedMessageContext', context))
+    return None
+
 
 
 def lower_static_stream(emit, node, alias, omitted, cls):

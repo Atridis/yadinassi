@@ -248,6 +248,35 @@ def builtin_binding(value, entry):
             and value.reference_parameters is entry[3] and value.returns_value is entry[4])
 
 
+class ContextConstructorAdmission:
+    """An embedding registration witness, never a callable constructor."""
+    __slots__ = ('boundary', 'registry', 'alias', 'wrapper', 'implementation')
+
+    def __init__(self, boundary, alias, abi):
+        from types import MethodType
+
+        boundary._check_effect()
+        vm = boundary.vm
+        registry = vm.types
+        wrapper = registry.get(alias)
+        implementation = wrapper.function if type(wrapper) is HostFunction else None
+        if (type(implementation) is not MethodType or implementation.__self__ is not vm
+                or implementation.__func__ is not abi):
+            raise BoundaryViolation('context constructor requires canonical registration: ' + alias)
+        boundary._validate_host_function(wrapper, require_value=True)
+        self.boundary, self.registry, self.alias = boundary, registry, alias
+        self.wrapper, self.implementation = wrapper, implementation
+
+    def owner(self):
+        boundary, wrapper = self.boundary, self.wrapper
+        boundary._before('call_value', wrapper.name.casefold())
+        vm = boundary.vm
+        if (vm.types is not self.registry or self.registry.get(self.alias) is not wrapper
+                or wrapper.function is not self.implementation):
+            raise BoundaryViolation(self.alias + ' constructor changed during argument evaluation')
+        return vm
+
+
 class StreamContext:
     def __init__(self, boundary, alias, cls, *, file=False, zip_owner=False):
         vm = boundary.vm

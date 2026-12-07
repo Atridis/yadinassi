@@ -269,7 +269,7 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         self.assertIs(type(vm.variables['r']), BSLQuery)
 
 
-    def test_query_binds_its_factory_before_argument_effects(self):
+    def test_query_admits_its_context_before_argument_effects(self):
         from unittest.mock import patch
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
         from yadinassi.types.values import HostFunction
@@ -285,8 +285,29 @@ class StaticConstructorLoweringTests(unittest.TestCase):
             Touched = False;
             R = New Query(Text());
         ''')
-        self.assertIn("resolve_service('new:query'", plan._plan.generated_source)
+        self.assertIn("_New_BSLQuery(None, _direct_admission=_AdmitContextConstructor(", plan._plan.generated_source)
         with patch.dict(vm.types, query=HostFunction('Query', lambda text: text)):
             with self.assertRaisesRegex(BoundaryViolation, 'registration'):
                 vm.execute_prepared(plan)
         self.assertIs(vm.variables['touched'], False)
+
+    def test_query_rejects_registration_changed_by_text_expression(self):
+        from unittest.mock import patch
+        from yadinassi.db.query.queries import BSLQuery
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.types.values import HostFunction
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        touched = []
+        def change():
+            touched.append(True)
+            vm.types['query'] = HostFunction('Query', lambda text: text)
+            return 'SELECT 1'
+        vm.functions['changetext'] = HostFunction('ChangeText', change)
+        plan = vm.prepare('Q = New Query(ChangeText());')
+        with patch.object(BSLQuery, 'set_member', side_effect=AssertionError('class initialized')):
+            with self.assertRaisesRegex(BoundaryViolation, 'changed during argument'):
+                vm.execute_prepared(plan)
+        self.assertEqual(touched, [True])
+        self.assertNotIn('q', vm.variables)
