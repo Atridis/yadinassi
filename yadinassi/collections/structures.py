@@ -164,6 +164,13 @@ class BSLStructure(_StructureBase):
 
 class BSLFixedStructure(_StructureBase, BSLFixedCollection):
     def __init__(self, keys: object = "", *values: object):
+        from yadinassi.execution.codegen.direct_structure import _DirectStructure
+        if type(keys) is _DirectStructure:
+            if values:
+                raise TypeError("Копирование фиксированной структуры ожидает один аргумент")
+            self._items = dict(dict.items(keys))
+            self._version = 0
+            return
         if isinstance(keys, BSLStructure):
             if values:
                 raise TypeError("Копирование фиксированной структуры ожидает один аргумент")

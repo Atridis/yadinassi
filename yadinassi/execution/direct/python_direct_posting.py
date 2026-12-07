@@ -182,7 +182,7 @@ def prepared_posting(runtime,document,parent):
     with target_context(parent.native_target):
         plan=compile_owned(program,retain_generated=False,source_text='',source_name='<document-posting>',
                      external_names=tuple(names),
-                     exports=True,meter_loops=True,constructor_profile=_POSTING_CONSTRUCTORS,
+                     exports=True,meter_loops=True,constructor_profile=_POSTING_CONSTRUCTORS,constructor_owner='posting',
                      reference_names=tuple(key for key,value in parent.functions.items()
                          if type(value) is HostFunction and value.reference_parameters))
     result=PreparedPosting(key,plan,MappingProxyType({routine.name.casefold():tuple(p.by_value for p in routine.parameters) for routine in program}))

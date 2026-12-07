@@ -715,18 +715,22 @@ class BSLFixedArray(_ArrayBase, BSLFixedCollection):
     __setitem__ = _ArrayBase.set
 
 
-    def __init__(self, source: object):
-        if not isinstance(source, BSLArray):
+    def __init__(self, source: object, *, _direct=False):
+        if _direct:
+            from yadinassi.execution.direct.python_direct_plain_array import _DIRECT_PLAIN_ARRAY_TYPE
+            native_types = frozenset(map(id, (list, BSLArray, _DIRECT_PLAIN_ARRAY_TYPE)))
+            valid = id(type(source)) in native_types
+        else:
+            native_types = None
+            valid = isinstance(source, BSLArray)
+        if not valid:
             raise TypeError("ФиксированныйМассив ожидает массив")
-        object.__setattr__(self, "items", self._freeze_items(source, set()))
+        object.__setattr__(self, "items", self._freeze_items(source, set(), native_types))
 
     @staticmethod
-    def _freeze_items(source: BSLArray, active: set[int]) -> tuple[object, ...]:
-        # Follow direct mutable-array elements only. Records, maps and already
-        # fixed arrays retain their references; their contents are not traversed.
-        # Native cycle behavior is unverified: reject a cycle explicitly rather
-        # than recurse until the host stack overflows. Repeated acyclic branches
-        # are copied independently, without treating sharing as a cycle.
+    def _freeze_items(source, active: set[int], native_types=None) -> tuple[object, ...]:
+        # Snapshot nested arrays only. Canonical storage avoids invoking
+        # iteration on a host-provided subclass in direct BSL.
         identity = id(source)
         if identity in active:
             raise ValueError("ФиксированныйМассив с циклическими вложенными массивами "
@@ -734,10 +738,14 @@ class BSLFixedArray(_ArrayBase, BSLFixedCollection):
         active.add(identity)
         try:
             items = []
-            for item in source.items:
-                if isinstance(item, BSLArray):
+            values = (list.__iter__(source) if native_types is not None and type(source) is not BSLArray
+                      else source.items)
+            for item in values:
+                mutable = (id(type(item)) in native_types if native_types is not None
+                           else isinstance(item, BSLArray))
+                if mutable:
                     snapshot = object.__new__(BSLFixedArray)
-                    object.__setattr__(snapshot, "items", BSLFixedArray._freeze_items(item, active))
+                    object.__setattr__(snapshot, "items", BSLFixedArray._freeze_items(item, active, native_types))
                     item = snapshot
                 items.append(item)
             return tuple(items)

@@ -1,8 +1,11 @@
 """Class and built-in construction rules, separate from ordinary calls."""
 
+import ast as p
+
 from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.syntax import ast as b
 from ..direct_python_ast import attr, call, literal, name
+from yadinassi.types.values import HostFunction
 
 
 _NATIVE_CONSTRUCTORS = frozenset(('array','массив','map','соответствие','structure','структура'))
@@ -27,47 +30,112 @@ def lower(self, x, want_value):
                 and key not in self.tree_constructors):
             raise PythonDirectUnsupported(
                 f'constructor {x.name}; unavailable in this execution profile', token=x.token)
+        if self.constructor_owner is not None:
+            direct = _owned_constructor(self, x, key)
+            if direct is not None:
+                return direct
         if key in self.bound_constructors:return self.service_call('new:'+key,x.arguments,want_value)
+        if (self.configuration_dispatch and key in ('uuid','уникальныйидентификатор')
+                and all(type(arg) is b.Literal for arg in x.arguments)):
+            from yadinassi.types.unique_identifiers import BSLUUID
+            target = '_New_BSLUUID'
+            self.constructor_bindings[target] = BSLUUID
+            guard = call(attr(name('_C'), 'admit_uuid_constructor'), literal(key))
+            return call(target, p.Starred(value=guard, ctx=p.Load()),
+                        *(self.expr(arg) for arg in x.arguments))
         if key in ('array','массив','map','соответствие'):
+            self.uses_native_collections = True
             if self.omissions(x.arguments):
                 return call('_InvalidOmissions')
             if not x.arguments:
                 return call('_EmptyArray') if key in ('array','массив') else call('_Map')
-            return call('_Array' if key in ('array','массив') else '_MapFrom',
-                        *(self.expr(arg) for arg in x.arguments))
+            actuals = [self.expr(arg) for arg in x.arguments]
+            if key in ('array', 'массив'):
+                return call('_Array', _dimensions=p.Tuple(elts=actuals, ctx=p.Load()))
+            return call('_Map', *actuals, _copy_fixed=literal(True))
         if key in ('structure','структура'):
             if self.omissions(x.arguments):return call('_InvalidOmissions')
             self.uses_native_structure = True
             return call('_Structure',*(self.expr(arg) for arg in x.arguments))
-        if self.direct_constructor_registry is not None:
-            from yadinassi.execution.direct.python_direct_services import (
-                ORDINARY_CONSTRUCTORS, builtin_binding, static_constructor, static_constructor_operation,
-            )
-            from yadinassi.db.query.queries import QUERY_CONSTRUCTOR_NAMES
-            from yadinassi.execution.direct.python_direct_user_messages import NAMES as message_names
-            omitted = self.omissions(x.arguments)
-            factory = static_constructor(key, len(x.arguments), has_omissions=bool(omitted))
+        from yadinassi.execution.direct.python_direct_services import (
+            ORDINARY_CONSTRUCTORS, builtin_binding, static_constructor, static_constructor_operation,
+        )
+        from yadinassi.db.query.queries import QUERY_CONSTRUCTOR_NAMES
+        from yadinassi.execution.direct.python_direct_user_messages import NAMES as message_names
+        omitted = self.omissions(x.arguments)
+        factory = static_constructor(key, len(x.arguments), has_omissions=bool(omitted))
+        registry = self.direct_constructor_registry
+        if factory is not None and registry is not None:
+            if self.host_extensions:
+                # Explicit Python callbacks can mutate a constructor entry
+                # before or during argument evaluation; their admission is
+                # different from an ordinary, closed BSL module.
+                from yadinassi.streams.text_documents import BSLTextDocument
+                registered = registry.get(key)
+                # TextDocument's Python-facing class/helper/alias mutation
+                # contract is exercised by test_factory_class_helper_storage_and_alias_tampering_no_hooks.
+                direct = (factory is not BSLTextDocument
+                          and not self.python_functions and not self.embedded_factory_methods
+                          and not self.import_roots and type(registered) is HostFunction
+                          and registered.function is factory)
+            else:
+                binding = self.constructor_profile.get(key)
+                direct = builtin_binding(registry.get(key), binding) and binding[1] is factory
+            if direct:
+                return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
+        if self.source_dispatch:
+            if key in QUERY_CONSTRUCTOR_NAMES and not omitted:
+                from yadinassi.db.query.source_constant_queries import SourceConstantQuery
+                if len(x.arguments) > 1:
+                    return call('_InvalidCallArity', literal(x.name), literal('0 или 1'), literal(len(x.arguments)))
+                context = name('_C')
+                self.constructor_bindings['_New_SourceConstantQuery'] = SourceConstantQuery
+                return call('_New_SourceConstantQuery', attr(context, 'vm'), attr(context, 'app'),
+                            *(self.expr(arg) for arg in x.arguments))
+            codec = _source_codec_class(key)
+            if codec is not None:
+                if x.arguments:
+                    return call('_InvalidCallArity', literal(x.name), literal(0), literal(len(x.arguments)))
+                concrete, admit, boundary_name = codec
+                target = '_New_' + concrete.__name__
+                self.constructor_bindings[target] = concrete
+                self.constructor_bindings[boundary_name] = admit
+                return call(target, _source_context=call(boundary_name, name('_C')))
+        if self.source_dispatch and factory is not None and _owns_detached_class(factory, len(x.arguments)):
+            return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
+        if self.plain_constructor_context:
             binding = self.constructor_profile.get(key)
-            if (factory is not None and builtin_binding(self.direct_constructor_registry.get(key), binding)
-                    and binding[1] is factory):
-                target = '_New_' + factory.__name__
-                constructor = static_constructor_operation(factory, len(x.arguments))
-                if constructor is not factory:
-                    target = '_' + constructor.__name__
-                self.constructor_bindings[target] = constructor
-                return call(target, *(literal(None) if index in omitted else self.expr(arg)
-                                      for index, arg in enumerate(x.arguments)))
             context = name('_C')
             if key in QUERY_CONSTRUCTOR_NAMES:
-                if all(type(arg) is b.Literal for arg in x.arguments):
-                    return call(attr(context, 'new_query'), literal(key), *(self.expr(arg) for arg in x.arguments))
-                bound = call(attr(context, 'bind_query'), literal(key))
-                return self.bound_call(bound, x.arguments, omitted)
+                if omitted:
+                    return call('_InvalidOmissions')
+                if len(x.arguments) > 1:
+                    return call('_InvalidCallArity', literal(x.name), literal('0 или 1'), literal(len(x.arguments)))
+                from yadinassi.db.query.queries import BSLQuery
+                self.constructor_bindings['_New_BSLQuery'] = BSLQuery
+                vm = attr(context, 'vm')
+                return call('_New_BSLQuery', attr(vm, '_catalogs'),
+                            self.expr(x.arguments[0]) if x.arguments else literal(''),
+                            attr(vm, '_documents'), attr(vm, '_information_registers'))
             if key in message_names:
-                bound = call(attr(context, 'bind_user_message'), literal(key))
-                return self.bound_call(bound, x.arguments, omitted)
+                if x.arguments:
+                    return call('_InvalidCallArity', literal(x.name), literal(0), literal(len(x.arguments)))
+                from yadinassi.application.user_messages import BSLUserMessage
+                from yadinassi.execution.direct.python_direct_user_messages import message_context
+                self.constructor_bindings['_New_BSLUserMessage'] = BSLUserMessage
+                self.constructor_bindings['_CheckedMessageContext'] = message_context
+                return call('_New_BSLUserMessage', call('_CheckedMessageContext', context))
             if key in ORDINARY_CONSTRUCTORS:
                 expected = ORDINARY_CONSTRUCTORS[key]
+                if expected is None:
+                    return call('_Nonconstructible', literal(x.name), literal(True))
+                from yadinassi.db.query.query_packages import BSLTempTablesManager
+                if expected is BSLTempTablesManager:
+                    if x.arguments:
+                        return call('_InvalidCallArity', literal(x.name), literal(0), literal(len(x.arguments)))
+                    self.constructor_bindings['_New_BSLTempTablesManager'] = BSLTempTablesManager
+                    return call('_New_BSLTempTablesManager',
+                                attr(attr(attr(context, 'vm'), '_catalogs'), '_metadata'))
                 target = literal(None)
                 if expected is not None:
                     symbol = '_Constructor_' + expected.__name__
@@ -83,10 +151,105 @@ def lower(self, x, want_value):
             if key in ('uuid', 'уникальныйидентификатор') and omitted:
                 return call('_InvalidOmissions')
             if key in self.tree_constructors:
-                bound = call(attr(context, 'bind_value_tree'), literal(key))
-                return self.bound_call(bound, x.arguments, omitted)
+                if key not in ('valuetree', 'деревозначений'):
+                    return call('_Nonconstructible', literal(x.name))
+                if not omitted:
+                    return call('_InvalidCallArity', literal(x.name), literal(0), literal(len(x.arguments)))
+                return call('_InvalidOmissions')
             if binding is not None:
-                # Some registered namespaces are deliberately unavailable to
-                # this profile (for example a standalone XDTO factory).
+                # Preserve hard denial for explicitly unadmitted resources.
                 return call(attr(context, 'unavailable_constructor'), literal(key))
         return self.service_call('new:'+key,x.arguments,want_value)
+
+
+def _emit_class(emit, arguments, omitted, factory, constructor_operation):
+    from yadinassi.types.values import BSLFixedArray
+    if factory is BSLFixedArray and len(arguments) == 1 and not emit.host_extensions:
+        emit.constructor_bindings['_New_BSLFixedArray'] = BSLFixedArray
+        return call('_New_BSLFixedArray', emit.expr(arguments[0]), _direct=literal(True))
+    constructor = constructor_operation(factory, len(arguments))
+    target = '_New_' + factory.__name__ if constructor is factory else '_' + constructor.__name__
+    emit.constructor_bindings[target] = constructor
+    return call(target, *(literal(None) if index in omitted else emit.expr(arg)
+                          for index, arg in enumerate(arguments)))
+
+
+def _owns_detached_class(factory, count):
+    # Source scopes have different admitted constructors for XML/JSON,
+    # host I/O and source metadata. These detached, zero-argument table
+    # values and immutable qualifiers do not acquire any of those grants.
+    from yadinassi.collections.value_tables import BSLValueTable
+    from yadinassi.types.type_qualifiers import (
+        BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
+    )
+    return (factory is BSLValueTable and count == 0
+            or factory in (BSLBinaryDataQualifiers, BSLDateQualifiers,
+                           BSLNumberQualifiers, BSLStringQualifiers))
+
+
+def _source_codec_class(key):
+    from yadinassi.execution.direct.source import (
+        python_direct_source_xdto_json as json, python_direct_source_xdto_xml as xml,
+    )
+    for bridge, name in ((json, '_BeforeSourceJSON'), (xml, '_BeforeSourceXML')):
+        if key in bridge._READ_NAMES:
+            return bridge._READER, bridge.source_codec_context, name
+        if key in bridge._WRITE_NAMES:
+            return bridge._WRITER, bridge.source_codec_context, name
+    return None
+
+
+def _owned_constructor(emit, node, key):
+    """Direct Python classes at the three distinct managed lifetimes."""
+    from yadinassi.db.query.queries import BSLQuery, QUERY_CONSTRUCTOR_NAMES
+    from yadinassi.db.query.query_packages import BSLTempTablesManager, TEMP_TABLE_MANAGER_NAMES
+
+    args = node.arguments
+    context = name('_C')
+    if emit.constructor_owner == 'before_write':
+        if key == 'сообщениепользователю' and not args:
+            from yadinassi.execution.direct.python_direct_catalog_preparation import _PreparationMessage
+            emit.constructor_bindings['_New_PreparationMessage'] = _PreparationMessage
+            return call('_New_PreparationMessage', context)
+        if key in QUERY_CONSTRUCTOR_NAMES and len(args) == 1 and not emit.omissions(args):
+            from yadinassi.execution.direct.python_direct_catalog_reference_query import ReferenceQuery
+            emit.constructor_bindings['_New_ReferenceQuery'] = ReferenceQuery
+            return call('_New_ReferenceQuery', emit.expr(args[0]), boundary=context)
+    if emit.constructor_owner == 'posting':
+        vm = attr(context, 'vm')
+        if key in QUERY_CONSTRUCTOR_NAMES and len(args) <= 1 and not emit.omissions(args):
+            emit.constructor_bindings['_New_BSLQuery'] = BSLQuery
+            return call('_New_BSLQuery', attr(vm, '_catalogs'),
+                        emit.expr(args[0]) if args else literal(''), attr(vm, '_documents'),
+                        attr(vm, '_information_registers'), _posting=context)
+        if key in TEMP_TABLE_MANAGER_NAMES and not args:
+            emit.constructor_bindings['_New_BSLTempTablesManager'] = BSLTempTablesManager
+            return call('_New_BSLTempTablesManager', attr(attr(vm, '_catalogs'), '_metadata'), _posting=context)
+    if emit.constructor_owner == 'form':
+        from yadinassi.execution.direct.python_direct_user_messages import NAMES as message_names
+        if key in message_names and not args:
+            from yadinassi.application.user_messages import BSLUserMessage
+            emit.constructor_bindings['_New_BSLUserMessage'] = BSLUserMessage
+            return call('_New_BSLUserMessage', attr(attr(context, 'vm'), 'user_messages'))
+        from yadinassi.execution.direct.python_direct_services import TYPE_QUALIFIER_CONSTRUCTORS
+        from yadinassi.execution.direct.python_direct_names import VALUE_LIST_CONSTRUCTOR_ALIASES
+        from yadinassi.collections.value_lists import BSLValueList
+
+        factory = TYPE_QUALIFIER_CONSTRUCTORS.get(key)
+        if key in VALUE_LIST_CONSTRUCTOR_ALIASES:
+            if args:
+                return None
+            factory = BSLValueList
+        from yadinassi.types.type_descriptions import BSLTypeDescription
+        from yadinassi.forms.form_model import BSLFormAttribute
+        if key in ('typedescription', 'описаниетипов'):
+            factory = BSLTypeDescription
+        if key in ('formattribute', 'реквизитформы'):
+            factory = BSLFormAttribute
+        if factory is not None and not emit.omissions(args):
+            target = '_New_' + factory.__name__
+            emit.constructor_bindings[target] = factory
+            guard = call(attr(context, 'admit_detached_constructor'), literal(key), name(target))
+            extras = {'_form_session': attr(context, 'session')} if factory is BSLFormAttribute else {}
+            return call(target, p.Starred(value=guard, ctx=p.Load()), *(emit.expr(arg) for arg in args), **extras)
+    return None

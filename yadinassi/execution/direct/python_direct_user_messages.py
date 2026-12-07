@@ -40,13 +40,25 @@ def method_owner(context,value,method):
     return host
 
 
+def check_constructor_class():
+    if (vars(_runtime).get("BSLUserMessage") is not BSLUserMessage
+            or vars(BSLUserMessage).get("__init__") is not _INIT):
+        raise BoundaryViolation("UserMessage constructor implementation changed")
+
+
+def message_context(context):
+    # Keep the actual callee in generated code. This validates the host
+    # integration, not a service name; the value is the class's real argument.
+    check_constructor_class()
+    return context.vm.user_messages
+
+
 def constructor(context,name,**kwargs):
     if context._verify_context:context._check()
     key=name[4:] if name.startswith('new:') else name
     factory=context.vm.types.get(key)
     def valid():
-        if vars(_runtime).get("BSLUserMessage") is not BSLUserMessage or vars(BSLUserMessage).get("__init__") is not _INIT:
-            raise BoundaryViolation("UserMessage constructor implementation changed")
+        check_constructor_class()
         if (type(factory) is not HostFunction or context.vm.types.get(key) is not factory
                 or type(factory.function) is not MethodType
                 or factory.function.__func__ is not _FACTORY

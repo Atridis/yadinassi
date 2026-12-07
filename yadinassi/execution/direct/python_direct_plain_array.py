@@ -1,7 +1,7 @@
-"""Native storage for mutable Arrays; the emitter supplies BSL brackets.
+"""Native storage for mutable Arrays, with their BSL bracket protocol.
 
-Inherited Python list subscripting is intentionally different from BSL
-brackets. The public BSL Get/Set operations normalize the index themselves.
+Explicit Get/Set retain their own 1C coercion rules; syntax brackets use the
+collection's bracket protocol. Python-facing slices are not BSL syntax.
 """
 from decimal import Decimal
 from yadinassi.types.direct_method_names import DirectMethodNames
@@ -11,10 +11,39 @@ from yadinassi.types.array_index import array_delete_offset, array_offset
 class PlainArray(list, DirectMethodNames):
     __slots__=()
 
+    def __init__(self, iterable=(), *, _dimensions=None, _max_slots=None, _max_dimensions=None):
+        if _dimensions is None:
+            list.__init__(self, iterable)
+        else:
+            from yadinassi.execution.codegen.direct_resources import array_contents
+            list.__init__(self, array_contents(_dimensions, max_slots=_max_slots,
+                                               max_dimensions=_max_dimensions))
+
     @property
     def items(self):
         """The live storage view used by Python callers of BSLArray."""
         return self
+
+    def __getitem__(self, index):
+        if type(index) is slice:
+            return list.__getitem__(self, index)
+        if type(index) is not int or index < 0:
+            index = array_offset(self, index)
+        try:
+            return list.__getitem__(self, index)
+        except IndexError:
+            raise IndexError(f'Индекс массива вне границ: {index}') from None
+
+    def __setitem__(self, index, value):
+        if type(index) is slice:
+            list.__setitem__(self, index, value)
+            return
+        if type(index) is not int or index < 0:
+            index = array_offset(self, index)
+        try:
+            list.__setitem__(self, index, value)
+        except IndexError:
+            raise IndexError(f'Индекс массива вне границ: {index}') from None
 
     def get(self,index):
         if type(index) is not int or index < 0:

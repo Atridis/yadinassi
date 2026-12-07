@@ -210,12 +210,33 @@ class PlainMap(dict, DirectMethodNames):
     """
     __slots__=('_identity_keys','_removals')
 
-    def __init__(self,*arguments,**keywords):
+    def __init__(self, *arguments, _copy_fixed=False, **keywords):
         dict.__init__(self)
         # Monotonic hint for both wrapper kinds; avoid scanning after Delete/Clear.
         self._identity_keys=False
         self._removals=0
-        if arguments or keywords:self.update(*arguments,**keywords)
+        if _copy_fixed:
+            self._copy_fixed(arguments)
+        elif arguments or keywords:
+            self.update(*arguments,**keywords)
+
+    def _copy_fixed(self, arguments):
+        if len(arguments)!=1:raise TypeError('Конструктор соответствия ожидает один аргумент')
+        source=arguments[0]
+        if type(source) is PlainFixedMap:
+            dict.update(self,source._items)
+            self._identity_keys=source._identity_keys
+            return
+        if type(source) is not BSLFixedMap:
+            raise TypeError('Конструктор соответствия ожидает фиксированное соответствие')
+        items=object.__getattribute__(source,'_items')
+        if type(items) is not dict:raise TypeError('Некорректное фиксированное соответствие')
+        for entry in dict.values(items):
+            if type(entry) is not tuple or len(entry)!=2:
+                raise TypeError('Некорректное фиксированное соответствие')
+            key,value=entry
+            self[key]=value
+
 
     def update(self,*arguments,**keywords):
         if len(arguments)>1:raise TypeError("Map.update expects at most one mapping")
@@ -343,30 +364,13 @@ class PlainMap(dict, DirectMethodNames):
 
 
 def plain_map(*arguments):
-    if not arguments:return PlainMap()
-    if len(arguments)!=1:raise TypeError('Конструктор соответствия ожидает один аргумент')
-    source=arguments[0]
-    if type(source) is PlainFixedMap:
-        result=PlainMap()
-        dict.update(result,source._items)
-        result._identity_keys=source._identity_keys
-        return result
-    if type(source) is not BSLFixedMap:
-        raise TypeError('Конструктор соответствия ожидает фиксированное соответствие')
-    items=object.__getattribute__(source,'_items')
-    if type(items) is not dict:raise TypeError('Некорректное фиксированное соответствие')
-    result=PlainMap()
-    for entry in dict.values(items):
-        if type(entry) is not tuple or len(entry)!=2:
-            raise TypeError('Некорректное фиксированное соответствие')
-        key,value=entry
-        result[key]=value
-    return result
+    return PlainMap(*arguments, _copy_fixed=True) if arguments else PlainMap()
 
 
 from types import MappingProxyType
 from yadinassi.collections.structures import BSLKeyAndValue
 from yadinassi.types.values import HostFunction
+
 
 class PlainFixedMap(DirectMethodNames):
     """Read-only shallow snapshot with the source's direct key semantics."""

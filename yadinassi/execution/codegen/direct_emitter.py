@@ -16,10 +16,9 @@ from types import FunctionType
 
 from yadinassi.syntax import ast as b
 from .direct_collections import Program, _argument_count_error, _Cell, _host_omission_error, _host_omission_values, _OMITTED_REF
-from yadinassi.execution.direct.python_direct_plain_map import PlainMap, plain_map
+from yadinassi.execution.direct.python_direct_plain_map import PlainMap
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from .direct_errors import handled_error, parsed_source_lines, reraise_handled
-from .direct_resources import bounded_array
 from .direct_structure import _DirectStructure, new_structure
 from . import direct_slot_adapters as slots
 from yadinassi.execution.direct.python_direct_names import CHARS_ALIASES, DIRECT_FIELD_NAMES, NAMES as SYSTEM_NAMES
@@ -85,7 +84,7 @@ _OP = dict(_Truth=truth, _PublicNumber=public_number, _Divide=divide, _Remainder
            _ProcedureValue=procedure_value_error, _Presentation=presentation,
            _LexicalRef=lexical_reference, _FragmentRef=fragment_reference, _Eval=bind_eval, _Execute=execute_fragment, _GetAttr=getattr, _SourceShapes=source_shapes, _VarRef=source_reference, _LiveHostRef=live_host_reference, _Cell=_Cell,
            _BindIndexRef=bind_index_reference, _HostRef=host_reference, _IndexedActual=indexed_actual, _MemberActual=member_actual, _CellActual=cell_actual, _Unchanged=unchanged, _ImportedRef=_ForwardReference,
-           _Construct=construct, _Array=bounded_array, _Structure=new_structure, _MapFrom=plain_map, _Omissions=_host_omission_values, _InvalidOmissions=_host_omission_error)
+           _Construct=construct, _Array=PlainArray, _Structure=new_structure, _Omissions=_host_omission_values, _InvalidOmissions=_host_omission_error)
 _OP.update(direct_call_rules.HELPERS)
 _OP.update(direct_scalar_lowering.boolean_helpers(equal_arrays, unequal_arrays, less, less_equal, greater, greater_equal))
 _OP.update(_ReferencePair=slots.reference_pair, _SlotReference=slots.slot_reference,
@@ -195,6 +194,8 @@ class Emit:
         self.ordinary_constructors={}
         self.constructor_bindings={}
         self.direct_constructor_registry=None
+        self.plain_constructor_context=False
+        self.constructor_owner=None
         self.plain_static_names=False
         self.tree_constructors=()
         self.host_extensions=False
@@ -212,6 +213,7 @@ class Emit:
         self.configuration_modules=frozenset()
         self.uses_property_receiver=False
         self.uses_native_structure=False
+        self.uses_native_collections = False
 
     def plain_target(self, key):
         slot=self.call_slots.get(key)
@@ -540,7 +542,7 @@ class Emit:
 
 
 def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fragment=False,require_value=False,
-                   owned=False,module_names=(),external_names=(),current_module=False,reference_names=(),meter_loops=False,retain_generated=True,source_scopes=False,source_dispatch=False,scalar_routines=False,shadowable_externals=(),value_services=(),constructor_profile=None,catalog_budget=False,bound_constructors=(),configuration_dispatch=False,configuration_modules=(),standalone_metadata=(),server_services=(),record_module_exports=()):
+                   owned=False,module_names=(),external_names=(),current_module=False,reference_names=(),meter_loops=False,retain_generated=True,source_scopes=False,source_dispatch=False,scalar_routines=False,shadowable_externals=(),value_services=(),constructor_profile=None,catalog_budget=False,bound_constructors=(),configuration_dispatch=False,configuration_modules=(),standalone_metadata=(),server_services=(),record_module_exports=(),constructor_owner=None):
     filename=source_name or (program[0].token.source if program else '<строка>')
     compiler=Emit(filename)
     compiler.has_jumps=any(type(n) is b.Goto for n in nodes) if nodes else direct_goto.has_goto(program)
@@ -557,6 +559,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     compiler.record_module_exports=record_module_exports
     compiler.catalog_budget=catalog_budget
     compiler.bound_constructors=frozenset(bound_constructors)
+    compiler.constructor_owner=constructor_owner
     compiler.configuration_dispatch=configuration_dispatch
     compiler.configuration_modules=frozenset(configuration_modules)
     compiler.scalar_routines=scalar_routines
@@ -594,12 +597,11 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         if (compiler.plain_calls and not owned and not source_dispatch
                 and not configuration_dispatch and vm._family_owner is vm):
             compiler.plain_static_names = True
-        if (not fragment and not vm.allow_extensions and not owned and not source_dispatch
-                and not configuration_dispatch and vm._family_owner is vm
-                and constructor_profile is vm._builtin_types):
+        if (not owned and not source_dispatch and not configuration_dispatch):
             from yadinassi.db.database_context import SQLiteDBContext
             if vm.database_context is None or type(vm.database_context) is SQLiteDBContext:
                 compiler.direct_constructor_registry = vm.types
+                compiler.plain_constructor_context = not vm.allow_extensions and vm._family_owner is vm
 
     compiler.reference_services={key for key,module in getattr(vm,'_direct_routine_modules',{}).items()
                                  if module.signatures[key][3]}
@@ -693,8 +695,8 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         slots=p.Tuple(elts=[name(slot,True) for slot in compiler.call_slots.values()],ctx=p.Store())
         body.insert(0,p.Assign(targets=[slots],value=call(
             attr(name('_C'),'plain_callables'),literal(tuple(compiler.call_slots)))))
-    if (compiler.plain_static_names and compiler.uses_property_receiver and not compiler.has_jumps
-            and (compiler.uses_native_structure or compiler.constructor_bindings)):
+    if (compiler.plain_constructor_context and not compiler.has_jumps
+            and (compiler.uses_native_structure or compiler.uses_native_collections or compiler.constructor_bindings)):
         body = direct_object_lowering.lower_native_fields(body, compiler.constructor_bindings)
     entry=p.FunctionDef(name='naked_module',args=arguments(('_S','_K','_C','_Bind')),
                         body=body,decorator_list=[])
@@ -746,7 +748,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
 
 
 def compile_owned(program, *, source_text, source_name, module_names=(), external_names=(),
-                  exports=False, retain_generated=True, current_module=False, reference_names=(), meter_loops=False, source_scopes=False, source_dispatch=False, scalar_routines=False, shadowable_externals=(), value_services=(), constructor_profile=None, catalog_budget=False, bound_constructors=(),configuration_dispatch=False,configuration_modules=(),server_services=(),record_module_exports=()):
+                  exports=False, retain_generated=True, current_module=False, reference_names=(), meter_loops=False, source_scopes=False, source_dispatch=False, scalar_routines=False, shadowable_externals=(), value_services=(), constructor_profile=None, catalog_budget=False, bound_constructors=(),configuration_dispatch=False,configuration_modules=(),server_services=(),record_module_exports=(),constructor_owner=None):
     if shadowable_externals and not (source_scopes and source_dispatch):
         raise ValueError('shadowable external names require a source scope')
     return compile_module(None,program,(),source_text,source_name,_exports=exports,owned=True,
@@ -754,4 +756,4 @@ def compile_owned(program, *, source_text, source_name, module_names=(), externa
                           current_module=current_module,reference_names=reference_names,
                           meter_loops=meter_loops,retain_generated=retain_generated,source_scopes=source_scopes,source_dispatch=source_dispatch,scalar_routines=scalar_routines,
                           shadowable_externals=shadowable_externals,value_services=value_services,constructor_profile=constructor_profile,catalog_budget=catalog_budget,bound_constructors=bound_constructors,configuration_dispatch=configuration_dispatch,configuration_modules=configuration_modules,
-                          server_services=server_services,record_module_exports=record_module_exports)
+                          server_services=server_services,record_module_exports=record_module_exports,constructor_owner=constructor_owner)

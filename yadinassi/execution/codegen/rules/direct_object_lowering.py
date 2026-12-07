@@ -326,19 +326,27 @@ def _native_field_factories(constructors):
 
     # These detached types already implement dot access in their string
     # subscription. Immutable properties keep the old early write rejection.
+    from yadinassi.collections.value_lists import BSLValueList
+    from yadinassi.db.query.queries import BSLQuery
+
     _READ = (
-        BSLFile, BSLValueTable, BSLTypeDescription, BSLFixedStructure,
-        BSLJSONWriterSettings, BSLBinaryDataQualifiers,
-        BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
+        BSLFile, BSLTypeDescription, BSLFixedStructure, BSLJSONWriterSettings,
+        BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
     )
     _WRITE = (BSLHTTPRequest, BSLJSONSerializerSettings)
-    result = {'_Structure': True}
+    result = {'_Structure': 'structure', '_Array': 'array', '_EmptyArray': 'array',
+              '_Map': 'map', '_MapFrom': 'map'}
     for name, factory in constructors.items():
         if any(factory is cls for cls in _WRITE):
-            result[name] = True
-        if (any(factory is cls for cls in _READ)
-                or factory is SINGLE_ARGUMENT_CONSTRUCTORS.get(BSLFixedStructure)):
-            result[name] = False
+            result[name] = 'field'
+        elif any(factory is cls for cls in _READ) or factory is SINGLE_ARGUMENT_CONSTRUCTORS.get(BSLFixedStructure):
+            result[name] = 'read'
+        elif factory is BSLValueTable:
+            result[name] = 'table'
+        elif factory is BSLValueList:
+            result[name] = 'list'
+        elif factory is BSLQuery:
+            result[name] = 'query'
     return result
 
 
@@ -353,7 +361,26 @@ class _NativeFields(p.NodeTransformer):
 
     def capability(self, node):
         if type(node) is p.Call:
-            return self.factories.get(_field_name(node.func))
+            direct = self.factories.get(_field_name(node.func))
+            if direct is not None:
+                return direct
+            if type(node.func) is p.Attribute:
+                receiver = self.capability(node.func.value)
+                if receiver == 'table' and node.func.attr in ('_bsl_value_add', '_bsl_value_get', 'get'):
+                    return 'row'
+                if receiver == 'list' and node.func.attr in ('_bsl_value_add', '_bsl_value_get'):
+                    return 'item'
+                if receiver == 'query' and node.func.attr == '_bsl_value_execute':
+                    return 'query_result'
+                if receiver == 'query_result' and node.func.attr == '_bsl_value_select':
+                    return 'query_selection'
+        if type(node) is p.Subscript:
+            receiver = self.capability(node.value)
+            if getattr(node, 'bsl_native_bracket', False):
+                return {'table': 'row', 'list': 'item'}.get(receiver)
+            if receiver == 'table' and type(node.slice) is p.Constant and type(node.slice.value) is str:
+                if node.slice.value.casefold() in ('columns', 'колонки'):
+                    return 'columns'
         return self.bound.get(_field_name(node))
 
     def field_receiver(self, node):
@@ -361,18 +388,63 @@ class _NativeFields(p.NodeTransformer):
             return None
         receiver = node.args[1]
         capability = self.capability(receiver)
-        if capability is not None and (capability or not node.keywords):
+        if capability in ('structure', 'field', 'row', 'item'):
+            return receiver
+        if capability in ('read', 'table', 'query_selection') and not node.keywords:
             return receiver
         return None
+
+    def preserves_bindings(self, node):
+        if _field_name(node.func) in self.factories:
+            return True
+        if type(node.func) is p.Attribute:
+            receiver = self.capability(node.func.value)
+            return ((receiver == 'structure' and node.func.attr in (
+                         '_bsl_proc_insert','_bsl_proc_clear','_bsl_proc_delete','_bsl_value_count'))
+                    or (receiver == 'columns' and node.func.attr in (
+                         '_bsl_proc_add', '_bsl_proc_add_column_defaults', '_bsl_value_count'))
+                    or (receiver in ('table', 'list') and node.func.attr in (
+                         '_bsl_value_add', '_bsl_value_get', '_bsl_value_count', '_bsl_proc_add'))
+                    or (receiver in ('map', 'array') and node.func.attr in (
+                         '_bsl_proc_insert', '_bsl_proc_add', '_bsl_proc_set', '_bsl_value_get',
+                         '_bsl_proc_clear', '_bsl_value_count'))
+                    or (receiver, node.func.attr) in (
+                        ('query','_bsl_value_execute'), ('query_result','_bsl_value_select'),
+                        ('query_selection','_bsl_value_next'), ('query_selection','_bsl_proc_next')))
+        return False
 
     def visit_Call(self, node):
         self.generic_visit(node)
         receiver = self.field_receiver(node)
         if receiver is not None:
             return receiver
-        if _field_name(node.func) not in self.factories:
+        if _field_name(node.func) == '_ReadBracket':
+            receiver = self.capability(node.args[1])
+            if receiver == 'table':
+                # The table's string subscription is its member protocol
+                # (Columns/Indexes), not its positional row protocol.
+                # The same source brackets must not expose those fields.
+                return p.copy_location(call(attr(node.args[1], 'get'), node.args[2]), node)
+            if receiver not in ('array', 'map', 'structure', 'list'):
+                self.bound.clear()
+                return node
+            subscript = p.Subscript(value=node.args[1], slice=node.args[2], ctx=p.Load())
+            subscript.bsl_native_bracket = True
+            return p.copy_location(subscript, node)
+        if not self.preserves_bindings(node):
             self.bound.clear()
         return node
+
+    def visit_Expr(self, node):
+        value = node.value
+        if (type(value) is p.Call and _field_name(value.func) == '_WriteBracket'
+                and self.capability(value.args[1]) in ('array', 'map', 'structure')
+                and all(type(arg) in (p.Name, p.Constant) for arg in value.args[1:])):
+            _, receiver, key, actual = value.args
+            return p.copy_location(p.Assign(
+                targets=[p.Subscript(value=receiver, slice=key, ctx=p.Store())],
+                value=actual), node)
+        return self.generic_visit(node)
 
     def visit_Assign(self, node):
         node.value = self.visit(node.value)
@@ -404,8 +476,11 @@ class _NativeFields(p.NodeTransformer):
         for child in parts:
             if type(child) is p.Name and isinstance(child.ctx, p.Store):
                 self.bound.pop(child.id, None)
-        if any(type(child) is p.Call and _field_name(child.func) not in self.factories
-               and self.field_receiver(child) is None for child in parts):
+        if any(type(child) is p.Call and not self.preserves_bindings(child)
+               and self.field_receiver(child) is None
+               and not (_field_name(child.func) in ('_ReadBracket', '_WriteBracket')
+                        and self.capability(child.args[1]) in ('map','array','structure','table','list'))
+               for child in parts):
             self.bound.clear()
         survivors = self.bound.copy()
         node.test = self.visit(node.test)

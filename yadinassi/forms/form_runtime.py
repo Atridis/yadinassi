@@ -93,10 +93,7 @@ class _FormInterpreter(Interpreter):
             self._register_platform_function(alias, getattr(form,method), returns_value=method=='get_attributes')
 
     def _make_attribute(self, *args):
-        self._form_session.form._check(True)
-        value = BSLFormAttribute(*args)
-        value._session = self._form_session
-        return value
+        return BSLFormAttribute(*args, _form_session=self._form_session)
 
     def _activation_interpreter(self):
         child = _FormInterpreter(self._form_session, self.output, encoding=self.encoding,

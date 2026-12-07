@@ -48,11 +48,13 @@ TEMP_TABLE_MANAGER_NAMES = ('temptablesmanager', 'менеджервременн
 
 class BSLTempTablesManager(BSLObject):
     """Explicitly owned table lifetime; a closed manager cannot be reopened."""
-    def __init__(self, owner=None):
+    def __init__(self, owner=None, *, _posting=None):
         self._tables = {}
         self._owner = owner
         self._closed = False
         self._lock = Lock()
+        if _posting is not None:
+            _posting._check(); _posting._adopt(self)
 
     def __str__(self):
         return 'Менеджер временных таблиц'

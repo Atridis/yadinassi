@@ -128,6 +128,21 @@ def _check(boundary,value):
 def _save(boundary,value):_RECORDS.setdefault(boundary.app,_Handles())[value]=_state(value)
 
 
+def source_codec_context(boundary):
+    app = _boundary(boundary)
+    if _COUNTS.get(app, 0) >= 32:
+        raise ValueError('source JSON handle creation limit exceeded')
+    return boundary
+
+
+def enroll_source_codec(boundary, value):
+    from ..python_direct_xml_ownership import mark_source_owned
+    _save(boundary, value)
+    app = boundary.app
+    _COUNTS[app] = _COUNTS.get(app, 0) + 1
+    mark_source_owned(value)
+
+
 def resolve_constructor(boundary,name,*,argument_count=None,require_value=False,allow_references=False,**unused):
     app=_boundary(boundary);key=name[4:] if name.startswith('new:') else name
     aliases=_READ_NAMES if key in _READ_NAMES else _WRITE_NAMES if key in _WRITE_NAMES else ()
@@ -150,10 +165,8 @@ def resolve_constructor(boundary,name,*,argument_count=None,require_value=False,
         if _COUNTS.get(app,0)>=32:raise ValueError('source JSON handle creation limit exceeded')
     check(argument_count)
     def create(*args):
-        check(len(args));value=kind();_state(value);_COUNTS[app]=_COUNTS.get(app,0)+1
-        from ..python_direct_xml_ownership import mark_source_owned
-        mark_source_owned(value)
-        _save(boundary,value);return value
+        check(len(args))
+        return kind(_source_context=boundary)
     if allow_references:create.requires_reference=lambda index:False
     return create
 

@@ -278,10 +278,6 @@ class CatalogBoundary:
             return bound(*actuals)
         return build
 
-    def new_query(self, alias, *actuals):
-        # A literal has no argument effects that could move constructor admission.
-        return self.bind_query(alias)(*actuals)
-
     def resolve_service(self,name,*args,**kwargs):
         key = name.casefold()
         if key in QUERY_CONSTRUCTOR_SERVICES:

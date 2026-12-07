@@ -28,16 +28,7 @@ def freeze_map(source):
     return BSLFixedMap(source)
 
 
-def freeze_structure(source):
-    from yadinassi.execution.codegen.direct_structure import _DirectStructure
-    if type(source) is _DirectStructure:
-        # Keep raw spelling/value entries and share the payloads.
-        result = object.__new__(BSLFixedStructure)
-        result._items = dict(dict.items(source))
-        result._version = 0
-        return result
-    return BSLFixedStructure(source)
-
+freeze_structure = BSLFixedStructure
 
 def freeze_array(source):
     if id(type(source)) not in _MUTABLE_ARRAY_IDS:

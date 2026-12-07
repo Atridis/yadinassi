@@ -152,9 +152,7 @@ class CatalogPreparationBoundary(BoundaryContext):
             self._check()
             def construct(text):
                 self._check()
-                query=ReferenceQuery(text, boundary=self)
-                self._owned[id(query)]=query
-                return query
+                return ReferenceQuery(text, boundary=self)
             return construct
         bound=super().resolve_service(*args,**kwargs)
         def invoke(*values):
@@ -335,7 +333,7 @@ def prepared_validator(manager,source,*,prepared=None):
     plan=compile_owned(program,retain_generated=False,source_text=source,source_name='<catalog-preparation>',
                  external_names=tuple(names|_SELF),
                  exports=True,meter_loops=True,catalog_budget=True,constructor_profile=_VALIDATOR_CONSTRUCTORS,
-                 bound_constructors=_VALIDATOR_CONSTRUCTORS)
+                 bound_constructors=_VALIDATOR_CONSTRUCTORS,constructor_owner='before_write')
     result=PreparedCatalogValidator(key,tuple(program),plan)
     manager._direct_validator_plan=result
     return result

@@ -168,8 +168,11 @@ class BSLJSONReader(BSLObject, DirectMethodNames):
     # codec seals this class so that a copy cannot change the class inventory.
     __slotnames__ = []
 
-    def __init__(self):
+    def __init__(self, *, _source_context=None):
         self.close()
+        if _source_context is not None:
+            from yadinassi.execution.direct.source.python_direct_source_xdto_json import enroll_source_codec
+            enroll_source_codec(_source_context, self)
 
     def __str__(self):
         return "ЧтениеJSON"
@@ -609,7 +612,7 @@ def _layout(text, settings):
 
 
 class BSLJSONWriter(BSLObject, DirectMethodNames):
-    def __init__(self):
+    def __init__(self, *, _source_context=None):
         self._active = False
         self._file = None
         self._filename = None
@@ -621,6 +624,9 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
         self._stack = []
         self._root = False
         self._size = 0
+        if _source_context is not None:
+            from yadinassi.execution.direct.source.python_direct_source_xdto_json import enroll_source_codec
+            enroll_source_codec(_source_context, self)
 
     def __str__(self):
         return "ЗаписьJSON"

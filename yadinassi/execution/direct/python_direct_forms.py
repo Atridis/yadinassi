@@ -108,6 +108,26 @@ class FormBoundary(ConfigurationBoundary):
         if name in SYSTEM_NAMES or self.owner._configuration_runtime is not None and name in self.app._definitions: raise ValueError('Форма: поле только для чтения')
         self.session.form.set_member(name, value)
 
+    def admit_detached_constructor(self, name, cls):
+        # Used only at the real form boundary: a host registration can be
+        # replaced after compilation. Never invoke it to obtain the class.
+        from yadinassi.types.values import HostFunction
+        self._check()
+        entry = self.owner.types.get(name)
+        canonical = type(entry) is HostFunction and entry.function is cls
+        from yadinassi.forms.form_model import BSLFormAttribute
+        if type(entry) is HostFunction and cls is BSLFormAttribute:
+            from types import MethodType
+            from yadinassi.forms.form_runtime import _FormInterpreter
+            implementation = entry.function
+            canonical = (type(implementation) is MethodType and implementation.__self__ is self.owner
+                         and implementation.__func__ is _FormInterpreter._make_attribute)
+        if (not canonical
+                or type(entry.reference_parameters) is not frozenset
+                or entry.reference_parameters or entry.returns_value is not True):
+            raise BoundaryViolation('form constructor requires canonical registration')
+        return ()
+
     def _qualifier_constructor(self, name, expected):
         from yadinassi.types.values import HostFunction
         self._check()
@@ -463,6 +483,7 @@ def prepare_form(session, program, source, attributes, tables, *, install_metada
                             _source_routine_scopes=source_mode,
                             configuration_modules=qualified_modules,
                             constructor_profile=_PACKAGE_CONSTRUCTORS if session._catalog_server is not None else None,
+                            constructor_owner='form',
                             client_server_services=getattr(session, '_direct_form_remote_names', ()))
     if install_metadata and local_server_calls:
         vm=session.interpreter

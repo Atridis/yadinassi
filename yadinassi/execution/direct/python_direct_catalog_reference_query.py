@@ -39,6 +39,8 @@ class ReferenceQuery:
         self.parameter=condition.values[0].name.casefold()
         self.references=None
         self.boundary=boundary
+        if boundary is not None:
+            boundary._check(); boundary._owned[id(self)]=self
 
     def set_parameter(self, name, values):
         if type(name) is not str or name.casefold()!=self.parameter or type(values) is not list:

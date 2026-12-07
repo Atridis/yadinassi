@@ -193,6 +193,16 @@ class ConfigurationBoundary(BoundaryContext):
 
     def external_set(self,name,value):
         raise ValueError('common module names are read-only')
+    def admit_uuid_constructor(self, alias):
+        from yadinassi.types.unique_identifiers import BSLUUID
+        self._check()
+        entry = self.owner.types.get(alias)
+        if (type(entry) is not HostFunction or entry.function is not BSLUUID
+                or type(entry.reference_parameters) is not frozenset
+                or entry.reference_parameters or entry.returns_value is not True):
+            raise BoundaryViolation('configuration UUID requires canonical constructor')
+        return ()
+
     def resolve_service(self,name,fallback=None,*,require_value=False,allow_references=False,argument_count=None):
         self._check()
         key=name.casefold()

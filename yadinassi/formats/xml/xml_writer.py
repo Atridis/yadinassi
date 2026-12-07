@@ -86,9 +86,12 @@ def _detached_writer_method(method):
 class BSLXMLWriter(BSLObject):
     # Stable empty copyreg bookkeeping, captured by the source ABI below.
     __slotnames__ = []
-    def __init__(self):
+    def __init__(self, *, _source_context=None):
         self._active = False; self._stream = None; self._indent_setting = True
         self._settings = BSLXMLWriterSettings(''); self._stack = []
+        if _source_context is not None:
+            from yadinassi.execution.direct.source.python_direct_source_xdto_xml import enroll_source_codec
+            enroll_source_codec(_source_context, self)
     def __str__(self): return 'ЗаписьXML'
     def _require(self):
         if not self._active: raise ValueError('ЗаписьXML: запись не открыта')

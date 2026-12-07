@@ -97,7 +97,7 @@ For I=First() To Last() Do Sum=Sum+I; EndDo;
             source = 'R=0; For Each X In New Array(3) Do R=R+1; EndDo; R'
             plan = vm.prepare(source)
             self.assertEqual(vm.execute_prepared(plan), Decimal(3))
-            self.assertIn('for x in _Array(3):', plan._plan.generated_source)
+            self.assertIn('for x in _Array(_dimensions=(3,)):', plan._plan.generated_source)
             self.assertNotIn('_BSLIterable', plan._plan.generated_source)
 
     def test_member_dispatch_tracks_rebinding_without_type_proof(self):

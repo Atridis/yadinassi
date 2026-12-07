@@ -178,7 +178,11 @@ class BSLXMLReader(_FileMethods):
         ('attribute_prefix', True, 'AttributePrefix ПрефиксАтрибута'),
         ('attribute_namespace_uri', True, 'AttributeNamespaceURI URIПространстваИменАтрибута'),
         ('attribute_value', True, 'AttributeValue ЗначениеАтрибута'))
-    def __init__(self): self.close()
+    def __init__(self, *, _source_context=None):
+        self.close()
+        if _source_context is not None:
+            from yadinassi.execution.direct.source.python_direct_source_xdto_xml import enroll_source_codec
+            enroll_source_codec(_source_context, self)
     def __str__(self): return 'ЧтениеXML'
     def close(self):
         self._source = None

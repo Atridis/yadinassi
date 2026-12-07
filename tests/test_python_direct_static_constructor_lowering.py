@@ -89,9 +89,9 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         ''')
         generated = plan._plan.generated_source
         self.assertNotIn('resolve_service', generated)
-        self.assertIn('f = _freeze_array(a)', generated)
+        self.assertIn('f = _New_BSLFixedArray(a, _direct=True)', generated)
         self.assertIn('fm = _freeze_map(m)', generated)
-        self.assertIn('fs = _freeze_structure(s)', generated)
+        self.assertIn('fs = _New_BSLFixedStructure(s)', generated)
         self.assertIn("direct = _New_BSLFixedStructure('Other', 9)", generated)
         vm.execute_prepared(plan)
         self.assertEqual(vm.variables['r'], 21)
@@ -195,8 +195,9 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         ''')
         generated = plan._plan.generated_source
         self.assertIn('_Construct(', generated)
-        for name in ('memorystream', 'filestream', 'textdocument', 'httpconnection'):
+        for name in ('memorystream', 'filestream', 'textdocument'):
             self.assertIn("bind_registered_constructor('" + name + "'", generated)
+        self.assertIn("h = _New_BSLHTTPConnection('example.test')", generated)
         self.assertIn("bind_registered_constructor('typedescription'", generated)
         self.assertNotIn('resolve_service', generated)
         self.assertNotIn('resolve_optional_service', generated)
@@ -204,7 +205,7 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         vm = Interpreter(allow_extensions=True)
         self.addCleanup(vm.close)
         plan = vm.prepare('W = New JSONWriter;')
-        self.assertIn("resolve_service('new:jsonwriter'", plan._plan.generated_source)
+        self.assertIn("w = _New_BSLJSONWriter()", plan._plan.generated_source)
 
 
     def test_static_contextual_and_plain_types_share_the_rule_in_a_sqlite_program(self):
@@ -230,9 +231,10 @@ class StaticConstructorLoweringTests(unittest.TestCase):
                 ''')
                 generated = plan._plan.generated_source
                 self.assertNotIn('resolve_service', generated)
-                self.assertIn("_C.new_query('query',", generated)
-                self.assertIn("_C.bind_query('запрос')(t)", generated)
-                self.assertIn("bind_registered_constructor('temptablesmanager',", generated)
+                self.assertIn("q = _New_BSLQuery(_C.vm._catalogs,", generated)
+                self.assertIn("r = _New_BSLQuery(_C.vm._catalogs, t,", generated)
+                self.assertIn("m = _New_BSLTempTablesManager(_C.vm._catalogs._metadata)", generated)
+                self.assertNotIn("bind_query", generated)
                 self.assertIn('_New_BSLJSONWriter()', generated)
                 vm.execute_prepared(plan)
                 self.assertEqual(vm.variables['count'], 0)
@@ -241,9 +243,8 @@ class StaticConstructorLoweringTests(unittest.TestCase):
             finally:
                 vm.close()
 
-    def test_query_binds_its_factory_before_argument_effects(self):
+    def test_static_plain_query_never_invokes_mutated_host_registration(self):
         from unittest.mock import patch
-        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
         from yadinassi.types.values import HostFunction
 
         vm = Interpreter()
@@ -257,7 +258,31 @@ class StaticConstructorLoweringTests(unittest.TestCase):
             Touched = False;
             R = New Query(Text());
         ''')
-        self.assertIn("_C.bind_query('query')(", plan._plan.generated_source)
+        from yadinassi.db.query.queries import BSLQuery
+        self.assertIn("_New_BSLQuery(_C.vm._catalogs, _T1(),", plan._plan.generated_source)
+        with patch.dict(vm.types, query=HostFunction('Query', lambda text: self.fail('host override'))):
+            vm.execute_prepared(plan)
+        self.assertIs(vm.variables['touched'], True)
+        self.assertIs(type(vm.variables['r']), BSLQuery)
+
+
+    def test_query_binds_its_factory_before_argument_effects(self):
+        from unittest.mock import patch
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.types.values import HostFunction
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        plan = vm.prepare('''
+            Var Touched;
+            Function Text()
+                Touched = True;
+                Return "";
+            EndFunction
+            Touched = False;
+            R = New Query(Text());
+        ''')
+        self.assertIn("resolve_service('new:query'", plan._plan.generated_source)
         with patch.dict(vm.types, query=HostFunction('Query', lambda text: text)):
             with self.assertRaisesRegex(BoundaryViolation, 'registration'):
                 vm.execute_prepared(plan)

@@ -53,20 +53,23 @@ def _trusted_local_allocation():
 
 
 def bounded_array(*dimensions, max_slots=None, max_dimensions=None):
+    return PlainArray(_dimensions=dimensions, _max_slots=max_slots, _max_dimensions=max_dimensions)
+
+
+def array_contents(dimensions, *, max_slots=None, max_dimensions=None):
     if not dimensions:
-        # Zero slots and no child arrays are statically known. Keep live limits,
-        # but do not run Decimal/shape traversal to prove the empty allocation.
         slots=values._MAX_ARRAY_CONSTRUCTION if max_slots is None else max_slots
         dims=values._MAX_ARRAY_DIMENSIONS if max_dimensions is None else max_dimensions
         if slots<0 or dims<1:raise ValueError('Массив: превышен предел ресурсов Yadinassi')
-        return PlainArray()
+        return ()
     if len(dimensions)==1 and type(dimensions[0]) is values.BSLFixedArray:
         return _copy_fixed_array(dimensions[0],max_slots,max_dimensions)
     widths=array_widths(dimensions,max_slots=max_slots,max_dimensions=max_dimensions)
-    def create(depth):
-        if depth==len(widths)-1:return PlainArray([None]*widths[depth])
-        return PlainArray(create(depth+1) for _ in range(widths[depth]))
-    return create(0)
+
+    def contents(depth):
+        if depth==len(widths)-1:return [None]*widths[depth]
+        return (PlainArray(contents(depth+1)) for _ in range(widths[depth]))
+    return contents(0)
 
 
 def bounded_insert(array,index,value=None,*,max_growth=None):
@@ -116,8 +119,7 @@ def _copy_fixed_array(source,max_slots,max_dimensions):
         finally:active.remove(identity)
     try:check(source,1)
     finally:del check
-    def copy(array):
-        return PlainArray(copy(item) if type(item) is values.BSLFixedArray else item
-                          for item in object.__getattribute__(array,'items'))
-    try:return copy(source)
-    finally:del copy
+    def contents(array):
+        return (PlainArray(contents(item)) if type(item) is values.BSLFixedArray else item
+                for item in object.__getattribute__(array,'items'))
+    return contents(source)

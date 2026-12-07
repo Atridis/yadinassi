@@ -159,7 +159,7 @@ _CONSTRUCTOR_BOUNDARIES = (
 
 STATIC_CONSTRUCTORS = {
     alias: factory for alias, factory in ORDINARY_CONSTRUCTORS.items()
-    if type(factory) is type and factory not in _CONSTRUCTOR_BOUNDARIES
+    if type(factory) is type and (factory not in _CONSTRUCTOR_BOUNDARIES or factory is BSLHTTPConnection)
 }
 STATIC_CONSTRUCTORS.update(
     uuid=BSLUUID, уникальныйидентификатор=BSLUUID,
@@ -172,6 +172,10 @@ def static_constructor(alias, argument_count, *, has_omissions=False):
     # The settings class already interprets None as the default in either
     # slot. Invalid omitted calls still reject before evaluating actuals.
     if has_omissions and not (factory is BSLJSONWriterSettings and 1 <= argument_count <= 2):
+        return None
+    # Supplying proxy/certificates changes resource ownership. With only
+    # informational connection fields the class does not open a socket.
+    if factory is BSLHTTPConnection and argument_count > 4:
         return None
     # The zero-argument overload creates an unopened object; supplying a
     # source may touch a file or borrow a stream and needs its own boundary.
@@ -517,10 +521,6 @@ class ServicesBoundary:
     def unavailable_constructor(self, alias):
         self._check_builtin_registry_entry(self.vm.types, self.vm._builtin_types, alias)
         self._unregistered_service('new:' + alias)
-
-    def bind_user_message(self, alias):
-        self._check_builtin_registry_entry(self.vm.types, self.vm._builtin_types, alias)
-        return user_messages.constructor(self,alias)
 
     def bind_registered_constructor(self, alias, expected, argument_count, *, optional=False):
         """Use a compiler-selected built-in, without dispatching a service name."""

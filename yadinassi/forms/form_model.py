@@ -53,8 +53,10 @@ from .form_references import is_reference, adjust as adjust_form_value, require_
 
 
 class BSLFormAttribute(BSLObject):
-    def __init__(self, attribute_name, value_type, path='', title='', saved_data=False):
-        self._session = None
+    def __init__(self, attribute_name, value_type, path='', title='', saved_data=False, *, _form_session=None):
+        if _form_session is not None:
+            _form_session.form._check(True)
+        self._session = _form_session
         self.name = name(attribute_name)
         if not is_reference(value_type):
             if type(value_type) is not BSLTypeDescription:

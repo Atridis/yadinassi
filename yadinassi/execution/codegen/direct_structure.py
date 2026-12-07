@@ -16,9 +16,34 @@ _MISSING_ENTRY = object()
 
 class _DirectStructure(dict, DirectMethodNames):
     __slots__ = ('_version',)
-    def __init__(self):
+    def __init__(self, keys='', *values):
         dict.__init__(self)
         self._version = 0
+        if type(keys) is _FIXED_STRUCTURE:
+            if values:raise TypeError('Копирование структуры ожидает один аргумент')
+            # Read only exact canonical storage without invoking receiver hooks.
+            # Validate names/container shape, never the shared payload values.
+            state=_FIXED_STORAGE.__get__(keys, _FIXED_STRUCTURE)
+            items=dict.get(state, '_items')
+            if type(items) is not dict:raise TypeError('Некорректная фиксированная структура')
+            for key,entry in dict.items(items):
+                if (type(key) is not str or type(entry) is not tuple or len(entry)!=2
+                        or type(entry[0]) is not str or structure_key(entry[0])!=key):
+                    raise TypeError('Некорректная фиксированная структура')
+            dict.update(self,items)
+            return
+        if type(keys) is not str:
+            raise TypeError('Список свойств структуры должен быть строкой')
+        if not keys:
+            return
+        names = (part.strip(_WHITESPACE) for part in keys.split(','))
+        count = len(values)
+        for index, name in enumerate(filter(None, names)):
+            dict.__setitem__(self, structure_key(name), (name, values[index] if index < count else None))
+        # The result is still private: only its final key set contributes to the
+        # initial composition version. Duplicate names replace the spelling/value.
+        self._version = len(self)
+
     def __getitem__(self,name):return structure_get(self,name)
     def __setitem__(self,name,value):return structure_set(self,name,value)
     def __delitem__(self,name):return structure_delete(self,name)
@@ -50,34 +75,7 @@ def structure_key(name):
     return name.casefold()
 
 
-def new_structure(keys='', *values):
-    if type(keys) is _FIXED_STRUCTURE:
-        if values:raise TypeError('Копирование структуры ожидает один аргумент')
-        # Read only exact canonical storage without invoking receiver hooks.
-        # Validate names/container shape, never the shared payload values.
-        state=_FIXED_STORAGE.__get__(keys, _FIXED_STRUCTURE)
-        items=dict.get(state, '_items')
-        if type(items) is not dict:raise TypeError('Некорректная фиксированная структура')
-        for key,entry in dict.items(items):
-            if (type(key) is not str or type(entry) is not tuple or len(entry)!=2
-                    or type(entry[0]) is not str or structure_key(entry[0])!=key):
-                raise TypeError('Некорректная фиксированная структура')
-        result=_DirectStructure()
-        dict.update(result,items)
-        return result
-    if type(keys) is not str:
-        raise TypeError('Список свойств структуры должен быть строкой')
-    result=_DirectStructure()
-    if not keys:
-        return result
-    names = (part.strip(_WHITESPACE) for part in keys.split(','))
-    count = len(values)
-    for index, name in enumerate(filter(None, names)):
-        dict.__setitem__(result, structure_key(name), (name, values[index] if index < count else None))
-    # The result is still private: only its final key set contributes to the
-    # initial composition version. Duplicate names replace the spelling/value.
-    result._version = len(result)
-    return result
+new_structure = _DirectStructure
 
 
 def structure_get_known(value, key, spelling):

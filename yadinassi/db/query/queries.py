@@ -202,7 +202,7 @@ def _description(column):
 
 
 class BSLQuery(BSLObject):
-    def __init__(self, catalogs, text='', documents=None, information_registers=None):
+    def __init__(self, catalogs, text='', documents=None, information_registers=None, *, _posting=None):
         if documents is not None and documents._catalogs is not catalogs:
             raise ValueError('Query sources require one interpreter metadata snapshot')
         if information_registers is not None and information_registers._catalogs is not catalogs:
@@ -213,6 +213,8 @@ class BSLQuery(BSLObject):
         self._parameters = {}
         self._temp_tables_manager = None
         self.set_member('Text', text)
+        if _posting is not None:
+            _posting._check(); _posting._adopt(self)
 
     def __str__(self):
         return 'Запрос'
