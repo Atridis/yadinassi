@@ -142,6 +142,13 @@ def lower(self, x, want_value):
                     self.constructor_bindings['_New_BSLMemoryStream'] = BSLMemoryStream
                     self.constructor_bindings['_MemoryStreamOwner'] = memory_stream_owner
                     return call('_New_BSLMemoryStream', _zip_owner=call('_MemoryStreamOwner', context))
+                if not x.arguments:
+                    from yadinassi.execution.direct import python_direct_zip_reader as zip_reader
+                    if zip_reader.CONSTRUCTORS.get(key) is expected:
+                        target = '_New_' + expected.__name__
+                        self.constructor_bindings[target] = expected
+                        self.constructor_bindings['_EmptyArchiveContext'] = zip_reader.empty_archive_context
+                        return call(target, _direct_zip_context=call('_EmptyArchiveContext', context, literal(key)))
                 target = literal(None)
                 if expected is not None:
                     symbol = '_Constructor_' + expected.__name__
@@ -169,7 +176,16 @@ def lower(self, x, want_value):
 
 
 def _emit_class(emit, arguments, omitted, factory, constructor_operation):
+    from yadinassi.collections.value_trees import BSLValueTree
     from yadinassi.types.values import BSLFixedArray
+    if factory is BSLValueTree:
+        from yadinassi.execution.direct.python_direct_value_tree import check_constructor_class
+        emit.constructor_bindings['_New_BSLValueTree'] = BSLValueTree
+        emit.constructor_bindings['_CheckValueTreeClass'] = check_constructor_class
+        return p.Subscript(
+            value=p.Tuple(elts=[call('_CheckValueTreeClass'), call('_New_BSLValueTree')], ctx=p.Load()),
+            slice=literal(1), ctx=p.Load(),
+        )
     if factory is BSLFixedArray and len(arguments) == 1 and not emit.host_extensions:
         emit.constructor_bindings['_New_BSLFixedArray'] = BSLFixedArray
         return call('_New_BSLFixedArray', emit.expr(arguments[0]), _direct=literal(True))

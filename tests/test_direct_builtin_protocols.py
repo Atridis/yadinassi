@@ -8,6 +8,25 @@ from yadinassi.syntax.parser import parse
 
 
 class NativeBuiltinProtocolsTests(unittest.TestCase):
+    def test_empty_zip_classes_get_the_context_without_opening_a_file(self):
+        from unittest.mock import patch
+        from yadinassi.streams import zip_archives
+
+        with closing(Interpreter()) as vm:
+            plan = vm.prepare('W=New ZipFileWriter; R=Новый ЧтениеZipФайла; D=W.GetBinaryData(); '
+                              'Closed=False; Try R.Close(); Except Closed=True; EndTry;')
+            source = plan._plan.generated_source
+            self.assertIn("w = _New_BSLZipFileWriter(_direct_zip_context=_EmptyArchiveContext(_C, 'zipfilewriter'))", source)
+            self.assertIn("r = _New_BSLZipFileReader(_direct_zip_context=_EmptyArchiveContext(_C, 'чтениеzipфайла'))", source)
+            self.assertNotIn('bind_registered_constructor', source)
+            with patch.object(zip_archives, '_read_file') as read, patch.object(zip_archives, '_write_file') as write:
+                vm.execute_prepared(plan)
+                read.assert_not_called()
+                write.assert_not_called()
+            self.assertIs(type(vm.variables['w']), zip_archives.BSLZipFileWriter)
+            self.assertIs(type(vm.variables['r']), zip_archives.BSLZipFileReader)
+            self.assertIs(vm.variables['closed'], True)
+
     def test_fixed_map_class_keeps_snapshot_and_boolean_numeric_keys(self):
         from yadinassi.collections.maps import BSLFixedMap, BSLMap
         from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap

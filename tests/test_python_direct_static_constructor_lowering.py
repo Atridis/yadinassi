@@ -131,8 +131,8 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         ''')
         generated = plan._plan.generated_source
         self.assertNotIn('resolve_service', generated)
-        self.assertIn('t = _new_value_tree()', generated)
-        self.assertIn('a = _new_value_tree()', generated)
+        self.assertIn('t = (_CheckValueTreeClass(), _New_BSLValueTree())[1]', generated)
+        self.assertIn('a = (_CheckValueTreeClass(), _New_BSLValueTree())[1]', generated)
         vm.execute_prepared(plan)
         self.assertEqual(vm.variables['result'], 'root')
         self.assertEqual(vm.execute('A.Rows.Count()'), 0)

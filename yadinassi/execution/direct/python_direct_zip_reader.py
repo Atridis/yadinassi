@@ -93,6 +93,27 @@ def _publish(boundary, value):
     return value
 
 
+def empty_archive_context(boundary, alias):
+    """Check the archive lifetime before the concrete Python class runs."""
+    _check(boundary)
+    registry = boundary.vm.types
+    boundary._check_builtin_registry_entry(registry, boundary.vm._builtin_types, alias)
+    # A host can revoke a constructor without replacing it. Do not recreate a
+    # revoked archive capability from the class captured by the compiler.
+    if alias not in registry:
+        if alias in ('zipfilewriter', 'записьzipфайла'):
+            raise ValueError('Тип не определен: ' + alias)
+        raise BoundaryViolation('ZIP constructor requires canonical registration')
+    boundary._check_effect()
+    boundary._before('call_value', alias)
+    return boundary
+
+
+def publish_empty_archive(boundary, archive):
+    _publish(boundary, archive)
+    boundary._check_effect()
+
+
 def _source(value, *, optional=False):
     if not (type(value) is str or (optional and value is None)):
         raise TypeError('ZIP: ожидается имя файла')

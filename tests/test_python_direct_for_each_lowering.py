@@ -89,3 +89,44 @@ class DirectForEachLoweringTests(unittest.TestCase):
         self.assertEqual(loop.iter.func.id, '_Array')
         vm.execute_prepared(plan)
         self.assertEqual(vm.variables['n'], 2)
+
+    def test_native_iterators_keep_their_own_object_protocol_and_stable_receivers(self):
+        vm = self.vm()
+        plan = vm.prepare(
+            'A=New Array; A.Add(1); M=New Map; M.Insert("a",7); '
+            'For Each X In A Do F=New FixedMap(M); EndDo; '
+            'For Each P In M Do X=P.Value; EndDo; '
+            'S=New Structure("Value",9); For Each P In S Do Y=P.Value; EndDo; R=F.Get("a");'
+        )
+        source = plan._plan.generated_source
+        self.assertIn('for x in a:', source)
+        self.assertIn('for p in m.bsl_entries():', source)
+        self.assertIn('for p in s:', source)
+        self.assertIn('f = _New_PlainFixedMap(m)', source)
+        self.assertNotIn('_BSLIterable', source)
+        vm.execute_prepared(plan)
+        self.assertEqual(tuple(vm.variables[key] for key in ('x', 'y', 'r')), (7, 9, 7))
+
+    def test_native_loop_never_assumes_a_rebound_slot_still_holds_a_map(self):
+        vm = self.vm()
+        from yadinassi.collections.maps import BSLFixedMap, BSLMap
+        external = BSLMap()
+        external.insert("a", 11)
+        vm.variables['external'] = external
+        plan = vm.prepare(
+            'A=New Array; A.Add(1); A.Add(2); M=New Map; M.Insert("a",7); '
+            'For Each X In A Do F=New FixedMap(M); M=External; EndDo; R=F.Get("a");'
+        )
+        self.assertIn('f = _freeze_map(m)', plan._plan.generated_source)
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['r'], 11)
+        self.assertIs(type(vm.variables['f']), BSLFixedMap)
+
+    def test_embedded_array_iteration_does_not_call_a_replaced_python_hook(self):
+        from unittest.mock import patch
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+        vm = self.vm(allow_extensions=True)
+        plan = vm.prepare('A=New Array; A.Add(10); For Each X In A Do N=X; EndDo;')
+        with patch.object(PlainArray, '__iter__', side_effect=AssertionError('foreign iterator')):
+            vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['n'], 10)

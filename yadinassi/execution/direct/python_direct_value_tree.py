@@ -22,6 +22,16 @@ _ENUM_MEMBERS=model._DIRECT_TREE_ENUM_MEMBERS
 _ENUM_MEMBER_IDS=frozenset(id(member) for member,_ in _ENUM_MEMBERS)
 _LIMITS=model._DIRECT_TREE_LIMITS
 _SCHEMA_BINDINGS=model._DIRECT_TREE_SCHEMA_BINDINGS+model._DIRECT_TREE_DEPENDENCY_BINDINGS
+_TREE_INIT = dict(model._DIRECT_TREE_CLASS_ABI[0][2])['__init__']
+_TREE_NEW = object.__new__
+
+
+def check_constructor_class():
+    # Reject host replacement before the call; no row or schema scan here.
+    if vars(_TREE).get('__init__') is not _TREE_INIT or _TREE.__new__ is not _TREE_NEW:
+        raise BoundaryViolation('ValueTree class hooks changed')
+
+
 # The model owns the definition-time snapshots. Prepare their parallel
 # vectors once; each check still reads the actual live class namespace.
 def _identity_vectors(fields):

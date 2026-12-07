@@ -32,7 +32,7 @@ from .python_direct_plain_array import PlainArray
 from .python_direct_plain_map import PlainMap, _DIRECT_FIXED_MAP_STORAGE
 from yadinassi.collections.plain_value_list import PlainValueList, PlainValueListItem
 from yadinassi.types.type_descriptions import BSLTypeDescription
-from yadinassi.collections.value_trees import BSLValueTree, _DIRECT_TREE_CLASS_ABI
+from yadinassi.collections.value_trees import BSLValueTree
 from yadinassi.collections.value_tables import BSLValueTable
 from yadinassi.collections.value_lists import BSLValueList
 from yadinassi.types.type_qualifiers import BSLNumberQualifiers, BSLStringQualifiers, BSLDateQualifiers, BSLBinaryDataQualifiers
@@ -190,22 +190,7 @@ def static_constructor(alias, argument_count, *, has_omissions=False):
     return factory
 
 
-# The direct ValueTree constructor is captured by prepared routines; a host
-# replacement after preparation must not run. No row/schema checks belong here.
-_TREE_INIT = dict(_DIRECT_TREE_CLASS_ABI[0][2])['__init__']
-_TREE_NEW = object.__new__
-
-
-def new_value_tree():
-    if (vars(BSLValueTree).get('__init__') is not _TREE_INIT
-            or BSLValueTree.__new__ is not _TREE_NEW):
-        raise BoundaryViolation('ValueTree class hooks changed')
-    return BSLValueTree()
-
-
 def static_constructor_operation(factory, argument_count):
-    if factory is BSLValueTree:
-        return new_value_tree
     return fixed.SINGLE_ARGUMENT_CONSTRUCTORS.get(factory, factory) if argument_count == 1 else factory
 
 

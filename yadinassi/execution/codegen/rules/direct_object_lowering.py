@@ -489,8 +489,8 @@ class _NativeFields(p.NodeTransformer):
                       if self.bound.get(name) is capability}
         return node
 
-    def visit_While(self, node):
-        parts = tuple(p.walk(node))
+    def drop_repeated_bindings(self, parts):
+        parts = tuple(parts)
         for child in parts:
             if type(child) is p.Name and isinstance(child.ctx, p.Store):
                 self.bound.pop(child.id, None)
@@ -500,6 +500,9 @@ class _NativeFields(p.NodeTransformer):
                         and self.capability(child.args[1]) in ('map','array','structure','table','list'))
                for child in parts):
             self.bound.clear()
+
+    def visit_While(self, node):
+        self.drop_repeated_bindings(p.walk(node))
         survivors = self.bound.copy()
         node.test = self.visit(node.test)
         node.body = self.block(node.body)
@@ -508,13 +511,26 @@ class _NativeFields(p.NodeTransformer):
         return node
 
     def visit_For(self, node):
-        # Iteration may obtain values through a dynamic iterator.
-        self.bound.clear()
-        node.iter = self.visit(node.iter)
+        iterable = node.iter
+        native = (type(iterable) is p.Call and _field_name(iterable.func) == '_BSLIterable'
+                  and self.capability(iterable.args[1]) in ('array', 'map', 'structure'))
+        if not native:
+            # A dynamic iterator may rebind a module slot.
+            self.bound.clear()
+            node.iter = self.visit(iterable)
+            self.bound.clear()
+        else:
+            obj = self.visit(iterable.args[1])
+            # A Map's Python mapping iterator yields keys; its BSL protocol
+            # yields entries. Both belong to the object, not the dispatcher.
+            node.iter = (call(attr(obj, 'bsl_entries')) if self.capability(obj) == 'map' else obj)
+            self.drop_repeated_bindings(
+                child for statement in (node.target, *node.body) for child in p.walk(statement)
+            )
+        survivors = self.bound.copy()
         node.body = self.block(node.body)
-        self.bound.clear()
+        self.bound = survivors
         node.orelse = self.block(node.orelse)
-        self.bound.clear()
         return node
 
     def visit_Try(self, node):
