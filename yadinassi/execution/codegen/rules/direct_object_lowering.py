@@ -365,7 +365,8 @@ def _field_name(node):
 
 
 class _NativeFields(p.NodeTransformer):
-    def __init__(self, constructors):
+    def __init__(self, constructors, *, checked_detached):
+        self.checked_detached = checked_detached
         self.constructors = constructors
         self.factories = _native_field_factories(constructors)
         self.bound = {}
@@ -399,6 +400,8 @@ class _NativeFields(p.NodeTransformer):
             return None
         receiver = node.args[1]
         capability = self.capability(receiver)
+        if self.checked_detached:
+            return receiver if capability == 'structure' else None
         if capability in ('structure', 'field', 'row', 'item'):
             return receiver
         if capability in ('read', 'table', 'query_selection', 'fixed_structure') and not node.keywords:
@@ -406,7 +409,8 @@ class _NativeFields(p.NodeTransformer):
         return None
 
     def preserves_bindings(self, node):
-        if _field_name(node.func) in self.factories:
+        if (_field_name(node.func) in self.factories
+                or self.checked_detached and _field_name(node.func) == '_PublicNumber'):
             return True
         if type(node.func) is p.Attribute:
             receiver = self.capability(node.func.value)
@@ -424,9 +428,22 @@ class _NativeFields(p.NodeTransformer):
                         ('query_selection','_bsl_value_next'), ('query_selection','_bsl_proc_next')))
         return False
 
+    def _detached_index(self, receiver, key):
+        kind = self.capability(receiver)
+        # Source-owned indexing excludes Python slices. Only emit the array
+        # protocol where a generated scalar key is already known.
+        return kind in ('map', 'structure') or (
+            kind == 'array' and type(key) is p.Constant and type(key.value) is int
+        )
+
     def visit_Call(self, node):
+        if (self.checked_detached and type(node.func) is p.Call
+                and _field_name(node.func.func) == '_OwnedIndex'
+                and self._detached_index(node.func.args[1], node.args[0])):
+            receiver, key = self.visit(node.func.args[1]), self.visit(node.args[0])
+            return p.copy_location(p.Subscript(value=receiver, slice=key, ctx=p.Load()), node)
         self.generic_visit(node)
-        if _field_name(node.func) == '_freeze_map':
+        if not self.checked_detached and _field_name(node.func) == '_freeze_map':
             from .direct_constructor_lowering import native_snapshot
             snapshot = native_snapshot(node, self.capability, self.constructors)
             if snapshot is not None:
@@ -435,7 +452,7 @@ class _NativeFields(p.NodeTransformer):
         receiver = self.field_receiver(node)
         if receiver is not None:
             return receiver
-        if _field_name(node.func) == '_ReadBracket':
+        if not self.checked_detached and _field_name(node.func) == '_ReadBracket':
             receiver = self.capability(node.args[1])
             if receiver == 'table':
                 # The table's string subscription is its member protocol
@@ -455,6 +472,14 @@ class _NativeFields(p.NodeTransformer):
 
     def visit_Expr(self, node):
         value = node.value
+        if self.checked_detached:
+            if (type(value) is p.Call and _field_name(value.func) == '_OwnedSetIndex'
+                    and self._detached_index(value.args[2], value.args[3])
+                    and all(type(arg) in (p.Name, p.Constant) for arg in value.args[1:])):
+                _, actual, receiver, key = value.args
+                return p.copy_location(p.Assign(
+                    targets=[p.Subscript(value=receiver, slice=key, ctx=p.Store())], value=actual), node)
+            return self.generic_visit(node)
         if (type(value) is p.Call and _field_name(value.func) == '_WriteBracket'
                 and self.capability(value.args[1]) in ('array', 'map', 'structure')
                 and all(type(arg) in (p.Name, p.Constant) for arg in value.args[1:])):
@@ -512,7 +537,7 @@ class _NativeFields(p.NodeTransformer):
 
     def visit_For(self, node):
         iterable = node.iter
-        native = (type(iterable) is p.Call and _field_name(iterable.func) == '_BSLIterable'
+        native = (not self.checked_detached and type(iterable) is p.Call and _field_name(iterable.func) == '_BSLIterable'
                   and self.capability(iterable.args[1]) in ('array', 'map', 'structure'))
         if not native:
             # A dynamic iterator may rebind a module slot.
@@ -574,5 +599,5 @@ class _NativeFields(p.NodeTransformer):
         return result
 
 
-def lower_native_fields(fields, constructors):
-    return _NativeFields(constructors).block(fields)
+def lower_native_fields(fields, constructors, *, checked_detached=False):
+    return _NativeFields(constructors, checked_detached=checked_detached).block(fields)

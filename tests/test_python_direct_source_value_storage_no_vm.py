@@ -25,8 +25,16 @@ class DirectSourceValueStorage(unittest.TestCase):
         original.test_value_storage_snapshot_isolation()
 
     def test_bilingual_constructor_and_saved_scalar_get(self):
+        from yadinassi.execution.codegen.direct_emitter import compile_owned
+        from yadinassi.syntax.parser import parse
+        from yadinassi.formats.storage.value_storage import BSLValueStorage
         vm=self.app().interpreter
-        self.assertEqual(vm.execute('S=New ХранилищеЗначения("value"); F=S.Получить; F();'),'value')
+        program='S=New ХранилищеЗначения("value"); F=S.Получить; F();'
+        plan = compile_owned(parse(program), source_text=program, source_name='storage.bsl',
+                             source_dispatch=True, source_scopes=True, meter_loops=True)
+        self.assertIn('_New_BSLValueStorage(_direct_storage_context=_SourceStorageContext(', plan.generated_source)
+        self.assertEqual(vm.execute(program), 'value')
+        self.assertIs(type(vm.variables['s']), BSLValueStorage)
         self.assertEqual(vm.execute('S.Get();'),'value')
 
     def test_saved_get_keeps_source_scalar_boundary(self):

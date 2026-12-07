@@ -14,9 +14,13 @@ class DirectValueStorageTests(unittest.TestCase):
     def test_native_map_keeps_lookup_semantics_and_fresh_payload(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
-        vm.execute('M=New Map; A=New Array; A.Add(7); M.Insert(1,"number"); M.Insert(True,A); '
-                   'S=New ValueStorage(M); A[0]=9; First=S.Get(); '
-                   'A1=First.Get(True); A1[0]=8; Second=S.Get(); A2=Second.Get(True);')
+        plan = vm.prepare('M=New Map; A=New Array; A.Add(7); M.Insert(1,"number"); M.Insert(True,A); '
+                          'S=New ValueStorage(M,); A[0]=9; First=S.Get(); '
+                          'A1=First.Get(True); A1[0]=8; Second=S.Get(); A2=Second.Get(True);')
+        self.assertIn('s = _New_BSLValueStorage(_direct_storage_context=', plan._plan.generated_source)
+        self.assertIn('value=m, compression=None', plan._plan.generated_source)
+        vm.execute_prepared(plan)
+        self.assertIs(type(vm.variables['s']), BSLValueStorage)
         first, second = vm.variables['first'], vm.variables['second']
         self.assertIs(type(first), PlainMap)
         self.assertIs(type(second), PlainMap)

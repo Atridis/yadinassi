@@ -11,6 +11,63 @@ _DEFLATION_NAMES = ('deflation', 'сжатиеданных')
 _DEFLATION = storage.BSLDeflation
 
 
+def _validate_storage_constructor(boundary, factory, *, source):
+    from .source.python_direct_source_value_storage import check_factories
+
+    if source:
+        boundary._check()
+    else:
+        boundary._check_effect()
+    check_factories()
+    registry = boundary.vm.types
+    if (type(registry) is not dict or type(factory) is not HostFunction
+            or factory.function is not _STORAGE or factory.returns_value is not True
+            or type(factory.reference_parameters) is not frozenset or factory.reference_parameters
+            or any(registry.get(alias) is not factory for alias in _NAMES)):
+        raise BoundaryViolation('ValueStorage constructor binding changed')
+
+
+def _prepare_storage_context(boundary, key, expected, *, source):
+    if expected is not _STORAGE:
+        raise BoundaryViolation('ValueStorage constructor class changed')
+    vm = boundary.vm
+    if not source and not vm.allow_extensions:
+        boundary._check_builtin_registry_entry(vm.types, vm._builtin_types, key)
+    factory = vm.types.get(key)
+    _validate_storage_constructor(boundary, factory, source=source)
+    return boundary, key, factory, source
+
+
+def prepare_storage_context(boundary, key, expected):
+    return _prepare_storage_context(boundary, key, expected, source=False)
+
+
+def prepare_source_storage_context(boundary, key, expected):
+    return _prepare_storage_context(boundary, key, expected, source=True)
+
+
+def capture_for_storage(context, value, compression):
+    boundary, key, factory, source = context
+    if not source:
+        boundary._before('call_value', key)
+    _validate_storage_constructor(boundary, factory, source=source)
+    snapshot = storage.capture(value, compression=compression, _source_direct=True,
+                               _source_no_nested_storage=source)
+    if source:
+        from .source.python_direct_source_value_storage import _snapshot
+        _validate_storage_constructor(boundary, factory, source=True)
+        _snapshot(snapshot)
+    return snapshot
+
+
+def check_created_storage(context, instance):
+    boundary, _, _, source = context
+    if source:
+        from .source.python_direct_source_value_storage import check
+        check(boundary, instance)
+
+
+
 def constructor(boundary, key, factory, *, require_value=False, allow_references=False, **unused):
     from .source.python_direct_source_value_storage import check_factories
 

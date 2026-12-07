@@ -472,8 +472,13 @@ class BSLValueStorage(BSLObject):
     """Immutable private snapshot, optionally compressing leaf payloads."""
     __slots__ = ("_snapshot",)
 
-    def __init__(self, value, compression=None):
-        self._snapshot = capture(value, compression=compression)
+    def __init__(self, value, compression=None, *, _direct_storage_context=None):
+        if _direct_storage_context is None:
+            self._snapshot = capture(value, compression=compression)
+            return
+        from yadinassi.execution.direct.python_direct_value_storage import capture_for_storage, check_created_storage
+        self._snapshot = capture_for_storage(_direct_storage_context, value, compression)
+        check_created_storage(_direct_storage_context, self)
 
     @classmethod
     def _from_snapshot(cls, snapshot):

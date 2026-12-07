@@ -91,6 +91,10 @@ def lower(self, x, want_value):
             settings = _static_http_settings_class(self, x, key, omitted)
             if settings is not None:
                 return settings
+        if registry is not None or self.source_dispatch:
+            storage = _static_storage_class(self, x, key, omitted)
+            if storage is not None:
+                return storage
         if self.source_dispatch:
             if key in QUERY_CONSTRUCTOR_NAMES and not omitted:
                 from yadinassi.db.query.source_constant_queries import SourceConstantQuery
@@ -209,6 +213,23 @@ def _static_http_settings_class(emit, node, alias, omitted):
             return None
     return _resource_class(emit, node, alias, factory, options, omitted,
                            '_direct_settings_context', '_HTTPSettingsContext', http.prepare_settings_context)
+
+
+def _static_storage_class(emit, node, alias, omitted):
+    if alias not in ('valuestorage', 'хранилищезначения'):
+        return None
+    from yadinassi.execution.direct import python_direct_value_storage as storage
+    if emit.source_dispatch:
+        if len(node.arguments) != 1 or omitted:
+            return None
+        return _resource_class(emit, node, alias, storage._STORAGE, ('value',), (),
+                               '_direct_storage_context', '_SourceStorageContext',
+                               storage.prepare_source_storage_context)
+    if len(node.arguments) not in (1, 2) or tuple(omitted) not in ((), (1,)):
+        return None
+    return _resource_class(emit, node, alias, storage._STORAGE, ('value', 'compression'), omitted,
+                           '_direct_storage_context', '_StorageContext', storage.prepare_storage_context)
+
 
 
 def _resource_class(emit, node, alias, factory, options, omitted, context_keyword, admit_name, admit):

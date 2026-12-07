@@ -117,6 +117,31 @@ class NativeBuiltinProtocolsTests(unittest.TestCase):
                             ('first', 'fraction', 'failed', 'found', 'missing', 'out')),
                             (5, 5, True, 8, None, 6))
 
+    def test_managed_detached_objects_use_the_same_python_protocol(self):
+        from test_configuration_source_runtime import source
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        code = """Function Probe(Val External) Export
+            A=New Array(2); A[0]=4; N=A[0];
+            M=New Map; M["Key"]=8; K=M["Key"];
+            S=New Structure("Value",1); S.Value=3; V=S.Value;
+            If External <> Undefined Then Return External["K"]; EndIf;
+            Return N+K+V;
+        EndFunction"""
+        for profile in (
+                dict(source_dispatch=True, source_scopes=True, meter_loops=True),
+                dict(configuration_dispatch=True)):
+            plan = compile_owned(parse(code), source_text=code, source_name='source.bsl',
+                                 exports=True, **profile)
+            python = plan.generated_source
+            for expression in ("a[0] = 4", "n = a[0]", "m['Key'] = 8", "k = m['Key']", "v = s['Value']"):
+                self.assertIn(expression, python)
+            self.assertIn("_OwnedIndex(_C, external)('K')", python)
+        app = SourceApplication(source())
+        self.addCleanup(app.close)
+        app.start()
+        result = app.interpreter.execute(code + '\nProbe(Undefined);')
+        self.assertEqual(result, 15)
+
     def test_table_rows_and_list_items_use_the_returned_object(self):
         with closing(Interpreter()) as vm:
             plan = vm.prepare('T=New ValueTable; T.Columns.Add("Name"); Row=T.Add(); '
