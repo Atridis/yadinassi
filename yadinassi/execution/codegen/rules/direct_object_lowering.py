@@ -41,6 +41,8 @@ def field(emit, node):
     if not getattr(receiver, 'bsl_direct_field_namespace', False):
         emit.uses_property_receiver = True
         receiver = call('_PropertyReceiver', name('_C'), receiver)
+    if type(receiver) is p.Call and _field_name(receiver.func) == '_PropertyReceiver':
+        receiver.bsl_passive_text = node.name.casefold() in ('text', 'текст')
     return p.Subscript(value=receiver, slice=literal(node.name), ctx=p.Load())
 
 
@@ -49,6 +51,8 @@ def field_assignment(emit, node, value):
     # Bind the receiver before evaluating RHS, as for other BSL lvalues.
     slot = emit.temp()
     receiver = call('_PropertyReceiver', name('_C'), emit.expr(node.object), write=literal(True), key=literal(node.name))
+    if node.name.casefold() in ('text', 'текст') and type(value) is p.Constant and type(value.value) is str:
+        receiver.bsl_passive_text = True
     target = p.Subscript(value=name(slot), slice=literal(node.name), ctx=p.Store())
     return [p.Assign(targets=[name(slot, True)], value=receiver),
             p.Assign(targets=[target], value=value)]
@@ -373,7 +377,7 @@ class _NativeFields(p.NodeTransformer):
         if embedded:
             # Only self-contained storage whose own brackets already implement
             # the complete BSL protocol. Owned fields still need their boundary.
-            detached = ('array', 'map', 'structure', 'fixed_array', 'fixed_map', 'fixed_structure')
+            detached = ('array', 'map', 'structure', 'fixed_array', 'fixed_map', 'fixed_structure', 'query')
             self.factories = {name: kind for name, kind in self.factories.items() if kind in detached}
         self.bound = {}
 
@@ -408,6 +412,8 @@ class _NativeFields(p.NodeTransformer):
         capability = self.capability(receiver)
         if self.checked_detached:
             return receiver if capability == 'structure' else None
+        if capability == 'query' and getattr(node, 'bsl_passive_text', False):
+            return receiver
         if capability in ('structure', 'field', 'row', 'item'):
             return receiver
         if capability in ('read', 'table', 'query_selection', 'fixed_structure') and not node.keywords:
@@ -442,7 +448,24 @@ class _NativeFields(p.NodeTransformer):
             kind == 'array' and type(key) is p.Constant and type(key.value) is int
         )
 
+    def _collection_method(self, node):
+        bound = node.func
+        if not (self.embedded and type(bound) is p.BoolOp and type(bound.op) is p.Or):
+            return
+        if len(bound.values) != 2:
+            return
+        admission, fallback = bound.values
+        if (_field_name(getattr(admission, 'func', None)) != '_BindEmbeddedRowsOperation'
+                or type(fallback) is not p.Attribute):
+            return
+        receiver = admission.args[1].value
+        if self.capability(receiver) in ('array', 'map', 'structure', 'fixed_array', 'fixed_map', 'fixed_structure'):
+            # These concrete objects cannot be a tree row collection.
+            # Capture the method before evaluating its operands, as Python does.
+            node.func = p.copy_location(attr(receiver, fallback.attr), bound)
+
     def visit_Call(self, node):
+        self._collection_method(node)
         if (self.checked_detached and type(node.func) is p.Call
                 and _field_name(node.func.func) == '_OwnedIndex'
                 and self._detached_index(node.func.args[1], node.args[0])):

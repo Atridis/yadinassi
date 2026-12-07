@@ -348,3 +348,112 @@ class EmbeddedNativeCollectionsProtocolTests(unittest.TestCase):
             vm.execute_prepared(plan)
             self.assertEqual(vm.variables['before'], 6)
             self.assertIsNone(vm.variables['after'])
+
+
+class QueryPassiveTextProtocolTests(unittest.TestCase):
+    def test_statically_constructed_query_text_uses_object_in_all_standalone_profiles(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from sqlite_catalog_fixture import configuration_files
+        from yadinassi.configuration.configuration_xml import import_configuration
+        from yadinassi.db.database_context import SQLiteDBContext
+
+        bsl = 'Q=New Query("SELECT 1"); Initial=Q.Text; Q.Текст="SELECT 2"; Updated=Q.Text;'
+        for sqlite in (False, True):
+            with TemporaryDirectory() as directory:
+                resource = (SQLiteDBContext.create(Path(directory)/'fixture.sqlite',
+                            import_configuration(configuration_files())) if sqlite else nullcontext())
+                with resource as db:
+                    for extensions in (False, True):
+                        with self.subTest(sqlite=sqlite, extensions=extensions), closing(
+                                Interpreter(database_context=db, allow_extensions=extensions)) as vm:
+                            plan = vm.prepare(bsl)
+                            vm.execute_prepared(plan)
+                            self.assertEqual(vm.variables['initial'], "SELECT 1")
+                            self.assertEqual(vm.variables['updated'], "SELECT 2")
+                            src = plan._plan.generated_source
+                            self.assertIn("initial = q['Text']", src)
+                            self.assertIn("updated = q['Text']", src)
+                            self.assertNotIn('_PropertyReceiver', src)
+
+    def test_query_text_callback_closing_embedding_does_not_mutate_owned_query(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from sqlite_catalog_fixture import configuration_files
+        from yadinassi.configuration.configuration_xml import import_configuration
+        from yadinassi.db.database_context import SQLiteDBContext
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        with TemporaryDirectory() as directory, SQLiteDBContext.create(
+                Path(directory)/'fixture.sqlite', import_configuration(configuration_files())) as db:
+            with closing(Interpreter(database_context=db,allow_extensions=True)) as vm:
+                saved=[]
+                def close_and_replace():
+                    saved.append(vm.variables['q'])
+                    vm.close()
+                    return "SELECT 2"
+                vm.register_function("Change", close_and_replace)
+                with self.assertRaises(BoundaryViolation):
+                    vm.execute('Q=New Query("SELECT 1"); Q.Text=Change();')
+                self.assertEqual(len(saved),1)
+                self.assertEqual(saved[0]._text,"SELECT 1")
+
+    def test_query_text_python_operator_cannot_publish_after_close(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from sqlite_catalog_fixture import configuration_files
+        from yadinassi.configuration.configuration_xml import import_configuration
+        from yadinassi.db.database_context import SQLiteDBContext
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        with TemporaryDirectory() as directory, SQLiteDBContext.create(
+                Path(directory)/'fixture.sqlite', import_configuration(configuration_files())) as db:
+            with closing(Interpreter(database_context=db,allow_extensions=True)) as vm:
+                saved=[]
+                class Opaque:
+                    def __add__(self, other):
+                        saved.append(vm.variables['q'])
+                        vm.close()
+                        return "SELECT 2"
+                vm.variables['hook']=Opaque()
+                with self.assertRaises(BoundaryViolation):
+                    vm.execute('Q=New Query("SELECT 1"); Q.Text=Hook+1;')
+                self.assertEqual(len(saved),1)
+                self.assertEqual(saved[0]._text,"SELECT 1")
+
+
+class EmbeddedCollectionMethodsProtocolTests(unittest.TestCase):
+    def test_detached_collection_methods_never_enter_the_row_boundary(self):
+        bsl = ('M=New Map; M.Insert(1,2); A=New Array; A.Add(M.Get(1)); '
+               'S=New Structure; S.Insert("number",A.Get(0)); R=S.number;')
+        with closing(Interpreter(allow_extensions=True)) as vm:
+            plan=vm.prepare(bsl)
+            vm.execute_prepared(plan)
+            self.assertEqual(vm.variables['r'], 2)
+            source=plan._plan.generated_source
+            self.assertNotIn('_BindEmbeddedRowsOperation', source)
+            self.assertIn('m._bsl_proc_insert(1, 2)', source)
+            self.assertIn('a._bsl_value_get(0)', source)
+            self.assertIn("s._bsl_proc_insert('number',", source)
+
+    def test_callback_rebinds_array_slot_to_tree_rows_before_method(self):
+        from test_python_direct_value_tree import DirectValueTreeTests
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        with closing(Interpreter(allow_extensions=True)) as vm:
+            tree,row=DirectValueTreeTests().setup_tree(vm)
+            vm.register_function('Swap', lambda: vm.variables.__setitem__('a',tree.rows))
+            def break_member():
+                tree._all_rows.pop(row)
+                return 0
+            vm.register_function('Position',break_member)
+            bsl = 'A=New Array; A.Add(8); Before=A.Get(0); Swap(); After=A.Get(Position());'
+            plan=vm.prepare(bsl)
+            src=plan._plan.generated_source
+            self.assertIn('before = a._bsl_value_get(0)', src)
+            self.assertIn('_BindEmbeddedRowsOperation', src)
+            with self.assertRaises(BoundaryViolation):
+                vm.execute_prepared(plan)
+            self.assertEqual(vm.variables['before'],8)
+            self.assertNotIn('after',vm.variables)
