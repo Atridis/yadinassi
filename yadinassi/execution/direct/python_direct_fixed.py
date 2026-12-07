@@ -11,34 +11,52 @@ from .python_direct_numbers import public_number
 FACTORIES=(BSLFixedArray,BSLFixedStructure,BSLFixedMap)
 _MUTABLE_ARRAY_IDS = frozenset(map(id,(list,BSLArray,_DIRECT_PLAIN_ARRAY_TYPE)))
 
-def construct(factory,arguments):
-    from yadinassi.execution.codegen.direct_structure import _DirectStructure
+def freeze_map(source):
+    if type(source) is PlainMap:
+        return PlainFixedMap(source)
     from yadinassi.execution.codegen.direct_collections import _TypedMap
-    if factory is BSLFixedMap and len(arguments)==1:
-        source=arguments[0]
-        if type(source) is PlainMap:return PlainFixedMap(source)
-        if type(source) is _TypedMap:
-            view=BSLMap()
-            for key,value in dict.values(source):
-                token=map_key(key)
-                if token in view._items:
-                    raise ValueError("FixedMap: distinct direct keys collide under canonical key semantics")
-                view._items[token]=(key,value)
-            return BSLFixedMap(view)
-        if type(source) is not BSLMap:raise TypeError("ФиксированноеСоответствие ожидает соответствие")
-    if factory is BSLFixedStructure and len(arguments)==1 and type(arguments[0]) is _DirectStructure:
-        # Copy raw spelling/value entries, not the mapping's public payload
-        # view. Keep the payloads shared just like the canonical constructor.
-        result=object.__new__(BSLFixedStructure)
-        result._items=dict(dict.items(arguments[0]))
-        result._version=0
+    if type(source) is _TypedMap:
+        view = BSLMap()
+        for key, value in dict.values(source):
+            token = map_key(key)
+            if token in view._items:
+                raise ValueError("FixedMap: distinct direct keys collide under canonical key semantics")
+            view._items[token] = key, value
+        return BSLFixedMap(view)
+    if type(source) is not BSLMap:
+        raise TypeError("ФиксированноеСоответствие ожидает соответствие")
+    return BSLFixedMap(source)
+
+
+def freeze_structure(source):
+    from yadinassi.execution.codegen.direct_structure import _DirectStructure
+    if type(source) is _DirectStructure:
+        # Keep raw spelling/value entries and share the payloads.
+        result = object.__new__(BSLFixedStructure)
+        result._items = dict(dict.items(source))
+        result._version = 0
         return result
-    if factory is BSLFixedArray and len(arguments)==1:
-        source = arguments[0]
-        if id(type(source)) not in _MUTABLE_ARRAY_IDS:
-            raise TypeError('ФиксированныйМассив ожидает массив')
-        return _freeze(source,set())
+    return BSLFixedStructure(source)
+
+
+def freeze_array(source):
+    if id(type(source)) not in _MUTABLE_ARRAY_IDS:
+        raise TypeError('ФиксированныйМассив ожидает массив')
+    return _freeze(source, set())
+
+
+SINGLE_ARGUMENT_CONSTRUCTORS = {
+    BSLFixedArray: freeze_array,
+    BSLFixedStructure: freeze_structure,
+    BSLFixedMap: freeze_map,
+}
+
+
+def construct(factory, arguments):
+    if len(arguments) == 1 and factory in SINGLE_ARGUMENT_CONSTRUCTORS:
+        return SINGLE_ARGUMENT_CONSTRUCTORS[factory](arguments[0])
     return factory(*arguments)
+
 
 def construct_source(factory, arguments):
     if factory is BSLFixedMap and len(arguments) == 1 and type(arguments[0]) is PlainMap:

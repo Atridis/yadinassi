@@ -153,7 +153,7 @@ _CONSTRUCTOR_BOUNDARIES = (
     BSLTempTablesManager, BSLTextDocument, *_FILE_CONSTRUCTORS,
     *_FILE_OR_BORROWED_STREAM_CONSTRUCTORS, BSLFile,
     BSLHTTPConnection, BSLHTTPRequest, *http_security.CONSTRUCTORS.values(),
-    *zip_reader.CONSTRUCTORS.values(), *fixed.FACTORIES, BSLValueStorage, BSLDeflation,
+    *zip_reader.CONSTRUCTORS.values(), BSLValueStorage, BSLDeflation,
 )
 
 

@@ -45,6 +45,11 @@ def lower(self, x, want_value):
             if (factory is not None and builtin_binding(self.direct_constructor_registry.get(key), binding)
                     and binding[1] is factory):
                 target = '_New_' + factory.__name__
-                self.constructor_bindings[target] = factory
+                from yadinassi.execution.direct.python_direct_fixed import SINGLE_ARGUMENT_CONSTRUCTORS
+                constructor = (SINGLE_ARGUMENT_CONSTRUCTORS.get(factory, factory)
+                               if len(x.arguments) == 1 else factory)
+                if constructor is not factory:
+                    target = '_' + constructor.__name__
+                self.constructor_bindings[target] = constructor
                 return call(target, *(self.expr(arg) for arg in x.arguments))
         return self.service_call('new:'+key,x.arguments,want_value)

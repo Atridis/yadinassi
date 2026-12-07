@@ -27,6 +27,35 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         for name in ('t', 'l'):
             self.assertEqual(vm.variables[name].get_method('Count')(), 0)
 
+    def test_fixed_collections_call_their_snapshot_operations_directly(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('''
+            Nested = New Array;
+            Nested.Add(3);
+            A = New Array;
+            A.Add(Nested);
+            F = Новый ФиксированныйМассив(A);
+            Nested.Set(0, 30);
+            M = New Map;
+            M.Insert(1, 2);
+            FM = New FixedMap(M);
+            M.Insert(1, 20);
+            S = New Structure("KeY", 7);
+            FS = Новый ФиксированнаяСтруктура(S);
+            Direct = New FixedStructure("Other", 9);
+            S.Key = 70;
+            R = F[0][0] + FM.Get(1) + FS.Key + Direct.Other;
+        ''')
+        generated = plan._plan.generated_source
+        self.assertNotIn('resolve_service', generated)
+        self.assertIn('f = _freeze_array(a)', generated)
+        self.assertIn('fm = _freeze_map(m)', generated)
+        self.assertIn('fs = _freeze_structure(s)', generated)
+        self.assertIn("direct = _New_BSLFixedStructure('Other', 9)", generated)
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['r'], 21)
+
     def test_real_boundaries_keep_their_own_paths(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
