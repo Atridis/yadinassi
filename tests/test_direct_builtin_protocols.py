@@ -195,3 +195,88 @@ class NativeBuiltinProtocolsTests(unittest.TestCase):
                 self.assertIn(expression, plan._plan.generated_source)
             vm.execute_prepared(plan)
             self.assertEqual(tuple(vm.variables[k] for k in ('x', 'y', 'z', 'w')), (4, 5, 6, 6))
+
+
+class OptionalBuiltinConstructorProtocolTests(unittest.TestCase):
+    def test_optional_slots_go_directly_to_passive_python_classes(self):
+        from yadinassi.formats.xml.xml_io import BSLXMLReaderSettings
+        from yadinassi.formats.xml.xml_writer import BSLXMLWriterSettings
+        from yadinassi.types.type_descriptions import BSLTypeDescription
+
+        pairs = (
+            ('R=New XMLReaderSettings(,"sr");', 'r', BSLXMLReaderSettings, (None, 'sr')),
+            ('W=New ПараметрыЗаписиXML(,"1.0",True);', 'w', BSLXMLWriterSettings, (None, '1.0', True)),
+            ('T=New TypeDescription("String",,New StringQualifiers(4));',
+             't', BSLTypeDescription, None),
+        )
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                for code, name, cls, args in pairs:
+                    with self.subTest(code=code, extensions=extensions):
+                        plan = vm.prepare(code)
+                        source = plan._plan.generated_source
+                        self.assertIn(f'{name} = _New_{cls.__name__}(', source)
+                        self.assertNotIn('_Omissions(', source)
+                        vm.execute_prepared(plan)
+                        value = vm.variables[name]
+                        self.assertIs(type(value), cls)
+                        if args is None:
+                            self.assertEqual(value.string_qualifiers.length, 4)
+                        else:
+                            expected = cls(*args)
+                            self.assertEqual(vars(value), vars(expected))
+
+    def test_source_detached_constructors_share_direct_python_rule(self):
+        from test_configuration_source_runtime import source
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        from yadinassi.streams.binary_streams import BSLBinaryDataBuffer, BSLMemoryStream
+        from yadinassi.streams.file_io import BSLTextReader, BSLTextWriter
+        from yadinassi.collections.value_lists import BSLValueList
+        from yadinassi.formats.json.json_processing import BSLJSONWriterSettings
+
+        rows = (
+            ('L=New ValueList;', 'l', BSLValueList),
+            ('B=New BinaryDataBuffer(2);', 'b', BSLBinaryDataBuffer),
+            ('M=New MemoryStream;', 'm', BSLMemoryStream),
+            ('R=New TextReader;', 'r', BSLTextReader),
+            ('W=New TextWriter;', 'w', BSLTextWriter),
+            ('S=New JSONWriterSettings;', 's', BSLJSONWriterSettings),
+        )
+        text=''.join(row[0] for row in rows)
+        plan = compile_owned(parse(text), source_text=text, source_name='source.bsl',
+                             source_dispatch=True, source_scopes=True, meter_loops=True)
+        app = SourceApplication(source(), output=lambda _:None)
+        self.addCleanup(app.close)
+        app.start()
+        app.interpreter.execute(text)
+        for _, name, cls in rows:
+            with self.subTest(cls=cls):
+                self.assertIs(type(app.interpreter.variables[name]), cls)
+                self.assertIn(f'{name} = _New_{cls.__name__}(', plan.generated_source)
+        self.assertNotIn('resolve_service', plan.generated_source)
+
+    def test_source_unopened_text_writer_does_not_grant_file_io_in_safe_mode(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from test_configuration_source_runtime import source
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+
+        outputs=[]
+        app=SourceApplication(source(), output=outputs.append)
+        self.addCleanup(app.close)
+        app.start()
+        with TemporaryDirectory() as directory:
+            original=Path(directory)/'existing.txt'
+            original.write_bytes(b'unchanged')
+            filename=str(original).replace('"','""')
+            app.interpreter.execute(f'''Procedure Main()
+SetSafeMode(True);
+W=New TextWriter;
+Try W.Open("{filename}"); Except Message("denied"); EndTry;
+EndProcedure
+Main();''')
+            self.assertEqual(outputs,['denied'])
+            self.assertEqual(original.read_bytes(),b'unchanged')
+            app.interpreter.execute(f'W=New TextWriter; W.Open("{filename}"); '
+                                    'W.Write("allowed"); W.Close();')
+            self.assertEqual(original.read_bytes().decode('utf-8-sig'),'allowed')

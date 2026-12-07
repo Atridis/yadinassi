@@ -201,7 +201,7 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         for name in ('filestream', 'textdocument'):
             self.assertIn("bind_registered_constructor('" + name + "'", generated)
         self.assertIn("h = _New_BSLHTTPConnection('example.test')", generated)
-        self.assertIn("bind_registered_constructor('typedescription'", generated)
+        self.assertIn("t = _New_BSLTypeDescription('String', None, None)", generated)
         self.assertNotIn('resolve_service', generated)
         self.assertNotIn('resolve_optional_service', generated)
 

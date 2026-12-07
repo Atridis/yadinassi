@@ -63,7 +63,8 @@ def lower(self, x, want_value):
         from yadinassi.db.query.queries import QUERY_CONSTRUCTOR_NAMES
         from yadinassi.execution.direct.python_direct_user_messages import NAMES as message_names
         omitted = self.omissions(x.arguments)
-        factory = static_constructor(key, len(x.arguments), has_omissions=bool(omitted))
+        factory = static_constructor(key, len(x.arguments), has_omissions=bool(omitted),
+                                     source_scope=self.source_dispatch)
         registry = self.direct_constructor_registry
         if factory is not None and registry is not None:
             if self.host_extensions:
@@ -324,16 +325,24 @@ def native_snapshot(node, capability, constructors):
 
 
 def _owns_detached_class(factory, count):
-    # Source scopes have different admitted constructors for XML/JSON,
-    # host I/O and source metadata. These detached, zero-argument table
-    # values and immutable qualifiers do not acquire any of those grants.
+    # Source scopes admit these self-contained values without file, borrowed
+    # stream, or database authority. Initializing an unopened reader/writer
+    # does not grant any of their later Open operations.
+    from yadinassi.collections.value_lists import BSLValueList
     from yadinassi.collections.value_tables import BSLValueTable
+    from yadinassi.formats.json.json_processing import BSLJSONWriterSettings
+    from yadinassi.streams.binary_streams import BSLBinaryDataBuffer, BSLMemoryStream
+    from yadinassi.streams.file_io import BSLTextReader, BSLTextWriter
     from yadinassi.types.type_qualifiers import (
         BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
     )
-    return (factory is BSLValueTable and count == 0
-            or factory in (BSLBinaryDataQualifiers, BSLDateQualifiers,
-                           BSLNumberQualifiers, BSLStringQualifiers))
+    return (
+        count == 0 and factory in (BSLValueTable, BSLValueList, BSLMemoryStream, BSLTextReader, BSLTextWriter)
+        or 1 <= count <= 2 and factory is BSLBinaryDataBuffer
+        or 0 <= count <= 2 and factory is BSLJSONWriterSettings
+        or factory in (BSLBinaryDataQualifiers, BSLDateQualifiers,
+                       BSLNumberQualifiers, BSLStringQualifiers)
+    )
 
 
 def _source_codec_class(key):

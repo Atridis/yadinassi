@@ -177,11 +177,19 @@ STATIC_CONSTRUCTORS.update(
 )
 
 
-def static_constructor(alias, argument_count, *, has_omissions=False):
+# These signatures already interpret None as their declared default and
+# acquire no runtime resources. Keep the original argument positions.
+_OPTIONAL_STATIC_SIGNATURES = {
+    BSLJSONWriterSettings: 2,
+    BSLXMLReaderSettings: 11,
+    BSLXMLWriterSettings: 5,
+    BSLTypeDescription: 7,
+}
+
+
+def static_constructor(alias, argument_count, *, has_omissions=False, source_scope=False):
     factory = STATIC_CONSTRUCTORS.get(alias)
-    # The settings class already interprets None as the default in either
-    # slot. Invalid omitted calls still reject before evaluating actuals.
-    if has_omissions and not (factory is BSLJSONWriterSettings and 1 <= argument_count <= 2):
+    if has_omissions and not 1 <= argument_count <= _OPTIONAL_STATIC_SIGNATURES.get(factory, 0):
         return None
     # Supplying proxy/certificates changes resource ownership. With only
     # informational connection fields the class does not open a socket.
@@ -192,7 +200,7 @@ def static_constructor(alias, argument_count, *, has_omissions=False):
     if factory in (BSLTextReader, BSLTextWriter) and argument_count != 0:
         return None
     # A new empty stream is issued to its interpreter for ZIP transport.
-    if factory is BSLMemoryStream and argument_count == 0:
+    if factory is BSLMemoryStream and argument_count == 0 and not source_scope:
         return None
     # The source resource path rejects invalid arity before evaluating arguments.
     if factory in (BSLTextDocument, BSLValueTree) and argument_count != 0:
