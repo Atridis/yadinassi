@@ -167,8 +167,12 @@ STATIC_CONSTRUCTORS.update(
 )
 
 
-def static_constructor(alias, argument_count):
+def static_constructor(alias, argument_count, *, has_omissions=False):
     factory = STATIC_CONSTRUCTORS.get(alias)
+    # The settings class already interprets None as the default in either
+    # slot. Invalid omitted calls still reject before evaluating actuals.
+    if has_omissions and not (factory is BSLJSONWriterSettings and 1 <= argument_count <= 2):
+        return None
     # The zero-argument overload creates an unopened object; supplying a
     # source may touch a file or borrow a stream and needs its own boundary.
     if factory in (BSLTextReader, BSLTextWriter) and argument_count != 0:

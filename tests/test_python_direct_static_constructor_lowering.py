@@ -27,6 +27,46 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         for name in ('t', 'l'):
             self.assertEqual(vm.variables[name].get_method('Count')(), 0)
 
+    def test_static_json_writer_settings_pass_default_slots_to_the_class(self):
+        from yadinassi.formats.json.json_processing import BSLJSONLineBreak
+
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('''
+            A = New JSONWriterSettings(, "  ");
+            B = Новый ПараметрыЗаписиJSON(JSONLineBreak.None,);
+        ''')
+        generated = plan._plan.generated_source
+        self.assertNotIn('resolve_optional_service', generated)
+        self.assertNotIn('_Omissions', generated)
+        self.assertIn("a = _New_BSLJSONWriterSettings(None, '  ')", generated)
+        self.assertIn("b = _New_BSLJSONWriterSettings(_K[0]['None'], None)", generated)
+        vm.execute_prepared(plan)
+        self.assertIs(vm.variables['a'].new_lines, BSLJSONLineBreak.AUTO)
+        self.assertEqual(vm.variables['a'].padding_symbols, '  ')
+        self.assertEqual(vm.variables['b'].padding_symbols, '')
+
+    def test_invalid_constructor_slots_reject_before_evaluating_later_arguments(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('''
+            Var Touched;
+            Function Touch()
+                Touched = True;
+                Return "";
+            EndFunction
+            Touched = False;
+            Caught = False;
+            Try
+                A = New JSONWriterSettings(, Touch(), "");
+            Except
+                Caught = True;
+            EndTry;
+        ''')
+        self.assertIs(vm.variables['caught'], True)
+        self.assertIs(vm.variables['touched'], False)
+        self.assertNotIn('a', vm.variables)
+
     def test_fixed_collections_call_their_snapshot_operations_directly(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

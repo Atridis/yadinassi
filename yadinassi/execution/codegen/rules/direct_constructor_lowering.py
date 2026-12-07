@@ -38,9 +38,10 @@ def lower(self, x, want_value):
         if key in ('structure','структура'):
             if self.omissions(x.arguments):return call('_InvalidOmissions')
             return call('_Structure',*(self.expr(arg) for arg in x.arguments))
-        if self.direct_constructor_registry is not None and not self.omissions(x.arguments):
+        if self.direct_constructor_registry is not None:
             from yadinassi.execution.direct.python_direct_services import builtin_binding, static_constructor, static_constructor_operation
-            factory = static_constructor(key, len(x.arguments))
+            omitted = self.omissions(x.arguments)
+            factory = static_constructor(key, len(x.arguments), has_omissions=bool(omitted))
             binding = self.constructor_profile.get(key)
             if (factory is not None and builtin_binding(self.direct_constructor_registry.get(key), binding)
                     and binding[1] is factory):
@@ -49,5 +50,6 @@ def lower(self, x, want_value):
                 if constructor is not factory:
                     target = '_' + constructor.__name__
                 self.constructor_bindings[target] = constructor
-                return call(target, *(self.expr(arg) for arg in x.arguments))
+                return call(target, *(literal(None) if index in omitted else self.expr(arg)
+                                      for index, arg in enumerate(x.arguments)))
         return self.service_call('new:'+key,x.arguments,want_value)
