@@ -698,6 +698,9 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     if (compiler.plain_constructor_context and not compiler.has_jumps
             and (compiler.uses_native_structure or compiler.uses_native_collections or compiler.constructor_bindings)):
         body = direct_object_lowering.lower_native_fields(body, compiler.constructor_bindings)
+    elif (compiler.host_extensions and compiler.direct_constructor_registry is not None and not compiler.has_jumps
+          and (compiler.uses_native_structure or compiler.uses_native_collections or compiler.constructor_bindings)):
+        body = direct_object_lowering.lower_native_fields(body, compiler.constructor_bindings, embedded=True)
     elif (not compiler.has_jumps and (compiler.source_dispatch or compiler.configuration_dispatch)
           and (compiler.uses_native_structure or compiler.uses_native_collections)):
         body = direct_object_lowering.lower_native_fields(body, compiler.constructor_bindings, checked_detached=True)

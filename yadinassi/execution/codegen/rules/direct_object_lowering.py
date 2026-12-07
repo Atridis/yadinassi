@@ -365,10 +365,16 @@ def _field_name(node):
 
 
 class _NativeFields(p.NodeTransformer):
-    def __init__(self, constructors, *, checked_detached):
+    def __init__(self, constructors, *, checked_detached, embedded=False):
         self.checked_detached = checked_detached
+        self.embedded = embedded
         self.constructors = constructors
         self.factories = _native_field_factories(constructors)
+        if embedded:
+            # Only self-contained storage whose own brackets already implement
+            # the complete BSL protocol. Owned fields still need their boundary.
+            detached = ('array', 'map', 'structure', 'fixed_array', 'fixed_map', 'fixed_structure')
+            self.factories = {name: kind for name, kind in self.factories.items() if kind in detached}
         self.bound = {}
 
     def capability(self, node):
@@ -537,7 +543,10 @@ class _NativeFields(p.NodeTransformer):
 
     def visit_For(self, node):
         iterable = node.iter
-        native = (not self.checked_detached and type(iterable) is p.Call and _field_name(iterable.func) == '_BSLIterable'
+        # In embedding, the established iterable operation selects the BSL
+        # iterator even if Python has replaced a collection's __iter__.
+        native = (not self.checked_detached and not self.embedded and type(iterable) is p.Call
+                  and _field_name(iterable.func) == '_BSLIterable'
                   and self.capability(iterable.args[1]) in ('array', 'map', 'structure'))
         if not native:
             # A dynamic iterator may rebind a module slot.
@@ -599,5 +608,5 @@ class _NativeFields(p.NodeTransformer):
         return result
 
 
-def lower_native_fields(fields, constructors, *, checked_detached=False):
-    return _NativeFields(constructors, checked_detached=checked_detached).block(fields)
+def lower_native_fields(fields, constructors, *, checked_detached=False, embedded=False):
+    return _NativeFields(constructors, checked_detached=checked_detached, embedded=embedded).block(fields)

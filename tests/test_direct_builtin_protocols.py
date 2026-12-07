@@ -314,3 +314,37 @@ class BoundBuiltinClassProtocolTests(unittest.TestCase):
                             self.assertIs(type(vm.variables['t']),BSLTempTablesManager)
                             self.assertIs(vm.variables['t']._owner,vm._catalogs._metadata)
                             self.assertIs(type(vm.variables['m']),BSLUserMessage)
+
+
+class EmbeddedNativeCollectionsProtocolTests(unittest.TestCase):
+    def test_known_collection_fields_and_indexes_use_object_protocol_in_embedding(self):
+        bsl = '''
+            S=New Structure("Value",1); S.Value=2; SResult=S.Value;
+            A=New Array; A.Add(4); A[0]=5; AResult=A[0];
+            M=New Map; M["Key"]=6; MResult=M["Key"];
+            F=New FixedStructure("Value",7); FResult=F.Value;
+        '''
+        with closing(Interpreter(allow_extensions=True)) as vm:
+            plan = vm.prepare(bsl)
+            vm.execute_prepared(plan)
+            self.assertEqual([vm.variables[n] for n in ('sresult','aresult','mresult','fresult')], [2,5,6,7])
+            generated = plan._plan.generated_source
+            for direct in ("sresult = s['Value']", 'aresult = a[0]', "mresult = m['Key']", "fresult = f['Value']"):
+                with self.subTest(direct=direct):
+                    self.assertIn(direct, generated)
+            self.assertNotIn('_PropertyReceiver', generated)
+            self.assertNotIn('_ReadBracket', generated)
+            self.assertNotIn('_WriteBracket', generated)
+
+    def test_python_callback_rebinds_the_slot_before_the_next_bracket(self):
+        with closing(Interpreter(allow_extensions=True)) as vm:
+            def change():
+                vm.variables['m'] = {}
+            vm.register_function('Change', change)
+            bsl = 'M=New Map; M["Key"]=6; Before=M["Key"]; Change(); After=M["Key"];'
+            plan = vm.prepare(bsl)
+            self.assertIn("before = m['Key']", plan._plan.generated_source)
+            self.assertIn("_ReadBracket(_C, m, 'Key')", plan._plan.generated_source)
+            vm.execute_prepared(plan)
+            self.assertEqual(vm.variables['before'], 6)
+            self.assertIsNone(vm.variables['after'])
