@@ -34,6 +34,17 @@ class JSONFamilyTests(unittest.TestCase):
         write_json(w, value)
         return w.close()
 
+    def test_valid_json_does_not_run_the_trailing_comma_scan(self):
+        with patch('yadinassi.formats.json.json_processing._without_array_trailing_commas',
+                   side_effect=AssertionError('ordinary JSON must parse directly')):
+            value = self.read('{"A":[", ]",-1.25,true,null]}')
+            self.assertEqual(list(value.get_member('A')), [', ]', D('-1.25'), True, None])
+        value = self.read('{"A":[", ]",-1.25,true,null, \n]}')
+        self.assertEqual(list(value.get_member('A')), [', ]', D('-1.25'), True, None])
+        for invalid in ('[1,,]', '[,]', '{"A":1,}', '[NaN,]'):
+            with self.subTest(text=invalid), self.assertRaises(ValueError):
+                self.read(invalid)
+
     def test_bilingual_end_to_end(self):
         for reader, writer, read, write, setstring, close in (
             ('JSONReader', 'JSONWriter', 'ReadJSON', 'WriteJSON', 'SetString', 'Close'),

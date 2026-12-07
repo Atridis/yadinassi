@@ -128,9 +128,18 @@ def _load(text):
         if not number.is_finite() or abs(number.adjusted()) > 4096:
             raise ValueError("JSON: превышен предел числа Yadinassi")
         return number
+    options = dict(parse_int=parse_number, parse_float=parse_number,
+                   parse_constant=bad_constant, object_pairs_hook=_Pairs)
     try:
-        return json.loads(_without_array_trailing_commas(text), parse_int=parse_number, parse_float=parse_number,
-                          parse_constant=bad_constant, object_pairs_hook=_Pairs)
+        try:
+            return json.loads(text, **options)
+        except json.JSONDecodeError:
+            # Standard JSON needs no Python scan or second copy. Only malformed
+            # syntax may need the native-compatible trailing array comma rule.
+            repaired = _without_array_trailing_commas(text)
+            if repaired == text:
+                raise
+            return json.loads(repaired, **options)
     except (json.JSONDecodeError, RecursionError) as error:
         raise ValueError("JSON: некорректный документ") from error
 
