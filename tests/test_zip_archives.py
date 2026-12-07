@@ -186,13 +186,20 @@ class ZIPTests(unittest.TestCase):
         self.addCleanup(vm.close)
         path = self.root / 'direct.zip'
         vm.variables.update(path=str(path), source=str(self.src / 'a.bin'))
-        vm.execute("""
+        plan = vm.prepare("""
             W=New ЗаписьZipФайла(Path,"","note",ZIPCompressionMethod.Copy);
             W.Добавить(Source); W.Записать();
             R=New ZipFileReader(Path); Comment=R.Comment; R.Close();
             W=New ZipFileWriter; W.Add(Source);
             Raw=W.GetBinaryData(); Raw.Write(Path);
         """)
+        emitted = plan._plan.generated_source
+        self.assertIn("w = _New_BSLZipFileWriter(_direct_zip_context=_ZIPContext(", emitted)
+        self.assertIn("r = _New_BSLZipFileReader(_direct_zip_context=_ZIPContext(", emitted)
+        self.assertNotIn('bind_registered_constructor', emitted)
+        vm.execute_prepared(plan)
+        self.assertIs(type(vm.variables['w']), Writer)
+        self.assertIs(type(vm.variables['r']), Reader)
         self.assertEqual(vm.variables['comment'], 'note')
         with zipfile.ZipFile(path) as archive:
             self.assertEqual(archive.read('a.bin'), b'a\x00\xff')
@@ -212,8 +219,8 @@ class ZIPTests(unittest.TestCase):
         path = self.root / 'input.zip'
         path.write_bytes(raw_zip([('binary.txt', b'a\x00\xff')]))
         code = """
-            S=New MemoryStream; W=New ZipFileWriter;
-            W.Open(S); W.Add(Source); W.Write();
+            S=New MemoryStream; W=New ZipFileWriter(S);
+            W.Add(Source); W.Write();
             Written=S.Size(); S.Seek(0,PositionInStream.Begin);
             R=New ZipFileReader; R.Open(S); Count=R.Items.Count(); R.Close();
             D=New BinaryData(Path); Readonly=D.OpenStreamForRead();
@@ -417,6 +424,31 @@ class ZIPTests(unittest.TestCase):
                 vm.execute('New ZipFileReader(Mutate())')
             read.assert_not_called()
         self.assertEqual(calls, [])
+
+    def test_plain_zip_reader_admission_order_for_argument_effects(self):
+        source = """
+        Function GetPath()
+            Message("argument");
+            Return "must-not-open.zip";
+        EndFunction
+        R=New ZipFileReader(GetPath());
+        """
+        for admitted in (False, True):
+            with self.subTest(admitted=admitted):
+                seen = []
+                def message(value):
+                    seen.append(value)
+                    vm.types.pop('zipfilereader', None)
+                vm = Interpreter(message)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                if not admitted:
+                    vm.types.pop('zipfilereader', None)
+                with mock.patch.object(module, '_read_file') as read:
+                    with self.assertRaisesRegex(BoundaryViolation, 'ZIP constructor '):
+                        vm.execute_prepared(plan)
+                    read.assert_not_called()
+                self.assertEqual(seen, ['argument'] if admitted else [])
 
     def test_direct_reader_rejects_foreign_values_without_hooks(self):
         a, b = Interpreter(), Interpreter()

@@ -83,6 +83,10 @@ def lower(self, x, want_value):
                 direct = builtin_binding(registry.get(key), binding) and binding[1] is factory
             if direct:
                 return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
+        if registry is not None and not omitted:
+            archive = _static_zip_class(self, x, key)
+            if archive is not None:
+                return archive
         if self.source_dispatch:
             if key in QUERY_CONSTRUCTOR_NAMES and not omitted:
                 from yadinassi.db.query.source_constant_queries import SourceConstantQuery
@@ -142,13 +146,6 @@ def lower(self, x, want_value):
                     self.constructor_bindings['_New_BSLMemoryStream'] = BSLMemoryStream
                     self.constructor_bindings['_MemoryStreamOwner'] = memory_stream_owner
                     return call('_New_BSLMemoryStream', _zip_owner=call('_MemoryStreamOwner', context))
-                if not x.arguments:
-                    from yadinassi.execution.direct import python_direct_zip_reader as zip_reader
-                    if zip_reader.CONSTRUCTORS.get(key) is expected:
-                        target = '_New_' + expected.__name__
-                        self.constructor_bindings[target] = expected
-                        self.constructor_bindings['_EmptyArchiveContext'] = zip_reader.empty_archive_context
-                        return call(target, _direct_zip_context=call('_EmptyArchiveContext', context, literal(key)))
                 target = literal(None)
                 if expected is not None:
                     symbol = '_Constructor_' + expected.__name__
@@ -173,6 +170,29 @@ def lower(self, x, want_value):
                 # Preserve hard denial for explicitly unadmitted resources.
                 return call(attr(context, 'unavailable_constructor'), literal(key))
         return self.service_call('new:'+key,x.arguments,want_value)
+
+
+def _static_zip_class(emit, node, alias):
+    from yadinassi.execution.direct import python_direct_zip_reader as zip_reader
+    from yadinassi.streams.zip_archives import BSLZipFileReader
+    factory = zip_reader.CONSTRUCTORS.get(alias)
+    if factory is None:
+        return None
+    options = (('source', 'password') if factory is BSLZipFileReader else
+               ('target', 'password', 'comment', 'method', 'level', 'encryption', 'encoding'))
+    if len(node.arguments) > len(options):
+        return None
+    target = '_New_' + factory.__name__
+    emit.constructor_bindings[target] = factory
+    emit.constructor_bindings['_ZIPContext'] = zip_reader.prepare_archive_context
+    # Admission is evaluated before any user argument; the class rechecks the
+    # actual source and publishes the owner at the resource boundary.
+    argument_context = call('_ZIPContext', name('_C'), literal(alias), name(target))
+    keywords = [p.keyword(arg='_direct_zip_context', value=argument_context)]
+    keywords.extend(p.keyword(arg=option, value=emit.expr(arg))
+                    for option, arg in zip(options, node.arguments))
+    return p.Call(func=name(target), args=[], keywords=keywords)
+
 
 
 def _emit_class(emit, arguments, omitted, factory, constructor_operation):

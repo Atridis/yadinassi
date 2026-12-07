@@ -93,25 +93,35 @@ def _publish(boundary, value):
     return value
 
 
-def empty_archive_context(boundary, alias):
-    """Check the archive lifetime before the concrete Python class runs."""
+def prepare_archive_context(boundary, alias, expected):
+    """Admit the static constructor before evaluating its BSL arguments."""
     _check(boundary)
-    registry = boundary.vm.types
-    boundary._check_builtin_registry_entry(registry, boundary.vm._builtin_types, alias)
-    # A host can revoke a constructor without replacing it. Do not recreate a
-    # revoked archive capability from the class captured by the compiler.
-    if alias not in registry:
-        if alias in ('zipfilewriter', 'записьzipфайла'):
-            raise ValueError('Тип не определен: ' + alias)
+    vm = boundary.vm
+    factory = vm.types.get(alias)
+    if not vm.allow_extensions:
+        boundary._check_builtin_registry_entry(vm.types, vm._builtin_types, alias)
+    if factory is None and expected is BSLZipFileWriter:
+        raise ValueError('Тип не определен: ' + alias)
+    if type(factory) is not HostFunction or factory.function is not expected:
         raise BoundaryViolation('ZIP constructor requires canonical registration')
+    boundary._validate_host_function(factory, True)
+    return boundary, alias, factory, expected
+
+
+def check_archive_argument(context, source, *, writing):
+    boundary, alias, factory, expected = context
     boundary._check_effect()
     boundary._before('call_value', alias)
+    if boundary.vm.types.get(alias) is not factory or factory.function is not expected:
+        raise BoundaryViolation('ZIP constructor binding changed')
+    _archive_source(boundary, source, writing=writing, optional=True)
     return boundary
 
 
-def publish_empty_archive(boundary, archive):
+def publish_archive(boundary, archive, source, *, writing):
     _publish(boundary, archive)
-    boundary._check_effect()
+    if writing:
+        _writer_target(boundary, archive, source)
 
 
 def _source(value, *, optional=False):
@@ -395,18 +405,14 @@ def constructor(boundary, name, factory, *, require_value=False, allow_reference
         raise BoundaryViolation('ZIP constructor requires canonical registration')
     boundary._validate_host_function(factory, require_value, allow_references)
 
+    writing = expected is BSLZipFileWriter
+    context = boundary, name, factory, expected
+
     def create(source=None, *options):
-        boundary._check_effect()
-        boundary._before('call_value', name)
-        if (boundary.vm.types.get(name) is not factory
-                or factory.function is not expected):
-            raise BoundaryViolation('ZIP constructor binding changed')
-        writing = expected is BSLZipFileWriter
-        _archive_source(boundary, source, writing=writing, optional=True)
+        check_archive_argument(context, source, writing=writing)
         try:
-            value = _publish(boundary, expected(source, *options))
-            if writing:
-                _writer_target(boundary, value, source)
+            value = expected(source, *options)
+            publish_archive(boundary, value, source, writing=writing)
             return value
         finally:
             boundary._check_effect()

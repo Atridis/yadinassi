@@ -16,8 +16,8 @@ class NativeBuiltinProtocolsTests(unittest.TestCase):
             plan = vm.prepare('W=New ZipFileWriter; R=Новый ЧтениеZipФайла; D=W.GetBinaryData(); '
                               'Closed=False; Try R.Close(); Except Closed=True; EndTry;')
             source = plan._plan.generated_source
-            self.assertIn("w = _New_BSLZipFileWriter(_direct_zip_context=_EmptyArchiveContext(_C, 'zipfilewriter'))", source)
-            self.assertIn("r = _New_BSLZipFileReader(_direct_zip_context=_EmptyArchiveContext(_C, 'чтениеzipфайла'))", source)
+            self.assertIn("w = _New_BSLZipFileWriter(_direct_zip_context=_ZIPContext(_C, 'zipfilewriter', _New_BSLZipFileWriter))", source)
+            self.assertIn("r = _New_BSLZipFileReader(_direct_zip_context=_ZIPContext(_C, 'чтениеzipфайла', _New_BSLZipFileReader))", source)
             self.assertNotIn('bind_registered_constructor', source)
             with patch.object(zip_archives, '_read_file') as read, patch.object(zip_archives, '_write_file') as write:
                 vm.execute_prepared(plan)

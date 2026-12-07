@@ -317,12 +317,19 @@ class BSLZipFileEntries(_FileMethods):
 class BSLZipFileReader(_FileMethods):
     @_zip_errors
     def __init__(self, source=None, password=None, *, _direct_zip_context=None):
-        self._archive = None; self._items = BSLZipFileEntries(())
-        if source is not None: self.open(source, password)
-        else: _password(password)
+        boundary = None
         if _direct_zip_context is not None:
-            from yadinassi.execution.direct.python_direct_zip_reader import publish_empty_archive
-            publish_empty_archive(_direct_zip_context, self)
+            from yadinassi.execution.direct.python_direct_zip_reader import check_archive_argument, publish_archive
+            boundary = check_archive_argument(_direct_zip_context, source, writing=False)
+        try:
+            self._archive = None; self._items = BSLZipFileEntries(())
+            if source is not None: self.open(source, password)
+            else: _password(password)
+            if boundary is not None:
+                publish_archive(boundary, self, source, writing=False)
+        finally:
+            if boundary is not None:
+                boundary._check_effect()
     def __str__(self): return 'ЧтениеZipФайла'
     def _open(self):
         if self._archive is None: raise ValueError('ZIP: архив закрыт')
@@ -428,12 +435,19 @@ class BSLZipFileWriter(_FileMethods):
     @_zip_errors
     def __init__(self, target=None, password=None, comment=None, method=None, level=None,
                  encryption=None, encoding=None, *, _direct_zip_context=None):
-        self._target = None; self._closed = False; self._entries = []
-        self._options(password, comment, method, level, encryption, encoding)
-        if target is not None: self.open(target, password, comment, method, level, encryption, encoding)
+        boundary = None
         if _direct_zip_context is not None:
-            from yadinassi.execution.direct.python_direct_zip_reader import publish_empty_archive
-            publish_empty_archive(_direct_zip_context, self)
+            from yadinassi.execution.direct.python_direct_zip_reader import check_archive_argument, publish_archive
+            boundary = check_archive_argument(_direct_zip_context, target, writing=True)
+        try:
+            self._target = None; self._closed = False; self._entries = []
+            self._options(password, comment, method, level, encryption, encoding)
+            if target is not None: self.open(target, password, comment, method, level, encryption, encoding)
+            if boundary is not None:
+                publish_archive(boundary, self, target, writing=True)
+        finally:
+            if boundary is not None:
+                boundary._check_effect()
     def __str__(self): return 'ЗаписьZipФайла'
     def _options(self, password, comment, method, level, encryption, encoding):
         _password(password)
