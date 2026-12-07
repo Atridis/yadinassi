@@ -56,18 +56,42 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         vm.execute_prepared(plan)
         self.assertEqual(vm.variables['r'], 21)
 
+    def test_pure_descriptors_construct_directly_without_io(self):
+        from unittest.mock import patch
+
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('''
+            F = Новый Файл("not-read.txt");
+            D = New TextDocument;
+            H = New HTTPRequest("/somewhere");
+        ''')
+        generated = plan._plan.generated_source
+        self.assertNotIn('resolve_service', generated)
+        self.assertIn("f = _New_BSLFile('not-read.txt')", generated)
+        self.assertIn('d = _New_BSLTextDocument()', generated)
+        self.assertIn("h = _New_BSLHTTPRequest('/somewhere')", generated)
+        with patch('os.open', side_effect=AssertionError('constructor opened a file')), \
+             patch('socket.create_connection', side_effect=AssertionError('constructor used the network')):
+            vm.execute_prepared(plan)
+        self.assertEqual(vm.execute('F.Name'), 'not-read.txt')
+        self.assertEqual(vm.execute('D.GetText()'), '')
+        self.assertEqual(vm.execute('H.ResourceAddress'), '/somewhere')
+
     def test_real_boundaries_keep_their_own_paths(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
         plan = vm.prepare('''
             D = New ("JSONWriter");
             S = New MemoryStream;
-            F = New File("example");
+            F = New FileStream("example");
+            X = New TextDocument(1);
+            H = New HTTPConnection("example.test");
             T = New TypeDescription("String",,);
         ''')
         generated = plan._plan.generated_source
         self.assertIn('_Construct(', generated)
-        for name in ('memorystream', 'file'):
+        for name in ('memorystream', 'filestream', 'textdocument', 'httpconnection'):
             self.assertIn("resolve_service('new:" + name + "'", generated)
         self.assertIn("resolve_optional_service('new:typedescription'", generated)
 

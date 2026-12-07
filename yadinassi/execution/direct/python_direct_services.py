@@ -150,9 +150,8 @@ ORDINARY_CONSTRUCTORS = {
 # constructor operations that acquire resources, enroll ownership, or need
 # BSL-specific construction stay on their respective runtime paths.
 _CONSTRUCTOR_BOUNDARIES = (
-    BSLTempTablesManager, BSLTextDocument, *_FILE_CONSTRUCTORS,
-    *_FILE_OR_BORROWED_STREAM_CONSTRUCTORS, BSLFile,
-    BSLHTTPConnection, BSLHTTPRequest, *http_security.CONSTRUCTORS.values(),
+    BSLTempTablesManager, *_FILE_CONSTRUCTORS, *_FILE_OR_BORROWED_STREAM_CONSTRUCTORS,
+    BSLHTTPConnection, *http_security.CONSTRUCTORS.values(),
     *zip_reader.CONSTRUCTORS.values(), BSLValueStorage, BSLDeflation,
 )
 
@@ -168,6 +167,9 @@ def static_constructor(alias, argument_count):
     factory = STATIC_CONSTRUCTORS.get(alias)
     # A new empty stream is issued to its interpreter for ZIP transport.
     if factory is BSLMemoryStream and argument_count == 0:
+        return None
+    # The source resource path rejects invalid arity before evaluating arguments.
+    if factory is BSLTextDocument and argument_count != 0:
         return None
     return factory
 
