@@ -198,6 +198,22 @@ def owns_producer(factory):
     return factory is _MEMORY_CLASS or factory is _BINARY_CLASS
 
 
+def memory_stream_owner(boundary):
+    """Admit the ZIP lifetime, without choosing or calling a constructor."""
+    boundary._before('call_value', 'потоквпамяти')
+    if _stream_mode(boundary):
+        _producer_abi(_MEMORY_CLASS)
+        return boundary.vm._family_owner
+    return None
+
+
+def remember_memory_stream(stream, owner):
+    backing = _INSTANCE_DICT.__get__(stream).get('_state')
+    if type(backing) is not _STATE_CLASS:
+        raise BoundaryViolation('ZIP memory producer did not install canonical backing')
+    _remember(_STREAMS, stream, owner, backing)
+
+
 def producer(boundary, name, factory, expected, *, allow_references=False):
     if not _stream_mode(boundary):
         return None

@@ -90,7 +90,7 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         generated = plan._plan.generated_source
         self.assertNotIn('resolve_service', generated)
         self.assertIn('f = _New_BSLFixedArray(a, _direct=True)', generated)
-        self.assertIn('fm = _freeze_map(m)', generated)
+        self.assertIn('fm = _New_PlainFixedMap(m)', generated)
         self.assertIn('fs = _New_BSLFixedStructure(s)', generated)
         self.assertIn("direct = _New_BSLFixedStructure('Other', 9)", generated)
         vm.execute_prepared(plan)
@@ -195,7 +195,8 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         ''')
         generated = plan._plan.generated_source
         self.assertIn('_Construct(', generated)
-        for name in ('memorystream', 'filestream', 'textdocument'):
+        self.assertIn('s = _New_BSLMemoryStream(_zip_owner=_MemoryStreamOwner(_C))', generated)
+        for name in ('filestream', 'textdocument'):
             self.assertIn("bind_registered_constructor('" + name + "'", generated)
         self.assertIn("h = _New_BSLHTTPConnection('example.test')", generated)
         self.assertIn("bind_registered_constructor('typedescription'", generated)

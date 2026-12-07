@@ -313,6 +313,8 @@ HELPERS = {'_BindErrorCategoryQuery': _CategoryQuery, '_ErrorSnapshotType': BSLE
 
 def _native_field_factories(constructors):
     from yadinassi.collections.structures import BSLFixedStructure
+    from yadinassi.collections.maps import BSLFixedMap
+    from yadinassi.types.values import BSLFixedArray
     from yadinassi.collections.value_tables import BSLValueTable
     from yadinassi.formats.json.json_dates import BSLJSONSerializerSettings
     from yadinassi.formats.json.json_processing import BSLJSONWriterSettings
@@ -323,6 +325,7 @@ def _native_field_factories(constructors):
         BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
     )
     from yadinassi.execution.direct.python_direct_fixed import SINGLE_ARGUMENT_CONSTRUCTORS
+    from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap
 
     # These detached types already implement dot access in their string
     # subscription. Immutable properties keep the old early write rejection.
@@ -330,7 +333,7 @@ def _native_field_factories(constructors):
     from yadinassi.db.query.queries import BSLQuery
 
     _READ = (
-        BSLFile, BSLTypeDescription, BSLFixedStructure, BSLJSONWriterSettings,
+        BSLFile, BSLTypeDescription, BSLJSONWriterSettings,
         BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
     )
     _WRITE = (BSLHTTPRequest, BSLJSONSerializerSettings)
@@ -339,8 +342,15 @@ def _native_field_factories(constructors):
     for name, factory in constructors.items():
         if any(factory is cls for cls in _WRITE):
             result[name] = 'field'
-        elif any(factory is cls for cls in _READ) or factory is SINGLE_ARGUMENT_CONSTRUCTORS.get(BSLFixedStructure):
+        elif any(factory is cls for cls in _READ):
             result[name] = 'read'
+        elif factory is BSLFixedStructure:
+            result[name] = 'fixed_structure'
+        elif factory is BSLFixedArray or factory is SINGLE_ARGUMENT_CONSTRUCTORS.get(BSLFixedArray):
+            result[name] = 'fixed_array'
+        elif (factory is BSLFixedMap or factory is PlainFixedMap
+              or factory is SINGLE_ARGUMENT_CONSTRUCTORS.get(BSLFixedMap)):
+            result[name] = 'fixed_map'
         elif factory is BSLValueTable:
             result[name] = 'table'
         elif factory is BSLValueList:
@@ -356,6 +366,7 @@ def _field_name(node):
 
 class _NativeFields(p.NodeTransformer):
     def __init__(self, constructors):
+        self.constructors = constructors
         self.factories = _native_field_factories(constructors)
         self.bound = {}
 
@@ -390,7 +401,7 @@ class _NativeFields(p.NodeTransformer):
         capability = self.capability(receiver)
         if capability in ('structure', 'field', 'row', 'item'):
             return receiver
-        if capability in ('read', 'table', 'query_selection') and not node.keywords:
+        if capability in ('read', 'table', 'query_selection', 'fixed_structure') and not node.keywords:
             return receiver
         return None
 
@@ -415,6 +426,12 @@ class _NativeFields(p.NodeTransformer):
 
     def visit_Call(self, node):
         self.generic_visit(node)
+        if _field_name(node.func) == '_freeze_map':
+            from .direct_constructor_lowering import native_snapshot
+            snapshot = native_snapshot(node, self.capability, self.constructors)
+            if snapshot is not None:
+                self.factories[snapshot.func.id] = 'fixed_map'
+                return snapshot
         receiver = self.field_receiver(node)
         if receiver is not None:
             return receiver
@@ -425,7 +442,8 @@ class _NativeFields(p.NodeTransformer):
                 # (Columns/Indexes), not its positional row protocol.
                 # The same source brackets must not expose those fields.
                 return p.copy_location(call(attr(node.args[1], 'get'), node.args[2]), node)
-            if receiver not in ('array', 'map', 'structure', 'list'):
+            if receiver not in ('array', 'map', 'structure', 'list',
+                                'fixed_array', 'fixed_map', 'fixed_structure'):
                 self.bound.clear()
                 return node
             subscript = p.Subscript(value=node.args[1], slice=node.args[2], ctx=p.Load())

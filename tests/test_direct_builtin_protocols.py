@@ -8,6 +8,32 @@ from yadinassi.syntax.parser import parse
 
 
 class NativeBuiltinProtocolsTests(unittest.TestCase):
+    def test_fixed_map_class_keeps_snapshot_and_boolean_numeric_keys(self):
+        from yadinassi.collections.maps import BSLFixedMap, BSLMap
+        from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap
+
+        with closing(Interpreter()) as vm:
+            incoming = BSLMap()
+            incoming.insert(True, -1)
+            incoming.insert(1, -2)
+            vm.variables['incoming'] = incoming
+            plan = vm.prepare('''
+                M=New Map; M.Insert(True,11); M.Insert(1,12);
+                M.Insert(False,13); M.Insert(0,14); F=New FixedMap(M);
+                M.Insert(True,91); M.Insert(0,94);
+                K1=F[True]; K2=F[1]; K3=F[False]; K4=F[0];
+                C=New FixedMap(Incoming);
+            ''')
+            source = plan._plan.generated_source
+            self.assertIn('f = _New_PlainFixedMap(m)', source)
+            self.assertIn('c = _freeze_map(incoming)', source)
+            vm.execute_prepared(plan)
+            self.assertIs(type(vm.variables['f']), PlainFixedMap)
+            self.assertIs(type(vm.variables['c']), BSLFixedMap)
+            self.assertEqual(tuple(vm.variables[k] for k in ('k1','k2','k3','k4')), (11,12,13,14))
+            incoming.insert(True, 9)
+            self.assertEqual((vm.variables['c'].get(True), vm.variables['c'].get(1)), (-1,-2))
+
     def test_detached_classes_do_not_require_a_fetch_on_every_new(self):
         code = 'W = New JSONWriter; N = New NumberQualifiers(8,2);'
         with closing(Interpreter()) as vm, closing(Interpreter(allow_extensions=True)) as extended:
@@ -99,3 +125,29 @@ class NativeBuiltinProtocolsTests(unittest.TestCase):
                           plan._plan.generated_source)
             vm.execute_prepared(plan)
             self.assertEqual([notice.text for notice in published], ['host'])
+
+    def test_memory_stream_calls_class_with_zip_owner_as_argument(self):
+        from yadinassi.streams.binary_streams import BSLMemoryStream
+        from yadinassi.execution.direct import python_direct_zip_reader as zip_reader
+
+        with closing(Interpreter()) as vm:
+            plan = vm.prepare('S=New MemoryStream; Buffer=New BinaryDataBuffer(2); T=New MemoryStream(Buffer);')
+            generated = plan._plan.generated_source
+            self.assertIn('s = _New_BSLMemoryStream(_zip_owner=_MemoryStreamOwner(_C))', generated)
+            self.assertIn('t = _New_BSLMemoryStream(buffer)', generated)
+            self.assertNotIn('bind_registered_constructor', generated)
+            vm.execute_prepared(plan)
+            self.assertIs(type(vm.variables['s']), BSLMemoryStream)
+            self.assertIs(type(vm.variables['t']), BSLMemoryStream)
+            self.assertIs(zip_reader._entry(zip_reader._STREAMS, vm.variables['s'])[1](), vm)
+            self.assertIsNone(zip_reader._entry(zip_reader._STREAMS, vm.variables['t']))
+
+    def test_static_fixed_collection_reads_use_each_object_protocol(self):
+        with closing(Interpreter()) as vm:
+            plan = vm.prepare('A=New Array; A.Add(4); F=New FixedArray(A); X=F[0]; '
+                              'M=New Map; M.Insert("key", 5); G=New FixedMap(M); Y=G["key"]; '
+                              'S=New FixedStructure("Value",6); Z=S.Value; W=S["Value"];')
+            for expression in ("x = f[0]", "y = g['key']", "z = s['Value']", "w = s['Value']"):
+                self.assertIn(expression, plan._plan.generated_source)
+            vm.execute_prepared(plan)
+            self.assertEqual(tuple(vm.variables[k] for k in ('x', 'y', 'z', 'w')), (4, 5, 6, 6))

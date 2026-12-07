@@ -339,7 +339,7 @@ class BSLStream(_FileMethods):
 
 
 class BSLMemoryStream(BSLStream):
-    def __init__(self, source=None):
+    def __init__(self, source=None, *, _zip_owner=None):
         self._closed = self._readonly = False
         if type(source) is BSLBinaryDataBuffer:
             self._state = _State(source._view)
@@ -348,6 +348,9 @@ class BSLMemoryStream(BSLStream):
         else:
             if source is not None: _number(source)
             self._state = _State()
+        if _zip_owner is not None:
+            from yadinassi.execution.direct.python_direct_zip_reader import remember_memory_stream
+            remember_memory_stream(self, _zip_owner)
     def get_readonly_stream(self):
         self._readable()
         result = BSLStream.__new__(BSLStream)

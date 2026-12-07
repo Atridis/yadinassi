@@ -136,6 +136,12 @@ def lower(self, x, want_value):
                     self.constructor_bindings['_New_BSLTempTablesManager'] = BSLTempTablesManager
                     return call('_New_BSLTempTablesManager',
                                 attr(attr(attr(context, 'vm'), '_catalogs'), '_metadata'))
+                from yadinassi.streams.binary_streams import BSLMemoryStream
+                if expected is BSLMemoryStream and not x.arguments:
+                    from yadinassi.execution.direct.python_direct_zip_reader import memory_stream_owner
+                    self.constructor_bindings['_New_BSLMemoryStream'] = BSLMemoryStream
+                    self.constructor_bindings['_MemoryStreamOwner'] = memory_stream_owner
+                    return call('_New_BSLMemoryStream', _zip_owner=call('_MemoryStreamOwner', context))
                 target = literal(None)
                 if expected is not None:
                     symbol = '_Constructor_' + expected.__name__
@@ -172,6 +178,17 @@ def _emit_class(emit, arguments, omitted, factory, constructor_operation):
     emit.constructor_bindings[target] = constructor
     return call(target, *(literal(None) if index in omitted else emit.expr(arg)
                           for index, arg in enumerate(arguments)))
+
+
+def native_snapshot(node, capability, constructors):
+    """An exact plain Map already has its own immutable Python class."""
+    if (type(node.func) is p.Name and node.func.id == '_freeze_map'
+            and len(node.args) == 1 and capability(node.args[0]) == 'map'):
+        from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap
+        target = '_New_PlainFixedMap'
+        constructors[target] = PlainFixedMap
+        return p.copy_location(call(target, node.args[0]), node)
+    return None
 
 
 def _owns_detached_class(factory, count):
