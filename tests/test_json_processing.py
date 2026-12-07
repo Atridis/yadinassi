@@ -269,6 +269,23 @@ class JSONFamilyTests(unittest.TestCase):
                      's=New JSONWriterSettings(JSONLineBreak.None);s.NewLines=JSONLineBreak.Auto'):
             with self.subTest(code=code), self.assertRaises(BSLError): self.vm.execute(code)
 
+    def test_streaming_primitives_do_not_start_the_collection_encoder(self):
+        writer = BSLJSONWriter()
+        writer.set_string(BSLJSONWriterSettings(BSLJSONLineBreak.NONE))
+        writer.write_start_array()
+        with patch('yadinassi.formats.json.json_processing.encode_json_events',
+                   side_effect=AssertionError('unexpected collection encoder')):
+            for value in (None, False, True, 'ёж\u2028\u2029"\\', 4, D('1.250')):
+                writer.write_value(value)
+            writer.write_value(D('1.25E+9'), True)
+            with self.assertRaises(ValueError):
+                writer.write_value(D('Infinity'))
+            with patch('yadinassi.formats.json.json_processing.MAX_TEXT', 100):
+                with self.assertRaises(ValueError):
+                    writer.write_value(D('1E+150'), True)
+            writer.write_end_array()
+        self.assertEqual(writer.close(), '[null,false,true,"ёж\\u2028\\u2029\\"\\\\",4,1.250,1.25E9]')
+
     def test_bad_writer_sequences_and_reuse(self):
         w = BSLJSONWriter()
         with self.assertRaises(ValueError): w.write_value(D(1))

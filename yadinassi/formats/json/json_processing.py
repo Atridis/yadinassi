@@ -398,8 +398,27 @@ def _quote(value):
 
 _SKIP_JSON_PROPERTY = object()
 _JSON_COLLECTIONS = (BSLArray, BSLFixedArray, BSLStructure, BSLFixedStructure, BSLMap, BSLFixedMap, _DirectStructure, PlainFixedMap)
-_JSON_SCALARS = (type(None), bool, str, int, Decimal, BSLDate)
+_JSON_PRIMITIVES = (type(None), bool, str, int, Decimal)
+_JSON_SCALARS = (*_JSON_PRIMITIVES, BSLDate)
 _JSON_TYPES = frozenset(map(id, (*_JSON_SCALARS, *_JSON_COLLECTIONS, PlainArray, PlainMap, list)))
+
+
+def _encode_primitive(value, kind):
+    if value is None:
+        return "null"
+    if kind is bool:
+        return "true" if value else "false"
+    if kind is str:
+        return _quote(value)
+    if kind is int:
+        if value.bit_length() > 4 * 4096:
+            raise ValueError("JSON: превышен предел числа Yadinassi")
+        value = Decimal(value)
+    if not value.is_finite():
+        raise ValueError("JSON: ожидается конечное число")
+    if abs(value.adjusted()) > 4096 or len(value.as_tuple().digits) > 4096:
+        raise ValueError("JSON: превышен предел числа Yadinassi")
+    return format(value, "f")
 
 
 def encode_json_events(value, settings=None, *, has_converter=False):
@@ -441,20 +460,9 @@ def encode_json_events(value, settings=None, *, has_converter=False):
             # One replacement only; never recursively call a handler on its own
             # unsupported result. Nested unsupported children still get handlers.
             return (yield from encode(item, depth, name, may_convert=False, can_cancel=can_cancel))
-        if item is None: return account("null")
-        if kind is bool: return account("true" if item else "false")
-        if kind is str: return account(_quote(item))
+        if kind in _JSON_PRIMITIVES:
+            return account(_encode_primitive(item, kind))
         if kind is BSLDate: return account(_quote(write_json_date(item, date_format, date_variant)))
-        if kind is int:
-            if item.bit_length() > 4 * 4096:
-                raise ValueError("JSON: превышен предел числа Yadinassi")
-            item, kind = Decimal(item), Decimal
-        if kind is Decimal:
-            if not item.is_finite():
-                raise ValueError("JSON: ожидается конечное число")
-            if abs(item.adjusted()) > 4096 or len(item.as_tuple().digits) > 4096:
-                raise ValueError("JSON: превышен предел числа Yadinassi")
-            return account(format(item, "f"))
         if id(item) in seen:
             raise ValueError("JSON: циклическая коллекция")
         seen.add(id(item))
@@ -719,12 +727,15 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
     def write_end_array(self): self._end("array")
 
     def write_value(self, value, use_format_with_exponent=False):
-        if type(value) not in (type(None), bool, str, int, Decimal):
+        kind = type(value)
+        if kind not in _JSON_PRIMITIVES:
             raise TypeError("ЗаписатьЗначение: ожидается примитивное значение JSON")
         if type(use_format_with_exponent) is not bool:
             raise TypeError("ЗаписатьЗначение: ожидается Булево")
-        encoded = _encode(value)
-        if type(value) in (int, Decimal) and use_format_with_exponent:
+        encoded = _encode_primitive(value, kind)
+        if use_format_with_exponent and kind in (int, Decimal):
+            if len(encoded) > MAX_TEXT:
+                raise ValueError("JSON: превышен предел ресурсов Yadinassi")
             encoded = format(Decimal(value), "E").replace("E+", "E")
         self._write_encoded(encoded)
 
