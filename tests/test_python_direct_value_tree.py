@@ -337,7 +337,12 @@ class DirectValueTreeTests(unittest.TestCase):
         self.assertEqual(events,[]);self.assertEqual(len(tree.rows.items),1)
 
     def test_class_and_base_descriptors_denied_before_getter(self):
+        import gc
+
         vm=self.vm();self.setup_tree(vm);events=[]
+        # Else unrelated BSL resource finalizers may run under the temporary
+        # base-class descriptor below and contaminate this receiver probe.
+        gc.collect()
         def getter(value):events.append('getter');return None
         for cls,name in ((trees.BSLValueTree,'columns'),(BSLObject,'__getattribute__')):
             with self.subTest(cls=cls),patch.object(cls,name,property(getter),create=True):

@@ -78,6 +78,25 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         self.assertEqual(vm.execute('D.GetText()'), '')
         self.assertEqual(vm.execute('H.ResourceAddress'), '/somewhere')
 
+    def test_standalone_value_tree_constructs_the_same_live_model(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('''
+            T = New ValueTree;
+            R = T.Rows.Add();
+            T.Columns.Add("Name");
+            R.Name = "root";
+            A = Новый ДеревоЗначений;
+            Result = T.Rows.Get(0).Name;
+        ''')
+        generated = plan._plan.generated_source
+        self.assertNotIn('resolve_service', generated)
+        self.assertIn('t = _new_value_tree()', generated)
+        self.assertIn('a = _new_value_tree()', generated)
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['result'], 'root')
+        self.assertEqual(vm.execute('A.Rows.Count()'), 0)
+
     def test_real_boundaries_keep_their_own_paths(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
