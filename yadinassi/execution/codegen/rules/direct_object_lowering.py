@@ -309,3 +309,161 @@ def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
 
 
 HELPERS = {'_BindErrorCategoryQuery': _CategoryQuery, '_ErrorSnapshotType': BSLErrorInfo}
+
+
+def _native_field_factories(constructors):
+    from yadinassi.collections.structures import BSLFixedStructure
+    from yadinassi.collections.value_tables import BSLValueTable
+    from yadinassi.formats.json.json_dates import BSLJSONSerializerSettings
+    from yadinassi.formats.json.json_processing import BSLJSONWriterSettings
+    from yadinassi.http.http_client import BSLHTTPRequest
+    from yadinassi.streams.file_io import BSLFile
+    from yadinassi.types.type_descriptions import BSLTypeDescription
+    from yadinassi.types.type_qualifiers import (
+        BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
+    )
+    from yadinassi.execution.direct.python_direct_fixed import SINGLE_ARGUMENT_CONSTRUCTORS
+
+    # These detached types already implement dot access in their string
+    # subscription. Immutable properties keep the old early write rejection.
+    _READ = (
+        BSLFile, BSLValueTable, BSLTypeDescription, BSLFixedStructure,
+        BSLJSONWriterSettings, BSLBinaryDataQualifiers,
+        BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
+    )
+    _WRITE = (BSLHTTPRequest, BSLJSONSerializerSettings)
+    result = {'_Structure': True}
+    for name, factory in constructors.items():
+        if any(factory is cls for cls in _WRITE):
+            result[name] = True
+        if (any(factory is cls for cls in _READ)
+                or factory is SINGLE_ARGUMENT_CONSTRUCTORS.get(BSLFixedStructure)):
+            result[name] = False
+    return result
+
+
+def _field_name(node):
+    return node.id if type(node) is p.Name else None
+
+
+class _NativeFields(p.NodeTransformer):
+    def __init__(self, constructors):
+        self.factories = _native_field_factories(constructors)
+        self.bound = {}
+
+    def capability(self, node):
+        if type(node) is p.Call:
+            return self.factories.get(_field_name(node.func))
+        return self.bound.get(_field_name(node))
+
+    def field_receiver(self, node):
+        if _field_name(node.func) != '_PropertyReceiver':
+            return None
+        receiver = node.args[1]
+        capability = self.capability(receiver)
+        if capability is not None and (capability or not node.keywords):
+            return receiver
+        return None
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        receiver = self.field_receiver(node)
+        if receiver is not None:
+            return receiver
+        if _field_name(node.func) not in self.factories:
+            self.bound.clear()
+        return node
+
+    def visit_Assign(self, node):
+        node.value = self.visit(node.value)
+        capability = self.capability(node.value)
+        for target in node.targets:
+            self.visit(target)
+            for leaf in p.walk(target):
+                if type(leaf) is p.Name and isinstance(leaf.ctx, p.Store):
+                    self.bound.pop(leaf.id, None)
+        if len(node.targets) == 1 and capability is not None:
+            name = _field_name(node.targets[0])
+            if name is not None:
+                self.bound[name] = capability
+        return node
+
+    def visit_If(self, node):
+        node.test = self.visit(node.test)
+        entry = self.bound.copy()
+        node.body = self.block(node.body)
+        completed = self.bound
+        self.bound = entry
+        node.orelse = self.block(node.orelse)
+        self.bound = {name: capability for name, capability in completed.items()
+                      if self.bound.get(name) is capability}
+        return node
+
+    def visit_While(self, node):
+        parts = tuple(p.walk(node))
+        for child in parts:
+            if type(child) is p.Name and isinstance(child.ctx, p.Store):
+                self.bound.pop(child.id, None)
+        if any(type(child) is p.Call and _field_name(child.func) not in self.factories
+               and self.field_receiver(child) is None for child in parts):
+            self.bound.clear()
+        survivors = self.bound.copy()
+        node.test = self.visit(node.test)
+        node.body = self.block(node.body)
+        self.bound = survivors  # A loop may not enter, or may break before a store.
+        node.orelse = self.block(node.orelse)
+        return node
+
+    def visit_For(self, node):
+        # Iteration may obtain values through a dynamic iterator.
+        self.bound.clear()
+        node.iter = self.visit(node.iter)
+        node.body = self.block(node.body)
+        self.bound.clear()
+        node.orelse = self.block(node.orelse)
+        self.bound.clear()
+        return node
+
+    def visit_Try(self, node):
+        self.bound.clear()
+        for block in (node.body, *(h.body for h in node.handlers), node.orelse, node.finalbody):
+            block[:] = self.block(block)
+            self.bound.clear()
+        return node
+
+    def visit_FunctionDef(self, node):
+        outer, self.bound = self.bound, {}
+        node.body = self.block(node.body)
+        self.bound = outer
+        return node
+
+    def visit_NamedExpr(self, node):
+        node.value = self.visit(node.value)
+        self.bound.pop(_field_name(node.target), None)
+        return node
+
+    def block(self, statements):
+        result = []
+        for statement in statements:
+            field_write = (type(statement) is p.Assign and len(statement.targets) == 1
+                           and type(statement.value) is p.Call
+                           and bool(statement.value.keywords)
+                           and self.field_receiver(statement.value) is not None)
+            statement = self.visit(statement)
+            if field_write:
+                statement.bsl_native_field_capture = True
+            if (result and getattr(result[-1], 'bsl_native_field_capture', False)
+                    and type(statement) is p.Assign and len(statement.targets) == 1
+                    and type(statement.targets[0]) is p.Subscript
+                    and type(statement.value) in (p.Name, p.Constant)):
+                capture = result[-1]
+                target = statement.targets[0]
+                if (type(capture.value) is p.Name and _field_name(target.value) == _field_name(capture.targets[0])):
+                    target.value = capture.value
+                    result.pop()
+            result.append(statement)
+        return result
+
+
+def lower_native_fields(fields, constructors):
+    return _NativeFields(constructors).block(fields)

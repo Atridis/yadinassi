@@ -48,7 +48,8 @@ class DirectSystemNamesTests(unittest.TestCase):
         self.addCleanup(vm.close)
         plan = vm.prepare('Var JSONLineBreak; JSONLineBreak = New Structure("None", 7); JSONLineBreak.None')
         self.assertEqual(vm.execute_prepared(plan), 7)
-        self.assertIn('_PropertyReceiver', plan._plan.generated_source)
+        self.assertIn("return jsonlinebreak['None']", plan._plan.generated_source)
+        self.assertNotIn('_PropertyReceiver', plan._plan.generated_source)
         vm.output = lambda value: self.fail('read-only write evaluated its RHS')
         with self.assertRaises(BSLRuntimeError):
             vm.execute('Function Side() Message("effect"); Return 1; EndFunction '

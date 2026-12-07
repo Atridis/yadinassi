@@ -211,6 +211,7 @@ class Emit:
         self.configuration_dispatch=False
         self.configuration_modules=frozenset()
         self.uses_property_receiver=False
+        self.uses_native_structure=False
 
     def plain_target(self, key):
         slot=self.call_slots.get(key)
@@ -688,6 +689,9 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         slots=p.Tuple(elts=[name(slot,True) for slot in compiler.call_slots.values()],ctx=p.Store())
         body.insert(0,p.Assign(targets=[slots],value=call(
             attr(name('_C'),'plain_callables'),literal(tuple(compiler.call_slots)))))
+    if (compiler.plain_static_names and compiler.uses_property_receiver and not compiler.has_jumps
+            and (compiler.uses_native_structure or compiler.constructor_bindings)):
+        body = direct_object_lowering.lower_native_fields(body, compiler.constructor_bindings)
     entry=p.FunctionDef(name='naked_module',args=arguments(('_S','_K','_C','_Bind')),
                         body=body,decorator_list=[])
     diagnostic_source=parsed_source_lines(nodes,filename) if source_text is None and nodes else source_text

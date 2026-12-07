@@ -37,6 +37,7 @@ def lower(self, x, want_value):
                         *(self.expr(arg) for arg in x.arguments))
         if key in ('structure','структура'):
             if self.omissions(x.arguments):return call('_InvalidOmissions')
+            self.uses_native_structure = True
             return call('_Structure',*(self.expr(arg) for arg in x.arguments))
         if self.direct_constructor_registry is not None:
             from yadinassi.execution.direct.python_direct_services import builtin_binding, static_constructor, static_constructor_operation

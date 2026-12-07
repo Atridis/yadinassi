@@ -66,6 +66,9 @@ class LocalFieldsTests(unittest.TestCase):
                             for n in ast.walk(loop)))
         self.assertNotIn('_context._check', ast.unparse(loop))
         self.assertNotIn('_structure_get_known', generated)
+        self.assertIn("s['Value'] = i", ast.unparse(loop))
+        self.assertIn("r = r + s['Value']", ast.unparse(loop))
+        self.assertNotIn('_PropertyReceiver', generated)
         self.assertNotIn('_context.get_member', generated)
         self.assertNotIn('resolve_set_member', generated)
         self.assertNotIn('_dynamic_depth', generated)
@@ -95,6 +98,57 @@ class LocalFieldsTests(unittest.TestCase):
         vm,plan,source=self.prepare('Child=New Structure("N",3);S=New Structure("Child",Child);Alias=S;Alias.Child.N=Alias.Child.N+2;R=S.Child.N;')
         vm.execute_prepared(plan);self.assertEqual(vm.variables['r'],D(5))
         self.assertNotIn('_context.get_member',source)
+
+    def test_detached_constructors_share_direct_field_access(self):
+        cases = (
+            ('File("file.txt")', 'Name'),
+            ('JSONWriterSettings(, "  ")', 'СимволыОтступа'),
+            ('NumberQualifiers(8, 2)', 'Digits'),
+            ('StringQualifiers(10)', 'Length'),
+            ('BinaryDataQualifiers', 'Length'),
+            ('DateQualifiers', 'DateFractions'),
+            ('TypeDescription("Number")', 'NumberQualifiers'),
+            ('ValueTable', 'Columns'),
+            ('FixedStructure("F",7)', 'f'),
+            ('FixedStructure(New Structure("F",7))', 'F'),
+        )
+        for constructor, field in cases:
+            with self.subTest(constructor=constructor):
+                vm, plan, code = self.prepare(f'S=New {constructor}; R=S.{field};')
+                self.assertNotIn('_PropertyReceiver', code)
+                self.assertIn(f"r = s[{field!r}]", code)
+                vm.execute_prepared(plan)
+                self.assertEqual(vm.variables['r'], vm.variables['s'].get_member(field))
+        for constructor, field, value in (
+            ('HTTPRequest("/old")', 'ResourceAddress', '"/new"'),
+            ('JSONSerializerSettings', 'SerializeArraysAsObjects', 'True'),
+        ):
+            with self.subTest(constructor=constructor):
+                vm, plan, code = self.prepare(f'S=New {constructor}; S.{field}={value}; R=S.{field};')
+                self.assertNotIn('_PropertyReceiver', code)
+                self.assertIn(f"s[{field!r}] =", code)
+                vm.execute_prepared(plan)
+                self.assertEqual(vm.variables['r'], '/new' if constructor.startswith('HTTP') else True)
+
+    def test_field_capture_and_unknown_receivers_keep_separate_semantics(self):
+        vm, plan, code = self.prepare('''
+            Var Bag, Original;
+            Function Change()
+                Bag = New Structure("V", 2);
+                Return 7;
+            EndFunction
+            Bag = New Structure("V", 1);
+            Original = Bag;
+            Bag.V = Change();
+            Result = Original.V * 100 + Bag.V;
+        ''')
+        self.assertIn('= bag\n', code)
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['result'], 702)
+        vm.execute('M = New Map; M.Insert("V", 1);')
+        self.assertEqual(vm.execute('M["V"]'), 1)
+        with self.assertRaisesRegex(Exception, 'Поле объекта не обнаружено'):
+            vm.execute('M.V')
 
     def test_unknown_call_kills_old_facts_but_fresh_structure_recovers(self):
         def configure(vm):
