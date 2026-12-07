@@ -296,14 +296,6 @@ def _concrete_member_call(self, x, c, want_value, omitted, receiver_ast=None):
     else:
         bind_registered = None
     bound = attr(receiver, prefix + method)
-    if self.host_extensions and x.arguments and operation in ('find', 'get', 'insert'):
-        # An embedded Python argument can mutate a ValueTree's row model before
-        # these calls. Normal BSL still invokes the concrete slot directly.
-        embedded = self.temp()
-        binding = call('_BindEmbeddedRowsOperation', name('_C'),
-                       p.NamedExpr(target=name(embedded, True), value=receiver),
-                       literal(operation), literal(want_value))
-        bound = p.BoolOp(op=p.Or(), values=[binding, attr(name(embedded), prefix + method)])
     if bind_registered is not None:
         bound = p.BoolOp(op=p.Or(), values=[bind_registered, bound])
     if property_output:
@@ -448,24 +440,7 @@ class _NativeFields(p.NodeTransformer):
             kind == 'array' and type(key) is p.Constant and type(key.value) is int
         )
 
-    def _collection_method(self, node):
-        bound = node.func
-        if not (self.embedded and type(bound) is p.BoolOp and type(bound.op) is p.Or):
-            return
-        if len(bound.values) != 2:
-            return
-        admission, fallback = bound.values
-        if (_field_name(getattr(admission, 'func', None)) != '_BindEmbeddedRowsOperation'
-                or type(fallback) is not p.Attribute):
-            return
-        receiver = admission.args[1].value
-        if self.capability(receiver) in ('array', 'map', 'structure', 'fixed_array', 'fixed_map', 'fixed_structure'):
-            # These concrete objects cannot be a tree row collection.
-            # Capture the method before evaluating its operands, as Python does.
-            node.func = p.copy_location(attr(receiver, fallback.attr), bound)
-
     def visit_Call(self, node):
-        self._collection_method(node)
         if (self.checked_detached and type(node.func) is p.Call
                 and _field_name(node.func.func) == '_OwnedIndex'
                 and self._detached_index(node.func.args[1], node.args[0])):

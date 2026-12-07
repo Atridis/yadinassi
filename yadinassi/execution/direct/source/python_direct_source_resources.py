@@ -134,16 +134,27 @@ def captured(boundary,function,*,require_value=False,argument_count=None,allow_r
         allow_references=allow_references,validate=validate)
 
 
+def _check_text_registration(boundary, factory):
+    if getattr(boundary,'_verify_context',True):boundary._check()
+    check_factories()
+    if (type(factory) is not HostFunction or factory.function is not BSLTextDocument
+            or any(boundary.vm.types.get(alias) is not factory for alias in CONSTRUCTOR_NAMES)):
+        raise BoundaryViolation('source text constructor binding changed')
+
+
+def admit_text_document(boundary, key):
+    # No operands run between this check and the explicit Python class call.
+    # The tuple is empty: admission is not a factory or a lookup of its target.
+    _check_text_registration(boundary, boundary.vm.types.get(key))
+    return ()
+
+
 def resolve_constructor(boundary,name,*,require_value=False,argument_count=None,allow_references=False,**unused):
     key=name[4:] if name.startswith('new:') else name
     if key not in CONSTRUCTOR_NAMES:raise ValueError('source resource constructor unavailable')
     factory=boundary.vm.types.get(key)
     def validate():
-        if getattr(boundary,'_verify_context',True):boundary._check()
-        check_factories()
-        if (type(factory) is not HostFunction or factory.function is not BSLTextDocument
-                or any(boundary.vm.types.get(alias) is not factory for alias in CONSTRUCTOR_NAMES)):
-            raise BoundaryViolation('source text constructor binding changed')
+        _check_text_registration(boundary, factory)
     validate()
     if argument_count is not None and argument_count!=0:raise TypeError('TextDocument constructor takes no arguments')
     def create(*values):

@@ -104,6 +104,18 @@ D.AddLine("b"); R=Saved(); N=D.LineCount(); E=New("ТекстовыйДокум�
         with self.assertRaises(BoundaryViolation):vm.execute_prepared(prepared)
         self.assertEqual(calls,[])
 
+    def test_static_constructor_uses_class_even_with_registered_callback(self):
+        from contextlib import closing
+
+        for spelling in ('TextDocument','ТекстовыйДокумент'):
+            with self.subTest(spelling=spelling), closing(Interpreter(allow_extensions=True)) as vm:
+                vm.register_function('Unused',lambda:None)
+                plan=vm.prepare('D=New '+spelling+';')
+                self.assertIn('_New_BSLTextDocument(',plan._plan.generated_source)
+                self.assertNotIn('.resolve_service(',plan._plan.generated_source)
+                vm.execute_prepared(plan)
+                self.assertIs(type(vm.variables['d']),BSLTextDocument)
+
     def test_server_local_resource_no_cross_context_transport(self):
         vm=Interpreter();vm.execute('''&AtServer
 Function S() D=New TextDocument;D.SetText("server");Return D.GetText();EndFunction

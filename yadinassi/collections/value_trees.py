@@ -802,6 +802,31 @@ class BSLValueTreeRow(BSLObject):
             "level": self.level, "уровень": self.level})
 
 
+from yadinassi.execution.codegen.native_targets import current_embedded_resource_boundary
+
+
+class _RowMethod:
+    """Only this object exposes the boundary for embedded row operations."""
+
+    __slots__ = ('operation', 'method', 'require_value')
+
+    def __init__(self, operation, method, require_value):
+        self.operation = operation
+        self.method = method
+        self.require_value = require_value
+
+    def __get__(self, receiver, cls=None):
+        if receiver is None:
+            return self.method
+        boundary = current_embedded_resource_boundary()
+        if boundary is not None:
+            from yadinassi.execution.direct.python_direct_value_tree import bind_embedded_rows_operation
+            bound = bind_embedded_rows_operation(boundary, receiver, self.operation, self.require_value)
+            if bound is not None:
+                return bound
+        return self.method.__get__(receiver, cls)
+
+
 class BSLValueTreeRowCollection(BSLObject):
     __slotnames__ = []
     def __init__(self, tree, parent=None):
@@ -942,7 +967,9 @@ class BSLValueTreeRowCollection(BSLObject):
         return row
 
     _bsl_value_count = _bsl_proc_count = count
-    get_index = _bsl_value_get = _bsl_proc_get = get
+    get_index = get
+    _bsl_value_get = _RowMethod('get', get, True)
+    _bsl_proc_get = _RowMethod('get', get, False)
 
     def set_index(self, index, value):
         raise ValueError("Строки дерева недоступны для замены")
@@ -974,7 +1001,8 @@ class BSLValueTreeRowCollection(BSLObject):
         self.items.insert(position, row)
         return row
 
-    _bsl_value_insert = _bsl_proc_insert = insert
+    _bsl_value_insert = _RowMethod('insert', insert, True)
+    _bsl_proc_insert = _RowMethod('insert', insert, False)
 
     def move(self, row, offset):
         """Reorder this receiver only; validate everything before the single move."""
@@ -1052,10 +1080,11 @@ class BSLValueTreeRowCollection(BSLObject):
         """First scalar match in row-major, optionally depth-first hierarchy order."""
         return self._find(value, columns, recursive)
 
-    def _bsl_value_find(self, value, columns="", recursive=False):
+    def _direct_find(self, value, columns="", recursive=False):
         return self._find(value, columns, recursive, direct=True)
 
-    _bsl_proc_find = _bsl_value_find
+    _bsl_value_find = _RowMethod('find', _direct_find, True)
+    _bsl_proc_find = _RowMethod('find', _direct_find, False)
 
     def _find(self, value, columns="", recursive=False, *, admit=None, direct=False):
         self._live()

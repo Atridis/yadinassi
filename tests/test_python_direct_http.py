@@ -9,7 +9,7 @@ from unittest.mock import patch
 from yadinassi import Interpreter
 from yadinassi.types.errors import BSLRuntimeError
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
-from yadinassi.http.http_client import BSLHTTPRequest, _headers
+from yadinassi.http.http_client import BSLHTTPConnection, BSLHTTPRequest, _headers
 from yadinassi.execution.codegen.direct_collections import _TypedMap
 from yadinassi.execution.direct.python_direct_plain_map import PlainMap
 
@@ -108,11 +108,42 @@ class DirectHTTPTests(unittest.TestCase):
         enabled=gc.isenabled();gc.disable()
         try:
             with patch.object(BoundaryContext,'resolve_callable',capture):
-                vm=Interpreter();vm.execute('C=New HTTPConnection("127.0.0.1",8080,,,,10);')
-            self.assertTrue(references)
-            self.assertTrue(all(ref() is None for ref in references))
+                vm=Interpreter()
+                self.addCleanup(vm.close)
+                prepared=vm.prepare('C=New HTTPConnection("127.0.0.1",8080,,,,10);')
+                vm.execute_prepared(prepared)
+            self.assertIs(type(vm.variables['c']), BSLHTTPConnection)
+            self.assertEqual(vm.variables['c']._timeout, 10)
+            self.assertIn('_New_BSLHTTPConnection(', prepared._plan.generated_source)
+            self.assertEqual(references, [])
         finally:
             if enabled:gc.enable()
+
+    def test_direct_connection_keeps_proxy_and_tls_owner_boundary(self):
+        from yadinassi.http.http_security import BSLInternetProxy, BSLOpenSSLSecureConnection
+
+        owner=Interpreter(allow_extensions=True)
+        consumer=Interpreter(allow_extensions=True)
+        self.addCleanup(owner.close)
+        self.addCleanup(consumer.close)
+        owner.execute('P=New InternetProxy; A=New OSCertificationAuthorityCertificates; '
+                      'S=New OpenSSLSecureConnection(,A);')
+        source='R=New HTTPConnection("127.0.0.1",8080,,,P,10,S);'
+        plan=owner.prepare(source)
+        self.assertIn('_New_BSLHTTPConnection(',plan._plan.generated_source)
+        owner.execute_prepared(plan)
+        self.assertIs(owner.variables['r']._proxy,owner.variables['p'])
+        self.assertIs(owner.variables['r']._secure,owner.variables['s'])
+
+        for key, kind in (('p',BSLInternetProxy),('s',BSLOpenSSLSecureConnection)):
+            with self.subTest(key=key):
+                value=owner.variables[key]
+                self.assertIs(type(value),kind)
+                consumer.variables.update(p=None,s=None)
+                consumer.variables[key]=value
+                with self.assertRaises(BoundaryViolation):
+                    consumer.execute(source)
+                self.assertNotIn('r',consumer.variables)
 
     def test_original_owned_loopback_native40_without_vm(self):
         from native_1c_http_route import replay,SOURCE

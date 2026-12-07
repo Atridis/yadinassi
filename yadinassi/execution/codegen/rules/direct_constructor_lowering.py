@@ -65,17 +65,20 @@ def lower(self, x, want_value):
         factory = static_constructor(key, len(x.arguments), has_omissions=bool(omitted),
                                      source_scope=self.source_dispatch)
         registry = self.direct_constructor_registry
+        from yadinassi.streams.text_documents import BSLTextDocument
+        if factory is BSLTextDocument and (self.host_extensions or self.source_dispatch):
+            from yadinassi.execution.direct.source.python_direct_source_resources import admit_text_document
+            target = '_New_BSLTextDocument'
+            self.constructor_bindings[target] = factory
+            self.constructor_bindings['_AdmitTextDocument'] = admit_text_document
+            return call(target, p.Starred(value=call('_AdmitTextDocument', name('_C'), literal(key)), ctx=p.Load()))
         if factory is not None and registry is not None:
             if self.host_extensions:
                 # Explicit Python callbacks can mutate a constructor entry
                 # before or during argument evaluation; their admission is
                 # different from an ordinary, closed BSL module.
-                from yadinassi.streams.text_documents import BSLTextDocument
                 registered = registry.get(key)
-                # TextDocument's Python-facing class/helper/alias mutation
-                # contract is exercised by test_factory_class_helper_storage_and_alias_tampering_no_hooks.
-                direct = (factory is not BSLTextDocument
-                          and not self.python_functions and not self.embedded_factory_methods
+                direct = (not self.python_functions and not self.embedded_factory_methods
                           and not self.import_roots and type(registered) is HostFunction
                           and registered.function is factory)
             else:
@@ -83,6 +86,10 @@ def lower(self, x, want_value):
                 direct = builtin_binding(registry.get(key), binding) and binding[1] is factory
             if direct:
                 return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
+        if registry is not None and key in ('httpconnection', 'httpсоединение'):
+            result = _static_http_connection(self, x, key, omitted)
+            if result is not None:
+                return result
         if registry is not None and not omitted:
             archive = _static_zip_class(self, x, key)
             if archive is not None:
@@ -271,6 +278,19 @@ def _static_zip_class(emit, node, alias):
         return None
     return _resource_class(emit, node, alias, factory, options, (),
                            '_direct_zip_context', '_ZIPContext', zip_reader.prepare_archive_context)
+
+
+def _static_http_connection(emit, node, alias, omitted):
+    from yadinassi.execution.direct.python_direct_http_security import ConnectionOptions
+    from yadinassi.http.http_client import BSLHTTPConnection
+    options = ('host', 'port', 'user', 'password', 'proxy', 'timeout',
+               'secure_connection', 'use_os_authentication')
+    if not 1 <= len(node.arguments) <= len(options):
+        return None
+    if 0 in omitted:
+        return call('_InvalidOmissions')
+    return _resource_class(emit, node, alias, BSLHTTPConnection, options, omitted,
+                           '_connection_options', '_HTTPConnectionOptions', ConnectionOptions)
 
 
 def _static_http_settings_class(emit, node, alias, omitted):

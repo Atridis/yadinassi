@@ -147,10 +147,36 @@ def direct_proxy_method(value, name, returns_value):
     return resolve(boundary, value, name, require_value=returns_value)
 
 
-def check_connection_options(boundary, values):
-    for index, kind in ((4, _PROXY), (6, _TLS)):
-        if index < len(values) and type(values[index]) is kind:
-            _owned(values[index], _standalone(boundary))
+class ConnectionOptions:
+    """An authority witness for an HTTP connection, not its constructor."""
+    __slots__ = ('boundary', 'registry', 'alias', 'entry', 'cls')
+
+    def __init__(self, boundary, alias, cls):
+        registry = boundary.vm.types
+        entry = registry.get(alias)
+        if not boundary.vm.allow_extensions:
+            boundary._check_builtin_registry_entry(registry, boundary.vm._builtin_types, alias)
+        if type(entry) is not HostFunction or entry.function is not cls:
+            raise BoundaryViolation('HTTP connection requires canonical registration')
+        boundary._validate_host_function(entry, require_value=True)
+        self.boundary, self.registry, self.alias, self.entry, self.cls = boundary, registry, alias, entry, cls
+
+    def check(self, proxy, tls):
+        boundary = self.boundary
+        if boundary.vm.allow_extensions:
+            boundary._check_effect()
+        boundary._before('call_value', self.entry.name.casefold())
+        if (boundary.vm.types is not self.registry or self.registry.get(self.alias) is not self.entry
+                or self.entry.function is not self.cls):
+            raise BoundaryViolation('HTTP connection constructor changed during argument evaluation')
+        check_connection_settings(boundary, proxy, tls)
+
+
+def check_connection_settings(boundary, proxy, tls):
+    if type(proxy) is _PROXY:
+        _owned(proxy, _standalone(boundary))
+    if type(tls) is _TLS:
+        _owned(tls, _standalone(boundary))
 
 
 def resolve(boundary, value, name, *, require_value=False, omitted=()):

@@ -443,17 +443,25 @@ class EmbeddedCollectionMethodsProtocolTests(unittest.TestCase):
 
         with closing(Interpreter(allow_extensions=True)) as vm:
             tree,row=DirectValueTreeTests().setup_tree(vm)
+            lookups = []
+            class ForeignRows(list):
+                def __getitem__(self, index):
+                    lookups.append(index)
+                    return super().__getitem__(index)
+
             vm.register_function('Swap', lambda: vm.variables.__setitem__('a',tree.rows))
-            def break_member():
-                tree._all_rows.pop(row)
+            def replace_storage():
+                tree.rows.items = ForeignRows([row])
                 return 0
-            vm.register_function('Position',break_member)
+            vm.register_function('Position',replace_storage)
             bsl = 'A=New Array; A.Add(8); Before=A.Get(0); Swap(); After=A.Get(Position());'
             plan=vm.prepare(bsl)
             src=plan._plan.generated_source
             self.assertIn('before = a._bsl_value_get(0)', src)
-            self.assertIn('_BindEmbeddedRowsOperation', src)
+            self.assertIn('after = a._bsl_value_get(', src)
+            self.assertNotIn('_BindEmbeddedRowsOperation', src)
             with self.assertRaises(BoundaryViolation):
                 vm.execute_prepared(plan)
             self.assertEqual(vm.variables['before'],8)
             self.assertNotIn('after',vm.variables)
+            self.assertEqual(lookups, [])

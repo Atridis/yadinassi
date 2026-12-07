@@ -654,7 +654,7 @@ class ServicesBoundary:
                         or values and self.vm.allow_extensions and self.vm.types.get(alias) is not factory):
                     raise BoundaryViolation('canonical constructor changed during argument evaluation')
                 if expected is BSLHTTPConnection and len(values) > 4:
-                    http_security.check_connection_options(self, values)
+                    http_security.check_connection_settings(self, values[4], values[6] if len(values) > 6 else None)
                 try:return original(*values)
                 finally:
                     if external:self._check_effect()

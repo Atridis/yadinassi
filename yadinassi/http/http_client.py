@@ -408,7 +408,9 @@ class _Connection(http.client.HTTPConnection):
 
 class BSLHTTPConnection(_FileMethods):
     def __init__(self, host, port=None, user=None, password=None, proxy=None,
-                 timeout=None, secure_connection=None, use_os_authentication=None):
+                 timeout=None, secure_connection=None, use_os_authentication=None, *, _connection_options=None):
+        if _connection_options is not None:
+            _connection_options.check(proxy, secure_connection)
         host = server_name(host)
         user, password = credentials(user, password)
         if proxy is not None and type(proxy) is not BSLInternetProxy:

@@ -76,6 +76,17 @@ def current_resource_boundary():
     return boundary if boundary is not None and boundary.vm is owner else None
 
 
+def current_embedded_resource_boundary():
+    scope = _current_scope.get()
+    if scope is None or scope.resource_owner is None or not scope.resource_owner[0].allow_extensions:
+        return None
+    owner = _resource_owner(scope)
+    if owner is None:
+        return None
+    boundary = scope.resource_boundary
+    return boundary if boundary is not None and boundary.vm is owner else None
+
+
 @contextmanager
 def target_context(name: str, *, _resource_owner=None) -> Iterator[_TargetScope]:
     """Temporarily select a target, restoring the caller on every exit path."""
