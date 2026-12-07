@@ -181,7 +181,7 @@ Message(C.Port); Message(C.IsSecure); Message(Tls.СертификатКлиен
         with (mock.patch.object(api.ssl, 'SSLContext') as context,
               mock.patch.object(api, '_open_regular') as open_file,
               mock.patch.object(http, '_Connection') as transport):
-            vm.execute("""
+            plan = vm.prepare("""
                 Ca=New OSCertificationAuthorityCertificates;
                 Tls=New ЗащищенноеСоединениеOpenSSL(,Ca);
                 P=New InternetProxy; P.Set("https","localhost",3128);
@@ -189,6 +189,10 @@ Message(C.Port); Message(C.IsSecure); Message(Tls.СертификатКлиен
                 Returned=Tls.CertificationAuthorityCertificates;
                 Proxy=C.Proxy; Secure=C.SecureConnection;
             """)
+            generated = plan._plan.generated_source
+            for cls in ('BSLOSCertificationAuthorityCertificates', 'BSLOpenSSLSecureConnection', 'BSLInternetProxy'):
+                self.assertIn('_New_' + cls + '(_direct_settings_context=', generated)
+            vm.execute_prepared(plan)
             paths = []
             file_vm = Interpreter(allow_extensions=True)
             self.addCleanup(file_vm.close)

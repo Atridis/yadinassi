@@ -87,6 +87,10 @@ def lower(self, x, want_value):
             archive = _static_zip_class(self, x, key)
             if archive is not None:
                 return archive
+        if registry is not None:
+            settings = _static_http_settings_class(self, x, key, omitted)
+            if settings is not None:
+                return settings
         if self.source_dispatch:
             if key in QUERY_CONSTRUCTOR_NAMES and not omitted:
                 from yadinassi.db.query.source_constant_queries import SourceConstantQuery
@@ -182,17 +186,42 @@ def _static_zip_class(emit, node, alias):
                ('target', 'password', 'comment', 'method', 'level', 'encryption', 'encoding'))
     if len(node.arguments) > len(options):
         return None
+    return _resource_class(emit, node, alias, factory, options, (),
+                           '_direct_zip_context', '_ZIPContext', zip_reader.prepare_archive_context)
+
+
+def _static_http_settings_class(emit, node, alias, omitted):
+    from yadinassi.execution.direct import python_direct_http_security as http
+    factory = http.CONSTRUCTORS.get(alias)
+    if factory is None:
+        return None
+    if factory is http._TLS:
+        options = ('client_certificate', 'certification_authority_certificates')
+        if len(node.arguments) != 2 or tuple(omitted) not in ((), (0,)):
+            return None
+    elif factory is http._PROXY:
+        options = ('default_proxy',)
+        if omitted or len(node.arguments) > 1:
+            return None
+    else:
+        options = ()
+        if node.arguments:
+            return None
+    return _resource_class(emit, node, alias, factory, options, omitted,
+                           '_direct_settings_context', '_HTTPSettingsContext', http.prepare_settings_context)
+
+
+def _resource_class(emit, node, alias, factory, options, omitted, context_keyword, admit_name, admit):
     target = '_New_' + factory.__name__
     emit.constructor_bindings[target] = factory
-    emit.constructor_bindings['_ZIPContext'] = zip_reader.prepare_archive_context
-    # Admission is evaluated before any user argument; the class rechecks the
-    # actual source and publishes the owner at the resource boundary.
-    argument_context = call('_ZIPContext', name('_C'), literal(alias), name(target))
-    keywords = [p.keyword(arg='_direct_zip_context', value=argument_context)]
-    keywords.extend(p.keyword(arg=option, value=emit.expr(arg))
-                    for option, arg in zip(options, node.arguments))
+    emit.constructor_bindings[admit_name] = admit
+    # Keyword evaluation order keeps admission before potentially effectful BSL
+    # operands. The class gets that context, not a name-selected factory.
+    keywords = [p.keyword(arg=context_keyword, value=call(
+        admit_name, name('_C'), literal(alias), name(target)))]
+    keywords.extend(p.keyword(arg=option, value=literal(None) if index in omitted else emit.expr(arg))
+                    for index, (option, arg) in enumerate(zip(options, node.arguments)))
     return p.Call(func=name(target), args=[], keywords=keywords)
-
 
 
 def _emit_class(emit, arguments, omitted, factory, constructor_operation):

@@ -96,6 +96,11 @@ class BSLFileCertificationAuthorityCertificates(BSLObject):
 
 
 class BSLOSCertificationAuthorityCertificates(BSLObject):
+    def __init__(self, *, _direct_settings_context=None):
+        if _direct_settings_context is not None:
+            from yadinassi.execution.direct.python_direct_http_security import check_settings_context, publish_settings
+            publish_settings(self, check_settings_context(_direct_settings_context))
+
     def __str__(self):
         return 'СертификатыУдостоверяющихЦентровОС'
 
@@ -128,7 +133,12 @@ class BSLOSCertificationAuthorityCertificates(BSLObject):
 
 
 class BSLOpenSSLSecureConnection(BSLObject):
-    def __init__(self, client_certificate=None, certification_authority_certificates=None):
+    def __init__(self, client_certificate=None, certification_authority_certificates=None,
+                 *, _direct_settings_context=None):
+        owner = None
+        if _direct_settings_context is not None:
+            from yadinassi.execution.direct.python_direct_http_security import check_settings_context, publish_settings
+            owner = check_settings_context(_direct_settings_context, certification_authority_certificates)
         if client_certificate is not None:
             raise ValueError('TLS: клиентские сертификаты пока не поддерживаются')
         if type(certification_authority_certificates) not in (
@@ -137,6 +147,8 @@ class BSLOpenSSLSecureConnection(BSLObject):
             # reproduce that policy or substitute unrelated trust sources.
             raise ValueError('TLS: явно укажите сертификаты УЦ файла или ОС')
         self._authorities = certification_authority_certificates
+        if owner is not None:
+            publish_settings(self, owner)
 
     def __str__(self):
         return 'ЗащищенноеСоединениеOpenSSL'
@@ -170,10 +182,16 @@ def _direct_proxy_method(name, returns_value=False):
 
 
 class BSLInternetProxy(_FileMethods):
-    def __init__(self, default_proxy=None):
+    def __init__(self, default_proxy=None, *, _direct_settings_context=None):
+        owner = None
+        if _direct_settings_context is not None:
+            from yadinassi.execution.direct.python_direct_http_security import check_settings_context, publish_settings
+            owner = check_settings_context(_direct_settings_context)
         if default_proxy is not None and default_proxy is not False:
             raise ValueError('HTTP: автоматические настройки прокси не поддерживаются')
         self._protocols = {}
+        if owner is not None:
+            publish_settings(self, owner)
 
     def __str__(self):
         return 'ИнтернетПрокси'

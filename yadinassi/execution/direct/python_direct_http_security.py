@@ -67,26 +67,51 @@ def _remember(value, family):
     return value
 
 
-def constructor(boundary, name, factory, *, require_value=False, allow_references=False, **unused):
+def _admit(boundary, name, factory, kind, *, require_value, allow_references=False):
     _standalone(boundary)
     boundary._check_effect()
-    kind = CONSTRUCTORS[name]
     if type(factory) is not HostFunction or factory.function is not kind:
         raise BoundaryViolation('HTTP settings constructor requires canonical registration')
     boundary._validate_host_function(factory, require_value, allow_references)
+    return boundary, name, factory, kind
+
+
+def prepare_settings_context(boundary, name, kind):
+    vm = boundary.vm
+    if not vm.allow_extensions:
+        boundary._check_builtin_registry_entry(vm.types, vm._builtin_types, name)
+    return _admit(boundary, name, vm.types.get(name), kind, require_value=True)
+
+
+_NO_AUTHORITY = object()
+
+
+def check_settings_context(context, authority=_NO_AUTHORITY):
+    boundary, name, factory, kind = context
+    boundary._before('call_value', name)
+    if not boundary._verify_context:
+        boundary._check_effect()
+    family = _standalone(boundary)
+    if boundary.vm.types.get(name) is not factory or factory.function is not kind:
+        raise BoundaryViolation('HTTP settings constructor binding changed')
+    if authority is not _NO_AUTHORITY:
+        if type(authority) is not _OS_CA:
+            raise ValueError('TLS: явно укажите сертификаты УЦ ОС')
+        _owned(authority, family)
+    return family
+
+
+def publish_settings(settings, owner):
+    _remember(settings, owner)
+
+
+def constructor(boundary, name, factory, *, require_value=False, allow_references=False, **unused):
+    kind = CONSTRUCTORS[name]
+    context = _admit(boundary, name, factory, kind,
+                     require_value=require_value, allow_references=allow_references)
 
     def create(*args):
-        boundary._before('call_value', name)
-        if not boundary._verify_context:
-            boundary._check_effect()
-        family = _standalone(boundary)
-        if boundary.vm.types.get(name) is not factory or factory.function is not kind:
-            raise BoundaryViolation('HTTP settings constructor binding changed')
-        if kind is _TLS and len(args) == 2:
-            authority = args[1]
-            if type(authority) is not _OS_CA:
-                raise ValueError('TLS: явно укажите сертификаты УЦ ОС')
-            _owned(authority, family)
+        family = check_settings_context(context, args[1] if kind is _TLS and len(args) == 2 else _NO_AUTHORITY)
         return _remember(kind(*args), family)
 
     if kind is _TLS:
