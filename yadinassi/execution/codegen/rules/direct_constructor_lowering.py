@@ -2,7 +2,7 @@
 
 from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.syntax import ast as b
-from ..direct_python_ast import call, literal, name
+from ..direct_python_ast import attr, call, literal, name
 
 
 _NATIVE_CONSTRUCTORS = frozenset(('array','массив','map','соответствие','structure','структура'))
@@ -40,7 +40,11 @@ def lower(self, x, want_value):
             self.uses_native_structure = True
             return call('_Structure',*(self.expr(arg) for arg in x.arguments))
         if self.direct_constructor_registry is not None:
-            from yadinassi.execution.direct.python_direct_services import builtin_binding, static_constructor, static_constructor_operation
+            from yadinassi.execution.direct.python_direct_services import (
+                ORDINARY_CONSTRUCTORS, builtin_binding, static_constructor, static_constructor_operation,
+            )
+            from yadinassi.db.query.queries import QUERY_CONSTRUCTOR_NAMES
+            from yadinassi.execution.direct.python_direct_user_messages import NAMES as message_names
             omitted = self.omissions(x.arguments)
             factory = static_constructor(key, len(x.arguments), has_omissions=bool(omitted))
             binding = self.constructor_profile.get(key)
@@ -53,4 +57,36 @@ def lower(self, x, want_value):
                 self.constructor_bindings[target] = constructor
                 return call(target, *(literal(None) if index in omitted else self.expr(arg)
                                       for index, arg in enumerate(x.arguments)))
+            context = name('_C')
+            if key in QUERY_CONSTRUCTOR_NAMES:
+                if all(type(arg) is b.Literal for arg in x.arguments):
+                    return call(attr(context, 'new_query'), literal(key), *(self.expr(arg) for arg in x.arguments))
+                bound = call(attr(context, 'bind_query'), literal(key))
+                return self.bound_call(bound, x.arguments, omitted)
+            if key in message_names:
+                bound = call(attr(context, 'bind_user_message'), literal(key))
+                return self.bound_call(bound, x.arguments, omitted)
+            if key in ORDINARY_CONSTRUCTORS:
+                expected = ORDINARY_CONSTRUCTORS[key]
+                target = literal(None)
+                if expected is not None:
+                    symbol = '_Constructor_' + expected.__name__
+                    self.constructor_bindings[symbol] = expected
+                    target = name(symbol)
+                bound = call(attr(context, 'bind_registered_constructor'),
+                             literal(key), target, literal(len(x.arguments)), optional=literal(bool(omitted)))
+                # Callback descriptions may receive an imported module rather
+                # than an ordinary evaluated value in their second slot.
+                path = (self.import_path(x.arguments[1]) if self.import_roots and len(x.arguments) > 1
+                        and key in ('callbackdescription', 'описаниеоповещения') else None)
+                return self.bound_call(bound, x.arguments, omitted, callback=None if path is None else (1,path))
+            if key in ('uuid', 'уникальныйидентификатор') and omitted:
+                return call('_InvalidOmissions')
+            if key in self.tree_constructors:
+                bound = call(attr(context, 'bind_value_tree'), literal(key))
+                return self.bound_call(bound, x.arguments, omitted)
+            if binding is not None:
+                # Some registered namespaces are deliberately unavailable to
+                # this profile (for example a standalone XDTO factory).
+                return call(attr(context, 'unavailable_constructor'), literal(key))
         return self.service_call('new:'+key,x.arguments,want_value)

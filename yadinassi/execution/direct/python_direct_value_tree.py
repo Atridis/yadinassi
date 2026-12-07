@@ -850,8 +850,11 @@ class ValueTreeBoundary:
     def resolve_service(self,name,*args,**kwargs):
         if not name.casefold().startswith('new:') or name[4:].casefold() not in CONSTRUCTOR_NAMES:
             return super().resolve_service(name,*args,**kwargs)
+        return self.bind_value_tree(name[4:].casefold())
+
+    def bind_value_tree(self,key):
         if getattr(self,'_verify_context',True) is not False:self._check()
-        hooks();key=name.split(':',1)[1].casefold()
+        hooks()
         if key not in ('valuetree','деревозначений'):raise ValueError('Тип дерева не имеет конструктора: '+key)
         factory=self.vm.types.get(key)
         if type(factory) is not HostFunction or factory.function is not _TREE:

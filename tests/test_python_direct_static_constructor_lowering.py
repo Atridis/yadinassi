@@ -158,9 +158,9 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         for name, expected in (('r', BSLTextReader), ('r2', BSLTextReader),
                                ('w', BSLTextWriter), ('w2', BSLTextWriter)):
             self.assertIs(type(vm.variables[name]), expected)
-        self.assertIn("resolve_service('new:textreader'", vm.prepare(
+        self.assertIn("bind_registered_constructor('textreader', _Constructor_BSLTextReader", vm.prepare(
             'R = New TextReader(Path);')._plan.generated_source)
-        self.assertIn("resolve_service('new:записьтекста'", vm.prepare(
+        self.assertIn("bind_registered_constructor('записьтекста', _Constructor_BSLTextWriter", vm.prepare(
             'W = Новый ЗаписьТекста(Path);')._plan.generated_source)
 
     def test_compression_settings_are_direct_but_storage_owns_capture(self):
@@ -196,10 +196,69 @@ class StaticConstructorLoweringTests(unittest.TestCase):
         generated = plan._plan.generated_source
         self.assertIn('_Construct(', generated)
         for name in ('memorystream', 'filestream', 'textdocument', 'httpconnection'):
-            self.assertIn("resolve_service('new:" + name + "'", generated)
-        self.assertIn("resolve_optional_service('new:typedescription'", generated)
+            self.assertIn("bind_registered_constructor('" + name + "'", generated)
+        self.assertIn("bind_registered_constructor('typedescription'", generated)
+        self.assertNotIn('resolve_service', generated)
+        self.assertNotIn('resolve_optional_service', generated)
 
         vm = Interpreter(allow_extensions=True)
         self.addCleanup(vm.close)
         plan = vm.prepare('W = New JSONWriter;')
         self.assertIn("resolve_service('new:jsonwriter'", plan._plan.generated_source)
+
+
+    def test_static_contextual_and_plain_types_share_the_rule_in_a_sqlite_program(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from sqlite_catalog_fixture import configuration_files
+        from yadinassi.configuration.configuration_xml import import_configuration
+        from yadinassi.db.database_context import SQLiteDBContext
+
+        with TemporaryDirectory() as directory, SQLiteDBContext.create(
+                Path(directory) / 'direct.sqlite', import_configuration(configuration_files())) as database:
+            vm = Interpreter(database_context=database)
+            try:
+                plan = vm.prepare('''
+                    T = "SELECT COUNT(*) AS N FROM Catalog.Products";
+                    Q = New Query("SELECT COUNT(*) AS N FROM Catalog.Products");
+                    R = Новый Запрос(T);
+                    M = New TempTablesManager;
+                    W = New JSONWriter;
+                    S = Q.Execute().Select();
+                    S.Next();
+                    Count = S.N;
+                ''')
+                generated = plan._plan.generated_source
+                self.assertNotIn('resolve_service', generated)
+                self.assertIn("_C.new_query('query',", generated)
+                self.assertIn("_C.bind_query('запрос')(t)", generated)
+                self.assertIn("bind_registered_constructor('temptablesmanager',", generated)
+                self.assertIn('_New_BSLJSONWriter()', generated)
+                vm.execute_prepared(plan)
+                self.assertEqual(vm.variables['count'], 0)
+                self.assertIs(vm.variables['q']._catalogs, vm._catalogs)
+                self.assertIs(vm.variables['r']._documents, vm._documents)
+            finally:
+                vm.close()
+
+    def test_query_binds_its_factory_before_argument_effects(self):
+        from unittest.mock import patch
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.types.values import HostFunction
+
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('''
+            Var Touched;
+            Function Text()
+                Touched = True;
+                Return "";
+            EndFunction
+            Touched = False;
+            R = New Query(Text());
+        ''')
+        self.assertIn("_C.bind_query('query')(", plan._plan.generated_source)
+        with patch.dict(vm.types, query=HostFunction('Query', lambda text: text)):
+            with self.assertRaisesRegex(BoundaryViolation, 'registration'):
+                vm.execute_prepared(plan)
+        self.assertIs(vm.variables['touched'], False)

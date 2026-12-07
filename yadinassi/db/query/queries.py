@@ -334,15 +334,15 @@ class BSLQuery(BSLObject):
         owner = query_owner(self._catalogs)
         if owner is not None:
             from .query_packages import execute_owned_package
-            return execute_owned_package(owner, syntax.parse_package(self._text), self._catalogs, dict(self._parameters),
+            return execute_owned_package(owner, syntax.execution_package(self._text), self._catalogs, dict(self._parameters),
                                   self._temp_tables_manager, self._documents, self._information_registers)
         from .query_packages import execute_package
-        return execute_package(syntax.parse_package(self._text), self._catalogs,
+        return execute_package(syntax.execution_package(self._text), self._catalogs,
                                dict(self._parameters), self._temp_tables_manager, self._documents, self._information_registers)
 
     def execute(self):
         from . import query_parser as syntax
-        statements = syntax.parse_package(self._text)
+        statements = syntax.execution_package(self._text)
         query = statements[0]
         from yadinassi.configuration.demos.inventory_enum_runtime import query_owner
         owner = query_owner(self._catalogs)

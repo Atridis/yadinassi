@@ -5,6 +5,7 @@ Nested membership SELECTs are bounded and uncorrelated.
 """
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from functools import lru_cache
 import re
 
 MAX_TEXT = 65536
@@ -631,6 +632,22 @@ def parse_package(text):
     parser.take('end')
     return tuple(statements)
 
+
+
+@lru_cache(maxsize=128)
+def _prepared_package(text, limits):
+    # Only immutable grammar nodes are shared, never bound metadata, parameter
+    # values, temp tables, execution budgets, or query results.
+    return parse_package(text)
+
+
+def execution_package(text):
+    """Parse lazily at Execute and share successful syntax by exact text."""
+    # The limits are used by _Parser. A different policy must not reuse a
+    # successful parse from a less restrictive policy (including MAX_ROWS,
+    # which also supplies a default stored in Select).
+    return _prepared_package(text, (MAX_TEXT, MAX_TOKENS, MAX_PREDICATE_DEPTH,
+                                    MAX_ROWS, MAX_STATEMENTS, MAX_UNION_ARMS))
 
 def walk_nodes(value):
     """Walk only closed grammar nodes, including nested membership sources."""

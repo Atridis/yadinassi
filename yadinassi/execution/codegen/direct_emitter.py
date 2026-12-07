@@ -594,7 +594,11 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
         if (compiler.plain_calls and not owned and not source_dispatch
                 and not configuration_dispatch and vm._family_owner is vm):
             compiler.plain_static_names = True
-            if constructor_profile is vm._builtin_types:
+        if (not fragment and not vm.allow_extensions and not owned and not source_dispatch
+                and not configuration_dispatch and vm._family_owner is vm
+                and constructor_profile is vm._builtin_types):
+            from yadinassi.db.database_context import SQLiteDBContext
+            if vm.database_context is None or type(vm.database_context) is SQLiteDBContext:
                 compiler.direct_constructor_registry = vm.types
 
     compiler.reference_services={key for key,module in getattr(vm,'_direct_routine_modules',{}).items()

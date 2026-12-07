@@ -195,3 +195,58 @@ S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;''')
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class QueryParsingReuseTests(unittest.TestCase):
+    setUp = CatalogQueryTests.setUp
+    tearDown = CatalogQueryTests.tearDown
+
+    def test_execute_shares_syntax_but_not_values_across_queries_and_text_changes(self):
+        from yadinassi.db.query import query_parser as syntax
+
+        vm = self.vm
+        self.addCleanup(vm.close)
+        first = "SELECT &V AS Result FROM Catalog.Categories"
+        second = "SELECT &V + 10 AS Result FROM Catalog.Categories"
+        with patch.object(syntax, 'parse_package', wraps=syntax.parse_package) as parse:
+            vm.execute('''
+                Q = New Query("SELECT &V AS Result FROM Catalog.Categories");
+                Q.SetParameter("V", 1);
+                R = Q.Execute().Select();
+                R.Next();
+                A = R.Result;
+                Q = Новый Запрос("SELECT &V AS Result FROM Catalog.Categories");
+                Q.SetParameter("V", 2);
+                R = Q.ExecuteBatch()[0].Select();
+                R.Next();
+                B = R.Result;
+                Q.Text = "SELECT &V + 10 AS Result FROM Catalog.Categories";
+                R = Q.Execute().Select();
+                R.Next();
+                C = R.Result;
+            ''')
+            self.assertEqual([call.args[0] for call in parse.call_args_list], [first, second])
+        self.assertEqual(tuple(vm.variables[k] for k in ('a', 'b', 'c')), (1, 2, 12))
+
+    def test_query_syntax_is_lazy_catchable_and_respects_current_parser_limits(self):
+        from yadinassi.db.query import query_parser as syntax
+
+        vm = self.vm
+        self.addCleanup(vm.close)
+        with patch.object(syntax, 'parse_package', wraps=syntax.parse_package) as parse:
+            vm.execute('Bad = New Query("not a query");')
+            self.assertEqual(parse.call_count, 0)
+            vm.execute('''
+                Caught = False;
+                Try
+                    Bad.Execute();
+                Except
+                    Caught = True;
+                EndTry;
+            ''')
+            self.assertEqual(parse.call_count, 1)
+        self.assertIs(vm.variables['caught'], True)
+        vm.execute('Q = New Query("SELECT TOP 2 17 AS Result FROM Catalog.Categories"); Q.Execute();')
+        from yadinassi.types.errors import BSLRuntimeError
+        with patch.object(syntax, 'MAX_ROWS', 1), self.assertRaisesRegex(BSLRuntimeError, 'TOP outside supported bounds'):
+            vm.execute('Q.Execute();')

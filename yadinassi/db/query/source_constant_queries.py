@@ -76,7 +76,7 @@ class SourceConstantQuery(BSLQuery):
         self.set_member(name, value)
 
     def read(self, caller, *, batch=False):
-        statements = syntax.parse_package(self._text)
+        statements = syntax.execution_package(self._text)
         from .source_catalog_queries import has_catalog, has_source_inputs, read
         if has_catalog(statements) or has_source_inputs(self):
             return read(self, caller, statements, batch=batch)

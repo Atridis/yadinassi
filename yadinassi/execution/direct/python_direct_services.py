@@ -255,6 +255,10 @@ class ServicesBoundary:
             registry,snapshot=vm.types,vm._builtin_types
         else:
             registry,snapshot=vm.functions,vm._builtin_functions
+        self._check_builtin_registry_entry(registry,snapshot,key)
+
+    @staticmethod
+    def _check_builtin_registry_entry(registry,snapshot,key):
         if key in registry and not builtin_binding(registry[key],snapshot.get(key)):
             raise BoundaryViolation('custom host registry entries require allow_extensions=True')
 
@@ -421,35 +425,8 @@ class ServicesBoundary:
         # services or persisted BSL routines that may shadow its names.
         if type(vm) is not Interpreter or key in getattr(vm,'_direct_routine_modules',{}):
             return bound
-        if key.startswith('new:') and key[4:] in OPTIONAL_STREAM_CONSTRUCTORS:
-            required,maximum=_STREAM_CONSTRUCTOR_COUNTS[ORDINARY_CONSTRUCTORS[key[4:]]]
-            def prepare_omissions(bound,positions,count):
-                if not required<=count<=maximum or any(not required<=index<count for index in positions):
-                    from yadinassi.execution.codegen.direct_collections import _host_omission_error
-                    _host_omission_error()
-                return bound,dict.fromkeys(positions,None)
-            bound.prepare_omissions=prepare_omissions
-            return bound
-        if key in ('new:jsonwritersettings','new:параметрызаписиjson'):
-            factory=vm.types.get(key[4:])
-            if type(factory) is HostFunction and factory.function is BSLJSONWriterSettings:
-                def prepare_omissions(bound,positions,count):
-                    if self._verify_context:self._check()
-                    if not 1<=count<=2 or any(not 0<=i<count for i in positions):
-                        raise TypeError('ПараметрыЗаписиJSON ожидает от 0 до 2 аргументов')
-                    def invoke(*values):
-                        self._before('call_value',factory.name.casefold())
-                        try:
-                            if (vm.types.get(key[4:]) is not factory
-                                    or factory.function is not BSLJSONWriterSettings):
-                                raise BoundaryViolation('canonical JSON constructor changed at call boundary')
-                            return BSLJSONWriterSettings(*values)
-                        except PermissionError as error:raise BoundaryViolation(str(error)) from error
-                        finally:
-                            if self._verify_context:self._check()
-                    return invoke,dict.fromkeys(positions,None)
-                bound.prepare_omissions=prepare_omissions
-            return bound
+        if key.startswith('new:'):
+            return self._optional_constructor(vm,key[4:],bound)
         function=self._services.get(key)
         if type(function) is not HostFunction:return bound
         implementation=function.function
@@ -505,6 +482,153 @@ class ServicesBoundary:
         bound.prepare_omissions=prepare_omissions
         return bound
 
+    def _optional_constructor(self, vm, alias, bound):
+        if alias in OPTIONAL_STREAM_CONSTRUCTORS:
+            required,maximum=_STREAM_CONSTRUCTOR_COUNTS[ORDINARY_CONSTRUCTORS[alias]]
+            def prepare_omissions(bound,positions,count):
+                if not required<=count<=maximum or any(not required<=index<count for index in positions):
+                    from yadinassi.execution.codegen.direct_collections import _host_omission_error
+                    _host_omission_error()
+                return bound,dict.fromkeys(positions,None)
+            bound.prepare_omissions=prepare_omissions
+            return bound
+        if alias in ('jsonwritersettings','параметрызаписиjson'):
+            factory=vm.types.get(alias)
+            if type(factory) is HostFunction and factory.function is BSLJSONWriterSettings:
+                def prepare_omissions(bound,positions,count):
+                    if self._verify_context:self._check()
+                    if not 1<=count<=2 or any(not 0<=i<count for i in positions):
+                        raise TypeError('ПараметрыЗаписиJSON ожидает от 0 до 2 аргументов')
+                    def invoke(*values):
+                        self._before('call_value',factory.name.casefold())
+                        try:
+                            if (vm.types.get(alias) is not factory
+                                    or factory.function is not BSLJSONWriterSettings):
+                                raise BoundaryViolation('canonical JSON constructor changed at call boundary')
+                            return BSLJSONWriterSettings(*values)
+                        except PermissionError as error:raise BoundaryViolation(str(error)) from error
+                        finally:
+                            if self._verify_context:self._check()
+                    return invoke,dict.fromkeys(positions,None)
+                bound.prepare_omissions=prepare_omissions
+            return bound
+        return bound
+
+    def unavailable_constructor(self, alias):
+        self._check_builtin_registry_entry(self.vm.types, self.vm._builtin_types, alias)
+        self._unregistered_service('new:' + alias)
+
+    def bind_user_message(self, alias):
+        self._check_builtin_registry_entry(self.vm.types, self.vm._builtin_types, alias)
+        return user_messages.constructor(self,alias)
+
+    def bind_registered_constructor(self, alias, expected, argument_count, *, optional=False):
+        """Use a compiler-selected built-in, without dispatching a service name."""
+        self._check_builtin_registry_entry(self.vm.types, self.vm._builtin_types, alias)
+        bound = self._builtin_constructor(alias, expected, require_value=True, argument_count=argument_count)
+        return self._optional_constructor(self.vm, alias, bound) if optional else bound
+
+    def _builtin_constructor(self, alias, expected, **kwargs):
+        if alias in text_resources.CONSTRUCTOR_NAMES:
+            return text_resources.resolve_constructor(self,alias,**kwargs)
+        if alias in zip_reader.NAMES:
+            return zip_reader.constructor(self,alias,self.vm.types.get(alias),**kwargs)
+        if alias in http_security.CONSTRUCTORS:
+            return http_security.constructor(self,alias,self.vm.types.get(alias),**kwargs)
+        if self._verify_context:self._check()
+        if expected is None:
+            raise ValueError('Тип не определен: '+alias)
+        factory=self.vm.types.get(alias)
+        if expected is BSLTempTablesManager:
+            # The factory binds this interpreter's catalog metadata to the
+            # manager, just like the owning Query constructor.
+            if type(factory) is not HostFunction:
+                raise BoundaryViolation('temporary tables constructor requires registered factory')
+            return super().resolve_callable(factory)
+        if factory is None and expected in (BSLDOMBuilder,BSLDOMWriter,BSLDOMDocument,
+                BSLDOMNamespaceResolver,BSLXMLReader,BSLXMLReaderSettings,BSLXMLWriter,
+                BSLXMLWriterSettings,BSLBinaryDataBuffer,BSLDataHashing):
+            raise ValueError('Тип не определен: '+alias)
+        if type(factory) is not HostFunction or factory.function is not expected:
+            raise BoundaryViolation('direct constructor requires canonical registration: '+alias)
+        if expected is BSLValueStorage or expected is BSLDeflation:
+            from yadinassi.runtime import Interpreter
+            if type(self.vm) is not Interpreter:
+                raise BoundaryViolation('direct ValueStorage/Deflation requires an ordinary interpreter')
+            from .python_direct_value_storage import constructor
+            return constructor(self,alias,factory,**kwargs)
+        if zip_reader.owns_producer(expected):
+            producer=zip_reader.producer(self,alias,factory,expected,
+                allow_references=kwargs.get('allow_references',False))
+            if producer is not None:return producer
+        bound=super().resolve_callable(factory)
+        if expected in (BSLDOMBuilder,BSLDOMWriter,BSLDOMDocument,BSLDOMNamespaceResolver,BSLXMLReader,BSLXMLWriter,BSLXMLReaderSettings,BSLXMLWriterSettings,BSLHTTPConnection,BSLHTTPRequest,BSLFile,BSLBinaryDataBuffer,BSLDataHashing,BSLJSONSerializerSettings,*_STREAM_CONSTRUCTORS,BSLValueList,BSLValueTable,BSLTypeDescription,BSLNumberQualifiers,BSLStringQualifiers,BSLDateQualifiers,BSLBinaryDataQualifiers):
+            original=bound
+            def guarded(*values):
+                external = (not self._verify_context and (expected in _FILE_CONSTRUCTORS
+                            or (expected in _FILE_OR_BORROWED_STREAM_CONSTRUCTORS
+                                and values and values[0] is not None)))
+                if self._verify_context or external:self._check_effect()
+                if (factory.function is not expected
+                        or values and self.vm.allow_extensions and self.vm.types.get(alias) is not factory):
+                    raise BoundaryViolation('canonical constructor changed during argument evaluation')
+                if expected is BSLHTTPConnection and len(values) > 4:
+                    http_security.check_connection_options(self, values)
+                try:return original(*values)
+                finally:
+                    if external:self._check_effect()
+            bound=guarded
+        if expected in fixed.FACTORIES:
+            factory_name=factory.name.casefold()
+            source_constructor=self._source_fixed_constructor
+            def fixed_constructor(*values):
+                if self._verify_context:self._check()
+                if factory.function is not expected:
+                    raise BoundaryViolation('canonical fixed constructor changed during argument evaluation')
+                self._before('call_value',factory_name)
+                if factory.function is not expected:
+                    raise BoundaryViolation('canonical fixed constructor changed at policy boundary')
+                constructor=fixed.construct if source_constructor is None else source_constructor
+                try:return constructor(expected,values)
+                except PermissionError as error:raise BoundaryViolation(str(error)) from error
+                finally:
+                    if self._verify_context:self._check()
+            bound=fixed_constructor
+        if expected is callback_description_marker:
+            if getattr(self,'_server_side',False):
+                raise ValueError('ОписаниеОповещения поддерживается только на клиенте')
+            def callback_constructor(*values):
+                if self._verify_context:self._check()
+                if factory.function is not expected:
+                    raise BoundaryViolation('canonical callback constructor changed')
+                self._before('call_value',factory.name.casefold())
+                if factory.function is not expected:
+                    raise BoundaryViolation('canonical callback constructor changed at policy boundary')
+                try:return _new_callback(*values)
+                finally:
+                    if self._verify_context:self._check()
+            def prepare_omissions(bound,positions,count):
+                if self._verify_context:self._check()
+                if count>5:raise TypeError('ОписаниеОповещения ожидает от 0 до 5 аргументов')
+                return bound,{index:None for index in positions}
+            callback_constructor.prepare_omissions=prepare_omissions
+            callback_constructor.accepts_callback_module=True
+            bound=callback_constructor
+        if expected in (BSLTypeDescription,BSLXMLReaderSettings,BSLXMLWriterSettings):
+            def prepare_omissions(bound,positions,count):
+                if self._verify_context:self._check()
+                return bound,{index:None for index in positions}
+            bound.prepare_omissions=prepare_omissions
+        if expected in (BSLHTTPConnection,BSLHTTPRequest):
+            limit=8 if expected is BSLHTTPConnection else 2
+            def prepare_omissions(bound,positions,count):
+                if self._verify_context:self._check()
+                if count>limit or any(index<1 or index>=limit for index in positions):
+                    raise TypeError('HTTP constructor argument omission is not supported')
+                return bound,{index:None for index in positions}
+            bound.prepare_omissions=prepare_omissions
+        return bound
+
     def resolve_service(self,name,*args,**kwargs):
         key=name.casefold()
         self._check_extension_binding(key)
@@ -550,107 +674,8 @@ class ServicesBoundary:
             raise ValueError('temporary storage belongs to another or closed source application')
         if type(function) is HostFunction and type(function.function) is SourceTemplateCall:
             raise ValueError('foreign or inactive source common template owner')
-        if key.startswith('new:') and key[4:] in text_resources.CONSTRUCTOR_NAMES:
-            return text_resources.resolve_constructor(self,key,**kwargs)
-        if key.startswith('new:') and key[4:] in zip_reader.NAMES:
-            return zip_reader.constructor(self,key[4:],self.vm.types.get(key[4:]),**kwargs)
-        if key.startswith('new:') and key[4:] in http_security.CONSTRUCTORS:
-            return http_security.constructor(self,key[4:],self.vm.types.get(key[4:]),**kwargs)
         if key.startswith('new:') and key[4:] in ORDINARY_CONSTRUCTORS:
-            if self._verify_context:self._check()
-            expected=ORDINARY_CONSTRUCTORS[key[4:]]
-            if expected is None:
-                raise ValueError('Тип не определен: '+name[4:])
-            factory=self.vm.types.get(key[4:])
-            if expected is BSLTempTablesManager:
-                # The factory binds this interpreter's catalog metadata to the
-                # manager, just like the owning Query constructor.
-                if type(factory) is not HostFunction:
-                    raise BoundaryViolation('temporary tables constructor requires registered factory')
-                return super().resolve_callable(factory)
-            if factory is None and expected in (BSLDOMBuilder,BSLDOMWriter,BSLDOMDocument,
-                    BSLDOMNamespaceResolver,BSLXMLReader,BSLXMLReaderSettings,BSLXMLWriter,
-                    BSLXMLWriterSettings,BSLBinaryDataBuffer,BSLDataHashing):
-                raise ValueError('Тип не определен: '+name[4:])
-            if type(factory) is not HostFunction or factory.function is not expected:
-                raise BoundaryViolation('direct constructor requires canonical registration: '+key[4:])
-            if expected is BSLValueStorage or expected is BSLDeflation:
-                from yadinassi.runtime import Interpreter
-                if type(self.vm) is not Interpreter:
-                    raise BoundaryViolation('direct ValueStorage/Deflation requires an ordinary interpreter')
-                from .python_direct_value_storage import constructor
-                return constructor(self,key[4:],factory,**kwargs)
-            if zip_reader.owns_producer(expected):
-                producer=zip_reader.producer(self,key[4:],factory,expected,
-                    allow_references=kwargs.get('allow_references',False))
-                if producer is not None:return producer
-            bound=super().resolve_callable(factory)
-            if expected in (BSLDOMBuilder,BSLDOMWriter,BSLDOMDocument,BSLDOMNamespaceResolver,BSLXMLReader,BSLXMLWriter,BSLXMLReaderSettings,BSLXMLWriterSettings,BSLHTTPConnection,BSLHTTPRequest,BSLFile,BSLBinaryDataBuffer,BSLDataHashing,BSLJSONSerializerSettings,*_STREAM_CONSTRUCTORS,BSLValueList,BSLValueTable,BSLTypeDescription,BSLNumberQualifiers,BSLStringQualifiers,BSLDateQualifiers,BSLBinaryDataQualifiers):
-                original=bound
-                def guarded(*values):
-                    external = (not self._verify_context and (expected in _FILE_CONSTRUCTORS
-                                or (expected in _FILE_OR_BORROWED_STREAM_CONSTRUCTORS
-                                    and values and values[0] is not None)))
-                    if self._verify_context or external:self._check_effect()
-                    if (factory.function is not expected
-                            or values and self.vm.allow_extensions and self.vm.types.get(key[4:]) is not factory):
-                        raise BoundaryViolation('canonical constructor changed during argument evaluation')
-                    if expected is BSLHTTPConnection and len(values) > 4:
-                        http_security.check_connection_options(self, values)
-                    try:return original(*values)
-                    finally:
-                        if external:self._check_effect()
-                bound=guarded
-            if expected in fixed.FACTORIES:
-                factory_name=factory.name.casefold()
-                source_constructor=self._source_fixed_constructor
-                def fixed_constructor(*values):
-                    if self._verify_context:self._check()
-                    if factory.function is not expected:
-                        raise BoundaryViolation('canonical fixed constructor changed during argument evaluation')
-                    self._before('call_value',factory_name)
-                    if factory.function is not expected:
-                        raise BoundaryViolation('canonical fixed constructor changed at policy boundary')
-                    constructor=fixed.construct if source_constructor is None else source_constructor
-                    try:return constructor(expected,values)
-                    except PermissionError as error:raise BoundaryViolation(str(error)) from error
-                    finally:
-                        if self._verify_context:self._check()
-                bound=fixed_constructor
-            if expected is callback_description_marker:
-                if getattr(self,'_server_side',False):
-                    raise ValueError('ОписаниеОповещения поддерживается только на клиенте')
-                def callback_constructor(*values):
-                    if self._verify_context:self._check()
-                    if factory.function is not expected:
-                        raise BoundaryViolation('canonical callback constructor changed')
-                    self._before('call_value',factory.name.casefold())
-                    if factory.function is not expected:
-                        raise BoundaryViolation('canonical callback constructor changed at policy boundary')
-                    try:return _new_callback(*values)
-                    finally:
-                        if self._verify_context:self._check()
-                def prepare_omissions(bound,positions,count):
-                    if self._verify_context:self._check()
-                    if count>5:raise TypeError('ОписаниеОповещения ожидает от 0 до 5 аргументов')
-                    return bound,{index:None for index in positions}
-                callback_constructor.prepare_omissions=prepare_omissions
-                callback_constructor.accepts_callback_module=True
-                bound=callback_constructor
-            if expected in (BSLTypeDescription,BSLXMLReaderSettings,BSLXMLWriterSettings):
-                def prepare_omissions(bound,positions,count):
-                    if self._verify_context:self._check()
-                    return bound,{index:None for index in positions}
-                bound.prepare_omissions=prepare_omissions
-            if expected in (BSLHTTPConnection,BSLHTTPRequest):
-                limit=8 if expected is BSLHTTPConnection else 2
-                def prepare_omissions(bound,positions,count):
-                    if self._verify_context:self._check()
-                    if count>limit or any(index<1 or index>=limit for index in positions):
-                        raise TypeError('HTTP constructor argument omission is not supported')
-                    return bound,{index:None for index in positions}
-                bound.prepare_omissions=prepare_omissions
-            return bound
+            return self._builtin_constructor(key[4:],ORDINARY_CONSTRUCTORS[key[4:]],**kwargs)
         function=self._services.get(key)
         if type(function) is HostFunction and function.function is _DIRECT_TYPE_OF_ABI:
             from .python_direct_type_calls import type_of

@@ -259,27 +259,33 @@ class CatalogBoundary:
         if bound is not None:return bound
         return super().resolve_callable(value,require_value=require_value,allow_references=allow_references,_extension_value=_extension_value)
 
+    def bind_query(self, alias):
+        from yadinassi.runtime import _DIRECT_QUERY_FACTORY_ABI
+        self._check_effect()
+        registry = self.vm.types
+        function = registry.get(alias)
+        factory = function.function if type(function) is HostFunction else None
+        if (type(factory) is not MethodType or factory.__self__ is not self.vm
+                or factory.__func__ is not _DIRECT_QUERY_FACTORY_ABI):
+            raise BoundaryViolation('query constructor requires canonical registration')
+        bound = super().resolve_callable(function)
+        if not self.vm.allow_extensions:
+            return bound
+        def build(*actuals):
+            if (self.vm.types is not registry or registry.get(alias) is not function
+                    or function.function is not factory):
+                raise BoundaryViolation('query constructor changed during argument evaluation')
+            return bound(*actuals)
+        return build
+
+    def new_query(self, alias, *actuals):
+        # A literal has no argument effects that could move constructor admission.
+        return self.bind_query(alias)(*actuals)
+
     def resolve_service(self,name,*args,**kwargs):
         key = name.casefold()
         if key in QUERY_CONSTRUCTOR_SERVICES:
-            from yadinassi.runtime import _DIRECT_QUERY_FACTORY_ABI
-            self._check_effect()
-            registry = self.vm.types
-            alias = key[4:]
-            function = registry.get(alias)
-            factory = function.function if type(function) is HostFunction else None
-            if (type(factory) is not MethodType or factory.__self__ is not self.vm
-                    or factory.__func__ is not _DIRECT_QUERY_FACTORY_ABI):
-                raise BoundaryViolation('query constructor requires canonical registration')
-            bound = super().resolve_callable(function)
-            if not self.vm.allow_extensions:
-                return bound
-            def build(*actuals):
-                if (self.vm.types is not registry or registry.get(alias) is not function
-                        or function.function is not factory):
-                    raise BoundaryViolation('query constructor changed during argument evaluation')
-                return bound(*actuals)
-            return build
+            return self.bind_query(key[4:])
         return super().resolve_service(name,*args,**kwargs)
 
     def external_get(self,name):

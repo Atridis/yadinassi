@@ -42,7 +42,7 @@ def method_owner(context,value,method):
 
 def constructor(context,name,**kwargs):
     if context._verify_context:context._check()
-    key=name.casefold().split(':',1)[1]
+    key=name[4:] if name.startswith('new:') else name
     factory=context.vm.types.get(key)
     def valid():
         if vars(_runtime).get("BSLUserMessage") is not BSLUserMessage or vars(BSLUserMessage).get("__init__") is not _INIT:
