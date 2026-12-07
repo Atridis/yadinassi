@@ -712,14 +712,20 @@ class BSLCatalogSelection(BSLObject):
             raise BoundaryViolation('unregistered or foreign database selection')
         self._manager._require_standalone()
 
-    def _bsl_value_next(self):
+    def _bsl_value_next(self, *unexpected):
+        # Python evaluates arguments first. Check the existing DB boundary
+        # before reporting arity, even if a host callback changed the owner.
         self._require_standalone()
+        if unexpected:
+            raise TypeError('next does not accept arguments')
         return self.next()
 
     _bsl_proc_next = _bsl_value_next
 
-    def _bsl_value_getobject(self):
+    def _bsl_value_getobject(self, *unexpected):
         self._require_standalone()
+        if unexpected:
+            raise TypeError('getobject does not accept arguments')
         return self.get_object()
 
     _bsl_proc_getobject = _bsl_value_getobject

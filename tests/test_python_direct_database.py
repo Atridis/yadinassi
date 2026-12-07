@@ -478,6 +478,36 @@ Procedure ReplaceRef(R) R=Undefined; EndProcedure''')
                 advance.assert_not_called()
         finally:selection._manager=original
 
+    def test_paged_selection_noargs_rejects_extra_argument_after_owner_check(self):
+        for path in ('Catalogs.Склады', 'Documents.Receipt'):
+            for method, effect in (('Next', 'next'), ('GetObject', 'get_object')):
+                with self.subTest(path=path, method=method):
+                    vm = self.interpreter(allow_extensions=True)
+                    other = self.interpreter()
+                    for interpreter in (vm, other):
+                        interpreter.execute(f'S={path}.Select();')
+                    selection = vm.variables['s']
+                    original_manager = selection._manager
+                    foreign_manager = other.variables['s']._manager
+                    calls = []
+
+                    def extra():
+                        calls.append(True)
+                        selection._manager = foreign_manager
+                        return 7
+
+                    vm.register_function('Extra', extra)
+                    try:
+                        with patch.object(selection, effect) as operation:
+                            with self.assertRaises(BSLRuntimeError):
+                                vm.execute(f'X=S.{method}(7);')
+                            with self.assertRaises(BoundaryViolation):
+                                vm.execute(f'X=S.{method}(Extra());')
+                            operation.assert_not_called()
+                            self.assertEqual(calls, [True])
+                    finally:
+                        selection._manager = original_manager
+
     def test_selection_rejects_closed_family_at_service_boundary(self):
         self.vm=self.interpreter(allow_extensions=True)
         self.vm.execute('S=Catalogs.Склады.Select();')
