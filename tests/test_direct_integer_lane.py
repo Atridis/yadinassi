@@ -450,3 +450,49 @@ class IntegerLaneTests(unittest.TestCase):
                 self.assertIs(type(vm.variables['b'].read64(0)), D)
                 vm.variables['s'].seek(0, BSLPositionInStream.BEGIN)
                 self.assertIs(type(vm.variables['r'].read_byte()), D)
+
+    def test_data_reader_transfer_counts_stay_int_in_bsl(self):
+        import sys
+        from yadinassi.streams.binary_streams import BSLBinaryDataBuffer
+
+        source = """
+        S=New MemoryStream; W=New DataWriter(S);
+        W.WriteChars("abc:de"); W.Close(); S.Seek(0,PositionInStream.Begin);
+        R=New DataReader(S); Dest=New BinaryDataBuffer(2); Out=New MemoryStream;
+        Position=R.Skip(1); Copied=R.CopyTo(Out,1);
+        Marker=R.SkipTo(":"); Written=R.ReadIntoBinaryDataBuffer(Dest,0,1);
+        Tail=R.ReadIntoBinaryDataBuffer(1); Absent=R.SkipTo(":");
+        PositionAfter=R.Skip(0);
+        """
+        expected = {'position': 1, 'copied': 1, 'marker': 0, 'written': 1,
+                    'absent': -1, 'positionafter': 6}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+
+                previous = sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    self.assertIs(type(observed[key]), int, key)
+                    self.assertEqual(observed[key], value)
+                    self.assertIs(type(vm.variables[key]), D)
+                self.assertEqual(vm.variables['dest'].get(0), ord('d'))
+                self.assertIs(type(observed['tail']), BSLBinaryDataBuffer)
+                self.assertEqual(observed['tail'].get(0), ord('e'))
+                reader = vm.variables['r']
+                self.assertIs(type(reader.skip(0)), D)
+                self.assertIs(type(reader.skip_to(':')), D)
+                self.assertIs(type(reader.copy_to(vm.variables['out'], 0)), D)
+                self.assertIs(type(reader.read_buffer(vm.variables['dest'], 0, 0)), D)
+                self.assertIs(type(reader.read_buffer(0)), BSLBinaryDataBuffer)

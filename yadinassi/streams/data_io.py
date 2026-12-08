@@ -185,10 +185,13 @@ class BSLDataReader(_DataIO):
         self._completed = len(data) < requested
         return BSLReadDataResult._create(data)
     def read_buffer(self, buffer_or_count=None, position=_MISSING, count=_MISSING):
+        value = self._read_buffer(buffer_or_count, position, count)
+        return Decimal(value) if type(value) is int else value
+    def _read_buffer(self, buffer_or_count=None, position=_MISSING, count=_MISSING):
         if type(buffer_or_count) is BSLBinaryDataBuffer:
             if position is _MISSING or count is _MISSING: raise TypeError('Требуется позиция и количество')
             self._open()
-            actual = self._stream.read(buffer_or_count, position, count)
+            actual = self._stream._read_into(buffer_or_count, position, count)
             self._completed = actual < count
             return actual
         if position is not _MISSING or count is not _MISSING: raise TypeError('Неверные параметры чтения буфера')
@@ -215,9 +218,10 @@ class BSLDataReader(_DataIO):
     def read64(self, order=None):
         value = self._read64(order)
         return None if value is None else Decimal(value)
-    def skip(self, count):
+    def skip(self, count): return Decimal(self._skip(count))
+    def _skip(self, count):
         count = min(_number(count), self._available()); self._consume(count)
-        return self._stream.current_position()
+        return self._stream._current_position()
     def _markers(self, value, encoding=None):
         codec = self._codec_for(encoding)
         from yadinassi.execution.direct.python_direct_plain_array import PlainArray
@@ -279,7 +283,8 @@ class BSLDataReader(_DataIO):
         index, consumed = (-1, len(data)) if found is None else (found[1], found[0] + found[2])
         result = BSLReadDataResult._create(data, index)
         self._consume(consumed); self._completed = found is None; return result
-    def skip_to(self, marker, encoding=None): return Decimal(self.read_to(marker, encoding)._marker)
+    def skip_to(self, marker, encoding=None): return Decimal(self._skip_to(marker, encoding))
+    def _skip_to(self, marker, encoding=None): return self.read_to(marker, encoding)._marker
     def split_parts(self, size):
         size = _number(size, MAX_BYTES, 1); count = self._available()
         if (count + size - 1) // size > MAX_PARTS: raise ValueError('Слишком много частей')
@@ -351,19 +356,20 @@ class BSLDataReader(_DataIO):
         result = data.decode(codec)
         self._consume(consumed + prefix); self._completed = found is None
         return result
-    def copy_to(self, target, count=None):
+    def copy_to(self, target, count=None): return Decimal(self._copy_to(target, count))
+    def _copy_to(self, target, count=None):
         if type(target) is BSLDataWriter: target = target._open()
-        self._open(); return self._stream.copy_to(target, count)
+        self._open(); return self._stream._copy_to(target, count)
     _bsl_value_readbyte = _bsl_proc_readbyte = _read_byte
-    _bsl_value_copyto = _bsl_proc_copyto = copy_to
+    _bsl_value_copyto = _bsl_proc_copyto = _copy_to
     _bsl_value_readline = _bsl_proc_readline = read_line
-    _bsl_value_readintobinarydatabuffer = _bsl_proc_readintobinarydatabuffer = read_buffer
-    _bsl_value_skip = _bsl_proc_skip = skip
+    _bsl_value_readintobinarydatabuffer = _bsl_proc_readintobinarydatabuffer = _read_buffer
+    _bsl_value_skip = _bsl_proc_skip = _skip
     _bsl_value_sourcestream = _bsl_proc_sourcestream = source_stream
     _bsl_value_splitinpartsof = _bsl_proc_splitinpartsof = split_parts
     _bsl_value_read = _bsl_proc_read = read
     _bsl_value_readto = _bsl_proc_readto = read_to
-    _bsl_value_skipto = _bsl_proc_skipto = skip_to
+    _bsl_value_skipto = _bsl_proc_skipto = _skip_to
     _bsl_value_split = _bsl_proc_split = split
     _bsl_value_readchars = _bsl_proc_readchars = read_chars
 
@@ -372,14 +378,14 @@ class BSLDataReader(_DataIO):
     _bsl_value_readint64 = _bsl_proc_readint64 = _read64
 
     _methods = _methods(('close', False, 'Close Закрыть'), ('source_stream', True, 'SourceStream ИсходныйПоток'),
-        ('read', True, 'Read Прочитать'), ('read_buffer', True, 'ReadIntoBinaryDataBuffer ПрочитатьВБуферДвоичныхДанных'),
+        ('read', True, 'Read Прочитать'), ('_read_buffer', True, 'ReadIntoBinaryDataBuffer ПрочитатьВБуферДвоичныхДанных'),
         ('_read_byte', True, 'ReadByte ПрочитатьБайт'), ('_read16', True, 'ReadInt16 ПрочитатьЦелое16'),
         ('_read32', True, 'ReadInt32 ПрочитатьЦелое32'), ('_read64', True, 'ReadInt64 ПрочитатьЦелое64'),
-        ('skip', True, 'Skip Пропустить'), ('skip_to', True, 'SkipTo ПропуститьДо'),
+        ('_skip', True, 'Skip Пропустить'), ('_skip_to', True, 'SkipTo ПропуститьДо'),
         ('read_to', True, 'ReadTo ПрочитатьДо'), ('split', True, 'Split Разделить'),
         ('split_parts', True, 'SplitInPartsOf РазделитьНаЧастиПо'),
         ('read_chars', True, 'ReadChars ПрочитатьСимволы'), ('read_line', True, 'ReadLine ПрочитатьСтроку'),
-        ('copy_to', True, 'CopyTo КопироватьВ'))
+        ('_copy_to', True, 'CopyTo КопироватьВ'))
 
 
 class BSLDataWriter(_DataIO):
