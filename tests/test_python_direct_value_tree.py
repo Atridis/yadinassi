@@ -547,6 +547,25 @@ class DirectValueTreeTests(unittest.TestCase):
         with self.assertRaises(BoundaryViolation):vm.execute('R.Name="new";')
         self.assertEqual(events,[])
 
+    def test_typed_cell_conversion_rejects_a_changed_descriptor_at_the_write(self):
+        vm = self.vm()
+        vm.execute('T=New ValueTree; C=T.Columns.Add("N", New TypeDescription("Number")); '
+                   'R=T.Rows.Add(); R.N=3; A=New Array; A.Add(9);')
+        tree, row = vm.variables['t'], vm.variables['r']
+        column = tree.columns.items[0]
+        description = column.value_type
+        events = []
+        for code in ('R.N=9;', 'R[0]=9;', 'R.Set(0,9);', 'T.Rows.LoadColumn(A,0);'):
+            with self.subTest(code=code), patch.object(
+                    type(description), '_adjust_bsl_value',
+                    lambda *args: events.append('converter') or 9):
+                with self.assertRaises(BoundaryViolation):
+                    vm.execute(code)
+                self.assertEqual(row.cells[column], 3)
+                self.assertEqual(events, [])
+        vm.execute('T.Rows.LoadColumn(A,0);')
+        self.assertEqual(row.cells[column], 9)
+
     def test_full_tree_audit_observes_live_enum_state_not_dictionary_order(self):
         from yadinassi.types.values import BSLType
 

@@ -3,6 +3,7 @@
 No recursive host traversal, UI, codecs, transport, or database integration.
 Limits apply to the whole tree, not independently to each child collection.
 """
+from operator import is_
 from weakref import WeakKeyDictionary, ref
 
 from decimal import Context, Decimal, DecimalException, InvalidOperation, MAX_EMAX, MIN_EMIN, Overflow, ROUND_DOWN, Rounded, localcontext
@@ -17,6 +18,35 @@ from .value_tables import (BSLValueTableColumn, BSLValueTableColumnCollection,
 
 _UUID_TEXT = vars(BSLUUID)['text']
 _UUID_DICT = vars(BSLObject)['__dict__']
+_TREE_SCHEMA_ORDER = ('types', 'number_qualifiers', 'string_qualifiers',
+                      'date_qualifiers', 'binary_data_qualifiers')
+_TREE_SCHEMA_FIELDS = frozenset(_TREE_SCHEMA_ORDER)
+_TREE_SCHEMA_ADJUST = BSLTypeDescription.adjust_value
+_TREE_SCHEMA_ADJUST_BSL = BSLTypeDescription._adjust_bsl_value
+
+
+def _cell_description(description):
+    # A column is an immutable five-field descriptor. Read its own fields
+    # without dispatching an injected attribute hook or hashing foreign keys.
+    if type(description) is BSLTypeDescription:
+        fields = _UUID_DICT.__get__(description, BSLTypeDescription)
+        if type(fields) is dict and len(fields) == len(_TREE_SCHEMA_ORDER):
+            if (all(map(is_, fields, _TREE_SCHEMA_ORDER))
+                    or all(type(key) is str and key in _TREE_SCHEMA_FIELDS for key in fields)):
+                return description
+    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+    raise BoundaryViolation('foreign or changed ValueTree default descriptor')
+
+
+def _adjust_cell(column, value):
+    description = _cell_description(column.value_type)
+    if description.types:
+        if (BSLTypeDescription.adjust_value is not _TREE_SCHEMA_ADJUST
+                or BSLTypeDescription._adjust_bsl_value is not _TREE_SCHEMA_ADJUST_BSL):
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('ValueTree cell conversion changed')
+    return _adjust(description, value)
+
 
 # Definition-owned provenance, not a database or interpreter grant. Weak links
 # allow ordinary detached trees to be collected and reject coherent reparenting.
@@ -713,10 +743,10 @@ class BSLValueTreeRow(BSLObject):
         for column in self.tree.columns.items:
             value = column.default
             if type(value) is not str:
-                description = column.value_type
-                if type(description) is not BSLTypeDescription:
+                description = _cell_description(column.value_type)
+                if BSLTypeDescription.adjust_value is not _TREE_SCHEMA_ADJUST:
                     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
-                    raise BoundaryViolation('foreign ValueTree default descriptor')
+                    raise BoundaryViolation('ValueTree cell default conversion changed')
                 kinds = description.types
                 if (type(kinds) is tuple and len(kinds) == 1 and kinds[0] is BSLType.DATE
                         and (_direct_descriptions.BSLDate is not _DIRECT_TREE_DATE_CLASS
@@ -774,7 +804,7 @@ class BSLValueTreeRow(BSLObject):
     def set(self, index, value):
         self._live()
         column = self.tree.columns.get(index)
-        self.cells[column] = _adjust(column.value_type, value)
+        self.cells[column] = _adjust_cell(column, value)
 
     def _bsl_proc_set(self, index, value):
         self._check_direct_cell_keys()
@@ -787,7 +817,7 @@ class BSLValueTreeRow(BSLObject):
     def set_index(self, index, value):
         self._live()
         column = self.tree.columns.get_index(index)
-        self.cells[column] = _adjust(column.value_type, value)
+        self.cells[column] = _adjust_cell(column, value)
 
     def get_member(self, name):
         self._live()
@@ -1361,7 +1391,7 @@ class BSLValueTreeRowCollection(BSLObject):
             # Sequential writes on converter failure are local policy, not a
             # native partial-error guarantee from the 45 measured cases.
             # Do not inspect excess source entries or descend into child rows.
-            row.cells[selected] = _adjust(selected.value_type, items[position])
+            row.cells[selected] = _adjust_cell(selected, items[position])
 
     def total(self, column, recursive=False):
         """Native32-backed totals; limits and corrupt-graph rejection are local policy."""
