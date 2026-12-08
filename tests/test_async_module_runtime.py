@@ -130,7 +130,8 @@ a=Main("first");b=Main("second");
         self.assertEqual(self.vm._handled_errors, [])
 
     def test_imported_modules_keep_client_state_and_fresh_server_state_separate(self):
-        source = '''
+        # Contextful server activation is supported from a synchronous imported routine.
+        source = """
 Var Count;
 &AtServer
 Var S;
@@ -141,19 +142,53 @@ Function Read() Return Nested(); EndFunction
 #If AtServer Then
 S=__BASE__;
 #EndIf
-Async Function Run() Export
-    token=Await 0; Count=Count+1; Return Read()*100+Count;
+Function Run() Export
+    Count=Count+1; Return Read()*100+Count;
 EndFunction
 Count=0;
-'''
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            for name, base in (('A', '10'), ('B', '20')):
-                (root / (name+'.bsl')).write_text(source.replace('__BASE__', base), encoding='utf-8')
-            self.vm.execute('''// #Import A.bsl
-// #Import B.bsl
-pa=A.Run();pb=B.Run();pc=A.Run();''', str(root/'Main.bsl'))
-        self.assertEqual([self.vm.variables[name].result for name in ('pa','pb','pc')],
+"""
+        self.run_imported_pair(source)
+        self.assertEqual([self.vm.variables[name] for name in ('pa', 'pb', 'pc')],
                          [Decimal(1101), Decimal(2101), Decimal(1102)])
         self.assertNotIn('count', self.vm.variables)
         self.assertNotIn('s', self.vm.variables)
+
+    def test_imported_async_modules_keep_client_state_when_server_crossing_is_denied(self):
+        source = """
+Var Count;
+&AtServer
+Function Read(Val Value) Message("server"); Return Value; EndFunction
+&AtClient
+Function Effect() Message("actual"); Return __BASE__; EndFunction
+&AtClient
+Async Function Run() Export
+    Await 0;
+    Count=Count+1;
+    Try
+        Return Read(Effect())*100+Count;
+    Except
+        Message("blocked");
+    EndTry;
+    Snapshot=Count;
+    Await 0;
+    Return Snapshot;
+EndFunction
+Count=0;
+"""
+        self.run_imported_pair(source)
+        self.assertEqual(self.output, ['blocked', 'blocked', 'blocked'])
+        promises = [self.vm.variables[name] for name in ('pa', 'pb', 'pc')]
+        self.assertEqual([promise.state for promise in promises], ['fulfilled'] * 3)
+        self.assertEqual([promise.result for promise in promises], [Decimal(1), Decimal(1), Decimal(2)])
+        self.assertNotIn('count', self.vm.variables)
+        self.assertEqual(self.vm.pending_promises, ())
+        self.assertEqual(self.vm.execution_context, 'client')
+
+    def run_imported_pair(self, source):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, base in (('A', '10'), ('B', '20')):
+                (root / (name + '.bsl')).write_text(source.replace('__BASE__', base), encoding='utf-8')
+            self.vm.execute('''// #Import A.bsl
+// #Import B.bsl
+pa=A.Run();pb=B.Run();pc=A.Run();''', str(root / 'Main.bsl'))
