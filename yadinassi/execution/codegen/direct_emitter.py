@@ -376,10 +376,13 @@ class Emit:
                 if recurring is not None:return recurring
                 if direct_text_addition.needs_session_addition(self,x,l):
                     return direct_text_addition.session_addition(l,r)
-            if op in _BINARY:
-                return p.BinOp(left=l,op=_BINARY[op](),right=r)
-            if op in _COMPARE:
-                return p.Compare(left=l,ops=[_COMPARE[op]()],comparators=[r])
+            if op in _BINARY or op in _COMPARE:
+                node = (p.BinOp(left=l,op=_BINARY[op](),right=r) if op in _BINARY
+                        else p.Compare(left=l,ops=[_COMPARE[op]()],comparators=[r]))
+                # Python can call a host value's operator method. Keep the
+                # Python operator, but don't assume it preserved VM bindings.
+                node.bsl_may_rebind = not all(type(value) is p.Constant for value in (l, r))
+                return node
         if type(x) is b.Index:
             return self.index(x)
         if type(x) is b.Attribute:
@@ -475,6 +478,8 @@ class Emit:
             advance=None
             if kind is b.For:
                 first,last=self.expr(n.start),self.expr(n.end)
+                exact_integer_limits = all(
+                    type(limit) is p.Constant and type(limit.value) is int for limit in (first, last))
                 if not isinstance(last,p.Constant):
                     if not isinstance(first,p.Constant):
                         slot=self.temp()
@@ -501,6 +506,9 @@ class Emit:
                         self,n,key,read=counter,target=self.var(key,True),
                         assign=lambda value:p.Assign(targets=[self.var(key,True)],value=value))
                 test=p.Compare(left=counter,ops=[p.LtE()],comparators=[last])
+                # An externally supplied loop limit can also run a Python
+                # comparison before the first statement of the loop body.
+                test.bsl_may_rebind = not exact_integer_limits
             self.loop.append(advance)
             try:body,repeated_test=direct_flow_lowering.repeated_body(self,n)
             finally:self.loop.pop()

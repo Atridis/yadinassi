@@ -341,15 +341,17 @@ def _native_field_factories(constructors):
     # checks; the intermediate property receiver returned the same object.
     _PASSIVE_READ = (
         BSLFile, BSLJSONWriterSettings,
-        BSLBinaryDataBuffer, BSLFileStream, BSLMemoryStream, BSLDataReader, BSLDataWriter,
         BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
     )
+    _STREAM_READ = (BSLBinaryDataBuffer, BSLFileStream, BSLMemoryStream, BSLDataReader, BSLDataWriter)
     _WRITE = (BSLHTTPRequest, BSLJSONSerializerSettings)
     result = {'_Structure': 'structure', '_Array': 'array', '_EmptyArray': 'array',
               '_Map': 'map', '_MapFrom': 'map'}
     for name, factory in constructors.items():
         if any(factory is cls for cls in _WRITE):
             result[name] = 'field'
+        elif any(factory is cls for cls in _STREAM_READ):
+            result[name] = 'stream_read'
         elif any(factory is cls for cls in _PASSIVE_READ):
             result[name] = 'passive_read'
         elif factory is BSLTypeDescription:
@@ -386,7 +388,7 @@ class _NativeFields(p.NodeTransformer):
             # Only self-contained storage whose own brackets already implement
             # the complete BSL protocol. Owned fields still need their boundary.
             detached = ('array', 'map', 'structure', 'fixed_array', 'fixed_map', 'fixed_structure', 'query',
-                        'passive_read')
+                        'passive_read', 'stream_read')
             self.factories = {name: kind for name, kind in self.factories.items() if kind in detached}
         self.bound = {}
 
@@ -424,14 +426,14 @@ class _NativeFields(p.NodeTransformer):
                 # The object's subscript authorizes the current application.
                 # The field marker is set for reads and for passive RHS only.
                 return receiver
-            if capability == 'structure' or (capability in ('fixed_structure', 'passive_read') and not node.keywords):
+            if capability == 'structure' or (capability in ('fixed_structure', 'passive_read', 'stream_read') and not node.keywords):
                 return receiver
             return None
         if capability == 'query' and getattr(node, 'bsl_passive_text', False):
             return receiver
         if capability in ('structure', 'field', 'row', 'item'):
             return receiver
-        if capability in ('read', 'passive_read', 'table', 'query_selection', 'fixed_structure') and not node.keywords:
+        if capability in ('read', 'passive_read', 'stream_read', 'table', 'query_selection', 'fixed_structure') and not node.keywords:
             return receiver
         return None
 
@@ -463,6 +465,20 @@ class _NativeFields(p.NodeTransformer):
             (kind == 'array' or read and kind == 'fixed_array')
             and type(key) is p.Constant and type(key.value) is int
         )
+
+    def drop_stream_bindings(self):
+        # The direct stream-field rule requires a still-current builtin
+        # receiver. A raw Python operator can execute an injected operand's
+        # hook, so only the stream shortcut is disabled after such an edge.
+        self.bound = {key: kind for key, kind in self.bound.items() if kind != 'stream_read'}
+
+    def visit_BinOp(self, node):
+        self.generic_visit(node)
+        if getattr(node, 'bsl_may_rebind', False):
+            self.drop_stream_bindings()
+        return node
+
+    visit_Compare = visit_BinOp
 
     def visit_Call(self, node):
         if (self.checked_detached and type(node.func) is p.Call
@@ -547,6 +563,8 @@ class _NativeFields(p.NodeTransformer):
         for child in parts:
             if type(child) is p.Name and isinstance(child.ctx, p.Store):
                 self.bound.pop(child.id, None)
+        if any(getattr(child, 'bsl_may_rebind', False) for child in parts):
+            self.drop_stream_bindings()
         if any(type(child) is p.Call and not self.preserves_bindings(child)
                and self.field_receiver(child) is None
                and not (_field_name(child.func) in ('_ReadBracket', '_WriteBracket')

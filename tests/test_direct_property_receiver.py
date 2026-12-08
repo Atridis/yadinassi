@@ -141,3 +141,55 @@ class DirectPropertyTests(unittest.TestCase):
                     if 'f' in vm.variables:
                         vm.variables['f'].close()
                     vm.close()
+
+    def test_opaque_operators_invalidate_native_field_bindings(self):
+        for expression, operator in (('Opaque*1', '__mul__'), ('Opaque-1', '__sub__'),
+                                     ('Opaque=1', '__eq__'), ('Opaque<1', '__lt__')):
+            for extensions in (False, True):
+                with self.subTest(expression=expression, extensions=extensions), closing(
+                        Interpreter(allow_extensions=extensions)) as vm:
+                    calls = []
+
+                    class Rebound(dict):
+                        def __getitem__(self, key):
+                            calls.append(key)
+                            return None
+
+                    def rebind(_self, _other):
+                        vm.variables['s'] = Rebound()
+                        return True
+
+                    vm.variables['opaque'] = type('Opaque', (), {operator: rebind})()
+                    source = f"""
+                    S=New MemoryStream;
+                    For I=1 To 1 Do
+                        R={expression};
+                        Read=S.CanRead;
+                    EndDo;
+                    """
+                    with self.assertRaises(BoundaryViolation):
+                        vm.execute(source)
+                    self.assertIs(type(vm.variables['s']), Rebound)
+                    self.assertEqual(calls, [])
+
+    def test_opaque_for_bound_invalidates_native_field_bindings(self):
+        source = 'S=New MemoryStream; For I=0 To Opaque Do Read=S.CanRead; Break; EndDo;'
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                calls = []
+
+                class Rebound(dict):
+                    def __getitem__(self, key):
+                        calls.append(key)
+                        return None
+
+                class End:
+                    def __ge__(self, other):
+                        vm.variables['s'] = Rebound()
+                        return True
+
+                vm.variables['opaque'] = End()
+                with self.assertRaises(BoundaryViolation):
+                    vm.execute(source)
+                self.assertIs(type(vm.variables['s']), Rebound)
+                self.assertEqual(calls, [])
