@@ -86,6 +86,16 @@ def lower(self, x, want_value):
                 direct = builtin_binding(registry.get(key), binding) and binding[1] is factory
             if direct:
                 return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
+            if self.host_extensions:
+                from yadinassi.execution.direct.python_direct_services import StaticClassAdmission, uses_detached_class
+                if uses_detached_class(key, factory, len(x.arguments)):
+                    target = '_New_' + factory.__name__
+                    self.constructor_bindings[target] = factory
+                    self.constructor_bindings['_AdmitStaticClass'] = StaticClassAdmission
+                    witness = call('_AdmitStaticClass', name('_C'), literal(key), name(target))
+                    args = [literal(None) if i in omitted else self.expr(arg) for i, arg in enumerate(x.arguments)]
+                    actuals = call(attr(witness, 'arguments'), *args)
+                    return call(target, p.Starred(value=actuals, ctx=p.Load()))
         if registry is not None and key in ('httpconnection', 'httpсоединение'):
             result = _static_http_connection(self, x, key, omitted)
             if result is not None:
@@ -106,6 +116,9 @@ def lower(self, x, want_value):
             if storage is not None:
                 return storage
         if self.source_dispatch:
+            source_class = _source_owner_class(self, key, x.arguments)
+            if source_class is not None:
+                return source_class
             if key in QUERY_CONSTRUCTOR_NAMES and not omitted:
                 from yadinassi.db.query.source_constant_queries import SourceConstantQuery
                 if len(x.arguments) > 1:
@@ -395,6 +408,25 @@ def _owns_detached_class(factory, count):
         or factory in (BSLBinaryDataQualifiers, BSLDateQualifiers,
                        BSLNumberQualifiers, BSLStringQualifiers)
     )
+
+
+def _source_owner_class(emit, key, arguments):
+    if arguments:
+        return None
+    from yadinassi.execution.direct.source import (
+        python_direct_source_host_info as info, python_direct_source_xdto_local as xdto,
+    )
+    if key in info.CONSTRUCTORS:
+        target, admit = '_New_SourceSystemInfo', '_SourceSystemInfoApplication'
+        emit.constructor_bindings[target] = info.SourceSystemInfo
+        emit.constructor_bindings[admit] = info.system_info_application
+        return call(target, call(admit, name('_C'), literal(key)))
+    if key in xdto.CONSTRUCTOR_NAMES:
+        target, admit = '_New_BSLXDTOFactory', '_LocalXDTOContext'
+        emit.constructor_bindings[target] = xdto._FACTORY
+        emit.constructor_bindings[admit] = xdto.LocalFactoryContext
+        return call(target, _source_local=call(admit, name('_C'), literal(key)))
+    return None
 
 
 def _source_codec_class(key):

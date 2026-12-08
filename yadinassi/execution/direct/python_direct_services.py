@@ -248,6 +248,36 @@ def builtin_binding(value, entry):
             and value.reference_parameters is entry[3] and value.returns_value is entry[4])
 
 
+class StaticClassAdmission:
+    """Confirm the binding to a compiler-selected class; never resolve a callable."""
+    __slots__ = ('boundary', 'registry', 'alias', 'entry', 'cls')
+
+    def __init__(self, boundary, alias, cls):
+        registry = boundary.vm.types
+        entry = registry.get(alias)
+        if type(entry) is not HostFunction or entry.function is not cls:
+            raise BoundaryViolation('static constructor requires canonical registration: '+alias)
+        boundary._validate_host_function(entry, require_value=True)
+        if boundary._verify_context:
+            boundary._check()
+        self.boundary, self.registry, self.alias, self.entry, self.cls = boundary, registry, alias, entry, cls
+
+    def arguments(self, *actuals):
+        boundary = self.boundary
+        boundary._before('call_value', self.entry.name.casefold())
+        if (boundary.vm.types is not self.registry or self.registry.get(self.alias) is not self.entry
+                or self.entry.function is not self.cls):
+            raise BoundaryViolation('static constructor changed during argument evaluation: '+self.alias)
+        return actuals
+
+
+def uses_detached_class(alias, cls, count):
+    from yadinassi.streams.text_documents import BSLTextDocument
+    return (ORDINARY_CONSTRUCTORS.get(alias) is cls
+            and cls not in (BSLTextDocument, BSLFile, BSLHTTPConnection, BSLDeflation, *_STREAM_CONSTRUCTORS)
+            and static_constructor_operation(cls, count) is cls)
+
+
 class ContextConstructorAdmission:
     """An embedding registration witness, never a callable constructor."""
     __slots__ = ('boundary', 'registry', 'alias', 'wrapper', 'implementation')

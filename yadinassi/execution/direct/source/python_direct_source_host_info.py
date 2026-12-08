@@ -80,24 +80,35 @@ def resolve(boundary,value,name,**contract):
     return bound
 
 
+def _system_info_application(boundary, registration, factory):
+    boundary._check()
+    if (type(registration) is not HostFunction or type(factory) is not SourceSystemInfoFactory
+            or any(boundary.vm.types.get(alias) is not registration for alias in CONSTRUCTORS)
+            or registration.function is not factory):
+        raise BoundaryViolation('source system information constructor changed')
+    check(boundary,factory)
+    from yadinassi.application import source_system_info
+    from yadinassi.application.source_system_info import _DIRECT_SYSTEM_INFO_ABI
+    methods=dict(dict(_DIRECT_SYSTEM_INFO_ABI)[SourceSystemInfo])
+    if (source_system_info.SourceSystemInfo is not SourceSystemInfo
+            or any(getattr(SourceSystemInfo,name) is not methods[name] for name in ('__new__','__init__'))):
+        raise BoundaryViolation('source system information class changed')
+    return boundary.app
+
+
+def system_info_application(boundary, key):
+    registration = boundary.vm.types.get(key)
+    factory = registration.function if type(registration) is HostFunction else None
+    return _system_info_application(boundary, registration, factory)
+
+
 def resolve_constructor(boundary,name,*,require_value=True,argument_count=None,allow_references=False,**unused):
     boundary._check();key=name.casefold().removeprefix('new:')
     if key not in CONSTRUCTORS:raise BoundaryViolation('unknown source host information constructor')
     registration=boundary.vm.types.get(key)
     factory=registration.function if type(registration) is HostFunction else None
     def validate():
-        boundary._check()
-        if (type(registration) is not HostFunction or type(factory) is not SourceSystemInfoFactory
-                or any(boundary.vm.types.get(alias) is not registration for alias in CONSTRUCTORS)
-                or registration.function is not factory):
-            raise BoundaryViolation('source system information constructor changed')
-        check(boundary,factory)
-        from yadinassi.application import source_system_info
-        from yadinassi.application.source_system_info import _DIRECT_SYSTEM_INFO_ABI
-        methods=dict(dict(_DIRECT_SYSTEM_INFO_ABI)[SourceSystemInfo])
-        if (source_system_info.SourceSystemInfo is not SourceSystemInfo
-                or any(getattr(SourceSystemInfo,name) is not methods[name] for name in ('__new__','__init__'))):
-            raise BoundaryViolation('source system information class changed')
+        return _system_info_application(boundary, registration, factory)
     validate()
     if argument_count is not None and argument_count!=0:raise TypeError('SystemInfo constructor takes no arguments')
     def construct(*values):

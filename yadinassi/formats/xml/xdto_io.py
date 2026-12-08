@@ -66,12 +66,13 @@ class BSLXDTOFactory(_FileMethods):
     _methods=_methods(('type',True,'Type Тип'),('create',True,'Create Создать'),
         ('read_xml',True,'ReadXML ПрочитатьXML'),('write_xml',False,'WriteXML ЗаписатьXML'),
         ('read_json',True,'ReadJSON ПрочитатьJSON'),('write_json',False,'WriteJSON ЗаписатьJSON'))
-    def __init__(self,model=None,packages=None):
+    def __init__(self,model=None,packages=None,*,_source_local=None):
         if model is not None or packages is not None:raise ValueError('XDTO: используйте СоздатьФабрикуXDTO для поддержанного XSD')
         self._nodes=0;self._units=0;self._types={};self._roots={}
         for name in ('string','boolean','decimal','integer','int','long','date','dateTime','base64Binary'):
             self._types[XS,name]=BSLXDTOValueType(self,name)
         self._packages=BSLXDTOPackageCollection([BSLXDTOPackage(XS,self._types.values())])
+        if _source_local is not None:_source_local.enroll(self)
     def __str__(self):return 'ФабрикаXDTO'
     def _reserve(self,n,units):
         if self._nodes+n>MAX_NODES or self._units+units>MAX_UNITS:raise ValueError('XDTO: превышен предел ресурсов')

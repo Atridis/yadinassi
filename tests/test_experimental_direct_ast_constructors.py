@@ -68,6 +68,28 @@ class DirectASTCanonicalConstructorTests(unittest.TestCase):
                     self.assertEqual(self.events, [] if replace == 'before_run' else ['rebind'])
                     self.assertNotIn('t', vm.variables)
 
+    def test_detached_class_construction_with_unrelated_python_function(self):
+        from yadinassi.collections.value_tables import BSLValueTable
+        from yadinassi.formats.json.json_processing import BSLJSONWriter
+        from yadinassi.formats.xml.xml_writer import BSLXMLWriterSettings
+        from yadinassi.types.type_descriptions import BSLTypeDescription
+        from yadinassi.types.type_qualifiers import BSLNumberQualifiers
+
+        vm = self.vm()
+        plan = vm.prepare(
+            'L=New ValueList; T=New ТаблицаЗначений; W=New JSONWriter; '
+            'D=New TypeDescription("Number"); N=New NumberQualifiers(8,2); '
+            'X=New ПараметрыЗаписиXML(,"1.0",True);')
+        vm.execute_prepared(plan)
+        for slot, cls in (('l', BSLValueList), ('t', BSLValueTable), ('w', BSLJSONWriter),
+                          ('d', BSLTypeDescription), ('n', BSLNumberQualifiers),
+                          ('x', BSLXMLWriterSettings)):
+            self.assertIn(f'{slot} = _New_{cls.__name__}(', plan._plan.generated_source)
+            self.assertIs(type(vm.variables[slot]), cls)
+        self.assertEqual(vm.variables['n'].digits,8)
+        self.assertEqual(self.events, [])
+        self.assertNotIn('resolve_service', plan._plan.generated_source)
+
     def test_value_list_static_construction_remains_native(self):
         source = 'T=New ValueList;For I=1 To 3 Do T.Add(I);EndDo;'
         for extensions in (False, True):

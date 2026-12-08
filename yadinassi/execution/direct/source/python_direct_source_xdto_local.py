@@ -156,36 +156,60 @@ def _check(boundary,value):
     return factory,seal
 
 
-def resolve_constructor(boundary,name,*,require_value=False,argument_count=None,allow_references=False,**unused):
-    app=_boundary(boundary);key=name[4:] if name.startswith('new:') else name
-    if key not in CONSTRUCTOR_NAMES:raise ValueError('local XDTO constructor unavailable')
-    registry=boundary.vm.types
-    if type(registry) is not dict or any(type(k) is not str for k in registry):raise BoundaryViolation("local XDTO constructors changed")
-    factory=registry.get(key)
-    def check(count=None):
-        if _boundary(boundary) is not app:raise BoundaryViolation('local XDTO constructor owner changed')
+class LocalFactoryContext:
+    """Validate and enroll a factory in the active source application."""
+    __slots__ = ('boundary', 'app', 'registration')
+
+    def __init__(self, boundary, key):
+        self.boundary=boundary
+        self.app=_boundary(boundary)
         registry=boundary.vm.types
-        if type(registry) is not dict or any(type(k) is not str for k in registry):raise BoundaryViolation('local XDTO constructors changed')
+        if type(registry) is not dict or any(type(k) is not str for k in registry):
+            raise BoundaryViolation('local XDTO constructors changed')
+        self.registration=registry.get(key)
+        self.check()
+
+    def check(self):
+        boundary=self.boundary
+        if _boundary(boundary) is not self.app:
+            raise BoundaryViolation('local XDTO constructor owner changed')
+        registry=boundary.vm.types
+        if type(registry) is not dict or any(type(k) is not str for k in registry):
+            raise BoundaryViolation('local XDTO constructors changed')
+        factory=self.registration
         if type(factory) is HostFunction:_fields(factory)
         if (type(factory) is not HostFunction or factory.function is not _FACTORY or factory.returns_value is not True
-                or type(factory.reference_parameters) is not frozenset or factory.reference_parameters or any(registry.get(alias) is not factory for alias in CONSTRUCTOR_NAMES)):
+                or type(factory.reference_parameters) is not frozenset or factory.reference_parameters
+                or any(registry.get(alias) is not factory for alias in CONSTRUCTOR_NAMES)):
             raise BoundaryViolation('local XDTO constructor binding changed')
-        if count is not None and count!=0:raise TypeError('local XDTOFactory takes no arguments')
-        budget=_budget(app)
+        budget=_budget(self.app)
         if budget[0]>=32:raise ValueError('local XDTO factory creation limit exceeded')
         return budget
-    check(argument_count)
-    def create(*args):
-        budget=check(len(args));value=_FACTORY();seal=_Seal()
+
+    def enroll(self, value):
+        app=self.app
+        budget=self.check()
+        seal=_Seal()
         seal.application=ref(app);value._direct_local_xdto=seal
         seal.types=value._types;seal.roots=value._roots;seal.packages=value._packages
         seal.nodes=value._nodes;seal.units=value._units;seal.graph=_graph(value)
         _RECORDS.setdefault(app,{})[value]=(seal,seal.application,seal.types,seal.roots,seal.packages,
-                                             _graph(value),seal.nodes,seal.units)
+                                           _graph(value),seal.nodes,seal.units)
         _OWNERS[value]=ref(app)
         _FACTORIES[value]=ref(seal);_RECEIVERS[value]=ref(value)
         for kind in value._types.values():_RECEIVERS[kind]=ref(value)
-        budget[0]+=1;_check(boundary,value);return value
+        budget[0]+=1;_check(self.boundary,value)
+
+
+def resolve_constructor(boundary,name,*,require_value=False,argument_count=None,allow_references=False,**unused):
+    key=name[4:] if name.startswith('new:') else name
+    if key not in CONSTRUCTOR_NAMES:raise ValueError('local XDTO constructor unavailable')
+    context=LocalFactoryContext(boundary,key)
+    if argument_count is not None and argument_count!=0:raise TypeError('local XDTOFactory takes no arguments')
+    def create(*args):
+        context.check()
+        if args:raise TypeError('local XDTOFactory takes no arguments')
+        return _FACTORY(_source_local=context)
     if allow_references:create.requires_reference=lambda index:False
     return create
 
