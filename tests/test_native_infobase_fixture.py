@@ -720,16 +720,31 @@ class ProcCensusRaceTests(unittest.TestCase):
         process = types.SimpleNamespace(pid=12345, returncode=None)
         entry = self.entry(23456)
         events = []
-        started = time.monotonic()
-        with mock.patch.object(fixture.os, "scandir", side_effect=lambda path: contextlib.nullcontext([entry])) as scans, \
+        # Test the shutdown clock policy independently of scheduling delays:
+        # a loaded runner can otherwise oversleep the entire 30 ms budget.
+        now, deadline = 0.0, 0.025
+        sleeps = []
+
+        def sleep(seconds):
+            nonlocal now
+            self.assertGreater(seconds, 0)
+            self.assertLessEqual(seconds, fixture._POLL_SECONDS)
+            self.assertLessEqual(now + seconds, deadline)
+            sleeps.append(seconds)
+            now += seconds
+
+        clock = types.SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+        with mock.patch.object(fixture, "time", clock), \
+                mock.patch.object(fixture.os, "scandir", side_effect=lambda path: contextlib.nullcontext([entry])) as scans, \
                 mock.patch.object(fixture, "open", create=True,
                                   side_effect=ProcessLookupError(errno.ESRCH, "synthetic vanished process")), \
                 mock.patch.object(fixture, "_peek_exit", return_value=object()), \
                 mock.patch.object(fixture.os, "killpg", side_effect=lambda *a: events.append("kill")), \
                 mock.patch.object(fixture.os, "waitpid", side_effect=lambda *a: (events.append("reap") or (12345, 9 << 8))):
-            self.assertEqual(fixture._shutdown_child(process, started + 0.03), (9, False))
-        self.assertGreaterEqual(scans.call_count, 2)
-        self.assertLess(time.monotonic() - started, 0.3)
+            self.assertEqual(fixture._shutdown_child(process, deadline), (9, False))
+        self.assertEqual(scans.call_count, 3)
+        self.assertEqual(len(sleeps), 3)
+        self.assertEqual(now, deadline)
         self.assertEqual(events, ["kill", "reap"])
         self.assertEqual(process.returncode, 9)
         self.assertEqual(fixture._SHUTDOWN_SECONDS, 1.0)
