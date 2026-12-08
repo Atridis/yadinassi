@@ -171,7 +171,7 @@ class BSLXMLReader(_FileMethods):
         ('move_to_content', True, 'MoveToContent ПерейтиКСодержимому'),
         ('read_attribute', True, 'ReadAttribute ПрочитатьАтрибут NextAttribute СледующийАтрибут'),
         ('first_attribute', True, 'FirstAttribute ПервыйАтрибут'),
-        ('attribute_count', True, 'AttributeCount КоличествоАтрибутов'),
+        ('_attribute_count', True, 'AttributeCount КоличествоАтрибутов'),
         ('get_attribute', True, 'GetAttribute ПолучитьАтрибут'),
         ('attribute_name', True, 'AttributeName ИмяАтрибута'),
         ('attribute_local_name', True, 'AttributeLocalName ЛокальноеИмяАтрибута'),
@@ -343,7 +343,8 @@ class BSLXMLReader(_FileMethods):
     def _attributes(self):
         if self._current['kind'] not in (T.START, T.ATTRIBUTE): return []
         return self._tokens[self._position]['attrs']
-    def attribute_count(self): return Decimal(len(self._attributes()))
+    def attribute_count(self): return Decimal(self._attribute_count())
+    def _attribute_count(self): return len(self._attributes())
     def first_attribute(self):
         self._attribute = -1
         return self.read_attribute()
@@ -398,7 +399,7 @@ class BSLXMLReader(_FileMethods):
     _bsl_proc_setstring_schema_default = _bsl_proc_setstring
     _bsl_proc_close = source_string_slot(close, 'close', format='xml')
     _bsl_value_read = _bsl_proc_read = detached_event_slot(read)
-    _bsl_value_attributecount = _bsl_proc_attributecount = detached_event_slot(attribute_count)
+    _bsl_value_attributecount = _bsl_proc_attributecount = detached_event_slot(_attribute_count)
     _bsl_value_getattribute = _bsl_proc_getattribute = detached_event_slot(get_attribute)
     _bsl_value_attributename = _bsl_proc_attributename = detached_event_slot(attribute_name)
     _bsl_value_attributelocalname = _bsl_proc_attributelocalname = detached_event_slot(attribute_local_name)

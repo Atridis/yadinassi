@@ -85,18 +85,19 @@ def _walk(root, *, include_root=True):
 
 
 class BSLDOMNodeList(_FileMethods):
-    _methods = _methods(('count', True, 'Count Количество'), ('item', True, 'Item Элемент'))
+    _methods = _methods(('_count', True, 'Count Количество'), ('item', True, 'Item Элемент'))
     def __init__(self, node): self._node = node
     def __str__(self): return 'СписокУзловDOM'
     def _items(self): return self._node._children
-    def count(self): return Decimal(len(self._items()))
+    def count(self): return Decimal(self._count())
+    def _count(self): return len(self._items())
     def item(self, index):
         index = _index(index); items = self._items()
         return items[index] if index < len(items) else None
     def __iter__(self): return iter(tuple(self._items()))
     def __getitem__(self, index): return self.item(index)
 
-    _bsl_value_count = _bsl_proc_count = detached_event_slot(count)
+    _bsl_value_count = _bsl_proc_count = detached_event_slot(_count)
     _bsl_value_item = _bsl_proc_item = detached_event_slot(item)
 
 

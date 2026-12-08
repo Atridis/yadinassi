@@ -368,3 +368,40 @@ class IntegerLaneTests(unittest.TestCase):
                             self.assertIs(type(value), D)
                     finally:
                         vm.close()
+
+    def test_xml_and_dom_counts_stay_int_in_bsl(self):
+        import sys
+
+        source = """
+        R=New XMLReader; R.SetString("<r a='1' b='2'/>"); R.Read();
+        AttributeCount=R.AttributeCount();
+        R.SetString("<r a='1' b='2'><a/><b/></r>");
+        Builder=New DOMBuilder; Doc=Builder.Read(R);
+        Root=Doc.DocumentElement;
+        Nodes=Root.ChildNodes.Count(); Attrs=Root.Attributes.Count();
+        Elements=Doc.GetElementByTagName("*").Count();
+        """
+        expected = {'attributecount': 2, 'nodes': 2, 'attrs': 2, 'elements': 3}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+
+                previous = sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    self.assertIs(type(observed[key]), int, key)
+                    self.assertEqual(observed[key], value)
+                    self.assertIs(type(vm.variables[key]), D)
+                self.assertIs(type(vm.variables['root'].get_member('ChildNodes').count()), D)
+                self.assertIs(type(vm.variables['r'].attribute_count()), D)
