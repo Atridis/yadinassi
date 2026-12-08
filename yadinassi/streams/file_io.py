@@ -228,20 +228,22 @@ class BSLFile(_FileMethods):
     def is_directory(self):
         require_external_access("inspect file")
         return os.path.isdir(self._filename)
-    @_file_errors
     def size(self):
+        return Decimal(self._size())
+    @_file_errors
+    def _size(self):
         with _open_regular(self._filename) as stream:
-            return Decimal(os.fstat(stream.fileno()).st_size)
+            return os.fstat(stream.fileno()).st_size
     _bsl_value_exists = _bsl_proc_exists = exists
     _bsl_value_isfile = _bsl_proc_isfile = is_file
     _bsl_value_isdirectory = _bsl_proc_isdirectory = is_directory
-    _bsl_value_size = _bsl_proc_size = size
+    _bsl_value_size = _bsl_proc_size = _size
     # !todo Modification timestamps, hidden/read-only attributes, UNC/foreign
     # path lexing, symlink metadata and async methods need separate calibration.
     _methods = _methods(('exists', True, 'Exists Существует'),
                         ('is_file', True, 'IsFile ЭтоФайл'),
                         ('is_directory', True, 'IsDirectory ЭтоКаталог'),
-                        ('size', True, 'Size Размер'))
+                        ('_size', True, 'Size Размер'))
 
 
 class BSLBinaryData(_FileMethods):
@@ -258,8 +260,9 @@ class BSLBinaryData(_FileMethods):
         obj = cls.__new__(cls); obj._data = data
         return obj
     def __str__(self): return 'ДвоичныеДанные'
+    def size(self): return Decimal(self._size())
     @_file_errors
-    def size(self): return Decimal(len(self._data))
+    def _size(self): return len(self._data)
     @_file_errors
     def write(self, filename):
         from .binary_streams import BSLStream, BSLMemoryStream, BSLFileStream
@@ -270,13 +273,13 @@ class BSLBinaryData(_FileMethods):
     def open_stream_for_read(self):
         from .binary_streams import binary_data_stream
         return binary_data_stream(self)
-    _bsl_value_size = _bsl_proc_size = size
+    _bsl_value_size = _bsl_proc_size = _size
     _bsl_proc_write = write
     def _bsl_value_openstreamforread(self):
         from yadinassi.execution.direct.python_direct_zip_reader import open_direct_binary_stream
         return open_direct_binary_stream(self)
     _bsl_proc_openstreamforread = _bsl_value_openstreamforread
-    _methods = _methods(('size', True, 'Size Размер'), ('write', False, 'Write Записать'),
+    _methods = _methods(('_size', True, 'Size Размер'), ('write', False, 'Write Записать'),
                         ('open_stream_for_read', True, 'OpenStreamForRead ОткрытьПотокДляЧтения'))
 
 
@@ -591,7 +594,7 @@ FUNCTIONS = (
 
 
 _DIRECT_SOURCE_BINARY_ABI=tuple((name,getattr(BSLBinaryData,name)) for name in (
-    '__new__','__init__','__getattribute__','__setattr__','get_method','size'))
+    '__new__','__init__','__getattribute__','__setattr__','get_method','size','_size'))
 _DIRECT_SOURCE_BINARY_FROM_BYTES=vars(BSLBinaryData)['from_bytes']
 _DIRECT_ZIP_BINARY_ABI = tuple((cls, cls.__mro__, tuple(vars(cls).items()))
                               for cls in (_FileMethods, BSLBinaryData))

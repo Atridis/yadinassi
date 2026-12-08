@@ -10,7 +10,7 @@ from yadinassi.execution.direct.python_direct_numbers import public_number
 CONSTRUCTOR_NAMES=('textdocument','текстовыйдокумент')
 _SPECS=(
     ('get_text',0,0,True,('gettext','получитьтекст')),
-    ('line_count',0,0,True,('linecount','количествострок')),
+    ('_line_count',0,0,True,('linecount','количествострок')),
     ('get_line',1,1,True,('getline','получитьстроку')),
     ('set_text',1,1,False,('settext','установитьтекст')),
     ('add_line',1,1,False,('addline','добавитьстроку')),
@@ -82,7 +82,7 @@ def _spec(value,name):
         spec=_METHODS.get(name.casefold())
         if spec is not None:return spec
     elif type(value) is BSLBinaryData and name.casefold() in ('size','размер'):
-        return ('size',0,0,True)
+        return ('_size',0,0,True)
     raise ValueError('source resource member is not integrated: '+name)
 
 
@@ -122,7 +122,8 @@ def captured(boundary,function,*,require_value=False,argument_count=None,allow_r
     if type(function) is not HostFunction or type(function.function) is not MethodType:return None
     callback=function.function;value=callback.__self__
     if not owns(value):return None
-    specs=_SPECS if type(value) is BSLTextDocument else (('size',0,0,True,('size',)),)
+    specs=((*_SPECS, ('line_count',0,0,True,())) if type(value) is BSLTextDocument
+           else (('_size',0,0,True,('size',)), ('size',0,0,True,())))
     impls=_TEXT_IMPL if type(value) is BSLTextDocument else _BINARY_IMPL
     spec=next((entry[:4] for entry in specs if callback.__func__ is impls[entry[0]]),None)
     if spec is None:raise BoundaryViolation('source resource saved method not integrated')

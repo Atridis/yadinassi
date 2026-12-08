@@ -300,7 +300,8 @@ class BSLZipFileEntries(_FileMethods):
         if index >= len(self._entries): raise IndexError('ZIP: индекс за границами')
         return self._entries[index]
     def set(self, index, value): raise TypeError("ZIP: коллекция доступна только для чтения")
-    def count(self): return Decimal(len(self._entries))
+    def count(self): return Decimal(self._count())
+    def _count(self): return len(self._entries)
     def find(self, name):
         name = _text(name)
         for item in self._entries:
@@ -310,7 +311,7 @@ class BSLZipFileEntries(_FileMethods):
     _bsl_value_count = _bsl_proc_count = _DirectZIPMethod('count', True)
     _bsl_value_find = _bsl_proc_find = _DirectZIPMethod('find', True)
 
-    _methods = _methods(('get', True, 'Get Получить'), ('count', True, 'Count Количество'),
+    _methods = _methods(('get', True, 'Get Получить'), ('_count', True, 'Count Количество'),
                         ('find', True, 'Find Найти'))
 
 

@@ -50,7 +50,7 @@ _WRITER = {alias: (method, returns_value) for aliases, method, returns_value in 
 _WRITER_PATHS = (BSLZipFileWriter.open, BSLZipFileWriter.add)
 _ENTRIES = {alias: method for aliases, method in (
     (('get', 'получить'), _ENTRY_GET), (('find', 'найти'), BSLZipFileEntries.find),
-    (('count', 'количество'), BSLZipFileEntries.count))
+    (('count', 'количество'), BSLZipFileEntries._count))
     for alias in aliases}
 
 

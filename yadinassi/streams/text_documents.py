@@ -106,7 +106,10 @@ class BSLTextDocument(BSLObject):
         return self._text
 
     def line_count(self):
-        return Decimal(len(self._spans))
+        return Decimal(self._line_count())
+
+    def _line_count(self):
+        return len(self._spans)
 
     def get_line(self, index):
         index = _index(index)
@@ -197,7 +200,7 @@ class BSLTextDocument(BSLObject):
     _bsl_proc_read = _bsl_proc_read_text_defaults = read
     _bsl_proc_write = _bsl_proc_write_text_defaults = write
     _bsl_value_gettext = _bsl_proc_gettext = get_text
-    _bsl_value_linecount = _bsl_proc_linecount = line_count
+    _bsl_value_linecount = _bsl_proc_linecount = _line_count
     _bsl_proc_settext = set_text
     _bsl_proc_addline = add_line
     _bsl_proc_clear = clear
@@ -220,7 +223,7 @@ class BSLTextDocument(BSLObject):
         key = name.casefold()
         functions = {
             "gettext": self.get_text, "получитьтекст": self.get_text,
-            "linecount": self.line_count, "количествострок": self.line_count,
+            "linecount": self._line_count, "количествострок": self._line_count,
             "getline": self.get_line, "получитьстроку": self.get_line,
         }
         procedures = {
@@ -241,7 +244,7 @@ class BSLTextDocument(BSLObject):
 
 
 _DIRECT_TEXT_DOCUMENT_ABI=tuple((name,getattr(BSLTextDocument,name)) for name in (
-    '__new__','__init__','__getattribute__','__setattr__','get_method','__str__','get_text','line_count','get_line',
+    '__new__','__init__','__getattribute__','__setattr__','get_method','__str__','get_text','line_count','_line_count','get_line',
     'set_text','read','write','_replace','add_line','insert_line','replace_line','delete_line','clear'))
 _DIRECT_TEXT_HELPERS=tuple((name,globals()[name]) for name in (
     '_units','_text','_line_text','_index','_separator','_spans'))

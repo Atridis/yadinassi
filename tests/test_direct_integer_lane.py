@@ -323,3 +323,48 @@ class IntegerLaneTests(unittest.TestCase):
             self.assertIs(type(vm.variables[key]), D, key)
         self.assertIs(type(vm.variables['l'].index_of(vm.variables['a'])), D)
         self.assertIs(type(vm.variables['child'].level()), D)
+
+    def test_file_text_and_archive_counts_stay_int_in_bsl(self):
+        from pathlib import Path
+        import sys
+        from tempfile import TemporaryDirectory
+        from zipfile import ZipFile
+
+        source = """
+        F=New File(P); B=New BinaryData(P); A=New ZIPFileReader(P);
+        T=New TextDocument; T.SetText("alpha"+Chars.LF+"beta");
+        FileSize=F.Size(); BinarySize=B.Size(); Lines=T.LineCount(); Entries=A.Items.Count();
+        """
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'entries.zip'
+            with ZipFile(path, 'w') as archive:
+                archive.writestr('entry', 'data')
+            expected = {'filesize': path.stat().st_size, 'binarysize': path.stat().st_size,
+                        'lines': 2, 'entries': 1}
+            for extensions in (False, True):
+                with self.subTest(extensions=extensions):
+                    vm = Interpreter(allow_extensions=extensions)
+                    try:
+                        vm.variables['p'] = str(path)
+                        plan = vm.prepare(source)
+                        observed = {}
+
+                        def capture(frame, event, result):
+                            if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                                observed.update(result)
+
+                        previous = sys.getprofile()
+                        sys.setprofile(capture)
+                        try:
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        for key, value in expected.items():
+                            self.assertIs(type(observed[key]), int, key)
+                            self.assertEqual(observed[key], value)
+                            self.assertIs(type(vm.variables[key]), D)
+                        for value in (vm.variables['f'].size(), vm.variables['b'].size(),
+                                      vm.variables['t'].line_count(), vm.variables['a'].get_member('Items').count()):
+                            self.assertIs(type(value), D)
+                    finally:
+                        vm.close()
