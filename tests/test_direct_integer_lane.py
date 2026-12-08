@@ -496,3 +496,41 @@ class IntegerLaneTests(unittest.TestCase):
                 self.assertIs(type(reader.copy_to(vm.variables['out'], 0)), D)
                 self.assertIs(type(reader.read_buffer(vm.variables['dest'], 0, 0)), D)
                 self.assertIs(type(reader.read_buffer(0)), BSLBinaryDataBuffer)
+
+    def test_value_table_index_results_stay_int_in_bsl(self):
+        import sys
+
+        source = """
+        T=New ValueTable; C=T.Columns; Kept=C.Add("Keep"); Removed=C.Add("Remove");
+        Row=T.Add(); Other=New ValueTable; Foreign=Other.Add();
+        T.Indexes.Add("Keep"); Handles=T.Indexes.Count();
+        RowIndex=T.IndexOf(Row); NoRow=T.IndexOf(Foreign);
+        ColumnIndex=C.IndexOf(Removed); C.Delete(Removed); Deleted=C.IndexOf(Removed);
+        """
+        expected = {'handles': 1, 'rowindex': 0, 'norow': -1, 'columnindex': 1,
+                    'deleted': (1 << 32) - 1}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+
+                previous = sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    self.assertIs(type(observed[key]), int, key)
+                    self.assertEqual(observed[key], value)
+                    self.assertIs(type(vm.variables[key]), D)
+                table = vm.variables['t']
+                self.assertIs(type(table.indexes.count()), D)
+                self.assertIs(type(table.index_of(vm.variables['row'])), D)
+                self.assertIs(type(table.columns.index_of(vm.variables['removed'])), D)

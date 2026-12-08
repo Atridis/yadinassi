@@ -193,11 +193,12 @@ class BSLValueTableColumnCollection(BSLObject):
     _bsl_proc_count = _bsl_value_count
     def count(self):return Decimal(self._bsl_value_count())
     def _index_of(self,column):return next((i for i,c in enumerate(self._items) if c is column),-1)
-    def index_of(self,column):
+    def index_of(self,column):return Decimal(self._bsl_value_indexof(column))
+    def _bsl_value_indexof(self,column):
         if (type(column) is BSLValueTableColumn and column.table is self.table
                 and column._deleted and column._name == ''):
-            return Decimal(2 ** 32 - 1)
-        return Decimal(self._index_of(column))
+            return 2 ** 32 - 1
+        return self._index_of(column)
     def insert(self,index,name='',value_type=None,title='',width=Decimal(0)):
         _writable(self.table)
         size=len(self._items)
@@ -282,7 +283,7 @@ class BSLValueTableColumnCollection(BSLObject):
     def __getitem__(self,index):
         return self.get_member(index) if type(index) is str else self.get_index(index)
     __setitem__=set_index
-    _bsl_value_indexof = _bsl_proc_indexof = index_of
+    _bsl_proc_indexof = _bsl_value_indexof
     def get_method(self,name):
         if self.table._bounded_slice_read and name.casefold() not in (
                 'count','количество','get','получить','find','найти','indexof','индекс'):
@@ -438,10 +439,11 @@ class BSLCollectionIndexes(BSLObject):
 
     def __str__(self):return 'ИндексыКоллекции'
     def __iter__(self):return iter(tuple(self._active()))
-    def count(self):
+    def count(self):return Decimal(self._bsl_value_count())
+    def _bsl_value_count(self):
         if type(self._handles) is not list:raise ValueError('invalid index handles')
-        return Decimal(len(self._handles))
-    _bsl_value_count = _bsl_proc_count = count
+        return len(self._handles)
+    _bsl_proc_count = _bsl_value_count
 
     def get_index(self,index):
         handles = self._handles
@@ -623,7 +625,7 @@ class BSLValueTable(BSLObject):
             if item is row:return index
         return -1
     def index_of(self,row):return Decimal(self._index_of(row))
-    _bsl_value_indexof = _bsl_proc_indexof = index_of
+    _bsl_value_indexof = _bsl_proc_indexof = _index_of
     def _row_index(self,row):
         if type(row) is BSLValueTableRow:
             index=self._index_of(row)
