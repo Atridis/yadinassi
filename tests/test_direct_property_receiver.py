@@ -107,3 +107,37 @@ class DirectPropertyTests(unittest.TestCase):
             self.assertEqual(vm.variables['digits'], 5)
             self.assertTrue(vm.variables['named'])
             self.assertTrue(vm.variables['rejected'])
+
+    def test_stream_and_buffer_fields_use_native_subscription(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        source = """
+        B=New BinaryDataBuffer(2); N=B.Size;
+        S=New MemoryStream(B); Buffered=S.CanRead;
+        R=New DataReader(S); Done=R.ReadCompleted;
+        W=New DataWriter(S); Writing=W.LineSplitter;
+        F=New FileStream(Filename,FileOpenMode.Open,FileAccess.Read);
+        FileRead=F.CanRead; FileWrite=F.CanWrite;
+        F.Close(); Try Lost=F.CanRead; Except Closed=True; EndTry;
+        """
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), TemporaryDirectory() as directory:
+                vm = Interpreter(allow_extensions=extensions)
+                try:
+                    path = Path(directory) / 'stream'
+                    path.write_bytes(b'test')
+                    vm.variables['filename'] = str(path)
+                    plan = vm.prepare(source)
+                    vm.execute_prepared(plan)
+                    expected = {'n': Decimal(2), 'buffered': True, 'done': False, 'fileread': True,
+                                'filewrite': False, 'writing': '\n', 'closed': True}
+                    self.assertEqual({key: vm.variables[key] for key in expected}, expected)
+                    generated = plan._plan.generated_source
+                    for access in ("b['Size']", "s['CanRead']", "r['ReadCompleted']",
+                                   "w['LineSplitter']", "f['CanWrite']"):
+                        self.assertIn(access, generated)
+                finally:
+                    if 'f' in vm.variables:
+                        vm.variables['f'].close()
+                    vm.close()

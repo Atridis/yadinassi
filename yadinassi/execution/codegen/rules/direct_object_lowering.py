@@ -321,6 +321,8 @@ def _native_field_factories(constructors):
     from yadinassi.formats.json.json_processing import BSLJSONWriterSettings
     from yadinassi.http.http_client import BSLHTTPRequest
     from yadinassi.streams.file_io import BSLFile
+    from yadinassi.streams.binary_streams import BSLBinaryDataBuffer, BSLFileStream, BSLMemoryStream
+    from yadinassi.streams.data_io import BSLDataReader, BSLDataWriter
     from yadinassi.types.type_descriptions import BSLTypeDescription
     from yadinassi.types.type_qualifiers import (
         BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
@@ -334,9 +336,12 @@ def _native_field_factories(constructors):
     from yadinassi.db.query.queries import BSLQuery
     from yadinassi.db.query.source_constant_queries import SourceConstantQuery
 
-    # Field reads on these detached values expose no owner or external I/O.
+    # For these types the object already implements its complete read
+    # protocol. Stream reads still pass through their own open/authority
+    # checks; the intermediate property receiver returned the same object.
     _PASSIVE_READ = (
         BSLFile, BSLJSONWriterSettings,
+        BSLBinaryDataBuffer, BSLFileStream, BSLMemoryStream, BSLDataReader, BSLDataWriter,
         BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
     )
     _WRITE = (BSLHTTPRequest, BSLJSONSerializerSettings)
