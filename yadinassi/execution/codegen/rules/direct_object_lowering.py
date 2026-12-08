@@ -53,8 +53,11 @@ def field_assignment(emit, node, value):
     # Bind the receiver before evaluating RHS, as for other BSL lvalues.
     slot = emit.temp()
     receiver = call('_PropertyReceiver', name('_C'), emit.expr(node.object), write=literal(True), key=literal(node.name))
-    if node.name.casefold() in ('text', 'текст') and type(value) is p.Constant and type(value.value) is str:
-        receiver.bsl_passive_text = True
+    key = node.name.casefold()
+    if type(value) is p.Constant and type(value.value) is str and key in ('text', 'текст'):
+        receiver.bsl_passive_text = receiver.bsl_query_field = True
+    elif type(value) in (p.Name, p.Constant) and key in ('temptablesmanager', 'менеджервременныхтаблиц'):
+        receiver.bsl_query_field = True
     target = p.Subscript(value=name(slot), slice=literal(node.name), ctx=p.Store())
     return [p.Assign(targets=[name(slot, True)], value=receiver),
             p.Assign(targets=[target], value=value)]
@@ -409,8 +412,8 @@ class _NativeFields(p.NodeTransformer):
         capability = self.capability(receiver)
         if self.checked_detached:
             if capability == 'source_query' and getattr(node, 'bsl_query_field', False):
-                # The source object's own subscript authorizes the current
-                # application. Writes keep receiver admission before the RHS.
+                # The object's subscript authorizes the current application.
+                # The field marker is set for reads and for passive RHS only.
                 return receiver
             return receiver if capability == 'structure' else None
         if capability == 'query' and getattr(node, 'bsl_passive_text', False):

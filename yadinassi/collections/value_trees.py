@@ -717,6 +717,12 @@ class BSLValueTreeRow(BSLObject):
                 if type(description) is not BSLTypeDescription:
                     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
                     raise BoundaryViolation('foreign ValueTree default descriptor')
+                kinds = description.types
+                if (type(kinds) is tuple and len(kinds) == 1 and kinds[0] is BSLType.DATE
+                        and (_direct_descriptions.BSLDate is not _DIRECT_TREE_DATE_CLASS
+                             or _DIRECT_TREE_DATE_CLASS.__init__ is not _DIRECT_TREE_DATE_INIT)):
+                    from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+                    raise BoundaryViolation('ValueTree date default constructor changed')
                 value = _default(description)
             cells[column] = value
         self.cells = cells
@@ -1218,6 +1224,10 @@ class BSLValueTreeRowCollection(BSLObject):
         if direct or admit is not None:
             recursive = _bsl_tree_number(recursive)
         recursive = _search_recursive(recursive, budget)
+        if direct and (BSLArray is not _DIRECT_TREE_ARRAY_CLASS
+                       or _DIRECT_TREE_ARRAY_CLASS.__init__ is not _DIRECT_TREE_ARRAY_INIT):
+            from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+            raise BoundaryViolation('ValueTree result array constructor changed')
         result = BSLArray()
         if not fields:
             return result
@@ -1895,6 +1905,11 @@ from yadinassi.types import type_descriptions as _direct_descriptions
 from yadinassi.temporal import dates as _direct_dates
 from yadinassi.types import unique_identifiers as _direct_identifiers
 from . import value_tables as _direct_tables
+# Pin only these constructor edges at the model's definition time.
+_DIRECT_TREE_DATE_CLASS = _direct_dates.BSLDate
+_DIRECT_TREE_DATE_INIT = _DIRECT_TREE_DATE_CLASS.__init__
+_DIRECT_TREE_ARRAY_CLASS = BSLArray
+_DIRECT_TREE_ARRAY_INIT = BSLArray.__init__
 _DIRECT_TREE_DEPENDENCY_BINDINGS = tuple((vars(module),name,value)
     for module in (_direct_descriptions,_direct_qualifiers,_direct_dates,_direct_identifiers,_direct_tables)
     for name,value in tuple(vars(module).items()) if callable(value))

@@ -92,6 +92,58 @@ class ConstantQueryPackageTests(unittest.TestCase):
         self.assertEqual(out, ['SELECT Text FROM Constants', 'Да'])
         self.assertEqual(calls, {'class': 2})
 
+    def test_source_query_writes_passive_fields_through_its_class(self):
+        from collections import Counter
+        from sys import getprofile, setprofile
+        from yadinassi.db.query.source_constant_queries import SourceConstantQuery
+        from yadinassi.execution.direct.source import python_direct_source_query as bridge
+
+        calls = Counter()
+        tracked = {
+            SourceConstantQuery.__setitem__.__code__: 'class',
+            bridge.resolve_set_member.__code__: 'bridge',
+        }
+
+        def record(frame, event, arg):
+            if event == 'call' and frame.f_code in tracked:
+                calls[tracked[frame.f_code]] += 1
+
+        previous = getprofile()
+        setprofile(record)
+        try:
+            _, out = self.run_body(
+                'M=Новый МенеджерВременныхТаблиц; Q=Новый Запрос; '
+                'Q.МенеджерВременныхТаблиц=M; Q.Текст="SELECT Text AS X FROM Constants"; '
+                'S=Q.Execute().Select(); S.Next(); Message(S.X);')
+        finally:
+            setprofile(previous)
+
+        self.assertEqual(out, ['hello'])
+        self.assertEqual(calls, {'class': 2})
+
+    def test_source_query_rejects_foreign_receiver_before_effectful_write(self):
+        from test_configuration_source_runtime import source
+        from yadinassi.db.query.source_constant_queries import SourceConstantQuery
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        out = []
+        foreign = SourceApplication(source())
+        self.addCleanup(foreign.close)
+        app = SourceApplication(source(
+            b'Function Replacement() Message("rhs"); Return "SELECT 2"; EndFunction\n'
+            b'Procedure OnStart() Q=New Query("SELECT 1"); Q.Text=Replacement(); EndProcedure'
+        ), output=out.append)
+        self.addCleanup(app.close)
+        original = SourceConstantQuery.__init__
+
+        def install_foreign_receiver(value, caller, application, text=''):
+            original(value, caller, foreign, text)
+
+        with patch.object(SourceConstantQuery, '__init__', install_foreign_receiver):
+            with self.assertRaisesRegex(BoundaryViolation, 'foreign source query'):
+                app.start()
+        self.assertEqual(out, [])
+
     def test_join_constants_and_temp(self):
         _,out=self.run_body('Q=New Query("SELECT Text AS X INTO Saved FROM Constants; SELECT C.Text AS Result FROM Constants AS C INNER JOIN Saved AS S ON C.Text = S.X"); S=Q.Execute().Select(); S.Next(); Message(S.Result);')
         self.assertEqual(out,['hello'])
