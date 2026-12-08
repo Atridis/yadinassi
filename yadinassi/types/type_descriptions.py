@@ -298,6 +298,22 @@ def _qualifier_key(description):
             b.length, b.allowed_length)
 
 
+def source_type_arguments(owner, values):
+    """Resolve a single enum name against the current application."""
+    if values and type(values[0]) is str and len(values[0]) <= _MAX_TYPE_ARGUMENT:
+        token = values[0].strip()
+        prefix, separator, _ = token.partition('.')
+        if (separator and ',' not in token and prefix.casefold() in
+                ('enumref', 'перечислениессылка', 'enummanager', 'перечислениеменеджер')):
+            owner._require_family()
+            if owner._metadata._enumerations is None:
+                raise ValueError('enumeration types require an active configuration application')
+            source = BSLArray()
+            source.items.append(owner._metadata._enumerations.resolve_type(token))
+            return (source, *values[1:])
+    return values
+
+
 @dataclass(frozen=True, eq=False, init=False)
 class BSLTypeDescription(BSLObject):
     """Immutable scalar or snapshot-bound reference singleton description."""

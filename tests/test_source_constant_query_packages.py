@@ -32,6 +32,39 @@ class ConstantQueryPackageTests(unittest.TestCase):
         _,out=self.run_body('M=New TempTablesManager; Q=New Query("SELECT Text AS X INTO Saved FROM Constants"); Q.TempTablesManager=M; Q.Execute(); Constants.Text.Set("new"); Q=New Query("SELECT X FROM Saved"); Q.TempTablesManager=M; S=Q.Execute().Select(); S.Next(); Message(S.X);')
         self.assertEqual(out,['hello'])
 
+    def test_source_temp_manager_calls_class_without_named_factory(self):
+        from collections import Counter
+        from sys import getprofile, setprofile
+        from yadinassi.configuration.configuration_source_runtime import _SourceInterpreter
+        from yadinassi.db.query.query_packages import BSLTempTablesManager
+        from yadinassi.execution.direct.source import python_direct_source_query as bridge
+
+        calls = Counter()
+        tracked = {
+            BSLTempTablesManager.__init__.__code__: 'class',
+            _SourceInterpreter._new_temp_tables_manager.__code__: 'factory',
+            bridge.resolve_constructor.__code__: 'resolver',
+        }
+
+        def record(frame, event, arg):
+            if event == 'call' and frame.f_code in tracked:
+                calls[tracked[frame.f_code]] += 1
+
+        previous = getprofile()
+        setprofile(record)
+        try:
+            _, out = self.run_body(
+                'M=New TempTablesManager; N=Новый МенеджерВременныхТаблиц; '
+                'Q=New Query("SELECT Text AS X INTO Saved FROM Constants"); '
+                'Q.TempTablesManager=M; Q.Execute(); '
+                'Q=New Query("SELECT X FROM Saved"); Q.TempTablesManager=M; '
+                'S=Q.Execute().Select(); S.Next(); Message(S.X); M.Close(); N.Закрыть();')
+        finally:
+            setprofile(previous)
+
+        self.assertEqual(out, ['hello'])
+        self.assertEqual(calls, {'class': 2})
+
     def test_join_constants_and_temp(self):
         _,out=self.run_body('Q=New Query("SELECT Text AS X INTO Saved FROM Constants; SELECT C.Text AS Result FROM Constants AS C INNER JOIN Saved AS S ON C.Text = S.X"); S=Q.Execute().Select(); S.Next(); Message(S.Result);')
         self.assertEqual(out,['hello'])

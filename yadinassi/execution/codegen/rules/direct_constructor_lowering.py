@@ -411,6 +411,17 @@ def _owns_detached_class(factory, count):
 
 
 def _source_owner_class(emit, key, arguments):
+    from yadinassi.execution.direct.source import python_direct_source_query as query
+    if key in query.TYPE_DESCRIPTION_NAMES:
+        if len(arguments) > 7:
+            return call('_InvalidCallArity', literal(key), literal('0–7'), literal(len(arguments)))
+        target, admission = '_New_BSLTypeDescription', '_SourceDescriptionArguments'
+        emit.constructor_bindings[target] = query.BSLTypeDescription
+        emit.constructor_bindings[admission] = query.SourceDescriptionArguments
+        omitted = emit.omissions(arguments)
+        values = [literal(None) if i in omitted else emit.expr(arg) for i, arg in enumerate(arguments)]
+        prepare = call(attr(call(admission, name('_C'), literal(key)), 'arguments'), *values)
+        return call(target, p.Starred(value=prepare, ctx=p.Load()))
     if arguments:
         return None
     from yadinassi.execution.direct.source import (
@@ -426,6 +437,14 @@ def _source_owner_class(emit, key, arguments):
         emit.constructor_bindings[target] = xdto._FACTORY
         emit.constructor_bindings[admit] = xdto.LocalFactoryContext
         return call(target, _source_local=call(admit, name('_C'), literal(key)))
+
+    from yadinassi.db.query.query_packages import BSLTempTablesManager, TEMP_TABLE_MANAGER_NAMES
+    if key in TEMP_TABLE_MANAGER_NAMES:
+        from yadinassi.execution.direct.source.python_direct_source_query import temp_tables_metadata
+        target, owner = '_New_BSLTempTablesManager', '_SourceTempTablesMetadata'
+        emit.constructor_bindings[target] = BSLTempTablesManager
+        emit.constructor_bindings[owner] = temp_tables_metadata
+        return call(target, call(owner, name('_C'), literal(key)))
     return None
 
 

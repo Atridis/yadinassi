@@ -600,22 +600,8 @@ class Interpreter:
             snapshot[alias.casefold()] = binding
 
     def _new_type_description(self, *values):
-        # Resolve only one application-owned enum type name. Mixed/reference
-        # unions and all qualifiers still pass through the descriptor's closed
-        # admission; do not turn arbitrary names into host type lookups.
-        if values and type(values[0]) is str and len(values[0]) <= 4096:
-            token = values[0].strip()
-            prefix, separator, _ = token.partition('.')
-            if (separator and ',' not in token and prefix.casefold() in
-                    ('enumref', 'перечислениессылка', 'enummanager', 'перечислениеменеджер')):
-                self._require_family()
-                if self._metadata._enumerations is None:
-                    raise ValueError('enumeration types require an active configuration application')
-                kind = self._metadata._enumerations.resolve_type(token)
-                source = BSLArray()
-                source.items.append(kind)
-                values = (source, *values[1:])
-        return BSLTypeDescription(*values)
+        from yadinassi.types.type_descriptions import source_type_arguments
+        return BSLTypeDescription(*source_type_arguments(self, values))
 
     def _type_by_name(self, name):
         if self._metadata._enumerations is not None:

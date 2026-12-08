@@ -71,6 +71,50 @@ def _public(name):
     if type(name) is not str or name.startswith('_'):raise BoundaryViolation('private source query member')
 
 
+def _is_source_temp_constructor(factory, vm, expected):
+    return (type(factory) is HostFunction
+            and type(factory.function) is MethodType
+            and factory.function.__self__ is vm
+            and factory.function.__func__ is expected)
+
+
+def temp_tables_metadata(boundary, key):
+    from yadinassi.runtime import _DIRECT_TEMP_TABLE_FACTORY_ABI
+    boundary._check()
+    vm = boundary.vm
+    if not _is_source_temp_constructor(vm.types.get(key), vm, _DIRECT_TEMP_TABLE_FACTORY_ABI):
+        raise BoundaryViolation('source query constructor implementation changed')
+    return vm._catalogs._metadata
+
+
+TYPE_DESCRIPTION_NAMES = ('typedescription', 'описаниетипов')
+
+
+class SourceDescriptionArguments:
+    """Admit the known constructor across evaluation of its arguments."""
+    __slots__ = ('boundary', 'key', 'registration')
+
+    def __init__(self, boundary, key):
+        boundary._check()
+        self.boundary = boundary
+        self.key = key
+        self.registration = boundary.vm.types.get(key)
+        self._validate_registration()
+
+    def _validate_registration(self):
+        registration = self.registration
+        if (self.boundary.vm.types.get(self.key) is not registration
+                or type(registration) is not HostFunction
+                or registration.function is not BSLTypeDescription):
+            raise BoundaryViolation('source query constructor registration changed')
+
+    def arguments(self, *values):
+        from yadinassi.types.type_descriptions import source_type_arguments
+        self.boundary._check()
+        self._validate_registration()
+        return source_type_arguments(self.boundary.vm, values)
+
+
 def resolve_constructor(boundary,name,*,require_value=True,argument_count=None,allow_references=False,**unused):
     from yadinassi.configuration.configuration_source_runtime import _SourceInterpreter, _DIRECT_SOURCE_ABI
     from yadinassi.runtime import Interpreter
@@ -88,7 +132,7 @@ def resolve_constructor(boundary,name,*,require_value=True,argument_count=None,a
             valid=type(impl) is MethodType and impl.__self__ is boundary.vm and impl.__func__ is expected
         elif key in ('temptablesmanager','менеджервременныхтаблиц'):
             expected=captured.get('_new_temp_tables_manager',Interpreter._new_temp_tables_manager)
-            valid=type(impl) is MethodType and impl.__self__ is boundary.vm and impl.__func__ is expected
+            valid=_is_source_temp_constructor(factory,boundary.vm,expected)
         else:valid=impl is (BSLTypeDescription if key in ('typedescription','описаниетипов') else BSLValueTable)
         if not valid:raise BoundaryViolation('source query constructor implementation changed')
     validate()

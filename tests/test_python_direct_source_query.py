@@ -89,6 +89,22 @@ class DirectSourceQueryTests(unittest.TestCase):
             with self.assertRaises(BoundaryViolation):bound()
             with self.assertRaises(BoundaryViolation):bridge.resolve_constructor(b,'Query')
 
+    def test_direct_temp_manager_rejects_replaced_source_constructor(self):
+        from unittest.mock import patch
+        from yadinassi.db.query.query_packages import BSLTempTablesManager
+
+        _, owner = self.app()
+        registration = owner.types['temptablesmanager']
+        with (patch.object(registration, 'function') as substituted,
+                patch.object(BSLTempTablesManager, '__init__', autospec=True, return_value=None) as init):
+            with self.assertRaises(BoundaryViolation):
+                owner.execute('M=New TempTablesManager;')
+            substituted.assert_not_called()
+            init.assert_not_called()
+
+        owner.execute('M=New TempTablesManager;')
+        self.assertIs(type(owner.variables['m']), BSLTempTablesManager)
+
     def test_temp_manager_foreign_ownership_and_close_contract(self):
         app,owner=self.app();other,other_owner=self.app()
         with self.boundary(other,other_owner) as b:foreign=self.new(b,'TempTablesManager')
