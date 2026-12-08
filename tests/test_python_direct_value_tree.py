@@ -566,6 +566,32 @@ class DirectValueTreeTests(unittest.TestCase):
         vm.execute('T.Rows.LoadColumn(A,0);')
         self.assertEqual(row.cells[column], 9)
 
+    def test_ordinary_row_field_write_admits_only_the_reached_row(self):
+        from yadinassi.execution.direct import python_direct_value_tree as bridge
+        vm = self.vm()
+        tree, row = self.setup_tree(vm)
+        with patch.object(bridge, 'hooks', side_effect=AssertionError('whole model audit')), patch.object(
+                bridge, 'columns', side_effect=AssertionError('whole schema audit')):
+            vm.execute('R.Name="changed";')
+        self.assertEqual(vm.execute('R.Name'), 'changed')
+        self.assertEqual(row.cells[tree.columns.items[0]], 'changed')
+
+    def test_ordinary_row_write_refuses_row_deleted_by_its_rhs(self):
+        vm = self.vm()
+        vm.execute("""
+            Var T, R, Calls;
+            Function RemoveRow()
+                Calls = Calls + 1; T.Rows.Delete(R); Return "later";
+            EndFunction
+            T=New ValueTree; T.Columns.Add("Name"); R=T.Rows.Add(); R.Name="first"; Calls=0;
+        """)
+        tree, row = vm.variables['t'], vm.variables['r']
+        vm.execute('Try R.Name=RemoveRow(); Except Refused=True; EndTry;')
+        self.assertIs(vm.variables['refused'], True)
+        self.assertEqual(vm.variables['calls'], 1)
+        self.assertEqual(len(tree.rows.items), 0)
+        self.assertEqual(row.cells, {})
+
     def test_full_tree_audit_observes_live_enum_state_not_dictionary_order(self):
         from yadinassi.types.values import BSLType
 

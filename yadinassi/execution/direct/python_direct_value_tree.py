@@ -15,6 +15,7 @@ _TREE,_ROWS,_ROW,_COLUMNS,_COLUMN=_CLASSES
 _ABI=model._DIRECT_TREE_CLASS_ABI+model._DIRECT_TREE_ENUM_ABI
 _BASE_ABI=model._DIRECT_TREE_BASE_ABI+model._DIRECT_TREE_SCHEMA_ABI
 _BINDINGS=model._DIRECT_TREE_BINDINGS
+_ROW_WRITE_ADJUST = dict(_BINDINGS)["_adjust_cell"]
 _ORIGINS=model._DIRECT_TREE_ORIGINS
 _SCALAR_ABI=model._DIRECT_TREE_SCALAR_ABI
 _ARRAY_ABI=model._DIRECT_TREE_ARRAY_ABI
@@ -620,16 +621,27 @@ def read_tree_property(boundary, value, name):
         if getattr(boundary,'_verify_context',True) is not False:boundary._check()
 
 
+def _ordinary_row_write_state(boundary, row):
+    boundary._check_effect()
+    state = _structural_state(boundary, row, _ROW)
+    data = _row_state(state, row)
+    return state, data
+
+
 class TreeProperties:
     """Property storage for one admitted ValueTree receiver, not member resolution."""
-    __slots__ = ('boundary', 'receiver', 'epoch')
+    __slots__ = ('boundary', 'receiver', 'epoch', 'row_root')
 
     def __init__(self, boundary, receiver, *, write):
         self.boundary = boundary
         self.receiver = receiver
         self.epoch = boundary._value_tree_epoch
+        self.row_root = None
         if write:
-            check(boundary, receiver)
+            if type(receiver) is _ROW and _ordinary_read(boundary):
+                self.row_root = _ordinary_row_write_state(boundary, receiver)[0][0]
+            else:
+                check(boundary, receiver)
 
     def __getitem__(self, name):
         return read_tree_property(self.boundary, self.receiver, name)
@@ -638,6 +650,19 @@ class TreeProperties:
         boundary, value = self.boundary, self.receiver
         if boundary._value_tree_epoch is not self.epoch:
             raise BoundaryViolation('ValueTree activation expired')
+        if self.row_root is not None:
+            state, data = _ordinary_row_write_state(boundary, value)
+            root = state[0]
+            if root is not self.row_root:
+                raise BoundaryViolation('ValueTree row owner changed')
+            if data['_deleted']:
+                raise ValueError(_DELETED_ROW)
+            if name.casefold() in ('rows','строки','parent','родитель'):
+                raise ValueError('Свойство строки дерева недоступно для записи')
+            cells = _row_cells(state, data)
+            column = _named_column(root, state[5]['items'], name)
+            cells[column] = _ROW_WRITE_ADJUST(column, new_value)
+            return
         root = check(boundary, value)
         columns(root)
         value.set_member(name, new_value)
