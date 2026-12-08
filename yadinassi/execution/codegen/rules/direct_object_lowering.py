@@ -42,7 +42,9 @@ def field(emit, node):
         emit.uses_property_receiver = True
         receiver = call('_PropertyReceiver', name('_C'), receiver)
     if type(receiver) is p.Call and _field_name(receiver.func) == '_PropertyReceiver':
-        receiver.bsl_passive_text = node.name.casefold() in ('text', 'текст')
+        key = node.name.casefold()
+        receiver.bsl_passive_text = key in ('text', 'текст')
+        receiver.bsl_query_field = key in ('text', 'текст', 'temptablesmanager', 'менеджервременныхтаблиц')
     return p.Subscript(value=receiver, slice=literal(node.name), ctx=p.Load())
 
 
@@ -327,6 +329,7 @@ def _native_field_factories(constructors):
     # subscription. Immutable properties keep the old early write rejection.
     from yadinassi.collections.value_lists import BSLValueList
     from yadinassi.db.query.queries import BSLQuery
+    from yadinassi.db.query.source_constant_queries import SourceConstantQuery
 
     _READ = (
         BSLFile, BSLTypeDescription, BSLJSONWriterSettings,
@@ -353,6 +356,8 @@ def _native_field_factories(constructors):
             result[name] = 'list'
         elif factory is BSLQuery:
             result[name] = 'query'
+        elif factory is SourceConstantQuery:
+            result[name] = 'source_query'
     return result
 
 
@@ -403,6 +408,10 @@ class _NativeFields(p.NodeTransformer):
         receiver = node.args[1]
         capability = self.capability(receiver)
         if self.checked_detached:
+            if capability == 'source_query' and getattr(node, 'bsl_query_field', False):
+                # The source object's own subscript authorizes the current
+                # application. Writes keep receiver admission before the RHS.
+                return receiver
             return receiver if capability == 'structure' else None
         if capability == 'query' and getattr(node, 'bsl_passive_text', False):
             return receiver

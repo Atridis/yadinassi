@@ -330,11 +330,19 @@ class BSLValueList(BSLObject, DirectMethodNames):
     def _insert(self, position, value, presentation, check):
         self._allocation(1)
         value, presentation, check = _value(value), _presentation(presentation), _check(check)
+        # An explicitly replaced Python weakref hook can run host code during
+        # item construction. The normal built-in weakref cannot.
+        boundary = None
+        if weakref.ref is not _DIRECT_REGION_WEAKREF:
+            from yadinassi.execution.codegen.native_targets import current_resource_boundary
+            boundary = current_resource_boundary()
         item = BSLValueListItem(self, self._next_id, value, presentation, check)
         self.items.insert(position, item)
         self._by_id[self._next_id] = item
         self._next_id += 1
         self._revision += 1
+        if boundary is not None:
+            boundary._check_effect()
         return item
 
     def add(self, value=None, presentation="", check=False):

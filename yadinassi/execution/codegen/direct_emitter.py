@@ -700,7 +700,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
           and (compiler.uses_native_structure or compiler.uses_native_collections or compiler.constructor_bindings)):
         body = direct_object_lowering.lower_native_fields(body, compiler.constructor_bindings, embedded=True)
     elif (not compiler.has_jumps and (compiler.source_dispatch or compiler.configuration_dispatch)
-          and (compiler.uses_native_structure or compiler.uses_native_collections)):
+          and (compiler.uses_native_structure or compiler.uses_native_collections or compiler.constructor_bindings)):
         body = direct_object_lowering.lower_native_fields(body, compiler.constructor_bindings, checked_detached=True)
     entry=p.FunctionDef(name='naked_module',args=arguments(('_S','_K','_C','_Bind')),
                         body=body,decorator_list=[])

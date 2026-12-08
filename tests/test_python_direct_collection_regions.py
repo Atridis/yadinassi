@@ -203,6 +203,15 @@ class CollectionRegionsTests(unittest.TestCase):
             outputs.append((snapshot(vm),error))
         self.assertEqual(*outputs);self.assertEqual(len(outputs[1][0]['t'][1]),1)
 
+    def test_native_value_list_insert_does_not_enter_host_effect_boundary(self):
+        source = ('T=New ValueList; T.Add(7); '
+                  'T.Insert(0, 3); R=T.Get(0).Value;')
+        with patch('yadinassi.execution.codegen.native_targets.current_resource_boundary',
+                   side_effect=AssertionError('ordinary insertion entered host boundary')):
+            values, error = self.paired(source)
+        self.assertIsNone(error)
+        self.assertEqual(values['r'], 3)
+
     def test_mutated_registration_never_becomes_raw_receiver(self):
         def install(vm):
             from yadinassi.types.values import HostFunction

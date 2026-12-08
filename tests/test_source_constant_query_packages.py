@@ -65,6 +65,33 @@ class ConstantQueryPackageTests(unittest.TestCase):
         self.assertEqual(out, ['hello'])
         self.assertEqual(calls, {'class': 2})
 
+    def test_source_query_reads_properties_from_its_class(self):
+        from collections import Counter
+        from sys import getprofile, setprofile
+        from yadinassi.db.query.source_constant_queries import SourceConstantQuery
+        from yadinassi.execution.direct.source import python_direct_source_query as bridge
+
+        calls = Counter()
+        tracked = {
+            SourceConstantQuery.__getitem__.__code__: 'class',
+            bridge.get_member.__code__: 'bridge',
+        }
+
+        def record(frame, event, arg):
+            if event == 'call' and frame.f_code in tracked:
+                calls[tracked[frame.f_code]] += 1
+
+        previous = getprofile()
+        setprofile(record)
+        try:
+            _, out = self.run_body(
+                'Q=Новый Запрос("SELECT Text FROM Constants"); '
+                'T=Q.Текст; M=Q.TempTablesManager; Message(T); Message(M=Undefined);')
+        finally:
+            setprofile(previous)
+        self.assertEqual(out, ['SELECT Text FROM Constants', 'Да'])
+        self.assertEqual(calls, {'class': 2})
+
     def test_join_constants_and_temp(self):
         _,out=self.run_body('Q=New Query("SELECT Text AS X INTO Saved FROM Constants; SELECT C.Text AS Result FROM Constants AS C INNER JOIN Saved AS S ON C.Text = S.X"); S=Q.Execute().Select(); S.Next(); Message(S.Result);')
         self.assertEqual(out,['hello'])
