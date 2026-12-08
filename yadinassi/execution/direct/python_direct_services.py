@@ -274,8 +274,8 @@ class StaticClassAdmission:
 def uses_detached_class(alias, cls, count):
     from yadinassi.streams.text_documents import BSLTextDocument
     return (ORDINARY_CONSTRUCTORS.get(alias) is cls
-            and cls not in (BSLTextDocument, BSLFile, BSLHTTPConnection, BSLDeflation, *_STREAM_CONSTRUCTORS)
-            and static_constructor_operation(cls, count) is cls)
+            and cls not in (BSLTextDocument, BSLHTTPConnection, BSLDeflation, *_STREAM_CONSTRUCTORS)
+            and (cls is BSLFixedArray and count == 1 or static_constructor_operation(cls, count) is cls))
 
 
 class ContextConstructorAdmission:

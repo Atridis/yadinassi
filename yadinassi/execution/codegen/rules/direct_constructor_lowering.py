@@ -95,7 +95,9 @@ def lower(self, x, want_value):
                     witness = call('_AdmitStaticClass', name('_C'), literal(key), name(target))
                     args = [literal(None) if i in omitted else self.expr(arg) for i, arg in enumerate(x.arguments)]
                     actuals = call(attr(witness, 'arguments'), *args)
-                    return call(target, p.Starred(value=actuals, ctx=p.Load()))
+                    from yadinassi.types.values import BSLFixedArray
+                    options = {'_direct': literal(True)} if factory is BSLFixedArray else {}
+                    return call(target, p.Starred(value=actuals, ctx=p.Load()), **options)
         if registry is not None and key in ('httpconnection', 'httpсоединение'):
             result = _static_http_connection(self, x, key, omitted)
             if result is not None:
@@ -368,7 +370,7 @@ def _emit_class(emit, arguments, omitted, factory, constructor_operation):
             value=p.Tuple(elts=[call('_CheckValueTreeClass'), call('_New_BSLValueTree')], ctx=p.Load()),
             slice=literal(1), ctx=p.Load(),
         )
-    if factory is BSLFixedArray and len(arguments) == 1 and not emit.host_extensions:
+    if factory is BSLFixedArray and len(arguments) == 1:
         emit.constructor_bindings['_New_BSLFixedArray'] = BSLFixedArray
         return call('_New_BSLFixedArray', emit.expr(arguments[0]), _direct=literal(True))
     constructor = constructor_operation(factory, len(arguments))
@@ -394,6 +396,8 @@ def _owns_detached_class(factory, count):
     # stream, or database authority. Initializing an unopened reader/writer
     # does not grant any of their later Open operations.
     from yadinassi.collections.value_lists import BSLValueList
+    from yadinassi.collections.structures import BSLFixedStructure
+    from yadinassi.types.values import BSLFixedArray
     from yadinassi.collections.value_tables import BSLValueTable
     from yadinassi.formats.json.json_processing import BSLJSONWriterSettings
     from yadinassi.streams.binary_streams import BSLBinaryDataBuffer, BSLMemoryStream
@@ -404,6 +408,8 @@ def _owns_detached_class(factory, count):
     return (
         count == 0 and factory in (BSLValueTable, BSLValueList, BSLMemoryStream, BSLTextReader, BSLTextWriter)
         or 1 <= count <= 2 and factory is BSLBinaryDataBuffer
+        or count == 1 and factory is BSLFixedArray
+        or factory is BSLFixedStructure
         or 0 <= count <= 2 and factory is BSLJSONWriterSettings
         or factory in (BSLBinaryDataQualifiers, BSLDateQualifiers,
                        BSLNumberQualifiers, BSLStringQualifiers)

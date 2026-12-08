@@ -53,6 +53,78 @@ class NativeBuiltinProtocolsTests(unittest.TestCase):
             incoming.insert(True, 9)
             self.assertEqual((vm.variables['c'].get(True), vm.variables['c'].get(1)), (-1,-2))
 
+    def test_fixed_array_calls_the_class_in_plain_embedding_and_source(self):
+        import sys
+        from test_configuration_source_runtime import source
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        from yadinassi.types.values import BSLFixedArray
+
+        managed = SourceApplication(source(), output=lambda _:None)
+        self.addCleanup(managed.close)
+        managed.start()
+        for mode, vm in (('plain', Interpreter()),
+                         ('embedding', Interpreter(allow_extensions=True)),
+                         ('source', managed.interpreter)):
+            with self.subTest(mode=mode):
+                if mode != 'source':
+                    self.addCleanup(vm.close)
+                if mode == 'embedding':
+                    vm.register_function('Observe', lambda:None)
+                code = ('A=New Array; A.Add(7); B=New Array; B.Add(A); '
+                        'F=New FixedArray(B); First=F[0]; A[0]=9; R=F.Get(0)[0]; '
+                        'S=New FixedStructure("Value",4); N=S.Value;')
+                if mode == 'source':
+                    plan = compile_owned(parse(code), source_text=code, source_name='source.bsl',
+                                         source_dispatch=True, source_scopes=True, meter_loops=True)
+                    run = lambda:vm.execute(code)
+                else:
+                    prepared = vm.prepare(code)
+                    plan = prepared._plan
+                    run = lambda:vm.execute_prepared(prepared)
+                direct = plan.generated_source
+                self.assertIn('f = _New_BSLFixedArray(', direct)
+                self.assertIn('s = _New_BSLFixedStructure(', direct)
+                self.assertIn('first = f[0]', direct)
+                self.assertIn('f._bsl_value_get(0)', direct)
+                self.assertIn("n = s['Value']", direct)
+                self.assertNotIn('resolve_service', direct)
+                self.assertNotIn('_freeze_array', direct)
+                calls = []
+                target = BSLFixedArray.__init__.__code__
+
+                def profile(frame, event, arg):
+                    if event == 'call' and frame.f_code is target:
+                        calls.append(type(frame.f_locals['self']))
+
+                old = sys.getprofile()
+                try:
+                    sys.setprofile(profile)
+                    run()
+                finally:
+                    sys.setprofile(old)
+                self.assertEqual(calls, [BSLFixedArray])
+                self.assertIs(type(vm.variables['f']), BSLFixedArray)
+                self.assertEqual((vm.variables['r'], vm.variables['n']), (7, 4))
+
+    def test_embedding_file_calls_class_without_touching_filesystem(self):
+        from unittest.mock import patch
+        from yadinassi.streams.file_io import BSLFile
+
+        with closing(Interpreter(allow_extensions=True)) as vm:
+            effects = []
+            vm.register_function('PathName', lambda:effects.append('name') or 'test.txt')
+            plan = vm.prepare('F=New File(PathName()); R=F.Name;')
+            text = plan._plan.generated_source
+            self.assertIn('f = _New_BSLFile(', text)
+            self.assertIn("r = f['Name']", text)
+            self.assertNotIn("resolve_service('new:file'", text)
+            with patch('yadinassi.streams.file_io.require_external_access') as external:
+                vm.execute_prepared(plan)
+                external.assert_not_called()
+            self.assertIs(type(vm.variables['f']), BSLFile)
+            self.assertEqual(vm.variables['r'], 'test.txt')
+            self.assertEqual(effects, ['name'])
+
     def test_detached_classes_do_not_require_a_fetch_on_every_new(self):
         code = 'W = New JSONWriter; N = New NumberQualifiers(8,2);'
         with closing(Interpreter()) as vm, closing(Interpreter(allow_extensions=True)) as extended:

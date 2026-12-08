@@ -334,8 +334,9 @@ def _native_field_factories(constructors):
     from yadinassi.db.query.queries import BSLQuery
     from yadinassi.db.query.source_constant_queries import SourceConstantQuery
 
-    _READ = (
-        BSLFile, BSLTypeDescription, BSLJSONWriterSettings,
+    # Field reads on these detached values expose no owner or external I/O.
+    _PASSIVE_READ = (
+        BSLFile, BSLJSONWriterSettings,
         BSLBinaryDataQualifiers, BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
     )
     _WRITE = (BSLHTTPRequest, BSLJSONSerializerSettings)
@@ -344,7 +345,9 @@ def _native_field_factories(constructors):
     for name, factory in constructors.items():
         if any(factory is cls for cls in _WRITE):
             result[name] = 'field'
-        elif any(factory is cls for cls in _READ):
+        elif any(factory is cls for cls in _PASSIVE_READ):
+            result[name] = 'passive_read'
+        elif factory is BSLTypeDescription:
             result[name] = 'read'
         elif factory is BSLFixedStructure:
             result[name] = 'fixed_structure'
@@ -377,7 +380,8 @@ class _NativeFields(p.NodeTransformer):
         if embedded:
             # Only self-contained storage whose own brackets already implement
             # the complete BSL protocol. Owned fields still need their boundary.
-            detached = ('array', 'map', 'structure', 'fixed_array', 'fixed_map', 'fixed_structure', 'query')
+            detached = ('array', 'map', 'structure', 'fixed_array', 'fixed_map', 'fixed_structure', 'query',
+                        'passive_read')
             self.factories = {name: kind for name, kind in self.factories.items() if kind in detached}
         self.bound = {}
 
@@ -415,12 +419,14 @@ class _NativeFields(p.NodeTransformer):
                 # The object's subscript authorizes the current application.
                 # The field marker is set for reads and for passive RHS only.
                 return receiver
-            return receiver if capability == 'structure' else None
+            if capability == 'structure' or (capability in ('fixed_structure', 'passive_read') and not node.keywords):
+                return receiver
+            return None
         if capability == 'query' and getattr(node, 'bsl_passive_text', False):
             return receiver
         if capability in ('structure', 'field', 'row', 'item'):
             return receiver
-        if capability in ('read', 'table', 'query_selection', 'fixed_structure') and not node.keywords:
+        if capability in ('read', 'passive_read', 'table', 'query_selection', 'fixed_structure') and not node.keywords:
             return receiver
         return None
 
@@ -444,18 +450,19 @@ class _NativeFields(p.NodeTransformer):
                         ('query_selection','_bsl_value_next'), ('query_selection','_bsl_proc_next')))
         return False
 
-    def _detached_index(self, receiver, key):
+    def _detached_index(self, receiver, key, *, read=False):
         kind = self.capability(receiver)
         # Source-owned indexing excludes Python slices. Only emit the array
         # protocol where a generated scalar key is already known.
         return kind in ('map', 'structure') or (
-            kind == 'array' and type(key) is p.Constant and type(key.value) is int
+            (kind == 'array' or read and kind == 'fixed_array')
+            and type(key) is p.Constant and type(key.value) is int
         )
 
     def visit_Call(self, node):
         if (self.checked_detached and type(node.func) is p.Call
                 and _field_name(node.func.func) == '_OwnedIndex'
-                and self._detached_index(node.func.args[1], node.args[0])):
+                and self._detached_index(node.func.args[1], node.args[0], read=True)):
             receiver, key = self.visit(node.func.args[1]), self.visit(node.args[0])
             return p.copy_location(p.Subscript(value=receiver, slice=key, ctx=p.Load()), node)
         self.generic_visit(node)

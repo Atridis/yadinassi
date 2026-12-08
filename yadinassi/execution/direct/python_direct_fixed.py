@@ -1,15 +1,13 @@
 """Canonical fixed snapshots of direct arrays/structures/maps; no VM dispatch."""
 from yadinassi.collections.maps import BSLMap, BSLFixedMap, _key as map_key
-from yadinassi.types.values import BSLArray, BSLFixedArray, HostFunction
+from yadinassi.types.values import BSLFixedArray, HostFunction
 from yadinassi.collections.structures import BSLStructure, BSLFixedStructure, BSLKeyAndValue
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 
 from .python_direct_plain_map import PlainMap, PlainFixedMap
-from .python_direct_plain_array import _DIRECT_PLAIN_ARRAY_TYPE
 from .python_direct_numbers import public_number
 
 FACTORIES=(BSLFixedArray,BSLFixedStructure,BSLFixedMap)
-_MUTABLE_ARRAY_IDS = frozenset(map(id,(list,BSLArray,_DIRECT_PLAIN_ARRAY_TYPE)))
 
 def freeze_map(source):
     if type(source) is PlainMap:
@@ -31,9 +29,7 @@ def freeze_map(source):
 freeze_structure = BSLFixedStructure
 
 def freeze_array(source):
-    if id(type(source)) not in _MUTABLE_ARRAY_IDS:
-        raise TypeError('ФиксированныйМассив ожидает массив')
-    return _freeze(source, set())
+    return BSLFixedArray(source, _direct=True)
 
 
 SINGLE_ARGUMENT_CONSTRUCTORS = {
@@ -63,22 +59,6 @@ def construct_source(factory, arguments):
             view._items[(kind, key)] = key, public_number(value)
         return BSLFixedMap(view)
     return construct(factory, arguments)
-
-def _freeze(source,active):
-    identity=id(source)
-    if identity in active:raise ValueError('ФиксированныйМассив с циклическими вложенными массивами пока не поддерживается')
-    active.add(identity)
-    try:
-        # A PlainArray persisted by a preceding direct/REPL command has the
-        # same backing list. Use the canonical descriptor, not user iteration.
-        values = source.items if type(source) is BSLArray else list.__iter__(source)
-        result = object.__new__(BSLFixedArray)
-        object.__setattr__(result, "items", tuple(
-            _freeze(value,active) if id(type(value)) in _MUTABLE_ARRAY_IDS else value
-            for value in values
-        ))
-        return result
-    finally:active.remove(identity)
 
 def owns(value):return type(value) in (BSLFixedArray,BSLFixedStructure,BSLFixedMap,BSLKeyAndValue,PlainFixedMap)
 
