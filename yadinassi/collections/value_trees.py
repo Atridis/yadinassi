@@ -25,7 +25,7 @@ _TREE_SCHEMA_ADJUST = BSLTypeDescription.adjust_value
 _TREE_SCHEMA_ADJUST_BSL = BSLTypeDescription._adjust_bsl_value
 
 
-def _cell_description(description):
+def _cell_description_fields(description):
     # A column is an immutable five-field descriptor. Read its own fields
     # without dispatching an injected attribute hook or hashing foreign keys.
     if type(description) is BSLTypeDescription:
@@ -33,14 +33,14 @@ def _cell_description(description):
         if type(fields) is dict and len(fields) == len(_TREE_SCHEMA_ORDER):
             if (all(map(is_, fields, _TREE_SCHEMA_ORDER))
                     or all(type(key) is str and key in _TREE_SCHEMA_FIELDS for key in fields)):
-                return description
+                return fields
     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
     raise BoundaryViolation('foreign or changed ValueTree default descriptor')
 
 
 def _adjust_cell(column, value):
-    description = _cell_description(column.value_type)
-    if description.types:
+    description = column.value_type
+    if _cell_description_fields(description)['types']:
         if (BSLTypeDescription.adjust_value is not _TREE_SCHEMA_ADJUST
                 or BSLTypeDescription._adjust_bsl_value is not _TREE_SCHEMA_ADJUST_BSL):
             from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
@@ -742,13 +742,16 @@ class BSLValueTreeRow(BSLObject):
         cells = {}
         for column in self.tree.columns.items:
             value = column.default
+            description = column.value_type
+            descriptor_fields = _cell_description_fields(description)
+            kinds = descriptor_fields['types']
+            if type(kinds) is not tuple or kinds:
+                _check_default_enums(descriptor_fields, kinds)
             if type(value) is not str:
-                description = _cell_description(column.value_type)
                 if BSLTypeDescription.adjust_value is not _TREE_SCHEMA_ADJUST:
                     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
                     raise BoundaryViolation('ValueTree cell default conversion changed')
-                kinds = description.types
-                if (type(kinds) is tuple and len(kinds) == 1 and kinds[0] is BSLType.DATE
+                if (len(kinds) == 1 and kinds[0] is BSLType.DATE
                         and (_direct_descriptions.BSLDate is not _DIRECT_TREE_DATE_CLASS
                              or _DIRECT_TREE_DATE_CLASS.__init__ is not _DIRECT_TREE_DATE_INIT)):
                     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
@@ -1954,6 +1957,61 @@ _DIRECT_TREE_ENUM_MEMBERS = tuple((member,tuple(vars(member).items()))
     for cls in (BSLType,_direct_qualifiers.BSLAllowedSign,
                 _direct_qualifiers.BSLAllowedLength,_direct_qualifiers.BSLDateFractions)
     for member in cls)
+
+# Row allocation consumes its column's typed default. Inspect only that
+# description's enums, including the length sentinel used for string defaults.
+_DEFAULT_ENUM_DICT = vars(_DirectEnum)["__dict__"]
+_DEFAULT_ENUM_METHODS = {
+    id(cls): (cls.__eq__, cls.__hash__) for cls, _, _ in _DIRECT_TREE_ENUM_ABI
+}
+_DEFAULT_ENUM_STATES = {
+    id(member): (member, tuple(name for name, _ in fields),
+                 tuple(value for _, value in fields))
+    for member, fields in _DIRECT_TREE_ENUM_MEMBERS
+}
+_DEFAULT_QUALIFIER_FIELDS = (
+    ('number_qualifiers', _direct_qualifiers.BSLNumberQualifiers, 'allowed_sign'),
+    ('string_qualifiers', _direct_qualifiers.BSLStringQualifiers, 'allowed_length'),
+    ('date_qualifiers', _direct_qualifiers.BSLDateQualifiers, 'date_fractions'),
+    ('binary_data_qualifiers', _direct_qualifiers.BSLBinaryDataQualifiers, 'allowed_length'),
+)
+
+
+def _default_enum_state(member):
+    saved = _DEFAULT_ENUM_STATES.get(id(member))
+    cls = type(member)
+    methods = _DEFAULT_ENUM_METHODS.get(id(cls))
+    if (saved is not None and saved[0] is member and methods is not None
+            and cls.__eq__ is methods[0] and cls.__hash__ is methods[1]):
+        data = _DEFAULT_ENUM_DICT.__get__(member, cls)
+        _, keys, values = saved
+        if type(data) is dict and len(data) == len(keys):
+            if all(map(is_, data, keys)):
+                return all(map(is_, data.values(), values))
+            if all(type(key) is str for key in data):
+                return all(map(is_, map(data.get, keys), values))
+    return False
+
+
+def _check_default_enums(fields, types):
+    valid = type(types) is tuple and all(map(_default_enum_state, types))
+    if valid:
+        for key, cls, field in _DEFAULT_QUALIFIER_FIELDS:
+            qualifier = fields[key]
+            if type(qualifier) is not cls:
+                valid = False
+                break
+            values = _UUID_DICT.__get__(qualifier, cls)
+            if (type(values) is not dict or not all(type(name) is str for name in values)
+                    or not _default_enum_state(values.get(field))):
+                valid = False
+                break
+    if valid and types == (BSLType.STRING,):
+        valid = _default_enum_state(_direct_qualifiers.BSLAllowedLength.FIXED)
+    if not valid:
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        raise BoundaryViolation('ValueTree default enum state changed')
+
 
 # Touched method code is pinned with the model, not at the first direct read.
 _DIRECT_TREE_READ_METHODS = {

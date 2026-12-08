@@ -897,6 +897,17 @@ class DirectValueTreeTests(unittest.TestCase):
             finally:vars(member).clear();vars(member).update(saved)
         self.assertEqual(vm.execute('T.Rows.Count()'),0)
 
+    def test_typed_defaults_do_not_consult_unrelated_enum_members(self):
+        from yadinassi.types.values import BSLType
+
+        vm = self.vm()
+        vm.execute('T=New ValueTree; T.Columns.Add("S",New TypeDescription("String")); '
+                   'Other=New ValueTree; Other.Columns.Add("Any");')
+        with patch.object(BSLType.ARRAY, '_name_', object()):
+            vm.execute('R=T.Rows.Add(); U=Other.Rows.Add();')
+        self.assertEqual(vm.execute('R.S'), '')
+        self.assertIsNone(vm.execute('U.Any'))
+
     def test_enum_member_state_is_captured_before_lazy_bridge(self):
         import subprocess,sys,textwrap
         script=textwrap.dedent('''
