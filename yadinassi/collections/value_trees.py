@@ -782,11 +782,14 @@ class BSLValueTreeRow(BSLObject):
         return self.tree
 
     def level(self):
+        return Decimal(self._level())
+
+    def _level(self):
         self._live()
-        return Decimal(self.depth)
+        return self.depth
 
     _bsl_value_owner = _bsl_proc_owner = owner
-    _bsl_value_level = _bsl_proc_level = _bsl_value_уровень = _bsl_proc_уровень = level
+    _bsl_value_level = _bsl_proc_level = _bsl_value_уровень = _bsl_proc_уровень = _level
 
     def get(self, index):
         self._live()
@@ -841,7 +844,7 @@ class BSLValueTreeRow(BSLObject):
     def get_method(self, name):
         return _method(name, {"get": self.get, "получить": self.get,
             "set": self.set, "установить": self.set, "owner": self.owner, "владелец": self.owner,
-            "level": self.level, "уровень": self.level})
+            "level": self._level, "уровень": self._level})
 
 
 from yadinassi.execution.codegen.native_targets import current_embedded_resource_boundary

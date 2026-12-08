@@ -475,7 +475,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
     _bsl_value_add_omitted = _bsl_proc_add_omitted = add
     _bsl_proc_count = _bsl_value_count
     _bsl_value_get = _bsl_proc_get = get
-    _bsl_value_indexof = _bsl_proc_indexof = index_of
+    _bsl_value_indexof = _bsl_proc_indexof = _index_of
     _bsl_value_findbyid = _bsl_proc_findbyid = find_by_id
     _bsl_value_findbyvalue = _bsl_proc_findbyvalue = find_by_value
     _bsl_value_copy = _bsl_proc_copy = copy
@@ -512,7 +512,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
             "get": self.get, "получить": self.get,
             "add": self.add, "добавить": self.add,
             "insert": self.insert, "вставить": self.insert,
-            "indexof": self.index_of, "индекс": self.index_of,
+            "indexof": self._index_of, "индекс": self._index_of,
             "findbyvalue": self.find_by_value, "найтипозначению": self.find_by_value,
             "findbyid": self.find_by_id, "найтипоидентификатору": self.find_by_id,
             "copy": self.copy, "скопировать": self.copy,

@@ -243,8 +243,11 @@ class BSLStream(_FileMethods):
         if source is not None: source.close()
         if self._state.file is not None: self._state.file.close()
     def size(self): return Decimal(self._size())
-    def current_position(self): return Decimal(self._open().position)
+    def current_position(self): return Decimal(self._current_position())
+    def _current_position(self): return self._open().position
     def seek(self, offset, origin=None):
+        return Decimal(self._seek(offset, origin))
+    def _seek(self, offset, origin=None):
         state = self._open(); offset = _number(offset, MAX_BYTES, -MAX_BYTES)
         # Native41255849371 case17: omitted origin raises despite EDT optional marker.
         if origin is None: raise TypeError('Перейти: требуется ПозицияВПотоке')
@@ -252,7 +255,7 @@ class BSLStream(_FileMethods):
         start = 0 if origin is BSLPositionInStream.BEGIN else (state.position if origin is BSLPositionInStream.CURRENT else self._size())
         position = _number(start + offset)
         state.position = position
-        return Decimal(position)
+        return position
     @_file_errors
     def set_size(self, size):
         self._writable(); state = self._state; size = _number(size, state.capacity)
@@ -290,15 +293,19 @@ class BSLStream(_FileMethods):
             state.data[state.position:end] = data
         state.position += len(data)
     def read(self, buffer, position, count):
+        return Decimal(self._read_into(buffer, position, count))
+    def _read_into(self, buffer, position, count):
         self._readable(); buffer = _buffer(buffer); buffer._writable()
         start, count = buffer._range(position, count)
         data = self._read_bytes(count)
         buffer._view[start:start+len(data)] = data
-        return Decimal(len(data))
+        return len(data)
     def write(self, buffer, position, count):
         buffer = _buffer(buffer); start, count = buffer._range(position, count)
         self._write_bytes(bytes(buffer._view[start:start+count]))
     def copy_to(self, target, count=None):
+        return Decimal(self._copy_to(target, count))
+    def _copy_to(self, target, count=None):
         if type(target) not in (BSLStream, BSLMemoryStream, BSLFileStream): raise TypeError('Ожидается Поток')
         self._readable()
         if target._state is self._state: raise ValueError('Копирование потока в себя недопустимо')
@@ -307,7 +314,7 @@ class BSLStream(_FileMethods):
         target._write_check(count)
         data = self._read_bytes(count)
         target._write_bytes(data)
-        return Decimal(len(data))
+        return len(data)
     @_file_errors
     def flush(self):
         state = self._open()
@@ -318,24 +325,24 @@ class BSLStream(_FileMethods):
         result._state, result._readonly, result._closed = self._state, True, False
         return result
     _bsl_proc_close = close
-    _bsl_value_size = _bsl_proc_size = size
-    _bsl_value_currentposition = _bsl_proc_currentposition = current_position
-    _bsl_value_seek = _bsl_proc_seek = seek
-    _bsl_value_read = _bsl_proc_read = read
+    _bsl_value_size = _bsl_proc_size = _size
+    _bsl_value_currentposition = _bsl_proc_currentposition = _current_position
+    _bsl_value_seek = _bsl_proc_seek = _seek
+    _bsl_value_read = _bsl_proc_read = _read_into
     _bsl_proc_flush = flush
     _bsl_proc_setsize = set_size
     _bsl_proc_write = write
-    _bsl_value_copyto = _bsl_proc_copyto = copy_to
+    _bsl_value_copyto = _bsl_proc_copyto = _copy_to
     _bsl_value_getreadonlystream = _bsl_proc_getreadonlystream = get_readonly_stream
 
     # !todo Async/Begin methods, cross-process sharing/locking and platform
     # sparse-file details need separate calibration. Gap bytes are unspecified
     # by 1C; this bounded implementation zero-fills rather than leaking memory.
-    _methods = _methods(('close', False, 'Close Закрыть'), ('size', True, 'Size Размер'),
-        ('current_position', True, 'CurrentPosition ТекущаяПозиция'),
-        ('seek', True, 'Seek Перейти'), ('set_size', False, 'SetSize УстановитьРазмер'),
-        ('read', True, 'Read Прочитать'), ('write', False, 'Write Записать'),
-        ('copy_to', True, 'CopyTo КопироватьВ'), ('flush', False, 'Flush СброситьБуферы'),
+    _methods = _methods(('close', False, 'Close Закрыть'), ('_size', True, 'Size Размер'),
+        ('_current_position', True, 'CurrentPosition ТекущаяПозиция'),
+        ('_seek', True, 'Seek Перейти'), ('set_size', False, 'SetSize УстановитьРазмер'),
+        ('_read_into', True, 'Read Прочитать'), ('write', False, 'Write Записать'),
+        ('_copy_to', True, 'CopyTo КопироватьВ'), ('flush', False, 'Flush СброситьБуферы'),
         ('get_readonly_stream', True, 'GetReadonlyStream ПолучитьПотокТолькоДляЧтения'))
 
 

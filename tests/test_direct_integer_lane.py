@@ -244,3 +244,82 @@ class IntegerLaneTests(unittest.TestCase):
         self.assertEqual(key.as_tuple(),D('1.25').as_tuple())
         self.assertEqual(value.as_tuple(),D('2.50').as_tuple())
         self.assertEqual(result.as_tuple(),D('2.50').as_tuple())
+
+    def test_stream_result_methods_keep_integers_until_publication(self):
+        import sys
+
+        source = """
+        B=New BinaryDataBuffer(3);
+        S=New MemoryStream(B);
+        T=New MemoryStream;
+        Size=S.Size();
+        Pos=S.Seek(1,PositionInStream.Begin);
+        Read=S.Read(B,0,1);
+        P=S.CurrentPosition();
+        Copied=S.CopyTo(T);
+        Eof=S.Read(B,0,1);
+        Fraction=Copied+0.5;
+        """
+        expected = {'size': 3, 'pos': 1, 'read': 1, 'p': 2, 'copied': 1, 'eof': 0}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+
+                previous = sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    self.assertIs(type(observed[key]), int, key)
+                    self.assertEqual(observed[key], value)
+                    self.assertIs(type(vm.variables[key]), D, key)
+                self.assertIs(type(observed['fraction']), D)
+                self.assertEqual(observed['fraction'], D('1.5'))
+                stream = vm.variables['s']
+                for value in (stream.size(), stream.current_position()):
+                    self.assertIs(type(value), D)
+
+    def test_list_index_and_tree_depth_keep_integers_until_publication(self):
+        import sys
+
+        source = """
+        L=New ValueList;
+        A=L.Add(1);
+        Found=L.IndexOf(A);
+        Other=New ValueList;
+        Missing=Other.Индекс(A);
+        T=New ValueTree;
+        Root=T.Rows.Add();
+        Child=Root.Rows.Add();
+        Depth=Child.Уровень();
+        """
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare(source)
+        observed = {}
+
+        def capture(frame, event, result):
+            if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                observed.update(result)
+
+        previous = sys.getprofile()
+        sys.setprofile(capture)
+        try:
+            vm.execute_prepared(plan)
+        finally:
+            sys.setprofile(previous)
+        for key, value in {'found': 0, 'missing': -1, 'depth': 1}.items():
+            self.assertIs(type(observed[key]), int, key)
+            self.assertEqual(observed[key], value)
+            self.assertIs(type(vm.variables[key]), D, key)
+        self.assertIs(type(vm.variables['l'].index_of(vm.variables['a'])), D)
+        self.assertIs(type(vm.variables['child'].level()), D)
