@@ -118,9 +118,10 @@ class BSLBinaryDataBuffer(_FileMethods):
     __getitem__ = get_member
     __setitem__ = set_member
 
-    def get(self, position):
+    def get(self, position): return Decimal(self._byte_at(position))
+    def _byte_at(self, position):
         start, _ = self._range(position, 1)
-        return Decimal(self._view[start])
+        return self._view[start]
     def set(self, position, value):
         self._writable(); start, _ = self._range(position, 1)
         self._view[start] = _number(value, 255)
@@ -147,15 +148,18 @@ class BSLBinaryDataBuffer(_FileMethods):
     def _read_int(self, position, width, order):
         start, _ = self._range(position, width)
         endian = 'little' if _order(order, self._order) is BSLByteOrder.LITTLE else 'big'
-        return Decimal(int.from_bytes(self._view[start:start+width], endian))
+        return int.from_bytes(self._view[start:start+width], endian)
     def _write_int(self, position, value, width, order):
         self._writable(); start, _ = self._range(position, width)
         value = _number(value, (1 << (8*width)) - 1)
         endian = 'little' if _order(order, self._order) is BSLByteOrder.LITTLE else 'big'
         self._view[start:start+width] = value.to_bytes(width, endian)
-    def read16(self, position, order=None): return self._read_int(position, 2, order)
-    def read32(self, position, order=None): return self._read_int(position, 4, order)
-    def read64(self, position, order=None): return self._read_int(position, 8, order)
+    def _read16(self, position, order=None): return self._read_int(position, 2, order)
+    def read16(self, position, order=None): return Decimal(self._read16(position, order))
+    def _read32(self, position, order=None): return self._read_int(position, 4, order)
+    def read32(self, position, order=None): return Decimal(self._read32(position, order))
+    def _read64(self, position, order=None): return self._read_int(position, 8, order)
+    def read64(self, position, order=None): return Decimal(self._read64(position, order))
     def write16(self, position, value, order=None): self._write_int(position, value, 2, order)
     def write32(self, position, value, order=None): self._write_int(position, value, 4, order)
     def write64(self, position, value, order=None): self._write_int(position, value, 8, order)
@@ -166,24 +170,24 @@ class BSLBinaryDataBuffer(_FileMethods):
     _bsl_proc_write = write
     _bsl_proc_set = set
     _bsl_proc_setreadonly = set_readonly
-    _bsl_value_get = _bsl_proc_get = get
+    _bsl_value_get = _bsl_proc_get = _byte_at
     _bsl_value_reverse = _bsl_proc_reverse = reverse
-    _bsl_value_readint16 = _bsl_proc_readint16 = read16
-    _bsl_value_readint32 = _bsl_proc_readint32 = read32
-    _bsl_value_readint64 = _bsl_proc_readint64 = read64
+    _bsl_value_readint16 = _bsl_proc_readint16 = _read16
+    _bsl_value_readint32 = _bsl_proc_readint32 = _read32
+    _bsl_value_readint64 = _bsl_proc_readint64 = _read64
     _bsl_proc_writeint16 = write16
     _bsl_proc_writeint32 = write32
     _bsl_proc_writeint64 = write64
 
     # !todo Split and bitwise bulk operations, DataReader/DataWriter and async
     # stream APIs are a separate ordinary workflow, not inferred here.
-    _methods = _methods(('get', True, 'Get Получить'), ('set', False, 'Set Установить'),
+    _methods = _methods(('_byte_at', True, 'Get Получить'), ('set', False, 'Set Установить'),
         ('set_readonly', False, 'SetReadOnly УстановитьТолькоЧтение'),
         ('get_slice', True, 'GetSlice ПолучитьСрез'), ('read', True, 'Read Прочитать'),
         ('write', False, 'Write Записать'), ('copy', True, 'Copy Скопировать'),
         ('reverse', True, 'Reverse Перевернуть'), ('concat', True, 'Concat Соединить'),
-        ('read16', True, 'ReadInt16 ПрочитатьЦелое16'), ('read32', True, 'ReadInt32 ПрочитатьЦелое32'),
-        ('read64', True, 'ReadInt64 ПрочитатьЦелое64'),
+        ('_read16', True, 'ReadInt16 ПрочитатьЦелое16'), ('_read32', True, 'ReadInt32 ПрочитатьЦелое32'),
+        ('_read64', True, 'ReadInt64 ПрочитатьЦелое64'),
         ('write16', False, 'WriteInt16 ЗаписатьЦелое16'), ('write32', False, 'WriteInt32 ЗаписатьЦелое32'),
         ('write64', False, 'WriteInt64 ЗаписатьЦелое64'))
 

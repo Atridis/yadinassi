@@ -405,3 +405,48 @@ class IntegerLaneTests(unittest.TestCase):
                     self.assertIs(type(vm.variables[key]), D)
                 self.assertIs(type(vm.variables['root'].get_member('ChildNodes').count()), D)
                 self.assertIs(type(vm.variables['r'].attribute_count()), D)
+
+    def test_binary_read_integers_use_native_values_in_bsl(self):
+        import sys
+        from yadinassi.streams.binary_streams import BSLPositionInStream
+
+        source = """
+        B=New BinaryDataBuffer(8);
+        B.WriteInt64(0,18446744073709551615);
+        First=B.Get(0); Small=B.ReadInt16(0); Medium=B.ReadInt32(0); Large=B.ReadInt64(0);
+        S=New MemoryStream; W=New DataWriter(S,,ByteOrder.BigEndian);
+        W.WriteByte(254); W.WriteInt16(258); W.WriteInt32(16909060);
+        W.WriteInt64(18446744073709551615); W.WriteByte(99); W.Close();
+        S.Seek(0,PositionInStream.Begin); R=New DataReader(S,,ByteOrder.BigEndian);
+        Octet=R.ReadByte(); Short=R.ReadInt16(); Word=R.ReadInt32(); Wide=R.ReadInt64();
+        Missing=R.ReadInt16(); EndByte=R.ReadByte();
+        """
+        expected = {'first': 255, 'small': 65535, 'medium': 4294967295,
+                    'large': 18446744073709551615, 'octet': 254, 'short': 258,
+                    'word': 16909060, 'wide': 18446744073709551615, 'endbyte': 99}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+
+                previous = sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    self.assertIs(type(observed[key]), int, key)
+                    self.assertEqual(observed[key], value)
+                    self.assertIs(type(vm.variables[key]), D)
+                self.assertIsNone(observed['missing'])
+                self.assertIs(type(vm.variables['b'].get(0)), D)
+                self.assertIs(type(vm.variables['b'].read64(0)), D)
+                vm.variables['s'].seek(0, BSLPositionInStream.BEGIN)
+                self.assertIs(type(vm.variables['r'].read_byte()), D)
