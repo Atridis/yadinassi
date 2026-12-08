@@ -87,17 +87,9 @@ def lower(self, x, want_value):
             if direct:
                 return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
             if self.host_extensions:
-                from yadinassi.execution.direct.python_direct_services import StaticClassAdmission, uses_detached_class
+                from yadinassi.execution.direct.python_direct_services import uses_detached_class
                 if uses_detached_class(key, factory, len(x.arguments)):
-                    target = '_New_' + factory.__name__
-                    self.constructor_bindings[target] = factory
-                    self.constructor_bindings['_AdmitStaticClass'] = StaticClassAdmission
-                    witness = call('_AdmitStaticClass', name('_C'), literal(key), name(target))
-                    args = [literal(None) if i in omitted else self.expr(arg) for i, arg in enumerate(x.arguments)]
-                    actuals = call(attr(witness, 'arguments'), *args)
-                    from yadinassi.types.values import BSLFixedArray
-                    options = {'_direct': literal(True)} if factory is BSLFixedArray else {}
-                    return call(target, p.Starred(value=actuals, ctx=p.Load()), **options)
+                    return _emit_registered_class(self, x, key, omitted, factory)
         if registry is not None and key in ('httpconnection', 'httpсоединение'):
             result = _static_http_connection(self, x, key, omitted)
             if result is not None:
@@ -138,8 +130,11 @@ def lower(self, x, want_value):
                 self.constructor_bindings[target] = concrete
                 self.constructor_bindings[boundary_name] = admit
                 return call(target, _source_context=call(boundary_name, name('_C')))
-        if self.source_dispatch and factory is not None and _owns_detached_class(factory, len(x.arguments)):
-            return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
+        if self.source_dispatch and factory is not None:
+            if _owns_detached_class(factory, len(x.arguments)):
+                return _emit_class(self, x.arguments, omitted, factory, static_constructor_operation)
+            if _registered_detached_source_class(factory):
+                return _emit_registered_class(self, x, key, omitted, factory)
         if registry is not None and (self.plain_constructor_context or self.host_extensions):
             bound_class = _static_context_class(self, x, key, omitted)
             if bound_class is not None:
@@ -389,6 +384,30 @@ def native_snapshot(node, capability, constructors):
         constructors[target] = PlainFixedMap
         return p.copy_location(call(target, node.args[0]), node)
     return None
+
+
+def _emit_registered_class(emit, node, key, omitted, cls):
+    from yadinassi.execution.direct.python_direct_services import StaticClassAdmission
+    from yadinassi.types.values import BSLFixedArray
+    target = '_New_' + cls.__name__
+    emit.constructor_bindings[target] = cls
+    emit.constructor_bindings['_AdmitStaticClass'] = StaticClassAdmission
+    admission = call('_AdmitStaticClass', name('_C'), literal(key), name(target))
+    args = [literal(None) if i in omitted else emit.expr(arg) for i, arg in enumerate(node.arguments)]
+    actuals = call(attr(admission, 'arguments'), *args)
+    options = {'_direct': literal(True)} if cls is BSLFixedArray else {}
+    return call(target, p.Starred(value=actuals, ctx=p.Load()), **options)
+
+
+def _registered_detached_source_class(cls):
+    # Already available in source scopes. The object owns filesystem/network
+    # effects at method boundaries; creating these handles does no I/O.
+    from yadinassi.formats.json.json_dates import BSLJSONSerializerSettings
+    from yadinassi.http.http_client import BSLHTTPRequest
+    from yadinassi.streams.data_hashing import BSLDataHashing
+    from yadinassi.streams.file_io import BSLFile
+    from yadinassi.types.unique_identifiers import BSLUUID
+    return cls in (BSLFile, BSLHTTPRequest, BSLJSONSerializerSettings, BSLDataHashing, BSLUUID)
 
 
 def _owns_detached_class(factory, count):
