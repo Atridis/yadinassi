@@ -189,8 +189,9 @@ class BSLValueTableColumnCollection(BSLObject):
         for column in tuple(self._items):self.delete(column)
         self.table.clear()
     _bsl_proc_clear = clear
-    def count(self):return Decimal(len(self._items))
-    _bsl_value_count = _bsl_proc_count = count
+    def _bsl_value_count(self):return len(self._items)
+    _bsl_proc_count = _bsl_value_count
+    def count(self):return Decimal(self._bsl_value_count())
     def _index_of(self,column):return next((i for i,c in enumerate(self._items) if c is column),-1)
     def index_of(self,column):
         if (type(column) is BSLValueTableColumn and column.table is self.table
@@ -614,7 +615,7 @@ class BSLValueTable(BSLObject):
         if rows is not self._storage.rows:
             from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
             raise BoundaryViolation('noncanonical value table row storage')
-        return Decimal(len(rows))
+        return len(rows)
 
     _bsl_proc_count = _bsl_value_count
     def _index_of(self,row):

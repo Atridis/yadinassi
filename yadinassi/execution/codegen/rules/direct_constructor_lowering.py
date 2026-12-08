@@ -35,6 +35,8 @@ def lower(self, x, want_value):
             if direct is not None:
                 return direct
         if key in self.bound_constructors:return self.service_call('new:'+key,x.arguments,want_value)
+        if key in ('callbackdescription', 'описаниеоповещения') and self.constructor_owner is None:
+            return _static_callback_description(self, x, key)
         if (self.configuration_dispatch and key in ('uuid','уникальныйидентификатор')
                 and all(type(arg) is b.Literal for arg in x.arguments)):
             from yadinassi.types.unique_identifiers import BSLUUID
@@ -176,6 +178,38 @@ def lower(self, x, want_value):
                 # Preserve hard denial for explicitly unadmitted resources.
                 return call(attr(context, 'unavailable_constructor'), literal(key))
         return self.service_call('new:'+key,x.arguments,want_value)
+
+
+def _static_callback_description(emit, node, alias):
+    from yadinassi.application.direct_callbacks import CallbackDescription
+    from yadinassi.execution.direct.python_direct_callback import StaticCallbackAdmission
+
+    args = node.arguments
+    omitted = emit.omissions(args)
+    context = name('_C')
+    if emit.configuration_dispatch:
+        from yadinassi.execution.direct.python_direct_callback import (
+            ConfiguredCallbackAdmission, _ConfiguredCallback,
+        )
+        target, admit = '_New_ConfiguredCallback', '_AdmitConfiguredCallback'
+        emit.constructor_bindings[target] = _ConfiguredCallback
+        emit.constructor_bindings[admit] = ConfiguredCallbackAdmission
+        admission = call(admit, context, literal(alias), literal(len(args)))
+        actuals = [admission, *(literal(None) if i in omitted else emit.expr(arg)
+                                for i, arg in enumerate(args))]
+        return call(target, *actuals)
+    emit.constructor_bindings['_New_CallbackDescription'] = CallbackDescription
+    emit.constructor_bindings['_AdmitCallbackDescription'] = StaticCallbackAdmission
+    admission = call('_AdmitCallbackDescription', context, literal(alias),
+                     too_many_omissions=literal(bool(omitted) and len(args) > 5))
+    actuals = []
+    for i, arg in enumerate(args):
+        imported = emit.import_path(arg) if i == 1 and emit.import_roots else None
+        actuals.append(literal(None) if i in omitted else
+                       call(attr(context, 'import_callback_module'), literal(imported))
+                       if imported is not None else emit.expr(arg))
+    actuals = call(attr(admission, 'arguments'), *actuals)
+    return call('_New_CallbackDescription', p.Starred(value=actuals, ctx=p.Load()))
 
 
 def _static_context_class(emit, node, key, omitted):

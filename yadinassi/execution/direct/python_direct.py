@@ -430,14 +430,11 @@ def _direct_boundary_type():
         def plain_callables(self,names):
             vm = self._activation_vm
             from yadinassi.execution.codegen.direct_errors import plain_diagnostic_implementation
-            from .python_direct_type_calls import implementation
-            from .python_direct_numeric_calls import bit_implementation
-            from .python_direct_codec_calls import implementation as codec_implementation
-            from .python_direct_text_calls import implementation as text_implementation
+            from .python_direct_services import plain_intrinsic_implementation
             entries=vm._builtin_functions
             missing=(None,None)
-            targets=tuple(text_implementation(codec_implementation(bit_implementation(implementation(
-                plain_diagnostic_implementation(self,key,entries.get(key,missing))))))
+            targets=tuple(plain_intrinsic_implementation(
+                plain_diagnostic_implementation(self,key,entries.get(key,missing)))
                 for key in names)
             if (self._parent_check is None or vm.output is print
                     or not any(key in ('message', 'сообщить') for key in names)):

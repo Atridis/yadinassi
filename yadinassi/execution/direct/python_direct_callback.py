@@ -129,17 +129,63 @@ def bind(context, key, service, *, argument_count):
     return invoke
 
 
+class StaticCallbackAdmission:
+    """Client and registration boundary for a passive callback description."""
+    __slots__ = ('admission',)
+
+    def __init__(self, boundary, alias, *, too_many_omissions=False):
+        from .python_direct_services import StaticClassAdmission
+
+        vm = boundary.vm
+        if not vm.allow_extensions and not boundary._verify_context:
+            boundary._check_builtin_registry_entry(vm.types, vm._builtin_types, alias)
+        self.admission = StaticClassAdmission(boundary, alias, callback_description_marker)
+        if getattr(boundary, '_server_side', False):
+            raise ValueError('ОписаниеОповещения поддерживается только на клиенте')
+        if too_many_omissions:
+            raise TypeError('ОписаниеОповещения ожидает от 0 до 5 аргументов')
+
+    def arguments(self, *actuals):
+        admission = self.admission
+        if admission.boundary._verify_context:
+            admission.boundary._check()
+        return admission.arguments(*actuals)
+
+
 # Configured commands keep the existing named export binding as their only call route.
 CONSTRUCTORS = ('callbackdescription', 'описаниеоповещения')
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True, slots=True, eq=False, init=False)
 class _ConfiguredCallback:
     owner: object
     name: str | None
     module_name: str | None
     receiver: object
     extra: object
+
+
+    def __init__(self, admission, *args):
+        admission.check()
+        description = construct(*args)
+        scope = admission.boundary._command_scope
+        extra = description.additional_parameters
+        scope.values((extra,))
+        receiver = description.module
+        if type(receiver) is str:
+            module_name, receiver = receiver.casefold(), None
+        elif receiver is None:
+            module_name = None
+        else:
+            record = scope.module_bindings.get(id(receiver))
+            if record is None or record[1] is not receiver or record[0][1] != 'client':
+                raise BoundaryViolation('callback requires a named client common module')
+            module_name = record[0][0]
+        object.__setattr__(self, 'owner', ref(scope.app))
+        object.__setattr__(self, 'name', description.procedure_name)
+        object.__setattr__(self, 'module_name', module_name)
+        object.__setattr__(self, 'receiver', receiver)
+        object.__setattr__(self, 'extra', extra)
 
 
 def is_configured_description(value):
@@ -166,30 +212,20 @@ def _configured_binding(boundary, key, marker, *, constructor=False):
     return check
 
 
+class ConfiguredCallbackAdmission:
+    __slots__ = ('boundary', 'check')
+
+    def __init__(self, boundary, key, count):
+        self.boundary = boundary
+        self.check = _configured_binding(boundary, key, callback_description_marker,
+                                         constructor=True)
+        if count is not None and not 0 <= count <= 5:
+            raise TypeError('ОписаниеОповещения ожидает от 0 до 5 аргументов')
+
+
 def configured_constructor(boundary, key, count):
-    check = _configured_binding(boundary, key, callback_description_marker, constructor=True)
-    if count is not None and not 0 <= count <= 5:
-        raise TypeError('ОписаниеОповещения ожидает от 0 до 5 аргументов')
-
-    def build(*args):
-        check()
-        description = construct(*args)
-        scope = boundary._command_scope
-        scope.values((description.additional_parameters,))
-        receiver = description.module
-        if type(receiver) is str:
-            module_name, receiver = receiver.casefold(), None
-        elif receiver is None:
-            module_name = None
-        else:
-            record = scope.module_bindings.get(id(receiver))
-            if record is None or record[1] is not receiver or record[0][1] != 'client':
-                raise BoundaryViolation('callback requires a named client common module')
-            module_name = record[0][0]
-        return _ConfiguredCallback(ref(scope.app), description.procedure_name,
-                                   module_name, receiver, description.additional_parameters)
-
-    return build
+    admission = ConfiguredCallbackAdmission(boundary, key, count)
+    return lambda *args: _ConfiguredCallback(admission, *args)
 
 
 def configured_runner(boundary, key, count):

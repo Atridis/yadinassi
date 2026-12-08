@@ -109,7 +109,8 @@ class DirectFileOptionalHolesTests(unittest.TestCase):
         vm = self.vm()
         plan = vm.prepare('Base64String(GetBinaryDataFromString("é","UTF-8",True));')
         source = plan._plan.generated_source
-        self.assertIn("plain_callables(('base64string', 'getbinarydatafromstring'))", source)
+        self.assertIn("_Builtin_base64_string(_Builtin_binary_from_string(", source)
+        self.assertNotIn("plain_callables", source)
         self.assertNotIn('resolve_service', source)
         self.assertNotIn('resolve_optional_service', source)
         self.assertEqual(vm.execute_prepared(plan), '77u/w6k=')

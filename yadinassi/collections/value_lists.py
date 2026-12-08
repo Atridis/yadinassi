@@ -304,8 +304,11 @@ class BSLValueList(BSLObject, DirectMethodNames):
 
         return iterate()
 
+    def _bsl_value_count(self):
+        return len(self.items)
+
     def count(self):
-        return Decimal(len(self.items))
+        return Decimal(self._bsl_value_count())
 
     def get(self, index):
         return self.items[_position(index, len(self.items))]
@@ -470,7 +473,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
     _bsl_value_add = _bsl_proc_add = _bsl_value_add_args = _bsl_proc_add_args = add
     _bsl_value_insert = _bsl_proc_insert = insert
     _bsl_value_add_omitted = _bsl_proc_add_omitted = add
-    _bsl_value_count = _bsl_proc_count = count
+    _bsl_proc_count = _bsl_value_count
     _bsl_value_get = _bsl_proc_get = get
     _bsl_value_indexof = _bsl_proc_indexof = index_of
     _bsl_value_findbyid = _bsl_proc_findbyid = find_by_id

@@ -128,12 +128,16 @@ def character(value: object) -> str:
     return chr(int(code))
 
 
-def character_code(value: object, position: object = Decimal(1)) -> Decimal:
+def _character_code_units(value: object, position: object = Decimal(1)) -> int:
     text = _units(value)
     index = _index(position, 0, len(text) + 1)
     if index < 1 or index > len(text):
-        return Decimal(-1)
-    return Decimal(ord(text[index - 1]))
+        return -1
+    return ord(text[index - 1])
+
+
+def character_code(value: object, position: object = Decimal(1)) -> Decimal:
+    return Decimal(_character_code_units(value, position))
 
 
 def left(value: object, count: object) -> str:
@@ -155,13 +159,16 @@ def mid(value: object, start: object, count: object = _OMITTED) -> str:
     return _text(text[offset:] if length < 0 else text[offset:offset + length])
 
 
+def _find_units(value: object, needle: object) -> int:
+    return _units(value).find(_units(needle)) + 1
+
+
 def find(value: object, needle: object) -> Decimal:
-    return Decimal(_units(value).find(_units(needle)) + 1)
+    return Decimal(_find_units(value, needle))
 
 
-
-def str_find(value: object, needle: object, direction: object = _OMITTED,
-             start: object = _OMITTED, occurrence: object = _OMITTED) -> Decimal:
+def _str_find_units(value: object, needle: object, direction: object = _OMITTED,
+                    start: object = _OMITTED, occurrence: object = _OMITTED) -> int:
     """Native PR53 search with UTF-16 positions and nonoverlapping matches.
 
     Empty matches use the owner-observed initial result of one. Subsequent
@@ -189,34 +196,39 @@ def str_find(value: object, needle: object, direction: object = _OMITTED,
     if count.is_zero():
         raise ValueError("СтрНайти: номер вхождения не может быть равен нулю")
     if count < 0:
-        return Decimal(0)
+        return 0
     if not search:
         # Native probes distinguish occurrence 1 from 2 and confirm that a
         # zero-width match does not advance at occurrence 3. The closed form
         # generalizes that recurrence; higher combinations are not new goldens.
-        return Decimal(1 if count == 1 else position)
+        return 1 if count == 1 else position
     # At most this many disjoint matches exist in the entire input. Comparing
     # as Decimal bounds both the conversion and loop independently of the
     # requested occurrence (including enormous positive exponents).
     width = len(search)
     if count > len(text) // width:
-        return Decimal(0)
+        return 0
     if backward:
         # Native start is the latest allowed match START, not its final unit.
         stop = min(len(text), position + width - 1)
         for _ in range(int(count)):
             found = text.rfind(search, 0, stop)
             if found < 0:
-                return Decimal(0)
+                return 0
             stop = found
     else:
         offset = position - 1
         for _ in range(int(count)):
             found = text.find(search, offset)
             if found < 0:
-                return Decimal(0)
+                return 0
             offset = found + width
-    return Decimal(found + 1)
+    return found + 1
+
+
+def str_find(value: object, needle: object, direction: object = _OMITTED,
+             start: object = _OMITTED, occurrence: object = _OMITTED) -> Decimal:
+    return Decimal(_str_find_units(value, needle, direction, start, occurrence))
 
 
 def starts_with(value: object, needle: object) -> bool:
@@ -312,10 +324,14 @@ def join(values: object, separator: object = "") -> str:
     return _text(delimiter.join(convert(value) for value in items))
 
 
-def occurrence_count(value: object, substring: object) -> Decimal:
+def _occurrence_count_units(value: object, substring: object) -> int:
     """Count non-overlapping UTF-16 matches; an empty needle has no matches."""
     text, needle = _units(value), _units(substring)
-    return Decimal(text.count(needle) if needle else 0)
+    return text.count(needle) if needle else 0
+
+
+def occurrence_count(value: object, substring: object) -> Decimal:
+    return Decimal(_occurrence_count_units(value, substring))
 
 
 def template(value: object, *values: object) -> str:
@@ -365,12 +381,17 @@ def template(value: object, *values: object) -> str:
                          for part in parts))
 
 
-def compare(first: object, second: object) -> Decimal:
+def _compare_units(first: object, second: object) -> int:
     # Do not invent coercion rules for unprobed non-string arguments.
     if type(first) is not str or type(second) is not str:
         raise TypeError("СтрСравнить: аргументы должны иметь тип Строка")
     left, right = caseless_string_key(first), caseless_string_key(second)
-    return Decimal((left > right) - (left < right))
+    return (left > right) - (left < right)
+
+
+
+def compare(first: object, second: object) -> Decimal:
+    return Decimal(_compare_units(first, second))
 
 
 # Deliberate standalone compatibility policy, not an observed configuration
@@ -380,7 +401,6 @@ _NSTR_SPACE = " \t"
 # Local resource limits, independent of the measurement observer's 64 units.
 _NSTR_MAX_TEMPLATE_UNITS = 1_000_000
 _NSTR_MAX_CODE_UNITS = 128
-
 
 def _nstr_scalar(value: object) -> str:
     kind = type(value)
@@ -492,19 +512,19 @@ def _bsl_nstr(value: object, language: object = _OMITTED) -> str:
 
 BUILTINS = (
     ("НСтр", _bsl_nstr, "NStr"),
-    ("СтрСравнить", compare, "StrCompare"),
-    ("СтрЧислоВхождений", occurrence_count, "StrOccurrenceCount"),
-    ("СтрЧислоСтрок", line_count, "StrLineCount"),
+    ("СтрСравнить", _compare_units, "StrCompare"),
+    ("СтрЧислоВхождений", _occurrence_count_units, "StrOccurrenceCount"),
+    ("СтрЧислоСтрок", _line_count_units, "StrLineCount"),
     ("СтрПолучитьСтроку", get_line, "StrGetLine"),
     ("СтрШаблон", template, "StrTemplate"),
-    ("СтрДлина", string_length, "StrLen"),
+    ("СтрДлина", _string_length_units, "StrLen"),
     ("Символ", character, "Char"),
-    ("КодСимвола", character_code, "CharCode"),
+    ("КодСимвола", _character_code_units, "CharCode"),
     ("Лев", left, "Left"),
     ("Прав", right, "Right"),
     ("Сред", mid, "Mid"),
-    ("Найти", find, "Find"),
-    ("СтрНайти", str_find, "StrFind"),
+    ("Найти", _find_units, "Find"),
+    ("СтрНайти", _str_find_units, "StrFind"),
     ("СтрЗаменить", replace, "StrReplace"),
     ("СтрНачинаетсяС", starts_with, "StrStartsWith"),
     ("СтрЗаканчиваетсяНа", ends_with, "StrEndsWith"),
@@ -519,4 +539,4 @@ BUILTINS = (
 )
 
 # Stable identity for direct optional-argument admission.
-_DIRECT_STR_FIND_ABI = str_find
+_DIRECT_STR_FIND_ABI = _str_find_units

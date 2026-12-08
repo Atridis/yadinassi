@@ -242,6 +242,22 @@ def _string_callable(context,function,*,name=None,require_value=False,allow_refe
     return stringify
 
 
+# Either canonical entry may supply search defaults: the BSL kernel
+# returns int, while an explicitly registered Python alias retains Decimal.
+_TEXT_SEARCH_IMPLEMENTATIONS = (strings._DIRECT_STR_FIND_ABI, strings.str_find)
+_TEXT_SEARCH_IDS = frozenset(map(id, _TEXT_SEARCH_IMPLEMENTATIONS))
+_SEARCH_IDS = _TEXT_SEARCH_IDS | _REGEX_IDENTITIES
+
+
+def plain_intrinsic_implementation(function):
+    from .python_direct_type_calls import implementation as type_implementation
+    from .python_direct_numeric_calls import bit_implementation
+    from .python_direct_codec_calls import implementation as codec_implementation
+    from .python_direct_text_calls import implementation as text_implementation
+
+    return text_implementation(codec_implementation(bit_implementation(type_implementation(function))))
+
+
 def builtin_binding(value, entry):
     return (entry is not None and type(value) is HostFunction and value is entry[0]
             and value.function is entry[1] and value.name is entry[2]
@@ -886,11 +902,12 @@ class ServicesBoundary:
             from .python_direct_eval import eval_capability
             bound.bind_eval=eval_capability(self,function,key)
         # Only canonical search implementations opt in, never a matching name.
+
         function=self._services.get(key)
-        if type(function) is HostFunction and (function.function is strings._DIRECT_STR_FIND_ABI or id(function.function) in _REGEX_IDENTITIES):
+        if type(function) is HostFunction and (id(function.function) in _SEARCH_IDS):
             implementation=function.function
             required=3 if implementation is regex_functions.str_replace else 2
-            maximum=5 if implementation is strings._DIRECT_STR_FIND_ABI else 7 if implementation is regex_functions.str_find else 5 if required==3 else 4
+            maximum=5 if id(implementation) in _TEXT_SEARCH_IDS else 7 if implementation is regex_functions.str_find else 5 if required==3 else 4
             count=kwargs.get('argument_count')
             if count is not None and not required<=count<=maximum:
                 raise TypeError('Регулярное выражение: неверное количество аргументов')
@@ -898,10 +915,10 @@ class ServicesBoundary:
                 from yadinassi.execution.codegen.direct_collections import _host_omission_error
                 if self._verify_context:self._check()
                 implementation=function.function
-                if implementation is not strings._DIRECT_STR_FIND_ABI and id(implementation) not in _REGEX_IDENTITIES:
+                if id(implementation) not in _SEARCH_IDS:
                     _host_omission_error()
                 required=3 if implementation is regex_functions.str_replace else 2
-                maximum=5 if implementation is strings._DIRECT_STR_FIND_ABI else 7 if implementation is regex_functions.str_find else 5 if required==3 else 4
+                maximum=5 if id(implementation) in _TEXT_SEARCH_IDS else 7 if implementation is regex_functions.str_find else 5 if required==3 else 4
                 if not required<=count<=maximum:
                     raise TypeError('Регулярное выражение: неверное количество аргументов')
                 if any(index<required for index in positions):_host_omission_error()

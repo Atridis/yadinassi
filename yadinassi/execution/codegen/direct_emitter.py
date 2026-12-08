@@ -204,6 +204,7 @@ class Emit:
         self.plain_calls=False
         self.plain_builtin_names=()
         self.call_slots={}
+        self.plain_functions={}
         self.invocation_services=frozenset()
         self.catalog_budget=False
         self.bound_constructors=frozenset()
@@ -214,6 +215,19 @@ class Emit:
         self.uses_native_collections = False
 
     def plain_target(self, key):
+        from types import FunctionType
+        from yadinassi.execution.direct.python_direct_services import plain_intrinsic_implementation
+
+        entry = self.plain_builtin_names.get(key) if self.plain_calls else None
+        if entry is not None and type(entry[1]) is FunctionType:
+            # Definitions in this snapshot are canonical, not mutable host
+            # registrations. Context-bound methods still use their live owner.
+            function = plain_intrinsic_implementation(entry[1])
+            symbol = '_Builtin_' + function.__name__
+            if symbol in self.plain_functions and self.plain_functions[symbol] is not function:
+                symbol += '_' + self.temp()
+            self.plain_functions[symbol] = function
+            return name(symbol)
         slot=self.call_slots.get(key)
         if slot is None:
             slot=self.call_slots[key]=self.temp()
@@ -706,7 +720,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
                         body=body,decorator_list=[])
     diagnostic_source=parsed_source_lines(nodes,filename) if source_text is None and nodes else source_text
     diagnostic_source=diagnostic_source or ''
-    helpers={**_OP,'_Source':diagnostic_source,**compiler.constructor_bindings}
+    helpers={**_OP,'_Source':diagnostic_source,**compiler.constructor_bindings,**compiler.plain_functions}
     if compiler.embedded_factory_methods:
         from yadinassi.execution.direct.python_direct_embedded_objects import bind as bind_embedded_object
         helpers['_BindEmbeddedObject'] = bind_embedded_object

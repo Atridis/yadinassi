@@ -226,8 +226,12 @@ def date_difference(left: BSLDate, right: BSLDate) -> Decimal:
     return Decimal((int(difference < 0), Decimal(abs(difference)).as_tuple().digits, -4))
 
 
+def _component_int(value: BSLDate, name: str) -> int:
+    return getattr(_parts(value), name)
+
+
 def component(value: BSLDate, name: str) -> Decimal:
-    return Decimal(getattr(_parts(value), name))
+    return Decimal(_component_int(value, name))
 
 
 def codec_text(value: BSLDate, *, nested=False) -> str:
@@ -327,21 +331,33 @@ def end_period(value: BSLDate, unit: str) -> BSLDate:
     return _date_from_datetime(end)
 
 
-def day_of_year(value: BSLDate) -> Decimal:
+def _day_of_year_int(value: BSLDate) -> int:
     part = _parts(value)
-    return Decimal(part.toordinal() - datetime(part.year, 1, 1).toordinal() + 1)
+    return part.toordinal() - datetime(part.year, 1, 1).toordinal() + 1
+
+
+def day_of_year(value: BSLDate) -> Decimal:
+    return Decimal(_day_of_year_int(value))
+
+
+def _week_day_int(value: BSLDate) -> int:
+    return _parts(value).weekday() + 1
 
 
 def week_day(value: BSLDate) -> Decimal:
-    return Decimal(_parts(value).weekday() + 1)
+    return Decimal(_week_day_int(value))
 
 
-def week_of_year(value: BSLDate) -> Decimal:
+def _week_of_year_int(value: BSLDate) -> int:
     part = _parts(value)
     first = datetime(part.year, 1, 1)
     # First partial week is week 1, and each Monday begins the next week.
     # This is deliberately not ISO week numbering (2016-01-04 is week 2).
-    return Decimal((part.toordinal() - first.toordinal() + first.weekday()) // 7 + 1)
+    return (part.toordinal() - first.toordinal() + first.weekday()) // 7 + 1
+
+
+def week_of_year(value: BSLDate) -> Decimal:
+    return Decimal(_week_of_year_int(value))
 
 
 def _period_function(unit, end=False):
@@ -352,7 +368,7 @@ def _period_function(unit, end=False):
 
 def _extractor(part):
     def extract(value):
-        return component(value, part)
+        return _component_int(value, part)
     return extract
 
 
@@ -364,9 +380,9 @@ BUILTINS = (("Дата", date, "Date"),) + tuple(
 
 
 BUILTINS += (("ДобавитьМесяц", add_month, "AddMonth"),
-             ("ДеньГода", day_of_year, "DayOfYear"),
-             ("ДеньНедели", week_day, "WeekDay"),
-             ("НеделяГода", week_of_year, "WeekOfYear"))
+             ("ДеньГода", _day_of_year_int, "DayOfYear"),
+             ("ДеньНедели", _week_day_int, "WeekDay"),
+             ("НеделяГода", _week_of_year_int, "WeekOfYear"))
 BUILTINS += tuple(
     (russian + suffix, _period_function(unit, end), english + name)
     for unit, suffix, name in (("minute", "Минуты", "Minute"),

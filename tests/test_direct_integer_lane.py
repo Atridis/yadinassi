@@ -93,6 +93,45 @@ class IntegerLaneTests(unittest.TestCase):
         self.assertIs(type(vm.variables['r']),D)
         self.assertEqual(plan._plan.constants,())
 
+    def test_whole_builtin_and_method_results_stay_int_until_publication(self):
+        import sys
+
+        source = """
+        L=New ValueList; L.Add(1);
+        T=New ValueTable; T.Add();
+        W=New ValueTree; W.Rows.Add();
+        TextSize=StrLen("Я😀")+StrLineCount("abc")+Find("abc","b")+StrFind("abc","b");
+        TextCode=StrOccurrenceCount("abab","ab")+CharCode("A")+StrCompare("a","b");
+        DatePart=Year(Date(2026,12,8))+WeekDay(Date(2026,12,8));
+        Rows=L.Count()+T.Count()+W.Rows.Count();
+        Fraction=1+0.5;
+        """
+        expected = {'textsize': 8, 'textcode': 66, 'datepart': 2028, 'rows': 3}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+
+                def observe(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update({key: result[key] for key in (*expected, 'fraction')})
+
+                previous = sys.getprofile()
+                sys.setprofile(observe)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    self.assertIs(type(observed[key]), int, key)
+                    self.assertEqual(observed[key], value)
+                    self.assertIs(type(vm.variables[key]), D)
+                    self.assertEqual(vm.variables[key], D(value))
+                self.assertIs(type(observed['fraction']), D)
+                self.assertEqual(observed['fraction'], D('1.5'))
+
     def test_builtin_numeric_text_input_preserves_bsl_formatting(self):
         for source, expected in (
             ('R=StrLen(1234); R;', D(5)),

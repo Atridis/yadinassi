@@ -33,6 +33,20 @@ class DirectBuiltinCallsTests(unittest.TestCase):
         self.assertNotIn('resolve_service', calls)
         self.assertNotIn('_reload_module', calls)
 
+    def test_context_free_builtins_call_python_without_binding_runtime_names(self):
+        observed = []
+        vm = self.vm(output=observed.append)
+        vm.variables['s'] = 'Я😀'
+        plan = vm.prepare('R=StrLen(S); A=Upper(S); YearValue=Year(Date(2026,1,1)); Message(R);')
+        generated = plan._plan.generated_source
+        self.assertIn('_Builtin__string_length_units(s)', generated)
+        self.assertIn('_Builtin_upper(s)', generated)
+        self.assertIn("plain_callables(('message',))", generated)
+        self.assertNotIn('resolve_service', generated)
+        vm.execute_prepared(plan)
+        self.assertEqual((vm.variables['r'], vm.variables['yearvalue']), (3, 2026))
+        self.assertEqual(observed, ['3'])
+
     def test_prepared_call_uses_later_bsl_routine_and_its_byref_signature(self):
         vm = self.vm()
         vm.variables['s'] = 'abc'

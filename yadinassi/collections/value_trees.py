@@ -440,10 +440,13 @@ class BSLValueTreeColumnCollection(BSLObject):
 
     _bsl_proc_get = _bsl_value_get
 
-    def count(self):
-        return Decimal(len(self.items))
+    def _bsl_value_count(self):
+        return len(self.items)
 
-    _bsl_value_count = _bsl_proc_count = count
+    _bsl_proc_count = _bsl_value_count
+
+    def count(self):
+        return Decimal(self._bsl_value_count())
 
     def resolve(self, column):
         if type(column) is BSLValueTreeColumn:
@@ -985,12 +988,15 @@ class BSLValueTreeRowCollection(BSLObject):
         self._live()
         return iter(self.items)
 
-    def count(self):
+    def _bsl_value_count(self):
         target = BSLValueTreeRowCollection._clear_target(self, "count")
         if target is not None:
-            return BSLValueTreeRowCollection.count(target)
+            return BSLValueTreeRowCollection._bsl_value_count(target)
         self._live()
-        return Decimal(len(self.items))
+        return len(self.items)
+
+    def count(self):
+        return Decimal(self._bsl_value_count())
 
     def get(self, index):
         target = BSLValueTreeRowCollection._clear_target(self)
@@ -1005,7 +1011,7 @@ class BSLValueTreeRowCollection(BSLObject):
             raise BoundaryViolation('foreign or detached ValueTree row')
         return row
 
-    _bsl_value_count = _bsl_proc_count = count
+    _bsl_proc_count = _bsl_value_count
     get_index = get
     _bsl_value_get = _RowMethod('get', get, True)
     _bsl_proc_get = _RowMethod('get', get, False)

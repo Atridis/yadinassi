@@ -9,7 +9,7 @@ from . import python_direct_source_xdto_local as local
 
 
 _LOCAL_TEXT_OPERATIONS = (
-    strings.string_length, strings.line_count, strings.upper, strings.lower,
+    strings._string_length_units, strings._line_count_units, strings.upper, strings.lower,
     strings.trim_left, strings.trim_right, strings.trim_all, strings.is_blank,
 )
 _LOCAL_TEXT = MappingProxyType({

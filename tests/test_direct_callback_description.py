@@ -23,6 +23,66 @@ Kind=TypeOf(C);Text=String(C);'''
             self.assertIs(vm.variables['kind'],BSLType.CALLBACK_DESCRIPTION)
             self.assertEqual(vm.variables['text'],'ОписаниеОповещения')
             with self.assertRaises(FrozenInstanceError):vm.variables['c'].procedure_name='Other'
+    def test_static_constructor_calls_passive_class_without_service_dispatch(self):
+        from contextlib import closing
+        from unittest.mock import patch
+
+        from test_configuration_source_runtime import source
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        from yadinassi.execution.codegen.direct_emitter import compile_owned
+        from yadinassi.execution.direct.python_direct_services import ServicesBoundary
+        from yadinassi.syntax.parser import parse
+
+        code = 'C=New ОписаниеОповещения("Handler",,3); Neighbor=1+2;'
+        calls = []
+        original = CallbackDescription.__init__
+        resolve = ServicesBoundary.resolve_service
+
+        def count(instance, *args):
+            calls.append(args)
+            return original(instance, *args)
+
+        def without_dispatch(context, name, *args, **kwargs):
+            self.assertNotIn(name, ('new:callbackdescription', 'new:описаниеоповещения'))
+            return resolve(context, name, *args, **kwargs)
+
+        with patch.object(CallbackDescription, '__init__', count), \
+                patch.object(ServicesBoundary, 'resolve_service', without_dispatch):
+            for mode in ('plain', 'embedding', 'source'):
+                with self.subTest(mode=mode):
+                    app = SourceApplication(source(), output=lambda _: None) if mode == 'source' else None
+                    vm = Interpreter(allow_extensions=mode == 'embedding') if app is None else app.interpreter
+                    with closing(app if app is not None else vm):
+                        if app is None:
+                            plan = vm.prepare(code)
+                            generated = plan._plan.generated_source
+                            vm.execute_prepared(plan)
+                        else:
+                            app.start()
+                            plan = compile_owned(parse(code), source_text=code, source_name='callback-mode.bsl',
+                                                 source_dispatch=True, source_scopes=True, meter_loops=True)
+                            generated = plan.generated_source
+                            vm.execute(code)
+                        self.assertIn('_New_CallbackDescription(', generated)
+                        self.assertIn('neighbor = 1 + 2', generated)
+                        self.assertIs(type(vm.variables['c']), CallbackDescription)
+                        self.assertEqual(vm.variables['c'].additional_parameters, 3)
+        self.assertEqual(calls, [('Handler', None, 3)] * 3)
+
+    def test_static_callback_registration_denial_precedes_argument(self):
+        from contextlib import closing
+        from yadinassi.types.values import HostFunction
+
+        effects = []
+        with closing(Interpreter(allow_extensions=True)) as vm:
+            vm.register_function('Mark', lambda: effects.append('argument') or 'Handler')
+            plan = vm.prepare('C=New CallbackDescription(Mark());')
+            vm.types['callbackdescription'] = HostFunction('CallbackDescription', lambda *_: None, returns_value=True)
+            with self.assertRaises(BoundaryViolation):
+                vm.execute_prepared(plan)
+            self.assertEqual(effects, [])
+            self.assertNotIn('c', vm.variables)
+
     def test_empty_omissions_and_validation(self):
         vm=Interpreter()
         for expression in ('New CallbackDescription','New CallbackDescription(,,,,)','New CallbackDescription(Undefined,Undefined)'):
