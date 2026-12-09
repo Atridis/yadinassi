@@ -1,11 +1,9 @@
 """Negotiated host dialogs using real BSL/replicas. No synthetic native claims."""
 from decimal import Decimal
-import gc
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-import weakref
 
 from test_configuration_form_results import HostFixture
 from configuration_form_results_fixture import OWNER_MODULE, OPEN
@@ -271,11 +269,11 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
 
     def test_terminal_tombstone_releases_callback_and_additional(self):
         _,app,_,owner,d=self.pending(); vm=app.sessions[owner][0].session.interpreter
-        cbref=weakref.ref(app.dialogs[d['ticket']].callback); extra=weakref.ref(self.extra(app,owner))
-        self.answer(app,owner,d); record=app.dialogs[d['ticket']]
-        self.assertEqual((record.callback,record.enrollment,record.result),(None,None,None))
-        vm.variables['callback']=None; vm.variables['extra']=None; gc.collect()
-        self.assertIsNone(cbref()); self.assertIsNone(extra())
+        refs = self.completion_lifetime_refs(app, owner, app.dialogs[d['ticket']])
+        self.answer(app,owner,d)
+        self.assertEqual(self.answer(app, owner, d)['error'], 'dialog_retired')
+        self.assertEqual(self.extra(app, owner).get('Calls'), 1)
+        self.assert_completion_released(vm, app.dialogs[d['ticket']], refs)
 
     def test_capacity_refuses_before_publication_or_handler(self):
         with patch('yadinassi.ui.configuration_app.MAX_DIALOGS',0): self.refused(sources())

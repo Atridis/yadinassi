@@ -76,6 +76,28 @@ class HostFixture:
     def extra(self, app, owner):
         return app.sessions[owner][0].session.interpreter.variables['extra']
 
+    def completion_lifetime_refs(self, app, owner, record):
+        extra = self.extra(app, owner)
+        self.assertIs(record.callback.additional_parameters, extra)
+        # Direct Structure need not support weak references. A witness held
+        # only by the original Structure detects retention without wrapping it.
+        class LifetimeWitness:
+            pass
+        witness = LifetimeWitness()
+        extra.insert('LifetimeWitness', witness)
+        return weakref.ref(record.callback), weakref.ref(witness)
+
+    def assert_completion_released(self, vm, record, refs):
+        self.assertEqual(record.state, 'delivered')
+        self.assertEqual((record.callback, record.enrollment, record.result), (None, None, None))
+        # Source variables legitimately own these objects until explicitly released.
+        self.assertTrue(all(ref() is not None for ref in refs))
+        vm.variables['callback'] = None
+        vm.variables['extra'] = None
+        gc.collect()
+        self.assertIsNone(refs[0](), 'terminal delivery retained the callback')
+        self.assertIsNone(refs[1](), 'terminal delivery retained the additional Structure')
+
     def greeting(self, app, owner):
         return app.sessions[owner][0].session.form._data['greeting']
 
@@ -340,18 +362,15 @@ class OwnedFormHostTests(HostFixture, unittest.TestCase):
     def test_terminal_tombstone_drops_heavy_owner_capabilities(self):
         _, app, _, owner, child=self.pair()
         vm=app.sessions[owner][0].session.interpreter
-        callback_ref=weakref.ref(app.owned_results[child].callback)
-        extra_ref=weakref.ref(self.extra(app,owner))
+        refs = self.completion_lifetime_refs(app, owner, app.owned_results[child])
         self.event(app,child,'AcceptButton')
-        record=app.owned_results[child]
-        self.assertEqual(record.state,'delivered')
-        self.assertEqual((record.callback,record.enrollment,record.result),(None,None,None))
-        # Source-level module variables legitimately own both values until BSL
-        # releases them. The ledger must not extend that ownership. Full family
-        # VM lifetime is an independent runtime contract, not this tombstone.
-        vm.variables['callback']=None; vm.variables['extra']=None
-        gc.collect()
-        self.assertIsNone(callback_ref()); self.assertIsNone(extra_ref())
+        replay = self.rpc(app, 'form', session=child, request={
+            'jsonrpc': '2.0', 'id': 1, 'method': 'form.event',
+            'params': {'event': 'close', 'revision': 1},
+        })
+        self.assertEqual(replay['error'], 'retired_session')
+        self.assertEqual(self.extra(app, owner).get('Calls'), 1)
+        self.assert_completion_released(vm, app.owned_results[child], refs)
         self.event(app,owner,event='close'); self.assertIn(child,app.owned_results)
 
     def test_replaced_owner_enrollment_never_receives_callback(self):
@@ -531,22 +550,32 @@ class OwnedBusinessFormTests(HostFixture, unittest.TestCase):
         self.assertIsNone(broker.objects[owner].object._revision)
         self.assertEqual(self.extra(app,owner).get('Calls'),1)
         self.assertEqual([u['session'] for u in r['updates']],[owner])
-        # The historical nonposting profile guards unresolved save outcomes,
-        # not arbitrary dirty data. Do not silently import posting's policy.
-        owned=broker.objects[owner]
-        owned.pending_commit=True
-        try:
-            self.assertEqual(self.event(app,owner,event='close')['error'],'save_recovery_required')
-            self.assertEqual(app.sessions[owner][0].session.form._data[slot],'chosen')
-        finally:
-            owned.pending_commit=False
-        self.assertIsNone(self.event(app,owner,event='close')['error'])
+        return broker, app, owner, slot
 
     def test_catalog_owner_is_updated_without_implicit_write(self):
-        self.assert_business_completion('catalog')
+        broker, app, owner, _ = self.assert_business_completion('catalog')
+        owned = broker.objects[owner]
+        with patch.object(owned._backend, 'begin_write',
+                               side_effect=AssertionError('closing must not write')):
+            self.assertIsNone(self.event(app, owner, event='close')['error'])
+        self.assertNotIn(owner, broker.objects)
+        self.assertNotIn(owner, app.sessions)
+        self.assertIsNone(owned.object._revision)
 
     def test_document_owner_is_updated_without_implicit_write(self):
-        self.assert_business_completion('document')
+        broker, app, owner, slot = self.assert_business_completion('document')
+        # Unlike a catalog with an unknown commit, a document requiring save
+        # recovery stays open. Neither ordinary close implicitly writes changes.
+        owned = broker.objects[owner]
+        owned.pending_commit = True
+        try:
+            self.assertEqual(self.event(app, owner, event='close')['error'], 'save_recovery_required')
+            self.assertEqual(app.sessions[owner][0].session.form._data[slot], 'chosen')
+            self.assertIsNone(owned.object._revision)
+        finally:
+            owned.pending_commit = False
+        self.assertIsNone(self.event(app, owner, event='close')['error'])
+        self.assertIsNone(owned.object._revision)
 
     def test_catalog_explicit_callback_write_refreshes_visible_list(self):
         broker,app,_,owner,child=self.business_pair('catalog',save=True)
