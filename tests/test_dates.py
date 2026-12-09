@@ -418,7 +418,9 @@ class DateRuntimeTests(unittest.TestCase):
                 source='marks=""; Try '+statement+' Except marks=marks+"C"; EndTry;'
                 with patch.object(BoundaryContext,'_check',side_effect=AssertionError('Light check')):
                     vm.execute(source)
-                self.assertEqual(vm.execute('marks'), 'RC')
+                # Native Date read runs the index expression before rejecting the receiver.
+                expected = 'RLC' if statement == 'result=Receiver()[Later()];' else 'RC'
+                self.assertEqual(vm.execute('marks'), expected)
         self.assertEqual(vm.execute('Year(value)'), Decimal(2024))
 
     def test_host_date_subclass_does_not_get_scalar_receiver_diagnostics(self):

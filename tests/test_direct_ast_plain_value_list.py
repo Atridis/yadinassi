@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal as D
 from unittest.mock import patch
-from yadinassi import Interpreter
+from yadinassi import BSLError, Interpreter
 from yadinassi.collections.plain_value_list import PlainValueList
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
@@ -31,7 +31,7 @@ class DirectPlainValueListTests(unittest.TestCase):
 
     def test_val_item_field_reads_use_live_slots_without_copyback(self):
         vm = self.vm(allow_extensions=True)
-        vm.execute('L=New ValueList; Item=L.Add(10,"old",True,"image"); '
+        vm.execute('L=New ValueList; Item=L.Add(10,"old",True); '
                    'Function ReadAndAssign(Val field) '
                    'result=field; field=Undefined; Return result; EndFunction')
         original = vm.variables['item']
@@ -44,15 +44,21 @@ class DirectPlainValueListTests(unittest.TestCase):
         vm.register_function('Receiver', receiver)
         for field, expected in (('Value', D(10)), ('Значение', D(10)),
                                 ('Presentation', 'old'), ('Представление', 'old'),
-                                ('Check', True), ('Пометка', True),
-                                ('Picture', 'image'), ('Картинка', 'image')):
+                                ('Check', True), ('Пометка', True)):
             with self.subTest(field=field):
                 effects.clear()
                 result = vm.execute(f'ReadAndAssign(Receiver().{field})')
                 self.assertEqual(result, expected)
                 self.assertIs(type(result), type(expected))
                 self.assertEqual(effects, ['receiver'])
-                self.assertEqual(list(original), [D(10), 'old', True, 'image'])
+                self.assertIs(vm.variables['item'], original)
+                self.assertEqual(tuple(vm.execute('Item.' + name) for name in
+                                       ('Value', 'Presentation', 'Check')), (D(10), 'old', True))
+        # Native Light rejects a string in the Picture position without adding a row.
+        with self.assertRaises(BSLError):
+            vm.execute('L.Add(20,"invalid",False,"image");')
+        self.assertEqual(vm.execute('L.Count()'), D(1))
+        self.assertIs(vm.execute('L.Get(0)'), original)
 
     def test_foreach_uses_live_value_list_items_without_rebinding_receiver(self):
         vm=self.vm()
@@ -65,7 +71,7 @@ class DirectPlainValueListTests(unittest.TestCase):
         plan=vm.prepare_program(parse(source))
         with patch.object(PlainValueList,'__iter__',side_effect=AssertionError('non-native iterator'),create=True):
             vm.execute_prepared(plan)
-        self.assertEqual(vm.variables['seen'],[D(10),D(2),D(3)])
+        self.assertEqual(list(vm.variables['seen']),[D(10),D(2),D(3)])
         self.assertEqual(vm.execute('L.Count()'),0)
         original=entries(vm, 'Alias')
         self.assertIs(vm.variables['first'],original[0])

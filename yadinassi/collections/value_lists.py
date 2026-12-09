@@ -261,6 +261,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
         self._by_id = {}
         self._next_id = 0
         self._revision = 0
+        self._iteration_epoch = 0
         self.value_type = BSLTypeDescription()
         self._text_cache = None
 
@@ -290,12 +291,12 @@ class BSLValueList(BSLObject, DirectMethodNames):
         return text
 
     def __iter__(self):
-        expected = self._revision
+        expected = self._iteration_epoch
 
         def iterate():
             position = 0
             while True:
-                if expected != self._revision:
+                if expected != self._iteration_epoch:
                     _unsupported("изменение коллекции во время активного обхода")
                 if position >= len(self.items):
                     return
@@ -314,9 +315,8 @@ class BSLValueList(BSLObject, DirectMethodNames):
         return self.items[_position(index, len(self.items))]
 
     def get_index(self, index):
-        # Bracket access was observed with integral numeric indices only.
-        if type(index) is not int and (type(index) is not Decimal or not index.is_finite()
-                                      or index != index.to_integral_value()):
+        # Native Light observation: 0.9 selects row 0, but -0.1 is rejected.
+        if type(index) is not int and type(index) is not Decimal:
             _unsupported("это преобразование индекса в квадратных скобках")
         return self.get(index)
 
@@ -340,7 +340,12 @@ class BSLValueList(BSLObject, DirectMethodNames):
             from yadinassi.execution.codegen.native_targets import current_resource_boundary
             boundary = current_resource_boundary()
         item = BSLValueListItem(self, self._next_id, value, presentation, check)
-        self.items.insert(position, item)
+        if position is None:
+            # Native For Each sees items appended by Add during traversal.
+            self.items.append(item)
+        else:
+            self.items.insert(position, item)
+            self._iteration_epoch += 1
         self._by_id[self._next_id] = item
         self._next_id += 1
         self._revision += 1
@@ -349,7 +354,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
         return item
 
     def add(self, value=None, presentation="", check=False):
-        return self._insert(len(self.items), value, presentation, check)
+        return self._insert(None, value, presentation, check)
 
     def insert(self, index, value=None, presentation="", check=False):
         return self._insert(_position(index, len(self.items), inserting=True),
@@ -379,6 +384,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
         del self._by_id[item._id]
         item._detached = True
         self._revision += 1
+        self._iteration_epoch += 1
 
     def clear(self):
         for item in self.items:
@@ -386,6 +392,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
         self.items.clear()
         self._by_id.clear()
         self._revision += 1
+        self._iteration_epoch += 1
 
     def move(self, selector, offset):
         if type(selector) is BSLValueListItem and selector._owner_ref() is not self:
@@ -407,6 +414,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
             item = self.items.pop(position)
             self.items.insert(destination, item)
             self._revision += 1
+            self._iteration_epoch += 1
 
     def find_by_value(self, value):
         value = _value(value)
@@ -446,6 +454,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
         self._by_id = by_id
         self._next_id += len(items)
         self._revision += 1
+        self._iteration_epoch += 1
 
     def unload_values(self):
         result = BSLArray()
@@ -464,6 +473,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
         singleton_cache = (len(self.items) == 1 and cached is not None
                            and cached[0] == self._revision)
         sort_list(self, direction, by_presentation=by_presentation)
+        self._iteration_epoch += 1
         if singleton_cache:
             # The Linux 8.3.27.1508 discriminator preserves singleton text for
             # both sorts. Keep the existing local revision/iteration policy;

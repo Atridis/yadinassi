@@ -77,7 +77,18 @@ def bind_collection_defaults(context, receiver, insert, count, positions, *, col
     return apply
 
 
+_JSON_READER_READ = BSLJSONReader._bsl_value_read
+
+
+def bind_json_read_omissions(reader):
+    from ..direct_collections import _host_omission_error
+    if type(reader) is not BSLJSONReader:
+        return _host_omission_error()
+    return _JSON_READER_READ.__get__(reader, BSLJSONReader)
+
+
 OMISSION_HELPERS = {'_InvalidFileArguments': invalid_file_arguments,
+                '_BindJSONReadOmissions': bind_json_read_omissions,
                 '_CopyTableDefaults': copy_table_defaults,
                 '_BindCollectionDefaults': bind_collection_defaults}
 
@@ -85,6 +96,15 @@ OMISSION_HELPERS = {'_InvalidFileArguments': invalid_file_arguments,
 def lower_omissions(emit, receiver, arguments, omitted, prefix, operation, *, receiver_ast=None):
     def receiver_expr():
         return emit.expr(receiver) if receiver_ast is None else receiver_ast
+
+    # Native Light: malformed JSONReader.Read(, Arg()) and Read(Arg(),)
+    # evaluate Arg, then reject arity without advancing the cursor.
+    if (prefix == '_bsl_value_' and operation == 'read'
+            and type(_unpack_group(receiver)) is b.Name
+            and len(arguments) == 2 and len(omitted) == 1):
+        bound = call('_BindJSONReadOmissions', receiver_expr())
+        return call(bound, *(literal(None) if i in omitted else emit.expr(arg)
+                             for i, arg in enumerate(arguments)))
 
     # The HTTP methods own their own defaults; no argument mapping for other
     # types' Get or unrelated calls.

@@ -120,7 +120,8 @@ class ValueListTests(unittest.TestCase):
         for selector in (D(-1), D(2)):
             with self.assertRaises(IndexError):
                 values.get_index(selector)
-        for selector in ("1", True, D("0.9")):
+        self.assertIs(values.get_index(D("0.9")), values.items[0])
+        for selector in ("1", True, D("-0.1")):
             with self.assertRaisesRegex(ValueError, "пока не поддерживается"):
                 values.get_index(selector)
 
@@ -481,12 +482,14 @@ class ValueListTests(unittest.TestCase):
         self.assertEqual(str(item), "10")
         self.assertEqual(str(values), "10")
 
-    def test_active_iteration_rejects_unobserved_structural_changes(self):
+    def test_active_iteration_sees_append_but_other_structural_changes_stay_guarded(self):
         values = base()
         iterator = iter(values)
         self.assertIs(next(iterator), values.items[0])
-        values.add(D(30))
-        with self.assertRaisesRegex(ValueError, "активного обхода"):
+        added = values.add(D(30))
+        self.assertIs(next(iterator), values.items[1])
+        self.assertIs(next(iterator), added)
+        with self.assertRaises(StopIteration):
             next(iterator)
         self.assertEqual(len(list(values)), 3)
         iterator = iter(values)

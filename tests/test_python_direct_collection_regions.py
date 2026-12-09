@@ -94,7 +94,7 @@ class CollectionRegionsTests(unittest.TestCase):
     def test_fractional_negative_get_and_case_aliases(self):
         self.paired('Т=Новый ТаблицаЗначений;Т.Колонки.Добавить("Число");Для Инд=0 По 4 Цикл Стр=Т.Добавить();Стр.число=Инд;КонецЦикла;R=Т.Получить(1.9).ЧИСЛО;')
         values,error=self.paired('T=New ValueList;For I=0 To 2 Do T.Add(I);EndDo;R=T.Get(-0.1).Value;')
-        self.assertIsNone(error);self.assertEqual(values['r'],0)
+        self.assertEqual(error[0], 'BSLRuntimeError'); self.assertNotIn('r', values)
 
     def test_unknown_call_ends_region_and_can_mutate(self):
         def install(vm):
