@@ -1,0 +1,60 @@
+name: Isolated Light semantics observations
+on:
+  push:
+    branches: [codex/native-light-reviewed]
+permissions: {}
+concurrency:
+  group: isolated-light-semantics
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'Atridis/yadinassi' &&
+      github.repository_id == '359770628' &&
+      github.repository_owner_id == '30860798' &&
+      github.actor == 'Atridis' && github.actor_id == '30860798' &&
+      github.triggering_actor == 'Atridis' &&
+      github.ref == 'refs/heads/codex/native-light-reviewed' &&
+      github.run_attempt == 1
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Bind reviewed files to exact source
+        shell: bash
+        run: bash scripts/light_observation/bind_checkout.sh
+      - name: Install pinned training image
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          config=$(mktemp -d)
+          trap 'rm -rf -- "$config"' EXIT
+          image='ghcr.io/atridis/onec-ubuntu22@sha256:54e709c7f8eae8c92c5550a0378cef8b97236cc876f6c09591087f6abe9e7728'
+          printf '%s' "$GHCR_TOKEN" | timeout 60 docker --config "$config" login ghcr.io --username Atridis --password-stdin >/dev/null 2>&1 || { echo 'Image registry login failed'; exit 1; }
+          unset GHCR_TOKEN
+          timeout 120 docker --config "$config" pull --platform linux/amd64 "$image" >/dev/null 2>&1 || { echo 'Pinned image pull failed'; exit 1; }
+      - name: Observe and verify the fixed scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B -c 'import runpy,sys; sys.path.insert(0,"scripts/light_observation"); runpy.run_path("scripts/light_observation/observe_host.py", run_name="__main__")' --repository . --output "$RUNNER_TEMP/verified-light-observations.json"
+      - name: Upload verified observations only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-light-observations
+          path: ${{ runner.temp }}/verified-light-observations.json
+          if-no-files-found: error
+          retention-days: 7
