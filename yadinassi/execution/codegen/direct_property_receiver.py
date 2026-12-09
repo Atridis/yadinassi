@@ -61,6 +61,7 @@ from yadinassi.text.chars import CHARS
 from yadinassi.types.error_info import ERROR_CATEGORIES, _DIRECT_SNAPSHOT_ABI
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.values import BSLFixedArray, NULL
+from yadinassi.types.values import BSLPicture, PICTURE_KINDS
 from yadinassi.runtime import _Module
 from yadinassi.db.document.document_posting_values import BSLRecorderCollection, BSLRecorderSet, BSLRecorderRow
 from yadinassi.db.registers.accumulation_posting_values import BSLAccumulationCollection, BSLAccumulationSet, BSLAccumulationRow, ACCUMULATION_RECORD_TYPES
@@ -122,6 +123,7 @@ _FORM_PROPERTY_TYPES = frozenset(map(id, (
 )))
 
 _LOCAL_PROPERTY_TYPES = frozenset(map(id, (
+    BSLPicture, type(PICTURE_KINDS),
     BSLValueTable, BSLValueTableColumnCollection, BSLValueTableColumn,
     BSLFixedStructure, BSLStructure,
     BSLJSONSerializerSettings,

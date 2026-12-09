@@ -554,6 +554,7 @@ class ValueListTests(unittest.TestCase):
         hostile = Hostile()
         for call in (lambda: values.add(hostile), lambda: values.add(None, hostile),
                      lambda: values.find_by_value(hostile), lambda: values.get(hostile),
+                     lambda: values.add(picture=hostile),
                      lambda: values.fill_checks(hostile)):
             with self.assertRaises((TypeError, ValueError)):
                 call()
@@ -563,9 +564,12 @@ class ValueListTests(unittest.TestCase):
         for name in ("ValueType", "AvailableValues"):
             with self.assertRaises(ValueError):
                 values.set_member(name, None)
-        for name in ("_id", "_owner_ref", "Picture", "__dict__"):
+        for name in ("_id", "_owner_ref", "__dict__"):
             with self.assertRaises(ValueError):
                 values.items[0].get_member(name)
+        from yadinassi.types.values import BSLPictureKind, EMPTY_PICTURE
+        self.assertIs(values.items[0].get_member("Picture"), EMPTY_PICTURE)
+        self.assertIs(EMPTY_PICTURE.get_member("Type"), BSLPictureKind.EMPTY)
 
 
 if __name__ == "__main__":

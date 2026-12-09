@@ -229,20 +229,25 @@ class ExportedModuleVariableTests(unittest.TestCase):
         ''')
         self.assertEqual(self.vm.execute('Added.Presentation'), '')
         self.assertTrue(self.vm.execute('Added.Check'))
-        self.assertIsNone(self.vm.execute('Added.Picture'))
+        self.assertTrue(self.vm.execute('(TypeOf(Added.Picture) = Type("Picture"))'))
+        self.assertTrue(self.vm.execute('(Added.Картинка.Вид = ВидКартинки.Пустая)'))
         self.assertIsNone(self.vm.execute('Inserted.Value'))
         # Explicit Undefined remains a value, but the public list constructor
         # normalizes it to an empty Presentation (native list.add.invalid).
         self.assertEqual(self.vm.execute('Inserted.Presentation'), '')
         self.assertFalse(self.vm.execute('Inserted.Check'))
-        with self.assertRaisesRegex(BSLError, 'пометка'):
+        with self.assertRaisesRegex(BSLError, 'пометк'):
             self.vm.execute('ThisObject.Items.Insert(1, , , Undefined, );')
         self.assertTrue(self.vm.execute('(ThisObject.Items[0]=Inserted)'))
         self.assertTrue(self.vm.execute('(ThisObject.Items[1]=Added)'))
         self.vm.execute('Function Touch() Raise "must not evaluate"; EndFunction')
-        with self.assertRaisesRegex(BSLError,'обязательного аргумента'):
+        with self.assertRaisesRegex(BSLError,'обязательного аргумента|Пропуск аргументов'):
             self.vm.execute('ThisObject.Items.Insert(, Touch());')
         self.assertEqual(self.vm.execute('ThisObject.Items.Count()'),2)
+        self.vm.execute('L=ThisObject.Items; U=L.Add(10,"",False,Undefined); '
+                        'P=L.Add(11, , , Added.Picture);')
+        self.assertTrue(self.vm.execute('(U.Picture.Type = PictureType.Empty)'))
+        self.assertTrue(self.vm.execute('(P.Picture.Type = PictureType.Empty)'))
 
     def test_private_unknown_and_python_attributes_remain_closed_for_reads_writes_and_calls(self):
         self.initialize()

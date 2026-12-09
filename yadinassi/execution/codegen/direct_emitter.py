@@ -99,7 +99,15 @@ def requires_reference(bound,index):
 
 
 _OP.update(_RequiresReference=requires_reference,_OwnedIndex=owned_index,_OwnedSetIndex=owned_set_index,_Metered=metered,_OwnedIterable=owned_iterable,_BSLIterable=bsl_iterable,_FieldRef=field_reference,_OwnsPropertyOutput=owns_property_output)
-_OP.update(_WriteBracket=write_bracket,_ReadBracket=read_bracket)
+from yadinassi.temporal.dates import BSLDate as _DateIndexReceiver
+
+
+def _reject_date_index_write():
+    raise TypeError('Индексирование даты не поддерживается')
+
+
+_OP.update(_WriteBracket=write_bracket, _ReadBracket=read_bracket,
+           _DateIndexReceiver=_DateIndexReceiver, _RejectDateIndexWrite=_reject_date_index_write)
 _OP.update(direct_object_lowering.HELPERS)
 _OP.update(direct_user_message_calls.HELPERS)
 _OP.update(direct_member_omissions.ARITY_HELPERS)
@@ -145,6 +153,7 @@ class Emit:
         self.filename=filename
         self.number=0
         self.constants=[]
+        self.date_index_writes=[]
         self.loop=[]
         self.loop_string_fields=frozenset()
         self.dispatch=[]
@@ -724,6 +733,7 @@ def compile_module(vm,program,nodes,source_text,source_name,*,_exports=False,fra
     elif (not compiler.has_jumps and (compiler.source_dispatch or compiler.configuration_dispatch)
           and (compiler.uses_native_structure or compiler.uses_native_collections or compiler.constructor_bindings)):
         body = direct_object_lowering.lower_native_fields(body, compiler.constructor_bindings, checked_detached=True)
+    direct_object_lowering.guard_dynamic_date_index_writes(compiler)
     entry=p.FunctionDef(name='naked_module',args=arguments(('_S','_K','_C','_Bind')),
                         body=body,decorator_list=[])
     diagnostic_source=parsed_source_lines(nodes,filename) if source_text is None and nodes else source_text

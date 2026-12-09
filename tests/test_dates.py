@@ -407,10 +407,11 @@ class DateRuntimeTests(unittest.TestCase):
             value = Date(2024, 2, 29);
             Function Receiver() marks = marks + "R"; Return value; EndFunction
             Function Later() marks = marks + "L"; Return 0; EndFunction
+            Function RHS() marks = marks + "V"; Return 1; EndFunction
             Procedure Accept(slot, Val other) marks = marks + "A"; EndProcedure
         ''')
         for statement in ('result=Receiver().Year;', 'Receiver().ticks = Later();',
-                          'result=Receiver()[Later()];', 'Receiver()[Later()]=Later();',
+                          'result=Receiver()[Later()];', 'Receiver()[Later()]=RHS();',
                           'Receiver().isoformat(Later());',
                           'Accept(Receiver().ticks, Later());',
                           'For Each item In Receiver() Do marks=marks+"I"; EndDo;'):
@@ -418,10 +419,15 @@ class DateRuntimeTests(unittest.TestCase):
                 source='marks=""; Try '+statement+' Except marks=marks+"C"; EndTry;'
                 with patch.object(BoundaryContext,'_check',side_effect=AssertionError('Light check')):
                     vm.execute(source)
-                # Native Date read runs the index expression before rejecting the receiver.
-                expected = 'RLC' if statement == 'result=Receiver()[Later()];' else 'RC'
+                # Native Date brackets evaluate the index; assignment never evaluates RHS.
+                expected = 'RLC' if '[Later()]' in statement else 'RC'
                 self.assertEqual(vm.execute('marks'), expected)
         self.assertEqual(vm.execute('Year(value)'), Decimal(2024))
+        ordinary = vm.prepare('A=New Array; A.Add(1); X=2; A[0]=X;')
+        self.assertIn('a[0] = x', ordinary._plan.generated_source)
+        self.assertNotIn('_RejectDateIndexWrite', ordinary._plan.generated_source)
+        vm.execute_prepared(ordinary)
+        self.assertEqual(vm.execute('A[0]'), Decimal(2))
 
     def test_host_date_subclass_does_not_get_scalar_receiver_diagnostics(self):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation

@@ -237,7 +237,7 @@ class CollectionRegionsTests(unittest.TestCase):
     def test_changed_function_defaults_preserve_canonical_behavior(self):
         old=BSLValueList.add.__defaults__
         try:
-            BSLValueList.add.__defaults__=(None,'custom',True)
+            BSLValueList.add.__defaults__=(None,'custom',True,old[-1])
             values,error=self.paired('T=New ValueList;For I=0 To 2 Do T.Add(I);EndDo;')
             self.assertIsNone(error);self.assertEqual(values['t'][1][0][0][1:3],('custom',True))
         finally:BSLValueList.add.__defaults__=old

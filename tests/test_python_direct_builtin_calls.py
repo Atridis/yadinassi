@@ -184,16 +184,21 @@ class DirectBuiltinCallsTests(unittest.TestCase):
     def test_pure_prefix_preserves_decimal_counter_rounding(self):
         start = '99999999999999999999999999999999999999'
         end = '100000000000000000000000000000000000001'
-        expected = Decimal('1.0000000000000000000000000000000000000E+38')
+        # Native 8.3.27.1508, run 48277704741: the one-step counter ends at
+        # 10**38 and the three-step Break retains the exact upper bound.
         for prepared in (False, True):
-            for boundary, body in ((start, ''), (end, 'If R>=9 Then Break; EndIf;')):
+            for boundary, body, expected, total in (
+                    (start, '', Decimal(10**38), 3),
+                    (end, 'If R>=9 Then Break; EndIf;', Decimal(end), 9)):
                 with self.subTest(prepared=prepared, boundary=boundary):
                     vm = self.vm(output=[].append)
                     source = (f'R=0; For I={start} To {boundary} Do R=R+StrLen("abc"); '
                               f'{body} EndDo; Message("tail"); I')
                     result = vm.execute_prepared(vm.prepare(source)) if prepared else vm.execute(source)
-                    self.assertEqual(result.as_tuple(), expected.as_tuple())
-                    self.assertEqual(vm.variables['i'].as_tuple(), expected.as_tuple())
+                    self.assertIs(type(result), Decimal)
+                    self.assertEqual(result, expected)
+                    self.assertEqual(vm.variables['i'], expected)
+                    self.assertEqual(vm.variables['r'], Decimal(total))
 
     def test_pure_prefix_does_not_displace_existing_table_region(self):
         vm = self.vm()

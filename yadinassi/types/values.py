@@ -21,6 +21,8 @@ NULL = BSLNull.VALUE
 
 
 class BSLType(Enum):
+    PICTURE = "Картинка"
+    PICTURE_KIND = "ВидКартинки"
     COMMON_MODULE = "ОбщийМодуль"
     ACCUMULATION_RECORD_TYPE = "ВидДвиженияНакопления"
     USER_MESSAGE = "СообщениеПользователю"
@@ -468,6 +470,39 @@ class BSLObject:
 
     def set_member(self, name: str, value: object) -> None:
         raise ValueError(f"Свойство недоступно для записи: {name}")
+
+
+# Native-confirmed empty Picture; no image I/O or library access.
+class BSLPictureKind(Enum):
+    EMPTY = 'Пустая'
+
+
+class BSLPicture(BSLObject):
+    __slots__ = ()
+
+    def get_member(self, name):
+        if name.casefold() in ('вид', 'type'):
+            return BSLPictureKind.EMPTY
+        return super().get_member(name)
+
+    __getitem__ = get_member
+    __setitem__ = BSLObject.set_member
+
+
+class BSLPictureKinds(BSLObject):
+    __slots__ = ()
+
+    def get_member(self, name):
+        if name.casefold() in ('пустая', 'empty'):
+            return BSLPictureKind.EMPTY
+        return super().get_member(name)
+
+    __getitem__ = get_member
+    __setitem__ = BSLObject.set_member
+
+
+EMPTY_PICTURE = BSLPicture()
+PICTURE_KINDS = BSLPictureKinds()
 
 
 class BSLFixedCollection:

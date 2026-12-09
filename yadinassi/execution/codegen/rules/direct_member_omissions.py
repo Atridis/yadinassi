@@ -7,7 +7,7 @@ from yadinassi.syntax import ast as b
 from ..direct_python_ast import attr, call, literal, name
 
 _COLUMN_PARAMETERS = ('name', 'value_type', 'title', 'width')
-_LIST_PARAMETERS = ('value', 'presentation', 'check')
+_LIST_PARAMETERS = ('value', 'presentation', 'check', 'picture')
 
 
 def _unpack_group(node):
@@ -57,9 +57,7 @@ def bind_collection_defaults(context, receiver, insert, count, positions, *, col
         _host_omission_error()
     if insert:
         parameters = ('index', *parameters)
-    trailing_list_hole = (kind is BSLValueList and count == len(parameters) + 1
-                          and len(parameters) not in positions)
-    if count > len(parameters) and not trailing_list_hole:
+    if count > len(parameters):
         _host_omission_error()
 
     keys = tuple(parameters[index] for index in positions)

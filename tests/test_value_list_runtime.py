@@ -305,10 +305,11 @@ class ValueListRuntimeTests(unittest.TestCase):
 
     def test_host_attributes_and_out_of_scope_methods_are_not_exposed(self):
         for code in ('values.items', 'values._next_id', 'first._id', 'first._owner_ref',
-                     'values.ChooseItem()', 'first.Picture',
+                     'values.ChooseItem()', 'first.Picture.__dict__',
                      'For Each x In first Do EndDo;', 'first[0]'):
             with self.assertRaises(BSLError):
                 self.vm.execute(code)
+        self.assertTrue(self.vm.execute('(first.Picture.Type = PictureType.Empty)'))
 
     def test_observed_property_reference_arguments_enter_callee(self):
         self.vm.execute('Var entered; entered = False; '

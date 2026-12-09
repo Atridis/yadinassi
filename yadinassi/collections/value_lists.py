@@ -1,7 +1,7 @@
 """Bounded default-state ValueList operations from the owner core checkpoint.
 
-Only Value, Presentation and Check are exposed on items. Typed constraints,
-pictures and synchronous UI methods are deliberately outside this implementation. Sorting
+Value, Presentation, Check and the native empty Picture are exposed on items.
+Typed constraints, nonempty pictures and synchronous UI methods remain outside this implementation. Sorting
 uses the separate, bounded owner-confirmed ValueList sort checkpoint.
 Resource budgets below are Yadinassi limits, not asserted native limits.
 """
@@ -15,6 +15,7 @@ from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.execution.codegen.direct_structure import _DirectStructure
 from yadinassi.temporal.dates import BSLDate
 from yadinassi.types.direct_method_names import DirectMethodNames
+from yadinassi.types.values import BSLPicture, EMPTY_PICTURE
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.values import BSLArray, BSLObject, HostFunction, NULL, equal, to_string
 
@@ -149,6 +150,7 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
         self.value = value
         self.presentation = presentation
         self.check = check
+        self.picture = EMPTY_PICTURE
 
     @classmethod
     def _from_stream(cls, identifier, value, presentation, check):
@@ -165,6 +167,7 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
         item.value = value
         item.presentation = presentation
         item.check = check
+        item.picture = EMPTY_PICTURE
         return item
 
     def __str__(self):
@@ -215,6 +218,8 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
             return self.presentation
         if key in {"check", "пометка"}:
             return self.check
+        if key in {"picture", "картинка"}:
+            return self.picture
         return super().get_member(name)
 
     def set_member(self, name, value):
@@ -353,10 +358,14 @@ class BSLValueList(BSLObject, DirectMethodNames):
             boundary._check_effect()
         return item
 
-    def add(self, value=None, presentation="", check=False):
+    def add(self, value=None, presentation="", check=False, picture=None):
+        if picture is not None and type(picture) is not BSLPicture:
+            raise TypeError("СписокЗначений: ожидается Картинка")
         return self._insert(None, value, presentation, check)
 
-    def insert(self, index, value=None, presentation="", check=False):
+    def insert(self, index, value=None, presentation="", check=False, picture=None):
+        if picture is not None and type(picture) is not BSLPicture:
+            raise TypeError("СписокЗначений: ожидается Картинка")
         return self._insert(_position(index, len(self.items), inserting=True),
                             value, presentation, check)
 

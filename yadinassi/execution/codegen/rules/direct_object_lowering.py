@@ -30,8 +30,26 @@ def index_assignment(emit, target, value):
     receiver, key = emit.expr(target.object), emit.expr(target.index)
     if emit.meter_loops or emit.source_dispatch or emit.configuration_dispatch:
         return [p.Expr(value=call('_OwnedSetIndex',name('_C'),value,receiver,key))]
-    # Evaluate receiver, key and RHS before validating the target.
-    return [p.Expr(value=call('_WriteBracket',name('_C'),receiver,key,value))]
+    operation = call('_WriteBracket', name('_C'), receiver, key, value)
+    # A plain value does not run user code; the normal store reports Date
+    # as unsupported. Preserve native operand order for computed RHS only.
+    if type(value) not in (p.Name, p.Constant):
+        emit.date_index_writes.append(operation)
+    return [p.Expr(value=operation)]
+
+
+def guard_dynamic_date_index_writes(emit):
+    # Native 1C evaluates the index of an exact Date, then rejects before
+    # evaluating the RHS. Add the guard after ordinary object specialization.
+    for operation in emit.date_index_writes:
+        if getattr(operation, 'bsl_non_date_target', False):
+            continue
+        receiver, value = operation.args[1], operation.args[3]
+        slot = emit.temp()
+        operation.args[1] = p.NamedExpr(target=name(slot, True), value=receiver)
+        date = p.Compare(left=call('_ValueType', name(slot)), ops=[p.Is()],
+                         comparators=[name('_DateIndexReceiver')])
+        operation.args[3] = p.IfExp(test=date, body=call('_RejectDateIndexWrite'), orelse=value)
 
 
 def field(emit, node):
@@ -525,12 +543,13 @@ class _NativeFields(p.NodeTransformer):
                     targets=[p.Subscript(value=receiver, slice=key, ctx=p.Store())], value=actual), node)
             return self.generic_visit(node)
         if (type(value) is p.Call and _field_name(value.func) == '_WriteBracket'
-                and self.capability(value.args[1]) in ('array', 'map', 'structure')
-                and all(type(arg) in (p.Name, p.Constant) for arg in value.args[1:])):
+                and self.capability(value.args[1]) in ('array', 'map', 'structure')):
             _, receiver, key, actual = value.args
-            return p.copy_location(p.Assign(
-                targets=[p.Subscript(value=receiver, slice=key, ctx=p.Store())],
-                value=actual), node)
+            value.bsl_non_date_target = True
+            if all(type(arg) in (p.Name, p.Constant) for arg in (receiver, key, actual)):
+                return p.copy_location(p.Assign(
+                    targets=[p.Subscript(value=receiver, slice=key, ctx=p.Store())],
+                    value=actual), node)
         return self.generic_visit(node)
 
     def visit_Assign(self, node):

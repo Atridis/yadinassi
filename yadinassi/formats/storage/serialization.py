@@ -69,6 +69,8 @@ _PLAIN_LIST_CLEAR_ID = vars(_ItemMembership)['cleared_before']
 _PLAIN_FIXED_MAP_STORAGE = vars(PlainFixedMap)['_snapshot']
 _PLAIN_FIXED_MAP_WRAPPED_KEYS = vars(PlainFixedMap)['_identity_keys']
 
+from yadinassi.types.values import BSLPicture
+
 _TYPE_IDS = {
     # Authenticated Linux PR112 run40240060498, records433..435.
     BSLType.UUID: "fc01b5df-97fe-449b-83d4-218a090e681e",
@@ -117,6 +119,7 @@ _TYPE_IDS = {
 _TREE_CODEC_TYPES = frozenset({BSLType.VALUE_TREE, BSLType.VALUE_TREE_COLUMN,
     BSLType.VALUE_TREE_COLUMN_COLLECTION, BSLType.VALUE_TREE_ROW, BSLType.VALUE_TREE_ROW_COLLECTION})
 _UNSUPPORTED_CODEC_TYPES = frozenset({
+    BSLType.PICTURE, BSLType.PICTURE_KIND,
     BSLType.COMMON_MODULE,
     BSLType.QUESTION_DIALOG_MODE, BSLType.DIALOG_RETURN_CODE,
     # Type/TypeOf identity is measured; no internal stream/identifier is admitted.
@@ -573,6 +576,7 @@ class _Writer:
 
     def value_list_item(self, item, depth):
         if (type(item.presentation) is not str or type(item.check) is not bool
+                or type(item.picture) is not BSLPicture
                 or type(item._id) is not int or not -1 <= item._id < 2 ** 32):
             raise ValueError("ЗначениеВСтрокуВнутр: недопустимое состояние элемента списка значений")
         if getattr(item, '_decoded_standalone', False):

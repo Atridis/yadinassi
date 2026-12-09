@@ -70,7 +70,11 @@ from yadinassi.application.callbacks import BSLCallbackDescription
 from yadinassi.forms.form_dialogs import QuestionDialogMode, DialogReturnCode
 
 
+from .values import BSLPicture, BSLPictureKind
+
 _VALUE_TYPES = (
+    (BSLPicture, BSLType.PICTURE, "Picture"),
+    (BSLPictureKind, BSLType.PICTURE_KIND, "PictureType"),
     (QuestionDialogMode, BSLType.QUESTION_DIALOG_MODE, "QuestionDialogMode"),
     (DialogReturnCode, BSLType.DIALOG_RETURN_CODE, "DialogReturnCode"),
     (AccumulationDirection, BSLType.ACCUMULATION_RECORD_TYPE, "AccumulationRecordType"),

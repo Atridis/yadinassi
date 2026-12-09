@@ -127,6 +127,30 @@ class DirectMethodDefaultTests(unittest.TestCase):
             vm.execute('R=M.Get(1);')
         self.assertEqual(seen, [])
 
+    def test_host_lookup_hook_stays_available_to_python_not_bsl_calls(self):
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+
+        seen = []
+        class ForeignArray(PlainArray):
+            def __getattribute__(self, name):
+                seen.append(name)
+                return super().__getattribute__(name)
+
+        class Child(ForeignArray):
+            pass
+
+        foreign = Child([7])
+        self.assertEqual(foreign.get(0), 7)
+        self.assertEqual(seen, ['get'])
+        seen.clear()
+
+        vm = Interpreter(seen.append)
+        self.addCleanup(vm.close)
+        vm.variables['a'] = foreign
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('Function Arg() Message("argument"); Return 0; EndFunction; A.Get(Arg());')
+        self.assertEqual(seen, [])
+
     def test_array_presentation_uses_the_bsl_type_name(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
