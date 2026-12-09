@@ -12,9 +12,13 @@ base=c39598df1c49d944eab4b46d79c52da695f940d7
 [ "${GITHUB_RUN_ATTEMPT-}" = 1 ]
 head=$(git rev-parse --verify HEAD)
 [ "$head" = "${GITHUB_SHA-}" ]
-[ "$base" = "$(git rev-parse --verify HEAD^)" ]
-# --pretty ensures a merge cannot masquerade as a single child.
-[ "$(git show -s --pretty=%P HEAD)" = "$base" ]
+# Bind the real push to the exact reviewed branch-creation commit and source.
+reviewed=829a2dd0812ca4af116b9e64c93965f0471de6ca
+[ "$(git show -s --pretty=%P HEAD)" = "$reviewed" ]
+[ "$(git cat-file -p "$reviewed" | sed -n 's/^parent //p' | head -1)" = "$base" ]
+[ "$(git rev-parse "$reviewed^{tree}")" = c928a675e9e32f4e74959b0db6818d81b3da0ebc ]
+changes=$(git diff --no-renames --name-status "$reviewed" HEAD)
+[ "$changes" = "$(printf 'M\t%s\n' .github/workflows/native-1c-light-observation.yml scripts/light_observation/bind_checkout.sh)" ]
 [ -z "$(git status --porcelain)" ]
 actual=$(git diff --no-renames --name-status "$base" "$head")
 expected=$(printf 'A\t%s\n' \
