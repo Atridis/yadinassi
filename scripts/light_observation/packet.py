@@ -4,25 +4,26 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parent
-BODY = '\nСообщить("light-native-v2");\n'
-STATIC_SHA256 = 'fc1532d9f114b2e6796ae456cf0be8b0cd3f016316b4fb010478ae3a018cc17e'
+BODY = '\nСообщить("light-remaining-v1");\n'
+STATIC_SHA256 = 'ba1a4136d0991b38ce3b3f5f7065b6529a48dfe748e95f2d32c843bd4e95fb59'
 MAX_OUTPUT = 4096
+NUMBER = r'\{"U"\}|\{"N",[+-]?[0-9]{1,40}(?:\.[0-9]{1,39})?(?:[eE][+-]?[0-9]{1,3})?\}'
+PICTURE = r'(?:picture|undefined|other|unavailable|add-rejected|insert-rejected);(?:empty|nonempty|unavailable)'
 RULES = {
-    'for.control': 'ended;LLE;3',
-    'for.max38': r'(ended|bounded|rejected);[LEG]{0,4};[0-5]',
-    'for.above38': r'(ended|bounded|rejected);[LEG]{0,4};[0-5]',
-    'date.read': r'(returned|rejected);[RL]{0,3}',
-    'date.write': r'(returned|rejected);[RL]{0,3}',
-    'array.control': 'RL;ok',
-    'json.control': 'returned;0;second',
-    **{name: r'(returned|rejected);[01];(first|second|eof|other|next-error)'
-       for name in ('json.plain', 'json.omit-leading', 'json.omit-trailing')},
-    **{name: r'first|second|other|rejected'
-       for name in ('list.get-positive', 'list.get-negative-fraction', 'list.get-negative',
-                    'list.bracket-negative-fraction', 'list.bracket-positive-fraction')},
-    **{name: r'(added|rejected);(not-read|value|undefined|rejected);[01]'
-       for name in ('list.picture-default', 'list.picture-undefined', 'list.picture-string')},
-    'list.live': r'(ended|rejected);[123]{0,3};[23]',
+    'date.assignment-direct': r'(?:rejected|returned);[RKV]{0,3}',
+    'counter.one.1': NUMBER,
+    'counter.one.status': r'(?:ended|guard-at-two|rejected);[0-2]',
+    'counter.one.final': NUMBER,
+    **{name: pattern for prefix, pattern_status in (
+        ('counter.natural', r'(?:ended|guard-at-four|rejected);[0-4]'),
+        ('counter.capped-form', r'(?:ended|explicit-break|guard-at-four|rejected);[0-4]'),
+    ) for name, pattern in (
+        *((f'{prefix}.{position}', NUMBER) for position in (1, 2, 3)),
+        (f'{prefix}.status', pattern_status), (f'{prefix}.final', NUMBER),
+    )},
+    **{name: PICTURE for name in ('picture.default', 'picture.undefined',
+                                 'picture.add-nonempty', 'picture.insert-nonempty')},
+    'picture.string': r'(?:rejected|returned);[1-5]',
 }
 
 
@@ -33,8 +34,8 @@ def validate(raw):
     if not raw.endswith(b'\n'):
         raise ValueError('truncated observation')
     lines = raw.decode('ascii').split('\n')[:-1]
-    if (len(lines) != len(RULES) + 2 or lines[0] != 'light-native-v2'
-            or lines[-1] != 'light-native-done'):
+    if (len(lines) != len(RULES) + 2 or lines[0] != 'light-remaining-v1'
+            or lines[-1] != 'light-remaining-done'):
         raise ValueError('incomplete observation')
     result = {}
     for (name, rule), line in zip(RULES.items(), lines[1:-1]):
@@ -57,7 +58,7 @@ def render(raw):
     return ('&НаКлиенте\nПерем Lines;\n' + header + '''
 &НаКлиенте
 Процедура CaptureLine(Знач Value)
-    Если Lines.Количество() >= 21 Или СтрДлина(Value) > 72 Тогда
+    Если Lines.Количество() >= 21 Или СтрДлина(Value) > 112 Тогда
         ВызватьИсключение "bounded-observation";
     КонецЕсли;
     Lines.Добавить(Value);

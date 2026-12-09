@@ -36,8 +36,8 @@ def verify(raw, *, version, nonce, expected_module):
         raise ValueError("unexpected observations")
     if any(type(value) is not str for value in rows.values()):
         raise ValueError("unexpected observation type")
-    lines = ["light-native-v2", *(f"{key}: {value}" for key, value in rows.items()),
-             "light-native-done"]
+    lines = ["light-remaining-v1", *(f"{key}: {value}" for key, value in rows.items()),
+             "light-remaining-done"]
     observation(json.dumps({"nonce": nonce, "lines": lines}).encode("ascii"), nonce)
     return report
 

@@ -29,7 +29,7 @@ def observation(raw, nonce):
     if (type(marker) is not dict or set(marker) != {"nonce", "lines"}
             or marker["nonce"] != nonce or type(marker["lines"]) is not list
             or len(marker["lines"]) != len(packet.RULES) + 2
-            or any(type(line) is not str or not line.isascii() or len(line) > 72
+            or any(type(line) is not str or not line.isascii() or len(line) > 112
                    or "\n" in line or "\r" in line for line in marker["lines"])):
         raise ValueError("invalid marker")
     return packet.validate(("\n".join(marker["lines"]) + "\n").encode("ascii"))

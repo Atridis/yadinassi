@@ -1,146 +1,153 @@
-Перем Marks, ReceiverValue, Calls;
+Перем Marks;
 
-Функция Receiver()
+Функция DateReceiver()
     Marks = Marks + "R";
-    Возврат ReceiverValue;
+    Возврат Дата(2024, 2, 29);
 КонецФункции
 
-Функция Later()
-    Marks = Marks + "L";
+Функция KeySide()
+    Marks = Marks + "K";
     Возврат 0;
 КонецФункции
 
-Функция Arg()
-    Calls = Calls + 1;
+Функция ValueSide()
+    Marks = Marks + "V";
     Возврат 1;
 КонецФункции
 
-Процедура ObserveDate(Label, Statement)
-    ReceiverValue = Дата(2024, 2, 29);
+Процедура ObserveAssignment()
     Marks = "";
+    Outcome = "returned";
     Попытка
-        Выполнить(Statement);
-        Outcome = "returned";
+        DateReceiver()[KeySide()] = ValueSide();
     Исключение
         Outcome = "rejected";
     КонецПопытки;
-    Сообщить(Label + ": " + Outcome + ";" + Marks);
+    Сообщить("date.assignment-direct: " + Outcome + ";" + Marks);
 КонецПроцедуры
 
-Процедура ObserveJSON(Label, Statement)
-    R = Новый ЧтениеJSON;
-    R.УстановитьСтроку("[ ""first"", ""second"" ]");
-    R.Прочитать();
-    Calls = 0;
+Процедура ShowNumber(Знач Label, Знач N)
     Попытка
-        Выполнить(Statement);
-        Outcome = "returned";
+        Сообщить(Label + ": " + ЗначениеВСтрокуВнутр(N));
+    Исключение
+        Сообщить(Label + ": " + "{""U""}");
+    КонецПопытки;
+КонецПроцедуры
+
+Процедура ObserveWideCounter(Знач Natural)
+    Label = "counter.capped-form";
+    Если Natural Тогда Label = "counter.natural"; КонецЕсли;
+    Count = 0;
+    Outcome = "ended";
+    I = Неопределено;
+    Trace = Новый Массив;
+    Попытка
+        Для I = 99999999999999999999999999999999999999 По 100000000000000000000000000000000000001 Цикл
+            Count = Count + 1;
+            Если Count = 4 Тогда
+                Outcome = "guard-at-four";
+                Прервать;
+            КонецЕсли;
+            Trace.Добавить(I);
+            Если Не Natural И Count = 3 Тогда
+                Outcome = "explicit-break";
+                Прервать;
+            КонецЕсли;
+        КонецЦикла;
     Исключение
         Outcome = "rejected";
     КонецПопытки;
-    Попытка
-        Если R.Прочитать() Тогда
-            NextValue = R.ТекущееЗначение;
-            Если NextValue <> "first" И NextValue <> "second" Тогда NextValue = "other"; КонецЕсли;
-        Иначе
-            NextValue = "eof";
-        КонецЕсли;
-    Исключение
-        NextValue = "next-error";
-    КонецПопытки;
-    R.Закрыть();
-    Сообщить(Label + ": " + Outcome + ";" + Строка(Calls) + ";" + NextValue);
+    Для N = 1 По 3 Цикл
+        Value = Неопределено;
+        Если N <= Trace.Количество() Тогда Value = Trace[N-1]; КонецЕсли;
+        ShowNumber(Label + "." + Строка(N), Value);
+    КонецЦикла;
+    Сообщить(Label + ".status: " + Outcome + ";" + Строка(Count));
+    ShowNumber(Label + ".final", I);
 КонецПроцедуры
 
-Процедура ObserveGet(Label, Index, IsBracket)
-    X = Новый СписокЗначений;
-    X.Добавить(10);
-    X.Добавить(20);
+Процедура ObserveSingleCounter()
+    Count = 0;
+    Outcome = "ended";
+    I = Неопределено;
+    Trace = Новый Массив;
     Попытка
-        Если IsBracket Тогда V = X[Index].Значение; Иначе V = X.Получить(Index).Значение; КонецЕсли;
-        Если V = 10 Тогда Outcome = "first"; ИначеЕсли V = 20 Тогда Outcome = "second"; Иначе Outcome = "other"; КонецЕсли;
+        Для I = 99999999999999999999999999999999999999 По 99999999999999999999999999999999999999 Цикл
+            Count = Count + 1;
+            Если Count = 2 Тогда
+                Outcome = "guard-at-two";
+                Прервать;
+            КонецЕсли;
+            Trace.Добавить(I);
+        КонецЦикла;
     Исключение
         Outcome = "rejected";
     КонецПопытки;
-    Сообщить(Label + ": " + Outcome);
+    Value = Неопределено;
+    Если Trace.Количество() = 1 Тогда Value = Trace[0]; КонецЕсли;
+    ShowNumber("counter.one.1", Value);
+    Сообщить("counter.one.status: " + Outcome + ";" + Строка(Count));
+    ShowNumber("counter.one.final", I);
 КонецПроцедуры
 
-Процедура ObservePicture(Label, Statement)
-    X = Новый СписокЗначений;
+Процедура ObserveItemPicture(Знач Label, Знач Item)
+    P = Неопределено;
+    Readable = Ложь;
     Попытка
-        Выполнить(Statement);
-        AddState = "added";
+        P = Item.Картинка;
+        Readable = Истина;
     Исключение
-        AddState = "rejected";
     КонецПопытки;
-    FieldState = "not-read";
-    Если X.Количество() = 1 Тогда
+    Kind = "unavailable";
+    TypeState = "unavailable";
+    Если Readable Тогда
         Попытка
-            K = X[0].Картинка;
-            FieldState = "value";
-            Если K = Неопределено Тогда FieldState = "undefined"; КонецЕсли;
+            Если ТипЗнч(P) = Тип("Картинка") Тогда TypeState = "picture";
+            ИначеЕсли P = Неопределено Тогда TypeState = "undefined";
+            Иначе TypeState = "other"; КонецЕсли;
         Исключение
-            FieldState = "rejected";
+        КонецПопытки;
+        Попытка
+            Если P.Вид = ВидКартинки.Пустая Тогда Kind = "empty";
+            Иначе Kind = "nonempty"; КонецЕсли;
+        Исключение
         КонецПопытки;
     КонецЕсли;
-    Сообщить(Label + ": " + AddState + ";" + FieldState + ";" + Строка(X.Количество()));
+    Сообщить(Label + ": " + TypeState + ";" + Kind);
 КонецПроцедуры
 
-Процедура ObserveIteration()
-    X = Новый СписокЗначений;
-    X.Добавить(1);
-    X.Добавить(2);
-    Seen = "";
-    Outcome = "ended";
+Процедура ObservePictures()
+    L = Новый СписокЗначений;
+    ObserveItemPicture("picture.default", L.Добавить(1));
     Попытка
-        Для Каждого Item Из X Цикл
-            Если Item.Значение = 1 Тогда X.Добавить(3); КонецЕсли;
-            Seen = Seen + Строка(Item.Значение);
-        КонецЦикла;
+        ObserveItemPicture("picture.undefined", L.Добавить(2,"",Ложь,Неопределено));
     Исключение
-        Outcome = "rejected";
+        Сообщить("picture.undefined: add-rejected;unavailable");
     КонецПопытки;
-    Сообщить("list.live: " + Outcome + ";" + Seen + ";" + Строка(X.Количество()));
-КонецПроцедуры
-
-Процедура ObserveFor(Label, Hi)
-    Count = 0;
-    Seen = "";
-    Outcome = "ended";
     Попытка
-        Для I = Hi - 2 По Hi Цикл
-            Count = Count + 1;
-            Если Count > 4 Тогда Outcome = "bounded"; Прервать; КонецЕсли;
-            Если I = Hi Тогда Seen = Seen + "E"; ИначеЕсли I < Hi Тогда Seen = Seen + "L"; Иначе Seen = Seen + "G"; КонецЕсли;
-        КонецЦикла;
+        ObserveItemPicture("picture.add-nonempty", L.Добавить(3,"",Ложь,БиблиотекаКартинок.Форма));
     Исключение
-        Outcome = "rejected";
+        Сообщить("picture.add-nonempty: add-rejected;unavailable");
     КонецПопытки;
-    Сообщить(Label + ": " + Outcome + ";" + Seen + ";" + Строка(Count));
+    Offset = L.Количество();
+    Попытка
+        ObserveItemPicture("picture.insert-nonempty", L.Вставить(Offset,4,"",Ложь,БиблиотекаКартинок.Форма));
+    Исключение
+        Сообщить("picture.insert-nonempty: insert-rejected;unavailable");
+    КонецПопытки;
+    Attempt = "returned";
+    Попытка
+        L.Добавить(5,"",Ложь,"not-a-picture");
+    Исключение
+        Attempt = "rejected";
+    КонецПопытки;
+    Сообщить("picture.string: " + Attempt + ";" + Строка(L.Количество()));
 КонецПроцедуры
 
-Сообщить("light-native-v2");
-ObserveFor("for.control", 3);
-ObserveFor("for.max38", 99999999999999999999999999999999999999);
-ObserveFor("for.above38", 100000000000000000000000000000000000001);
-ObserveDate("date.read", "Result = Receiver()[Later()];");
-ObserveDate("date.write", "Receiver()[Later()] = Later();");
-ReceiverValue = Новый Массив;
-ReceiverValue.Добавить(23);
-Marks = "";
-Value = Receiver()[Later()];
-Если Value = 23 Тогда Сообщить("array.control: " + Marks + ";ok"); КонецЕсли;
-ObserveJSON("json.control", "R.Прочитать();");
-ObserveJSON("json.plain", "R.Прочитать(Arg());");
-ObserveJSON("json.omit-leading", "R.Прочитать(,Arg());");
-ObserveJSON("json.omit-trailing", "R.Прочитать(Arg(),);");
-ObserveGet("list.get-positive", 0.9, Ложь);
-ObserveGet("list.get-negative-fraction", -0.1, Ложь);
-ObserveGet("list.get-negative", -1, Ложь);
-ObserveGet("list.bracket-negative-fraction", -0.1, Истина);
-ObserveGet("list.bracket-positive-fraction", 0.9, Истина);
-ObservePicture("list.picture-default", "X.Добавить(1);");
-ObservePicture("list.picture-undefined", "X.Добавить(1,,,Неопределено);");
-ObservePicture("list.picture-string", "X.Добавить(1,,,""demo"");");
-ObserveIteration();
-Сообщить("light-native-done");
+Сообщить("light-remaining-v1");
+ObserveAssignment();
+ObserveSingleCounter();
+ObserveWideCounter(Истина);
+ObserveWideCounter(Ложь);
+ObservePictures();
+Сообщить("light-remaining-done");
