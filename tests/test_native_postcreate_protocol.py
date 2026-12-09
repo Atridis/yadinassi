@@ -14,7 +14,7 @@ import test_native_1c_full_stage as stage
 from scripts import native_1c_full_host as host
 from scripts.native_historical_replay import without_exported_postcreate_probes
 from yadinassi import Interpreter
-from yadinassi.types.values import BSLObject, BSLArray, HostFunction
+from yadinassi.types.values import BSLObject, BSLArray
 from yadinassi.collections.structures import BSLStructure
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -226,28 +226,21 @@ class NativeDriverOfflineTests(unittest.TestCase):
         pending, events = [], []
         interpreter = Interpreter(pending.append, allow_extensions=True)
         class Public(BSLObject):
-            def get_method(self, name):
-                if name != 'ExportProbeAfterCreate':
-                    raise AssertionError(name)
+            def _bsl_proc_exportprobeaftercreate(self, receiver):
                 if mode == 'missing':
                     raise ValueError('Метод объекта не обнаружен (ExportProbeAfterCreate)')
-                def callback(receiver):
-                    events.append('callback')
-                    self_test.assertIs(receiver, public)
-                    pending.append('controlled-probe')
-                    if mode == 'callback-failure':
-                        raise ValueError('controlled callback failure')
-                return HostFunction(name, callback)
+                events.append('callback')
+                self_test.assertIs(receiver, public)
+                pending.append('controlled-probe')
+                if mode == 'callback-failure':
+                    raise ValueError('controlled callback failure')
+
         class Manager(BSLObject):
-            def get_method(self, name):
-                if name.casefold() != 'создать':
-                    raise AssertionError(name)
-                def create(path, safe):
-                    events.append('create')
-                    if mode == 'create-failure':
-                        raise ValueError('controlled create failure')
-                    return public
-                return HostFunction(name, create)
+            def _bsl_value_create(self, path, safe):
+                events.append('create')
+                if mode == 'create-failure':
+                    raise ValueError('controlled create failure')
+                return public
         self_test = self
         public = Public()
         interpreter.variables['внешниеобработки'] = Manager()

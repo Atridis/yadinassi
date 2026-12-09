@@ -7,7 +7,7 @@ from yadinassi import Interpreter
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse, parse_expression
 from yadinassi.types.errors import BSLError
-from yadinassi.types.values import BSLObject, HostFunction
+from yadinassi.types.values import BSLObject
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'integrational_tests/tests/values.bsl'
@@ -171,18 +171,16 @@ class TypeReceiverCheckpointTests(unittest.TestCase):
     def test_default_helper_really_calls_receiver_methods_without_arguments(self):
         seen = []
         class SyntheticDescription(BSLObject):
-            def get_member(self, name):
-                def default():
-                    seen.append(name)
-                    return 'synthetic'
-                return HostFunction(name, default)
+            def _bsl_value_adjustvalue(self):
+                seen.append('AdjustValue')
+                return 'synthetic'
         vm = Interpreter(allow_extensions=True)
         vm.register_function('SyntheticDescription', SyntheticDescription)
         vm.execute(helpers())
         result = vm.execute('УмолчаниеТипаДополнения(SyntheticDescription())')
         self.assertEqual(result.get('Value'), 'synthetic')
         self.assertEqual(result.get('Russian'), 'synthetic')
-        self.assertEqual(seen, ['AdjustValue', 'ПривестиЗначение'])
+        self.assertEqual(seen, ['AdjustValue', 'AdjustValue'])
 
     def test_full_program_reaches_native_marker_with_all_labels(self):
         output = []

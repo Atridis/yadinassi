@@ -153,15 +153,14 @@ class ValueListCopyTests(unittest.TestCase):
         source = deleted_reordered()
         originals, before = list(source), fields(source)
         lookup, next_id, revision = dict(source._by_id), source._next_id, source._revision
-        for limit in ("_MAX_ITEMS", "_MAX_ID"):
-            with self.subTest(limit=limit), patch.object(value_lists, limit, 1):
-                message = "предел ресурсов" if limit == "_MAX_ITEMS" else "идентификаторов"
-                with self.assertRaisesRegex(ValueError, message):
-                    source.copy()
-            self.assertEqual(list(source), originals)
-            self.assertEqual(fields(source), before)
-            self.assertEqual(source._by_id, lookup)
-            self.assertEqual((source._next_id, source._revision), (next_id, revision))
+        # Item count no longer has a separate quota; IDs are still bounded.
+        with patch.object(value_lists, "_MAX_ID", 1):
+            with self.assertRaisesRegex(ValueError, "идентификаторов"):
+                source.copy()
+        self.assertEqual(list(source), originals)
+        self.assertEqual(fields(source), before)
+        self.assertEqual(source._by_id, lookup)
+        self.assertEqual((source._next_id, source._revision), (next_id, revision))
 
     def test_source_id_budget_does_not_block_fresh_copy_allocation(self):
         source = deleted_reordered()
