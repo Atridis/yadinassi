@@ -171,8 +171,26 @@ def concatenate(left, right):
 
 
 
+_NATIVE_ADD_TYPES = frozenset(map(id, (int, bool, float, Decimal, str, type(None))))
+
+
 def extension_add(left, right):
-    return concatenate(left, right) if type(left) is str else left + right
+    kind = type(left)
+    if kind is int and type(right) is int:
+        return left + right
+    if kind is str:
+        return concatenate(left, right)
+    if id(kind) in _NATIVE_ADD_TYPES and id(type(right)) in _NATIVE_ADD_TYPES:
+        return left + right
+    # The existing adapter can invoke an embedding's Python operator. Capture
+    # the activation before that call; lookup after revocation would hide it.
+    from .native_targets import current_resource_boundary
+    boundary = current_resource_boundary()
+    try:
+        return left + right
+    finally:
+        if boundary is not None:
+            boundary._check_effect()
 
 
 # Only the exact string pair changes how Python orders the operands.

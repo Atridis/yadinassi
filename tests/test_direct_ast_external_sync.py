@@ -80,6 +80,45 @@ class ExternalSyncTests(unittest.TestCase):
             vm.variables.update(a=array,x=Opaque())
             with self.assertRaises(BoundaryViolation):vm.execute('R=X+1;'+operation+'After=1;')
             self.assertEqual(list(array),[D(3)]);self.assertNotIn('after',vm.variables)
+    def test_reflected_host_add_checks_revocation_without_changing_native_loop(self):
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+
+        for close in (False, True):
+            with self.subTest(close=close):
+                vm = Interpreter()
+                self.addCleanup(vm.close)
+                seen = []
+
+                class HostNumber:
+                    def __radd__(self, value):
+                        seen.append(('enter', value))
+                        if close:
+                            vm.close()
+                        seen.append(('return', value))
+                        return D(9)
+
+                array = PlainArray([D(3)])
+                vm.variables.update(a=array, x=D(2), y=HostNumber())
+                plan = vm.prepare('R=X+Y; A.Add(7); After=1;')
+                self.assertIn('_ExtensionAdd(x, y)', plan._plan.generated_source)
+                if close:
+                    with self.assertRaises(BoundaryViolation):
+                        vm.execute_prepared(plan)
+                    self.assertEqual(list(array), [D(3)])
+                    self.assertTrue({'r', 'after'}.isdisjoint(vm.variables))
+                else:
+                    vm.execute_prepared(plan)
+                    self.assertEqual(list(array), [D(3), D(7)])
+                    self.assertEqual(vm.variables['r'], D(9))
+                self.assertEqual(seen, [('enter', D(2)), ('return', D(2))])
+
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        plan = vm.prepare('R=0; For I=1 To 10 Do R=R+I; EndDo; R')
+        self.assertIn('r = r + i', plan._plan.generated_source)
+        self.assertNotIn('_ExtensionAdd', plan._plan.generated_source)
+        self.assertEqual(vm.execute_prepared(plan), D(55))
+
     def test_generated_sync_implementation_is_not_copied_per_expression(self):
         vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close);vm.register_function('Touch',lambda:D(1))
         def build(n):
