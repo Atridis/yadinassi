@@ -5,7 +5,7 @@ from yadinassi.execution.direct.python_direct_json_handlers import JSON_CALLBACK
 from yadinassi.syntax import ast as b
 from .direct_reference_lowering import SELF_NAMES, slot_actual
 from .direct_text_addition import (forwarded_value_parameter, is_string_literal,
-                                  returns_literal_text)
+                                  returns_literal_text, session_argument_may_call_python)
 from ..direct_python_ast import _node, attr, call, literal, name
 
 _CALLBACK_CONSTRUCTORS = ('new:callbackdescription','new:описаниеоповещения')
@@ -36,7 +36,8 @@ def local_call(self,key,args,want_value,token):
     def actual(i):
         if params[i].by_value:
             value = literal(None) if i in omitted else self.expr(args[i])
-            if getattr(value, 'bsl_python_result', False):
+            if (getattr(value, 'bsl_python_result', False)
+                    or session_argument_may_call_python(self, value)):
                 self.python_result_parameters.setdefault(bound, set()).add(params[i].name.casefold())
             if i == forwarded:
                 lowered.bsl_forwarded_actual = value

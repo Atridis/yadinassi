@@ -214,6 +214,14 @@ def needs_session_addition(emit, node, left):
             and (left.id not in writes or id(node) in self_updates))
 
 
+def session_argument_may_call_python(emit, argument):
+    """A direct Val binding can receive an object from the live Python session."""
+    if emit.session_writes is None or emit.in_routine or type(argument) is not p.Name:
+        return False
+    writes, _ = emit.session_writes
+    return argument.id not in writes and argument.id not in emit.module_declarations
+
+
 def session_addition(left, right):
     # The same prepared command can receive a Number, ordinary String or
     # UTF-16 units from an earlier command. Do not snapshot that type.
@@ -221,7 +229,7 @@ def session_addition(left, right):
 
 
 def adapt_python_result_parameters(definition, parameters):
-    """Apply the existing Python-return addition rule at a direct Val binding."""
+    """Apply the Python-effect addition rule at a direct Val binding."""
     if not parameters:
         return
     nodes = tuple(p.walk(definition))

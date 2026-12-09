@@ -74,4 +74,40 @@ class NativeCellTests(unittest.TestCase):
         with self.assertRaises(BoundaryViolation):vm.execute('Procedure F(A,Val X) A=X+1;EndProcedure;F(A[0],X);')
         self.assertEqual(list(array),[D(0)])
 
+    def test_session_val_operator_checks_close_on_reused_plan(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+
+        preparing = self.vm()
+        vm = self.vm()
+        source = 'Procedure F(A,Val X) A=X+1;EndProcedure;F(A[0],X);'
+        plan = preparing.prepare(source)
+        self.assertIn('= _ExtensionAdd(x, 1)', plan._plan.generated_source)
+        array = PlainArray([D(0)])
+        vm.variables.update(a=array, x=D(3))
+        vm.execute_prepared(plan)
+        self.assertEqual(list(array), [D(4)])
+        calls = []
+
+        class Opaque:
+            def __add__(self, increment):
+                calls.append(increment)
+                vm.close()
+                return D(7)
+
+        vm.variables['x'] = Opaque()
+        with self.assertRaises(BoundaryViolation):
+            vm.execute_prepared(plan)
+        self.assertEqual(calls, [1])
+        self.assertEqual(list(array), [D(4)])
+
+    def test_source_val_operator_stays_direct_for_same_index_assignment(self):
+        vm = self.vm()
+        source = 'Procedure F(A,Val X) A=X+1;EndProcedure;A=New Array;A.Add(0);X=3;F(A[0],X);'
+        plan = vm.prepare(source)
+        self.assertIn('= x + 1', plan._plan.generated_source)
+        self.assertNotIn('_ExtensionAdd', plan._plan.generated_source)
+        vm.execute_prepared(plan)
+        self.assertEqual(list(vm.variables['a']), [D(4)])
+
 if __name__=='__main__':unittest.main()
