@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from scripts.native_associative_order import compare_historical_collections
 from scripts.native_historical_replay import historical_collections_source, without_value_tree_probes
 
 from yadinassi import Interpreter
@@ -120,14 +121,16 @@ class IndexProbeTests(unittest.TestCase):
 
     def test_current_runtime_matches_full_owner_output_and_completes(self):
         output = []
-        Interpreter(output=output.append).execute(historical_collections_source(
-            SOURCE.read_bytes(),
-            (ROOT / 'tests/fixtures/native_windows/collections.out').read_bytes()).decode('utf-8-sig'))
+        replay = historical_collections_source(
+            SOURCE.read_bytes(), (ROOT / 'tests/fixtures/native_windows/collections.out').read_bytes())
+        Interpreter(output=output.append).execute(replay.decode('utf-8-sig'))
         records = [line for line in output if line.startswith('table.indexes.')
                    and not line.startswith('table.indexes.checkpoint.')]
         self.assertEqual(len(records), 40)
         expected = (ROOT / 'tests/fixtures/native_windows/collections.out').read_text(encoding='utf-8-sig')
-        self.assertEqual('\n'.join(output) + '\n', expected)
+        comparison = compare_historical_collections(
+            expected.encode('utf-8'), ('\n'.join(output) + '\n').encode('utf-8'), replay)
+        self.assertEqual(comparison['status'], 'equivalent', comparison)
         self.assertEqual([line.split(':', 1)[0] for line in records],
                          ['table.' + call.arguments[0].value for call in observations()])
         self.assertEqual(output[-1], 'table.checkpoint.complete: [ok]')

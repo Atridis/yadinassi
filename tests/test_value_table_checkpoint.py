@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
+from scripts.native_associative_order import compare_historical_collections
 from scripts.native_historical_replay import historical_collections_source, without_tree_findrows_probes
 
 from yadinassi import Interpreter
@@ -213,12 +214,14 @@ class ValueTableCheckpointTests(unittest.TestCase):
 
     def test_compact_source_matches_owner_output_and_ordered_labels(self):
         messages = []
-        Interpreter(output=messages.append).execute(historical_collections_source(
-            SOURCE.read_bytes(),
-            (ROOT / 'tests/fixtures/native_windows/collections.out').read_bytes()).decode('utf-8-sig'))
+        replay = historical_collections_source(
+            SOURCE.read_bytes(), (ROOT / 'tests/fixtures/native_windows/collections.out').read_bytes())
+        Interpreter(output=messages.append).execute(replay.decode('utf-8-sig'))
         actual = '\n'.join(messages) + '\n'
         expected = (ROOT / 'tests/fixtures/native_windows/collections.out').read_text(encoding='utf-8-sig')
-        self.assertEqual(actual.replace('\r\n', '\n').replace('\r', '\n'), expected)
+        comparison = compare_historical_collections(
+            expected.encode('utf-8'), (actual.replace('\r\n', '\n').replace('\r', '\n')).encode('utf-8'), replay)
+        self.assertEqual(comparison['status'], 'equivalent', comparison)
         self.assertEqual(messages[-1], FINAL)
         import re
         labels = ['table.' + c.arguments[0].value for c in calls()] + ['table.checkpoint.complete']

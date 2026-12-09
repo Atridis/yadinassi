@@ -24,6 +24,7 @@ EXPORTS = {
     "lexer": ("KEYWORDS", "EXECUTION_DIRECTIVES", "Token", "Lexer"),
     "parser": (
         "PRECEDENCE", "Parser", "validate_async", "validate_labels", "parse",
+        "reject_loop_local_var", "validate_supplied_loop_declarations",
         "parse_expression", "parse_fragment", "PreparedBlock", "prepare_control_flow",
     ),
     "preprocessor": (

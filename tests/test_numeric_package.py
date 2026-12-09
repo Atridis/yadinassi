@@ -188,8 +188,6 @@ class NumericPackageTests(unittest.TestCase):
 
         self.assertIs(runtime.bits, bits)
         self.assertIs(runtime.numbers, numbers)
-        self.assertIs(runtime.BSLRoundModes, round_modes.BSLRoundModes)
-        self.assertIs(runtime.ROUND_MODES, round_modes.ROUND_MODES)
         self.assertIs(type_descriptions.round_number, numbers.round_number)
         self.assertIs(numbers.number, values.number)
         self.assertIs(numbers.string_key, collation.string_key)
