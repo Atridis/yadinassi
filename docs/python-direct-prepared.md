@@ -57,6 +57,17 @@ VM, results, namespace, outputs or last-run state. Existing direct-route parity
 limitations still apply; this API does not make unsupported configuration or
 server execution available.
 
+### Closing during execution
+
+Ordinary assignments update the live namespace directly; execution does not
+stage them for later publication. If Python calls `vm.close()` during execution,
+the supported Python host boundary (such as a registered function call) or the
+execution exit detects closure and raises `BoundaryViolation`. This does not
+roll back completed writes. An implicit Python finalizer can close the VM
+during an assignment; subsequent ordinary operations can still run until
+execution reaches a checked boundary. There is no check between ordinary
+assignments.
+
 ## Measurements
 
 [`experiments/direct_prepared/benchmark.py`](https://github.com/Atridis/yadinassi/blob/713fb157cac984d8918681524848efa5f64f6b70/experiments/direct_prepared/benchmark.py) records explicit preparation, first
