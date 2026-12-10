@@ -298,24 +298,16 @@ class StatementReportTests(unittest.TestCase):
         with patch.object(self.backend,'begin_read',side_effect=AssertionError('lease')):
             with self.assertRaises(TypeError):self.read(sql='SELECT 1')
 
-    def test_every_row_budget_is_charged_before_catalog_and_period_filters(self):
+    def test_excluded_occurrences_do_not_change_filter_result(self):
         self.post(date=START,lines=2);other=self.catalog('Products','P2','Unused')
-        for constant in ('MAX_INPUT_ROWS','MAX_INPUT_CELLS','MAX_TEXT'):
-            with self.subTest(constant=constant),patch(REPORTS+constant,1):
-                self.refused(lambda:self.read(start=datetime(2020,1,1),end=datetime(2020,1,2),
-                    filters=(self.selection('Product',other),)),'unsupported')
+        result=self.read(start=datetime(2020,1,1),end=datetime(2020,1,2),
+                         filters=(self.selection('Product',other),))
+        self.assertEqual(result.rows,())
 
-    def test_sparse_boundary_expansion_output_caps_refuse_no_truncation(self):
-        self.post(date=START-timedelta(days=1))
-        for constant,value in (('MAX_ROWS',1),('MAX_CELLS',1)):
-            with self.subTest(constant=constant),patch(REPORTS+constant,value):
-                self.refused(lambda:self.read(periodicity='Day'),'unsupported')
-
-    def test_filter_label_caps_also_apply_to_empty_results(self):
+    def test_filter_label_validation_applies_to_empty_results(self):
         self.post();filters=(self.selection('Product',self.product),self.selection('Warehouse',self.warehouse))
-        for constant,value in (('MAX_LABELS',1),('MAX_LABEL_LENGTH',1)):
-            with self.subTest(constant=constant),patch(REPORTS+constant,value):
-                self.refused(lambda:self.read(start=datetime(2020,1,1),end=datetime(2020,1,2),filters=filters),'unsupported')
+        with patch(REPORTS+'MAX_LABEL_LENGTH',1):
+            self.refused(lambda:self.read(start=datetime(2020,1,1),end=datetime(2020,1,2),filters=filters),'unsupported')
 
     def test_dimension_then_period_sort_is_deterministic(self):
         self.post(date=START);other=self.catalog('Products','P2','Other');self.post(date=END,product=other)

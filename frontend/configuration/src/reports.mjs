@@ -82,7 +82,7 @@ export function validReportAction(method,params,state) {
 }
 function pageValid(page,rows) {
   if(!keys(page,['snapshot','cursor','previous','next','offset','total']) || !/^report-[A-Za-z0-9_-]{32}-[1-9][0-9]{0,15}$/.test(page.snapshot) ||
-     !Number.isSafeInteger(page.offset) || !Number.isSafeInteger(page.total) || page.offset<0 || page.offset>page.total || page.total>1000 || rows.length>50 ||
+     !Number.isSafeInteger(page.offset) || !Number.isSafeInteger(page.total) || page.offset<0 || page.offset>page.total || rows.length>50 ||
      page.offset+rows.length>page.total || page.total>0 && !rows.length || (page.previous===null)!==(page.offset===0) || (page.next===null)!==(page.offset+rows.length===page.total))return false;
   const cursors=[page.cursor,...[page.previous,page.next].filter(v=>v!==null)];
   return cursors.every(v=>typeof v==='string' && /^page-[A-Za-z0-9_-]{32}$/.test(v)) && new Set(cursors).size===cursors.length;
@@ -110,7 +110,7 @@ export function validateReports(state,previous) {
   if (!keys(result,['report','view','at','start','end','columns','rows',...extra]) || !declared || declared.view!==result.view ||
       !validReportRequest(request,{...state,choice:null,posting:[],uncertain:false}) ||
       !Array.isArray(result.columns) || !result.columns.length || result.columns.length>32 ||
-      !Array.isArray(result.rows) || result.rows.length>1000 || result.rows.length*result.columns.length>25000 ||
+      !Array.isArray(result.rows) ||
       statement(declared) && (!filterValues(result.filters,declared) || !pageValid(result.page,result.rows) ||
         result.filters.some((f,i)=>f.id!==state.reportSetup.filters[i].id || f.mode!==state.reportSetup.filters[i].mode))) throw new FormError('transport');
   for (const column of result.columns) {

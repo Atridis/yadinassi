@@ -1,10 +1,8 @@
-"""SQLite-only bounded groups-and-items graph, separate from scalar layouts."""
+"""SQLite-only groups-and-items graph, separate from scalar layouts."""
 from uuid import UUID
 from yadinassi.db.catalog.catalog_backend import BackendError, CatalogKey
 
 HIERARCHY_DDL = ('CREATE TABLE catalog_hierarchy(catalog_id TEXT NOT NULL REFERENCES catalog_schema(identity),record_id TEXT NOT NULL,parent_id TEXT,is_folder INTEGER NOT NULL,PRIMARY KEY(catalog_id,record_id))',)
-MAX_DEPTH = 32
-MAX_ROWS = 10000
 
 
 def _id(raw):
@@ -19,15 +17,19 @@ def clear(view):
 
 
 def validate(graph, *, error='integrity'):
-    # The whole proposed graph is checked, including descendants of a move.
-    for identity, (parent, folder) in graph.items():
-        if parent is not None and (parent not in graph or not graph[parent][1]):
-            raise BackendError(error)
-        path = set(); current = identity
-        while current is not None:
-            if current in path or len(path) >= MAX_DEPTH: raise BackendError(error)
+    # Each successfully visited path joins an already validated tree or root.
+    complete = set()
+    for identity in graph:
+        path = set()
+        current = identity
+        while current is not None and current not in complete:
+            if current in path: raise BackendError(error)
             path.add(current)
-            current = graph[current][0]
+            parent = graph[current][0]
+            if parent is not None and (parent not in graph or not graph[parent][1]):
+                raise BackendError(error)
+            current = parent
+        complete.update(path)
 
 
 def load(view, schema):
@@ -39,17 +41,20 @@ def load(view, schema):
     if schema.identity in cache: return cache[schema.identity]
     connection = view._connection
     args = (str(schema.identity),)
-    if connection.execute("SELECT 1 FROM catalog_hierarchy WHERE catalog_id=? AND (typeof(record_id)!='text' OR length(CAST(record_id AS BLOB))!=36 OR (parent_id IS NOT NULL AND (typeof(parent_id)!='text' OR length(CAST(parent_id AS BLOB))!=36)) OR typeof(is_folder)!='integer' OR is_folder NOT IN (0,1)) LIMIT 1",args).fetchone():
-        raise BackendError('integrity')
-    count = connection.execute('SELECT COUNT(*) FROM catalog_hierarchy WHERE catalog_id=?',args).fetchone()[0]
-    if count > MAX_ROWS: raise BackendError('unsupported')
-    graph = {_id(record): (None if parent is None else _id(parent), bool(folder))
-             for record,parent,folder in connection.execute('SELECT record_id,parent_id,is_folder FROM catalog_hierarchy WHERE catalog_id=?',args)}
+    graph = {}
+    for record, parent, folder in connection.execute(
+            'SELECT record_id,parent_id,is_folder FROM catalog_hierarchy WHERE catalog_id=?',args):
+        identity = _id(record)
+        if identity in graph or type(folder) is not int or folder not in (0, 1):
+            raise BackendError('integrity')
+        graph[identity] = (None if parent is None else _id(parent), bool(folder))
     table,_,where,source_args = view._source(schema)
-    if connection.execute('SELECT COUNT(*) FROM %s WHERE %s' % (table,where), source_args).fetchone()[0] > MAX_ROWS:
-        raise BackendError('unsupported')
-    ids = {_id(row[0]) for row in connection.execute('SELECT record_id FROM %s WHERE %s' % (table,where),source_args)}
-    if len(graph) != count or set(graph) != ids: raise BackendError('integrity')
+    ids = set(graph)
+    for row in connection.execute('SELECT record_id FROM %s WHERE %s' % (table,where),source_args):
+        identity = _id(row[0])
+        if identity not in ids: raise BackendError('integrity')
+        ids.remove(identity)
+    if ids: raise BackendError('integrity')
     validate(graph)
     cache[schema.identity] = graph
     return graph
@@ -78,15 +83,19 @@ def check_draft(view, schema, draft):
 
 def prepare(view, schema, draft, *, creating):
     if schema.hierarchy == 'none': return
-    graph = dict(load(view,schema))
+    graph = load(view,schema)
     old = graph.get(draft.key.record_id)
     if creating and old is not None: raise BackendError('duplicate_identity')
     if not creating and old is None: raise BackendError('conflict')
     if old is not None and old[1] is not draft.is_folder: raise BackendError('invalid_input')
     parent = None if draft.parent is None else draft.parent.record_id
     if parent is not None and parent not in graph: raise BackendError('not_found')
-    graph[draft.key.record_id] = (parent,draft.is_folder)
-    validate(graph,error='invalid_input')
+    if parent is not None and not graph[parent][1]: raise BackendError('invalid_input')
+    # The loaded graph is acyclic. Only this record's outgoing edge changes.
+    # Following the proposed parent chain is sufficient, even for a moved subtree.
+    while parent is not None:
+        if parent == draft.key.record_id: raise BackendError('invalid_input')
+        parent = graph[parent][0]
 
 
 def store(view, schema, draft, *, creating):

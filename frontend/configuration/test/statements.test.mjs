@@ -59,6 +59,12 @@ test('page metadata is bounded and offsets cannot silently truncate a snapshot',
     const bad=result();edit(bad.page);assert.throws(()=>validateReports(state({report:bad}),null));
   }
 });
+test('last report page accepts a total above one thousand',()=>{
+  const report=result({page:{snapshot,cursor:cursor('b'),previous:cursor('a'),next:null,offset:1000,total:1001}});
+  assert.doesNotThrow(()=>validateReports(state({report}),null));
+  report.page.total=1002;
+  assert.throws(()=>validateReports(state({report}),null));
+});
 test('page tokens cannot be routed to another snapshot or unissued neighbor',()=>{
   const s=state({report:result()});assert.equal(validReportAction('application.reportPage',{snapshot,cursor:cursor('a')},s),true);
   assert.equal(validReportAction('application.reportPage',{snapshot,cursor:cursor('z')},s),false);

@@ -1,5 +1,6 @@
 """Owned explicit transaction contract, not native parity evidence."""
 from pathlib import Path
+from contextlib import closing
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -35,6 +36,22 @@ BeginTransaction();C.Write();D.Write();R.Write();Message(C.IsNew());Message(D.Is
 CommitTransaction();Message(C.IsNew());Message(D.IsNew());Message(R.Selected());''')
         self.assertEqual(self.output, ['Да','Да','Нет','Нет','Да'])
         self.assertEqual(self.vm.execute('Catalogs.Products.FindByCode("A").Code'), 'A')
+
+    def test_large_explicit_batch_commit_and_rollback(self):
+        batch = (
+            'For I=1 To 257 Do C=Catalogs.Products.CreateItem(); '
+            'C.Code=Prefix+String(I); C.Write(); EndDo;'
+        )
+        self.vm.execute('Prefix="A"; BeginTransaction();'+batch+'CommitTransaction();')
+        self.vm.execute('Prefix="B"; BeginTransaction();'+batch+'RollbackTransaction();')
+        self.context.close()
+        with SQLiteDBContext(self.path) as reopened:
+            with closing(Interpreter(database_context=reopened, output=self.output.append)) as vm:
+                vm.execute('Q=New Query("SELECT COUNT(*) AS N FROM Catalog.Products");'
+                           'S=Q.Execute().Select(); S.Next(); Message(S.N);'
+                           'Message(Catalogs.Products.FindByCode("A257").Code);'
+                           'Message(Catalogs.Products.FindByCode("B257").IsEmpty());')
+        self.assertEqual(self.output, ['257', 'A257', 'Да'])
 
     def test_document_stage_normalizes_once_and_failed_stage_keeps_prior_document(self):
         from yadinassi.db.sqlite.sqlite_documents import DocumentView

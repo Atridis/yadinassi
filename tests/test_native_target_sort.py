@@ -184,7 +184,7 @@ class NativeTargetSortTests(unittest.TestCase):
                          '21dca6f846b661aa119eb54a5b056a1f2bf05834b8d30c933ff92a69f36b5876')
 
     def test_unchanged_uca6_ranks(self):
-        keys = [_string_key(key, [0, 0]) for key in KEYS]
+        keys = [_string_key(key) for key in KEYS]
         unique = sorted(set(keys))
         self.assertEqual(tuple(unique.index(key) for key in keys), RANKS)
 

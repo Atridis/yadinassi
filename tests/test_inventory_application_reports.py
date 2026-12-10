@@ -360,21 +360,15 @@ class InventoryReportTests(unittest.TestCase):
             self.refused(self.read,'unsupported')
             self.assertIs(self.backend._bsl_transaction,owner)
 
-    def test_input_budgets_apply_even_to_excluded_rows(self):
-        self.post(lines=2)
-        for constant,value in [('MAX_INPUT_ROWS',1),('MAX_INPUT_CELLS',1),('MAX_TEXT',1)]:
-            with self.subTest(constant=constant),patch(REPORTS+constant,value):
-                self.refused(lambda:self.read('StockBalance',at=datetime(2020,1,1)),'unsupported')
+    def test_report_contains_all_saved_movements_above_old_ceiling(self):
+        self.post(lines=1001)
+        result=self.read()
+        self.assertEqual(len(result.rows),1001)
 
-    def test_output_row_and_cell_limits_refuse_instead_of_truncating(self):
-        self.post(lines=2)
-        for constant,value in [('MAX_ROWS',1),('MAX_CELLS',1)]:
-            with self.subTest(constant=constant),patch(REPORTS+constant,value): self.refused(self.read,'unsupported')
-
-    def test_label_limits_refuse_instead_of_truncating(self):
+    def test_individual_label_bound_is_preserved(self):
         self.post()
-        for constant,value in [('MAX_LABELS',1),('MAX_LABEL_LENGTH',1)]:
-            with self.subTest(constant=constant),patch(REPORTS+constant,value): self.refused(self.read,'unsupported')
+        with patch(REPORTS+'MAX_LABEL_LENGTH',1):
+            self.refused(self.read,'unsupported')
 
     def test_interruption_releases_lease_without_partial_result(self):
         with patch.object(AccumulationMovementPort,'scan',side_effect=KeyboardInterrupt):

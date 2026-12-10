@@ -191,12 +191,9 @@ class MembershipTests(unittest.TestCase):
             begin.assert_called_once_with(query_language=True)
         self.assertIsNone(backend._active)
 
-    def test_membership_work_limit(self):
-        import yadinassi.db.query.relational_queries as relational
-        with patch.object(relational,'MAX_MEMBERSHIP_WORK',1):
-            with self.assertRaisesRegex(ValueError,'work limit'):
-                self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (10,20,30)')
-        self.assertEqual(len(self.rows('SELECT Code FROM Catalog.Products')),3)
+    def test_membership_returns_every_matching_row(self):
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (10,20,30) ORDER BY Code'),
+                         (('1',),('2',),('3',)))
 
     def test_resource_budget_shared_across_subqueries(self):
         import yadinassi.db.query.queries as queries

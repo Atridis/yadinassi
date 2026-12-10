@@ -6,8 +6,6 @@ from yadinassi.db.transaction_backend import TransactionRequest, StagedTicket, T
 from .sqlite_documents import DocumentView
 from .sqlite_registers import RegisterView
 
-MAX_OPERATIONS = 256
-MAX_BYTES = 16 * 1024 * 1024
 KINDS = ('catalog_create','catalog_update','document_create','document_update',
          'register_write','register_delete','register_set','recorder_replace','accumulation_replace','document_set_posted')
 
@@ -15,9 +13,6 @@ KINDS = ('catalog_create','catalog_update','document_create','document_update',
 def _storage():
     from . import sqlite_catalog
     return sqlite_catalog
-
-
-def _json(value): return _storage()._json(value)
 
 
 def _require_movement_scan(connection, query_view):
@@ -73,7 +68,7 @@ def _posting_schemas(view):
         return configuration, schemas
 
 
-def _describe(view, request, posting_source):
+def _mutation_identity(view, request, posting_source):
     kind,draft,expected = request.kind,request.draft,request.expected
     if kind=='document_set_posted':
         if expected is not None:raise BackendError('invalid_input')
@@ -88,32 +83,24 @@ def _describe(view, request, posting_source):
         described=describe_posted(view.database_id,view.configuration_generation,draft)
         if not any(draft.recorder.document_id in schema.recorder_documents for schema in schemas):
             raise BackendError('unsupported')
-        return described
+        return described[1]
     if kind in ('recorder_replace','accumulation_replace'):
         if expected is not None:raise BackendError('invalid_input')
         port=_recorder_port(view) if kind=='recorder_replace' else _accumulation_port(view)
-        return port.describe(draft)
+        return port.describe(draft)[1]
     if kind.startswith('catalog_'):
-        draft,values,schema = view._draft(draft); sections = view._draft_sections(draft,schema)
+        draft, _, schema = view._draft(draft)
+        view._draft_sections(draft,schema)
         if expected is not None and (type(expected) is not Revision or (expected.database_id,expected.configuration_generation,expected.catalog_id,expected.record_id)!=(view.database_id,view.configuration_generation,draft.key.catalog_id,draft.key.record_id)): raise BackendError('conflict')
-        revision = 1 if expected is None else _storage()._revision_number(expected.token)+1
-        intent = _storage()._intent(draft,revision,values,sections,
-                     hierarchy=schema.hierarchy != 'none')
-        identity = ('catalog',draft.key.catalog_id,draft.key.record_id)
-        return len(_json(intent).encode('utf-8')), identity
+        return ('catalog',draft.key.catalog_id,draft.key.record_id)
     port = RegisterView(view)
     if kind == 'register_set':
         if expected is not None: raise BackendError('invalid_input')
-        schema,rows,_ = port._set_intent(draft)
-        _,wanted = port._filter_values(schema,draft.filters)
-        intent = ['register_set_v1',str(schema.identity),[[str(f.identity),wanted[f.identity]] for f in schema.key_fields if f.identity in wanted],rows,draft.replace,draft.expected_snapshot]
-        size = len(_json(intent).encode('utf-8'))
+        schema, _, _ = port._set_intent(draft)
     else:
-        schema,raw,values,_ = port._intent(draft,expected,kind == 'register_delete')
-        intent = ['register_write_v1',str(schema.identity),raw,values,None if expected is None else expected.token,kind == 'register_delete']
-        size = len(_json(intent).encode('utf-8'))
+        schema, _, _, _ = port._intent(draft,expected,kind == 'register_delete')
     # One mutation per register prevents overlapping set/single-key intents.
-    return size,('register',schema.identity)
+    return ('register',schema.identity)
 
 
 def _require_staged_document(intent,view,requests,results):
@@ -138,7 +125,7 @@ class UnitOfWork:
     def __init__(self, view):
         self._view = view; self.operation_id = view._operation_id
         self._requests = (); self._results = (); self._identities = frozenset()
-        self._bytes = 0; self.state = 'open'; self._savepoint_depth=0
+        self.state = 'open'; self._savepoint_depth=0
         # This tuple belongs to the current locked writer only; it carries
         # recorder membership, never movements, query state or an open port.
         self._posting_source = _posting_schemas(view)
@@ -152,7 +139,6 @@ class UnitOfWork:
 
     def stage(self, request):
         self._open()
-        if len(self._requests) >= MAX_OPERATIONS: raise BackendError('unsupported')
         if type(request) is not TransactionRequest or request.kind not in KINDS:
             raise BackendError('invalid_input')
         index = len(self._requests)
@@ -164,14 +150,11 @@ class UnitOfWork:
         if kind in ('document_create','document_update'):
             document_port = DocumentView(view)
             document_intent = document_port._intent(draft,expected)
-            size = document_intent[2][0]
             identity = ('document',draft.key.document_id,draft.key.record_id)
         else:
-            size,identity = _describe(view,request,self._posting_source)
+            identity = _mutation_identity(view,request,self._posting_source)
         if identity in self._identities and kind not in ('recorder_replace','accumulation_replace'):
             raise BackendError('unsupported')
-        total = self._bytes + size
-        if total > MAX_BYTES: raise BackendError('unsupported')
         if kind=='document_set_posted':_require_staged_document(draft,view,self._requests,self._results)
         # Commit row changes and stage bookkeeping together under the savepoint.
         with view._atomic_record():
@@ -185,9 +168,7 @@ class UnitOfWork:
             elif document_port is not None:
                 # No callback, mutation or lease switch between preparing
                 # the intent and writing it on this locked writer.
-                size = document_port._write_admitted(draft,expected,document_intent,
-                    max_intent=MAX_BYTES-self._bytes, protected=True)
-                total = self._bytes + size
+                document_port._write_admitted(draft,expected,document_intent,protected=True)
                 result = document_port._outcome
             elif kind=='recorder_replace':
                 result = _recorder_port(view).replace(draft)
@@ -203,7 +184,7 @@ class UnitOfWork:
             requests = (*self._requests,request)
             results = (*self._results,TransactionOutcome(ticket,result))
             identities = self._identities | {identity}
-        self._requests,self._results,self._identities,self._bytes = requests,results,identities,total
+        self._requests,self._results,self._identities = requests,results,identities
         return ticket
 
     @contextmanager
@@ -211,12 +192,12 @@ class UnitOfWork:
         """Rollback one host operation and journal; keep earlier root stages."""
         self._open()
         if self._savepoint_depth>=32:raise BackendError('unsupported')
-        before=(self._requests,self._results,self._identities,self._bytes)
+        before=(self._requests,self._results,self._identities)
         self._savepoint_depth+=1
         try:
             with self._view._atomic_record():yield self
         except BaseException:
-            self._requests,self._results,self._identities,self._bytes=before
+            self._requests,self._results,self._identities=before
             raise
         finally:self._savepoint_depth-=1
 

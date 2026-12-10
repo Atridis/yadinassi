@@ -253,7 +253,7 @@ class BSLInformationRegisterManager(BSLObject):
             if len(args)>1: raise TypeError('Select accepts one dimension filter')
             filters=self._filter(args[0] if args else None)
             view=self._view()
-            try: rows=view.select_records(self._schema.identity,filters,1000)
+            try: rows=view.select_records(self._schema.identity,filters,None)
             finally: view.close()
         else:
             if not 2<=len(args)<=3: raise TypeError('Select requires start, end and optional dimensions')
@@ -263,7 +263,7 @@ class BSLInformationRegisterManager(BSLObject):
             if start.ticks>end.ticks: raise ValueError('reversed period range')
             filters=self._filter(args[2] if len(args)==3 else None)
             view=self._view()
-            try: rows=view.periodic_records(self._schema.identity,filters,_parts(start),_parts(end),None,1000)
+            try: rows=view.periodic_records(self._schema.identity,filters,_parts(start),_parts(end),None,None)
             finally: view.close()
         return BSLInformationRegisterSelection(self,rows)
     def _edge(self, when, dimensions, first, complete=False):
@@ -272,7 +272,7 @@ class BSLInformationRegisterManager(BSLObject):
         from yadinassi.temporal.dates import _parts
         when=moment(when);filters=self._filter(dimensions,complete=complete)
         view=self._view()
-        try: rows=view.periodic_records(self._schema.identity,filters,None,None,(_parts(when),first),1000)
+        try: rows=view.periodic_records(self._schema.identity,filters,None,None,(_parts(when),first),None)
         finally: view.close()
         if complete:
             values=self._defaults() if not rows else self._fields(rows[0])
@@ -414,7 +414,7 @@ class BSLInformationRegisterRecordManager(BSLObject):
 
 class BSLInformationRegisterSelection(BSLObject):
     def __init__(self, manager, rows):
-        if type(rows) is not tuple or len(rows)>1000: raise BackendError('integrity')
+        if type(rows) is not tuple: raise BackendError('integrity')
         self._manager=manager; self._selection_type=manager._selection_type
         self._rows=tuple(manager._fields(row) for row in rows); self._position=-1
     def next(self):
@@ -431,10 +431,6 @@ class BSLInformationRegisterSelection(BSLObject):
         if not 0<=self._position<len(self._rows): return None
         return self._rows[self._position][key]
     def __str__(self): return str(self._selection_type)
-
-
-def _register_buffer_bytes(values):
-    return 64 + sum(len(v.encode('utf-8')) if type(v) is str else 128 for v in values.values())
 
 
 class _RegisterFilterItem(BSLObject):
@@ -476,9 +472,12 @@ class _RegisterFilter(BSLObject):
 
 
 class BSLInformationRegisterRecord(BSLObject):
-    def __init__(self,owner,values): self._owner=owner;self._values=values;self._row_type=owner._manager._row_type
+    def __init__(self,owner,values,index):
+        self._owner=owner;self._values=values;self._row_type=owner._manager._row_type;self._index=index
     def _require(self):
-        if not any(self is row for row in self._owner._rows): raise ValueError('record no longer belongs to set')
+        rows=self._owner._rows
+        if not 0<=self._index<len(rows) or rows[self._index] is not self:
+            raise ValueError('record no longer belongs to set')
     def get_member(self,name):
         self._require()
         if name.casefold() not in self._values: raise ValueError('register field not found')
@@ -487,12 +486,7 @@ class BSLInformationRegisterRecord(BSLObject):
         self._require();self._owner._editable();key=name.casefold();m=self._owner._manager
         field=next((f for f in m._schema.fields if f.name.casefold()==key),None)
         if field is None: raise ValueError('register field not found')
-        assigned=m._assigned(field,value)
-        proposed=dict(self._values);proposed[key]=assigned
-        size=_register_buffer_bytes(proposed)
-        if size>1024*1024 or sum(_register_buffer_bytes(r._values) for r in self._owner._rows if r is not self)+size>16*1024*1024:
-            raise ValueError('register record set buffer limit exceeded')
-        self._values=proposed
+        self._values[key]=m._assigned(field,value)
 
 
 class BSLInformationRegisterRecordSet(BSLObject):
@@ -513,13 +507,10 @@ class BSLInformationRegisterRecordSet(BSLObject):
             for f in m._schema.key_fields if self._filter._items[f.name.casefold()]._used)
     def add(self):
         self._editable()
-        if len(self._rows)>=1000: raise ValueError('register record set limit exceeded')
         values=self._manager._defaults()
         for key,item in self._filter._items.items():
             if item._used: values[key]=item._value
-        if sum(_register_buffer_bytes(r._values) for r in self._rows)+_register_buffer_bytes(values)>16*1024*1024:
-            raise ValueError('register record set buffer limit exceeded')
-        row=BSLInformationRegisterRecord(self,values);self._rows.append(row);return row
+        row=BSLInformationRegisterRecord(self,values,len(self._rows));self._rows.append(row);return row
     def clear(self): self._editable();self._rows=[]
     def count(self): return Decimal(len(self._rows))
     def get(self,index):
@@ -543,8 +534,8 @@ class BSLInformationRegisterRecordSet(BSLObject):
         m=self._manager;view=m._view()
         try: records,snapshot=view.read_set(m._schema.identity,self._filters())
         finally: view.close()
-        if type(records) is not tuple or len(records)>1000 or type(snapshot) is not str or len(snapshot)!=64: raise BackendError('integrity')
-        rows=[BSLInformationRegisterRecord(self,m._fields(r)) for r in records]
+        if type(records) is not tuple or type(snapshot) is not str or len(snapshot)!=64: raise BackendError('integrity')
+        rows=[BSLInformationRegisterRecord(self,m._fields(r),i) for i,r in enumerate(records)]
         self._rows=rows;self._snapshot=snapshot
         if self._standalone_uncertain:
             self._operation_id=uuid4()
@@ -553,7 +544,7 @@ class BSLInformationRegisterRecordSet(BSLObject):
         if (type(outcome) is not RegisterSetOutcome or outcome.register_id!=self._manager._schema.identity
                 or type(outcome.snapshot) is not str or len(outcome.snapshot)!=64
                 or any(c not in '0123456789abcdef' for c in outcome.snapshot)
-                or type(outcome.count) is not int or not 0<=outcome.count<=10000): raise BackendError('uncertain_commit')
+                or type(outcome.count) is not int or outcome.count<0): raise BackendError('uncertain_commit')
         operation=uuid4();self._snapshot=outcome.snapshot;self._operation_id=operation;self._pending=None
     def write(self,replace=True):
         if type(replace) is not bool: raise TypeError('Replace requires Boolean')

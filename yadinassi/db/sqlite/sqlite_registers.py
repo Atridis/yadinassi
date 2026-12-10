@@ -146,11 +146,10 @@ class RegisterView:
         return schema,raw
     def _preflight(self,schema):
         layout=self._layout(schema)
-        invalid,size=self._connection.execute(
-            f"SELECT COALESCE(MAX(typeof(revision)!='integer' OR revision<1 OR ({layout.bytes})>?),0),"
-            f"COALESCE(SUM({layout.bytes}+64),0) FROM {layout.table}",(MAX_ROW,)).fetchone()
+        invalid,=self._connection.execute(
+            f"SELECT COALESCE(MAX(typeof(revision)!='integer' OR revision<1 OR ({layout.bytes})>?),0)"
+            f" FROM {layout.table}",(MAX_ROW,)).fetchone()
         if invalid: raise BackendError('integrity')
-        if size>MAX_TOTAL: raise BackendError('unsupported')
     def _record(self,schema,row):
         layout=self._layout(schema)
         revision=row[0]
@@ -196,14 +195,14 @@ class RegisterView:
         return self._connection.execute(f'SELECT {layout.columns} FROM {layout.table} ORDER BY {layout.key_order}')
     def select_records(self,identity,filters=(),limit=1000):
         schema=self.register_schema(identity)
-        if type(limit) is not int or not 1<=limit<=1000: raise BackendError('invalid_input')
+        if limit is not None and (type(limit) is not int or limit<1): raise BackendError('invalid_input')
         admitted,wanted=self._filter_values(schema,filters)
         self._preflight(schema);result=[]
         # Keep strict full-source validation on the general read port.
         for row in self._ordered_rows(schema):
             record=self._record(schema,row)
             if all(_dimension(record.key.dimensions[admitted[k][0]],admitted[k][1],self.database_id)==v for k,v in wanted.items()):
-                if len(result)>=limit: raise BackendError('unsupported')
+                if limit is not None and len(result)>=limit: raise BackendError('unsupported')
                 result.append(record)
         return tuple(result)
     def scan_register(self,identity,request):
@@ -274,7 +273,7 @@ class RegisterView:
 
     def periodic_records(self, identity, filters=(), start=None, end=None, edge=None, limit=1000):
         schema=self.register_schema(identity)
-        if not schema.periodic or type(limit) is not int or not 1<=limit<=10000: raise BackendError('invalid_input')
+        if not schema.periodic or (limit is not None and (type(limit) is not int or limit<1)): raise BackendError('invalid_input')
         # Public edge/range filters are dimension-only; Period belongs to bounds.
         if any(type(pair) is not tuple or len(pair)!=2 or pair[0]==schema.period_field.identity for pair in filters): raise BackendError('invalid_input')
         from yadinassi.db.registers.periodic_information_registers import storage_moment,edge_records
@@ -288,7 +287,7 @@ class RegisterView:
         else:
             rows=tuple(r for r in rows if (start is None or r.key.dimensions[0]>=start)
                        and (end is None or r.key.dimensions[0]<=end))
-        if len(rows)>limit: raise BackendError('unsupported')
+        if limit is not None and len(rows)>limit: raise BackendError('unsupported')
         return rows
 
     def _filter_values(self,schema,filters):
@@ -316,11 +315,10 @@ class RegisterView:
 
     def read_set(self,identity,filters=()):
         schema=self.register_schema(identity);records,snapshot=self._scope(schema,filters)
-        if len(records)>1000: raise BackendError('unsupported')
         return records,snapshot
 
     def _set_intent(self,draft):
-        if (type(draft) is not RegisterSetDraft or type(draft.rows) is not tuple or len(draft.rows)>1000
+        if (type(draft) is not RegisterSetDraft or type(draft.rows) is not tuple
                 or type(draft.replace) is not bool
                 or (draft.expected_snapshot is not None and (type(draft.expected_snapshot) is not str
                     or len(draft.expected_snapshot)!=64 or any(c not in '0123456789abcdef' for c in draft.expected_snapshot)))):
@@ -337,9 +335,6 @@ class RegisterView:
             if any(_dimension(record.key.dimensions[admitted[k][0]],admitted[k][1],self.database_id)!=v for k,v in wanted.items()): raise BackendError('invalid_input')
             rows.append((raw,values))
             physical.append((keys,encode_typed_columns(values,self._layout(schema).payload)))
-        intent=['register_set_v1',str(schema.identity),[[str(f.identity),wanted[f.identity]] for f in schema.key_fields if f.identity in wanted],rows,draft.replace,draft.expected_snapshot]
-        raw=_storage()._json(intent)
-        if len(raw)>MAX_TOTAL: raise BackendError('invalid_input')
         return schema,rows,physical
 
     def write_set(self,draft):
@@ -362,7 +357,7 @@ class RegisterView:
             for keys,values in physical:
                 self._connection.execute(f'INSERT INTO {layout.table}({layout.columns}) VALUES({layout.insert_params})',(revision,*keys,*values));revision+=1
             self._connection.execute('UPDATE information_register_sequence SET next_value=? WHERE register_id=?',(revision,str(schema.identity)))
-            # _scope already checks post-write bounds before reading the
+            # _scope checks stored row integrity before reading the
             # new snapshot, on this same locked writer/savepoint.
             result_rows,result_snapshot=self._scope(schema,draft.filters)
             outcome=RegisterSetOutcome(schema.identity,result_snapshot,len(result_rows))

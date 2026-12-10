@@ -314,13 +314,10 @@ class DerivedQueryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'resource limit'): self.rows(text)
         self.assertEqual(len(self.rows(text)),3)
 
-    def test_global_join_work_shared_across_derived_plans(self):
-        import yadinassi.db.query.relational_queries as relational
+    def test_multiple_joins_across_derived_plans(self):
         text='SELECT L.N FROM (SELECT P.Amount AS N FROM Catalog.Products AS P '
         text+='JOIN Catalog.Products AS Q ON P.Ref=Q.Ref) AS L JOIN '
         text+='(SELECT P.Amount AS N FROM Catalog.Products AS P JOIN Catalog.Products AS Q ON P.Ref=Q.Ref) AS R ON L.N=R.N'
-        with patch.object(relational,'MAX_JOIN_PAIRS',5):
-            with self.assertRaisesRegex(ValueError,'work limit'): self.rows(text)
         self.assertEqual(len(self.rows(text)),3)
 
     def test_outer_join_preserves_unmatched_rows_on_both_sides(self):

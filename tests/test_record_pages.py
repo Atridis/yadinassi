@@ -76,17 +76,8 @@ class RecordPagesTests(unittest.TestCase):
         self.assertEqual(first.total,1)
         self.assertEqual(self.capture().total,2)
 
-    def test_overflow_has_no_partial_result_and_closes_lease(self):
-        self.seed(51)
-        with patch('yadinassi.ui.record_pages.MAX_RECORDS',50):
-            with self.assertRaises(BackendError):self.capture()
-        self.assertIsNone(self.context.backend._active)
-        self.assertIsNone(self.pages._snapshot)
-
-    def test_text_budget_and_changed_source_are_refused(self):
+    def test_changed_source_is_refused(self):
         self.seed(1)
-        with patch('yadinassi.ui.record_pages.MAX_BYTES',1):
-            with self.assertRaises(BackendError):self.capture()
         wrong=dict(self.files);wrong['Configuration.xml']+=b'\n'
         with self.assertRaises(BackendError):load_record_snapshot(self.context.backend,self.schema,source_files=wrong)
         self.assertIsNone(self.context.backend._active)

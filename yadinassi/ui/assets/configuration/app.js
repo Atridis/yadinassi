@@ -1514,7 +1514,7 @@ function validReportAction(method,params,state) {
 }
 function pageValid(page,rows) {
   if(!keys(page,['snapshot','cursor','previous','next','offset','total']) || !/^report-[A-Za-z0-9_-]{32}-[1-9][0-9]{0,15}$/.test(page.snapshot) ||
-     !Number.isSafeInteger(page.offset) || !Number.isSafeInteger(page.total) || page.offset<0 || page.offset>page.total || page.total>1000 || rows.length>50 ||
+     !Number.isSafeInteger(page.offset) || !Number.isSafeInteger(page.total) || page.offset<0 || page.offset>page.total || rows.length>50 ||
      page.offset+rows.length>page.total || page.total>0 && !rows.length || (page.previous===null)!==(page.offset===0) || (page.next===null)!==(page.offset+rows.length===page.total))return false;
   const cursors=[page.cursor,...[page.previous,page.next].filter(v=>v!==null)];
   return cursors.every(v=>typeof v==='string' && /^page-[A-Za-z0-9_-]{32}$/.test(v)) && new Set(cursors).size===cursors.length;
@@ -1542,7 +1542,7 @@ function validateReports(state,previous) {
   if (!keys(result,['report','view','at','start','end','columns','rows',...extra]) || !declared || declared.view!==result.view ||
       !validReportRequest(request,{...state,choice:null,posting:[],uncertain:false}) ||
       !Array.isArray(result.columns) || !result.columns.length || result.columns.length>32 ||
-      !Array.isArray(result.rows) || result.rows.length>1000 || result.rows.length*result.columns.length>25000 ||
+      !Array.isArray(result.rows) ||
       statement(declared) && (!filterValues(result.filters,declared) || !pageValid(result.page,result.rows) ||
         result.filters.some((f,i)=>f.id!==state.reportSetup.filters[i].id || f.mode!==state.reportSetup.filters[i].mode))) throw new FormError('transport');
   for (const column of result.columns) {
@@ -1883,7 +1883,7 @@ function validateApplicationReply(reply, request, previous) {
       if (!keys(n,['snapshot','page','pages','total','query','order','previous','next',...(Object.hasOwn(n,'filters')?['filters']:[])]) ||
           (Object.hasOwn(n,'filters')&&!recordFilters(n.filters,doc)) ||
           typeof n.snapshot!=='string'||!/^records-[0-9a-f]{32}-[1-9][0-9]{0,9}$/.test(n.snapshot)||Number(n.snapshot.split('-').at(-1))>2147483647||
-          !integer(n.page)||!integer(n.pages)||!Number.isSafeInteger(n.total)||n.total<0||n.total>8192||
+          !integer(n.page)||!integer(n.pages)||!Number.isSafeInteger(n.total)||n.total<0||
           n.pages!==Math.max(1,Math.ceil(n.total/50))||n.page>n.pages||!text(n.query,128)||
           !(doc?['date','number']:['code','description']).includes(n.order)||
           !(n.page===1?n.previous===null:cursor(n.previous))||

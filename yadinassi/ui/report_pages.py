@@ -12,10 +12,7 @@ class ReportPageError(ValueError):
     pass
 
 
-MAX_ROWS = 1000
-MAX_CELLS = 25000
 MAX_HEADER_BYTES = 16384
-MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 MAX_PAGE_BYTES = 65536
 PAGE_ROWS = 50
 
@@ -57,22 +54,16 @@ class ReportPages:
         if (type(projection) is not dict or type(projection.get('columns')) is not list
                 or not 1 <= len(projection['columns']) <= 32
                 or type(projection.get('rows')) is not list
-                or len(projection['rows']) > MAX_ROWS
-                or len(projection['rows']) * len(projection['columns']) > MAX_CELLS
                 or 'page' in projection):
             raise ReportPageError('invalid_projection')
         header = _encode({k: v for k, v in projection.items() if k != 'rows'})
         if len(header) > MAX_HEADER_BYTES:
             raise ReportPageError('unsupported')
         rows = []
-        size = len(header)
         for row in projection['rows']:
             if type(row) is not list or len(row) != len(projection['columns']):
                 raise ReportPageError('invalid_projection')
             raw = _encode(row)
-            size += len(raw)
-            if size > MAX_SNAPSHOT_BYTES:
-                raise ReportPageError('unsupported')
             rows.append(raw)
         # Reserve a conservative fixed budget for opaque cursor metadata. A row
         # is never split or truncated; an oversized row refuses the whole result.

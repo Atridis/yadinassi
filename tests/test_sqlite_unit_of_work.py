@@ -217,16 +217,6 @@ class UnitOfWorkTests(unittest.TestCase):
         with closing(self.backend.begin_register_read()) as view:
             self.assertIsNone(view.read_record(updates[2].draft.key))
 
-    def test_operation_budget_is_global(self):
-        with self.backend.begin_unit_of_work(uuid4()) as tx,patch('yadinassi.db.sqlite.sqlite_transactions.MAX_OPERATIONS',1):
-            tx.stage(self.trio()[0])
-            with self.assertRaisesRegex(BackendError,'unsupported'):tx.stage(self.trio()[1])
-
-    def test_payload_budget_is_global(self):
-        with self.backend.begin_unit_of_work(uuid4()) as tx,patch('yadinassi.db.sqlite.sqlite_transactions.MAX_BYTES',1):
-            with self.assertRaisesRegex(BackendError,'unsupported'):tx.stage(self.trio()[0])
-            self.assertEqual(tx.requests,())
-
     def test_stage_and_commit_do_not_write_receipts(self):
         requests=self.trio();trace=[]
         with self.backend.begin_unit_of_work(uuid4()) as tx:

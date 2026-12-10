@@ -150,6 +150,26 @@ class CountPushdownTests(unittest.TestCase):
         self.assertEqual(len(rows), 10201)
         self.assertIn(('n00101', 'n00101'), rows)
 
+    def test_unequal_join_can_consider_more_than_one_million_pairs(self):
+        table = self.table()
+        self.sql(f"""WITH RECURSIVE n(i) AS (VALUES(4) UNION ALL SELECT i+1 FROM n WHERE i<1001)
+             INSERT INTO {table}
+             SELECT printf('00000000-0000-4000-8000-%012x', i), 1, printf('n%05d', i),
+                    'item', 0, 'text', 0, 1, '20240229000000', NULL FROM n""")
+        result = self.query('SELECT COUNT(*) AS N FROM Catalog.Products AS A '
+                            'JOIN Catalog.Products AS B ON A.Amount<B.Amount')._rows
+        self.assertEqual(result, ((Decimal(2997),),))
+
+    def test_row_dependent_in_can_check_more_than_one_million_members(self):
+        table = self.table()
+        self.sql(f"""WITH RECURSIVE n(i) AS (VALUES(4) UNION ALL SELECT i+1 FROM n WHERE i<4000)
+             INSERT INTO {table}
+             SELECT printf('00000000-0000-4000-8000-%012x', i), 1, printf('n%05d', i),
+                    'item', 0, 'text', 0, 1, '20240229000000', NULL FROM n""")
+        choices = ','.join(f'Amount + {i}' for i in range(1,257))
+        result = self.query(f'SELECT COUNT(*) AS N FROM Catalog.Products WHERE Amount IN ({choices})')._rows
+        self.assertEqual(result, ((Decimal(0),),))
+
     def test_out_of_shape_declines_and_capability_optional(self):
         for suffix in (' WHERE Active=TRUE',' GROUP BY Active',' ORDER BY COUNT(DISTINCT Ref)'):
             with patch.object(_View,'aggregate_catalog',side_effect=AssertionError('unexpected pushdown')):

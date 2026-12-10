@@ -34,6 +34,22 @@ class ConfigurationRecordPagesTests(unittest.TestCase):
         denied=self.broker.exchange({'operation':'create','session':'','payload':{'entry':first['entry'],
             'parameters':{},'record':first['rows'][0]['key']}})
         self.assertEqual(denied,{'error':'invalid_record'})
+    def test_list_above_old_limit_can_filter_and_open_last_record(self):
+        self.seed(8192)
+        first=self.listing()
+        self.assertEqual(first['navigation']['total'],8193)
+        self.assertEqual(first['navigation']['pages'],164)
+        self.assertEqual(len(first['rows']),50)
+        entry=first['entry'];nav=first['navigation']
+        selected=self.rpc('catalogFilter',entry=entry,snapshot=nav['snapshot'],
+                          query='X8191',order='code')['state']['catalog']
+        self.assertEqual([row['code'] for row in selected['rows']],['X8191'])
+        sid=self.open('Catalog.Warehouses.Form.Card',record=selected['rows'][0]['key'],request='large-list')
+        self.assertEqual(self.broker.objects[sid].object.get_member('Code'),'X8191')
+        answer=self.broker.exchange({'operation':'catalogPage','session':'','payload':{'entry':entry,
+            'snapshot':nav['snapshot'],'cursor':nav['next']}})
+        self.assertEqual(answer,{'error':'catalog_unavailable'})
+
     def test_saved_second_page_refresh_preserves_other_draft(self):
         self.seed(60);second=self.next_page(self.listing());record=second['rows'][0]['key']
         sid=self.open('Catalog.Warehouses.Form.Card',record=record,request='edit-page2')

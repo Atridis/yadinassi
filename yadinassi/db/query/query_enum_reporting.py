@@ -180,7 +180,7 @@ class _EnumReportScope:
             with read_snapshot(self.catalogs._metadata._root, view):
                 # Covers zero rows and scalar-only projections after binding.
                 self.require_current()
-                result = plan.execute(view=view, budget=[0, 0, 0, 0])
+                result = plan.execute(view=view, budget=[0, 0])
                 self.require_current()
                 return result
         finally:

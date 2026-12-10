@@ -33,8 +33,8 @@ test('reports authority and names cannot change after handshake',()=>{
   const absent=state();delete absent.reports;delete absent.report;assert.throws(()=>validateReports(absent,prior));
   const incomplete=state();delete incomplete.report;assert.throws(()=>validateReports(incomplete,null));
 });
-test('report result rejects wrong view shape types and unbounded rows',()=>{
-  for(const edit of [r=>r.view='Movements',r=>r.rows[0].pop(),r=>r.rows[0][1]={type:'Number',value:'1.0e2'},r=>r.columns[1].type='RuntimeObject',r=>r.rows=Array(1001).fill(r.rows[0])]){
+test('report result rejects wrong view and typed shape',()=>{
+  for(const edit of [r=>r.view='Movements',r=>r.rows[0].pop(),r=>r.rows[0][1]={type:'Number',value:'1.0e2'},r=>r.columns[1].type='RuntimeObject']){
     const s=state({report:report()});edit(s.report);assert.throws(()=>validateReports(s,null));
   }
 });

@@ -23,8 +23,6 @@ from yadinassi.temporal.dates import BSLDate
 from yadinassi.types.values import NULL
 from . import query_dereference as deref
 
-MAX_JOIN_PAIRS = 1000000
-MAX_MEMBERSHIP_WORK = 1000000
 
 
 @dataclass(frozen=True)
@@ -822,8 +820,6 @@ class _Plan:
             left = self.value(node.field, row, group)
             cached = self._membership_sets.get(id(node))
             if cached is not None:
-                self._budget[2] += 1
-                if self._budget[2] > MAX_MEMBERSHIP_WORK: raise ValueError('Query membership work limit exceeded')
                 keys, null, nonempty = cached
                 if not nonempty: return False
                 if left is NULL: return None
@@ -831,8 +827,6 @@ class _Plan:
                 return False if node.enum_membership else None if null else False
             unknown = False
             for expression in node.values:
-                self._budget[2] += 1
-                if self._budget[2] > MAX_MEMBERSHIP_WORK: raise ValueError('Query membership work limit exceeded')
                 result = _compare(left, self.value(expression, row, group), 'eq')
                 if result is True: return True
                 unknown |= result is None
@@ -995,8 +989,6 @@ class _Plan:
             candidates = lookup.get(_key(self.value(pair[0], left)), ()) if pair else enumerate(right)
             found = False
             for position, item in candidates:
-                self._budget[3] += 1
-                if self._budget[3] > MAX_JOIN_PAIRS: raise ValueError('Query join work limit exceeded')
                 row = left + (item,)
                 if self.test(condition, row) is True:
                     result.append(row); found = True; matched.add(position)
@@ -1020,8 +1012,6 @@ class _Plan:
                 owner = True
         try:
             if budget is None: budget = [0, 0]
-            while len(budget) < 4: budget.append(0)
-            self._budget = budget
             from contextlib import nullcontext
             from yadinassi.configuration.demos.inventory_enum_runtime import read_snapshot
             owns_witness = self.enum_scope is not None and view is self.enum_scope._view

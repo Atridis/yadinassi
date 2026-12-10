@@ -143,7 +143,7 @@ class RecorderJournalTests(RecorderStorageTests):
                 tx.stage(TransactionRequest('recorder_replace',self.request()))
                 raise RuntimeError('handler cancelled')
         self.assertEqual(tx.requests,());self.assertEqual(tx._results,())
-        self.assertEqual(tx._bytes,0);self.assertEqual(tx._identities,frozenset())
+        self.assertEqual(tx._identities,frozenset())
         self.assertEqual(self.port.read(self.reg,self.key).rows,())
         tx.stage(TransactionRequest('recorder_replace',self.request()));self.assertEqual(len(tx.commit()),1)
     def test_commit_inside_operation_group_is_forbidden(self):

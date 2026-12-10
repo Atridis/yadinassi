@@ -24,12 +24,6 @@ from .inventory_host_operations import canonical
 from yadinassi.db.metadata.enum_storage_values import EnumKey
 from yadinassi.db.document.document_backend import DocumentKey
 
-MAX_INPUT_ROWS = 10000
-MAX_INPUT_CELLS = 100000
-MAX_TEXT = 1000000
-MAX_ROWS = 1000
-MAX_CELLS = 25000
-MAX_LABELS = 2000
 MAX_LABEL_LENGTH = 1152
 UNAVAILABLE = '[Unavailable record]'
 MAX_CHOICES = 32
@@ -161,16 +155,9 @@ def _columns(schema, view, periodicity=None):
 
 
 def _source_rows(port, schema):
-    """Charge all occurrences before period or catalog-dimension exclusion."""
-    count = cells = text = 0
+    """Check active occurrences before period or dimension exclusion."""
     for recorder, partition in port.scan(schema.identity):
         for row in partition.rows:
-            count += 1
-            values = row.dimensions + row.resources + row.attributes
-            cells += len(values) + 5
-            text += sum(len(value) for value in values if type(value) is str)
-            if count > MAX_INPUT_ROWS or cells > MAX_INPUT_CELLS or text > MAX_TEXT:
-                raise BackendError('unsupported')
             if row.active is not True:
                 raise BackendError('unsupported')
             yield recorder, row
@@ -184,8 +171,6 @@ def _rows(port, schema, view, boundaries):
         if view == 'Movements':
             rows.append((row.period, recorder, Decimal(row.line_number), row.direction,
                          row.active, *values))
-            if len(rows) > MAX_ROWS:
-                raise BackendError('unsupported')
             continue
         if view == 'Balance':
             if row.period >= boundaries[0]:
@@ -220,8 +205,6 @@ def _rows(port, schema, view, boundaries):
                     except (TypeError, ValueError):
                         raise BackendError('unsupported') from None
             rows.append(dims + tuple(v for vector in totals for v in vector))
-            if len(rows) > MAX_ROWS:
-                raise BackendError('unsupported')
     return tuple(rows)
 
 
@@ -282,14 +265,12 @@ def _statement_rows(port, schema, boundaries, periodicity, filters):
         reducer.add(row.dimensions, tuple(_dimension(v) for v in row.dimensions), row)
     rows = []
     try:
-        for dims, period, totals in reducer.rows(MAX_ROWS):
+        for dims, period, totals in reducer.rows():
             vectors = tuple(totals[name] for name in ('openingbalance','receipt','expense','closingbalance'))
             for vector in vectors:
                 for field, value in zip(schema.resources, vector):
                     _check_number(value, (38, field.qualifiers[1], 'Any'))
             row = dims + (() if period is None else (period,)) + tuple(v for vector in vectors for v in vector)
-            if (len(rows) + 1) * len(row) > MAX_CELLS:
-                raise BackendError('unsupported')
             rows.append(row)
     except (ValueError, TypeError):
         raise BackendError('unsupported') from None
@@ -303,20 +284,16 @@ def _labels(owner, configuration, rows, known=()):
     from yadinassi.db.sqlite.sqlite_documents import DocumentView
     known = dict(known)
     keys = set(known)
-    if len(keys) > MAX_LABELS:
-        raise BackendError('unsupported')
     for row in rows:
         for value in row:
             if type(value) in (CatalogKey, DocumentKey):
                 keys.add(value)
-                if len(keys) > MAX_LABELS:
-                    raise BackendError('unsupported')
     def order(key):
         return ((0, key.catalog_id.int, key.record_id.int) if type(key) is CatalogKey
                 else (1, key.document_id.int, key.record_id.int))
     documents = DocumentView(owner)  # Borrows the existing lease; never closes it.
     names = {s.identity: s.name for s in configuration.documents}
-    labels, size = [], 0
+    labels = []
     for key in sorted(keys, key=order):
         if key in known:
             label = known[key]
@@ -330,9 +307,6 @@ def _labels(owner, configuration, rows, known=()):
             else:
                 label = names[key.document_id] + ' ' + card.values[0] + ' (' + card.values[1].isoformat(sep=' ') + ')'
         if len(label) > MAX_LABEL_LENGTH:
-            raise BackendError('unsupported')
-        size += len(label)
-        if size > MAX_TEXT:
             raise BackendError('unsupported')
         labels.append((key, label))
     return tuple(labels)
@@ -610,12 +584,7 @@ class InventoryReports:
                     else _rows(port, schema, grant.view, boundaries))
             if type(current) in (InventoryEnumApplicationConfiguration, MainDemoConfiguration):
                 rows = _enum_text(rows, current, self._backend._enum_domain)
-            if len(rows) * len(columns) > MAX_CELLS:
-                raise BackendError('unsupported')
             labels = _labels(owner, self._configuration, rows, known)
-            if (sum(len(v) for row in rows for v in row if type(v) is str)
-                    + sum(len(label) for _, label in labels) > MAX_TEXT):
-                raise BackendError('unsupported')
             result = InventoryReportResult(*self._binding, current.source_digest,
                 grant.name, grant.register_id, grant.register, grant.view, boundaries, columns, rows, labels,
                 periodicity, filters)

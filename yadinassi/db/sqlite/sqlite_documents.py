@@ -1019,7 +1019,7 @@ class DocumentView:
         if self._outcome is not None: raise BackendError('unsupported')
         return self._write_admitted(draft, expected, self._intent(draft,expected))
 
-    def _write_admitted(self, draft, expected, admitted, *, max_intent=None, protected=False):
+    def _write_admitted(self, draft, expected, admitted, *, protected=False):
         # Raw writes own their savepoint. A unit of work already covers
         # the entire stage, including outcome creation, in its savepoint.
         schema,intent,(intent_size,envelope) = admitted
@@ -1051,7 +1051,6 @@ class DocumentView:
                 merged = dict(stored[6]); merged.update(sections)
                 intent_size = envelope+len(dump(sorted(merged.items())))
                 if intent_size > _MAX_ROW: raise BackendError('invalid_input')
-                if max_intent is not None and intent_size > max_intent: raise BackendError('unsupported')
             elif len(dump(values))+len(dump(sections if sections is not None else
                                                stored[6] if stored is not None else [])) > _MAX_ROW:
                 raise BackendError('invalid_input')

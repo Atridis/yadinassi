@@ -101,7 +101,7 @@ def validate_page(value, rows):
     _keys(value, 'snapshot cursor previous next offset total')
     if (type(value['snapshot']) is not str or re.fullmatch(r'report-[A-Za-z0-9_-]{32}-[1-9][0-9]{0,15}', value['snapshot']) is None
             or type(value['offset']) is not int or type(value['total']) is not int
-            or not 0 <= value['offset'] <= value['total'] <= 1000
+            or not 0 <= value['offset'] <= value['total'] < 2**53
             or not 0 <= len(rows) <= 50 or value['offset'] + len(rows) > value['total']
             or value['total'] > 0 and not rows
             or (value['previous'] is None) != (value['offset'] == 0)
@@ -125,8 +125,7 @@ def validate_projection(result, configuration, request, *, paged=True):
           + (' page' if statement and paged else ''))
     if (result['view'] != grant.view or any(result[k] != request[k] for k in request)
             or type(result['columns']) is not list or not 1 <= len(result['columns']) <= 32
-            or type(result['rows']) is not list or len(result['rows']) > 1000
-            or len(result['rows']) * len(result['columns']) > 25000):
+            or type(result['rows']) is not list):
         raise ValueError('invalid report projection')
     if statement:
         if result['periodicity'] not in grant.periodicities or not _ticket(result['setup'], 'setup'):

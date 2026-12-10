@@ -73,25 +73,40 @@ class InnerPredicatePushdownTests(unittest.TestCase):
             self.execute('SELECT P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
                 'JOIN Catalog.Products AS Q ON P.Amount/0=Q.Amount WHERE P.Code="absent"')
 
+    def joined_candidates(self, text):
+        original=_Plan.test
+        count=depth=0
+        def test(plan,node,row,group=None):
+            nonlocal count,depth
+            if depth==0 and node is not None and len(row)==2: count+=1
+            depth+=1
+            try: return original(plan,node,row,group)
+            finally: depth-=1
+        with patch.object(_Plan,'test',test):
+            rows=self.execute(text)
+        return rows,count
+
     def test_neutral_on_terms_keep_hash_join_for_every_join_kind(self):
         for kind in ('INNER', 'LEFT', 'RIGHT', 'FULL'):
             with self.subTest(kind=kind):
                 source = ('SELECT P.Code AS A, Q.Code AS B FROM Catalog.Products AS P '
                           f'{kind} JOIN Catalog.Products AS Q ON ')
                 baseline = self.execute(source+'P.Code=Q.Code AND Q.Amount>=20 ORDER BY A,B')
-                with patch('yadinassi.db.query.relational_queries.MAX_JOIN_PAIRS', 3):
-                    self.assertEqual(self.execute(source+
-                        'NOT (1=1) OR (P.Code=Q.Code AND (NULL IS NULL AND Q.Amount>=20)) '
-                        'ORDER BY A,B'), baseline)
+                result,count = self.joined_candidates(source+
+                    'NOT (1=1) OR (P.Code=Q.Code AND (NULL IS NULL AND Q.Amount>=20)) ORDER BY A,B')
+                self.assertEqual(result,baseline)
+                self.assertEqual(count,3)
 
-    def test_repeated_total_join_terms_keep_linear_candidate_budget(self):
+    def test_repeated_total_join_terms_keep_linear_candidates(self):
         source = ('SELECT P.Code AS A, Q.Code AS B FROM Catalog.Products AS P '
                   '{kind} JOIN Catalog.Products AS Q ON {condition} ORDER BY A,B')
         for kind in ('INNER', 'LEFT', 'RIGHT', 'FULL'):
-            with self.subTest(kind=kind), patch('yadinassi.db.query.relational_queries.MAX_JOIN_PAIRS', 3):
+            with self.subTest(kind=kind):
                 plain = self.execute(source.format(kind=kind, condition='P.Code=Q.Code'))
-                self.assertEqual(self.execute(source.format(kind=kind,
-                    condition='P.Code=Q.Code OR (Q.Код=P.Код OR P.Code=Q.Code)')), plain)
+                result,count = self.joined_candidates(source.format(kind=kind,
+                    condition='P.Code=Q.Code OR (Q.Код=P.Код OR P.Code=Q.Code)'))
+                self.assertEqual(result,plain)
+                self.assertEqual(count,3)
 
     def test_normalized_join_preserves_unknown_and_reached_errors(self):
         from yadinassi.types.values import NULL

@@ -153,7 +153,7 @@ class InformationRegisterTests(unittest.TestCase):
         self.execute('S.Clear();X=S.Add();X.Item="C";X.Region="South";X=S.Add();X.Item="A";X.Region="North";')
         with self.assertRaises(BSLRuntimeError):self.execute('S.Write(False);')
         self.assertEqual(len(self.sql(f'SELECT * FROM {self.table}')),2)
-    def test_writer_checks_register_capacity_once_before_and_after_mutation(self):
+    def test_writer_checks_register_integrity_once_before_and_after_mutation(self):
         self.seed()
         backend=self.context.backend; connect=backend._connect
         def capture(write):
@@ -167,7 +167,7 @@ class InformationRegisterTests(unittest.TestCase):
             scans=[sql for sql in statements if f'FROM "{self.table}"' in sql
                    and ('COUNT(*)' in sql or "typeof(revision)" in sql)]
             self.assertEqual(len(scans),2,scans)
-            self.assertTrue(all('COUNT(*)' not in sql and 'typeof(revision)' in sql for sql in scans),scans)
+            self.assertTrue(all('COUNT(*)' not in sql and 'SUM(' not in sql and 'typeof(revision)' in sql for sql in scans),scans)
             mutation=next(i for i,sql in enumerate(statements)
                           if sql.startswith((f'UPDATE "{self.table}"',f'DELETE FROM "{self.table}"')))
             self.assertLess(statements.index(scans[0]),mutation)
@@ -179,35 +179,54 @@ class InformationRegisterTests(unittest.TestCase):
         capture('S.Write();')
         self.assertEqual(self.execute('S.Read();Message(S[0].Price);'),['44'])
 
-    def test_register_set_over_capacity_rolls_back_sequence_and_edit_buffer(self):
+    def test_register_set_post_write_storage_failure_rolls_back_sequence_and_buffer(self):
         from yadinassi.db.sqlite.sqlite_register_layout import RegisterLayout
         self.seed()
-        for i in range(6):
-            self.execute(f'R.Clear();R.Item="existing-{i}";R.Region="North";R.Write();')
         self.execute('S=InformationRegisters.Prices.CreateRecordSet();'
                      'S.Filter.Region.Set("South");X=S.Add();X.Item="new";X.Price=44;')
         layout=RegisterLayout(self.schema)
-        size=self.sql(f'SELECT SUM({layout.bytes}+64) FROM {layout.table}')[0][0]
         before=self.sql(f'SELECT {layout.columns} FROM {layout.table} ORDER BY {layout.key_order}')
         sequence=self.sql('SELECT next_value FROM information_register_sequence')
-        preflight=RegisterView._preflight; checks=[]
+        preflight=RegisterView._preflight
+        checks=[]
         def check(view,schema):
-            try: count=preflight(view,schema)
-            except BackendError as error:
-                checks.append(error.code)
-                raise
-            checks.append(count)
-            return count
-        with patch('yadinassi.db.sqlite.sqlite_registers.MAX_TOTAL',size), \
-                patch.object(RegisterView,'_preflight',check),self.assertRaises(BSLRuntimeError):
+            preflight(view,schema)
+            checks.append(schema.identity)
+            if len(checks)==2:
+                raise BackendError('integrity')
+        with patch.object(RegisterView,'_preflight',check),self.assertRaises(BSLRuntimeError):
             self.execute('S.Write();')
-        self.assertEqual(checks,[None,'unsupported'])
+        self.assertEqual(checks,[self.schema.identity]*2)
         self.assertEqual(self.sql(f'SELECT {layout.columns} FROM {layout.table} ORDER BY {layout.key_order}'),before)
         self.assertEqual(self.sql('SELECT next_value FROM information_register_sequence'),sequence)
         self.assertIsNone(self.context.backend._active)
         self.assertEqual(self.execute('Message(S.Count());Message(X.Price);'),['1','44'])
         self.execute('S.Write();')
         self.assertEqual(len(self.sql(f'SELECT * FROM {self.table}')),len(before)+1)
+
+    def test_large_register_set_public_write_read_and_selection(self):
+        from yadinassi.db.sqlite.sqlite_migration_plan import prepare, apply
+        self.vm.close()
+        self.context.close()
+        apply(self.path,prepare(self.path,maintenance=True),maintenance=True)
+        self.context=SQLiteDBContext(self.path)
+        self.vm=Interpreter(database_context=self.context,output=self.lines.append)
+        self.execute('S=InformationRegisters.Prices.CreateRecordSet(); S.Filter.Region.Set("North");'
+                     'For I=1 To 10000 Do X=S.Add(); X.Item=String(I); X.Price=I; EndDo; S.Write(False);')
+        self.assertEqual(self.execute('S.Clear(); X=S.Add(); X.Item="zz-end"; X.Price=20; '
+                                      'S.Write(False); S.Read(); Message(S.Count()=10001);'),['Да'])
+        self.assertEqual(len(self.sql(f'SELECT * FROM {self.table}')),10001)
+        self.assertEqual(self.execute('T=InformationRegisters.Prices.Select(); N=0; '
+                                      'While T.Next() Do N=N+1; EndDo; Message(N=10001);'),['Да'])
+        self.assertEqual(self.execute('S.Clear(); X=S.Add(); X.Item="zz-end2"; X.Price=21; '
+                                      'BeginTransaction(); S.Write(False); CommitTransaction(); '
+                                      'S.Read(); Message(S.Count()=10002);'),['Да'])
+        self.assertEqual(len(self.sql(f'SELECT * FROM {self.table}')),10002)
+        self.vm.close()
+        self.context.close()
+        with closing(SQLiteDBContext(self.path)) as context, closing(Interpreter(database_context=context)) as vm:
+            self.assertEqual(vm.execute('R=InformationRegisters.Prices.CreateRecordManager(); '
+                                        'R.Item="zz-end2"; R.Region="North"; R.Read(); R.Price'),Decimal(21))
 
     def test_point_and_record_set_refuse_corrupt_unrelated_revision_before_write(self):
         self.seed()

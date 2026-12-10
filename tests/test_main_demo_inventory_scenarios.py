@@ -57,7 +57,7 @@ class MainDemoInventoryScenarios(unittest.TestCase):
         self.assertEqual(self.vm.variables['d'].get_member('Lines').count(), 0)
         self.assertTrue(self.vm.variables['d'].get_member('Posted'))
 
-    def test_clean_document_write_charges_full_intent_before_mutation(self):
+    def test_partial_document_write_validates_full_storage_payload(self):
         from contextlib import closing
         from uuid import uuid4
         from yadinassi.db.catalog.catalog_backend import BackendError
@@ -76,17 +76,13 @@ class MainDemoInventoryScenarios(unittest.TestCase):
             full_size = view._intent(full, expected)[2][0]
             self.assertLess(view._intent(partial, expected)[2][0], full_size)
             request = TransactionRequest('document_update', partial, expected)
-            with patch('yadinassi.db.sqlite.sqlite_transactions.MAX_BYTES', full_size-1):
-                with self.assertRaisesRegex(BackendError, 'unsupported'):
-                    unit.stage(request)
             with patch('yadinassi.db.sqlite.sqlite_documents._MAX_ROW', full_size-1):
                 with self.assertRaisesRegex(BackendError, 'invalid_input'):
                     unit.stage(request)
             self.assertEqual(unit.read_document(document._key).number, 'r1')
             self.assertEqual(unit.requests, ())
-            with patch('yadinassi.db.sqlite.sqlite_transactions.MAX_BYTES', full_size):
-                unit.stage(request)
-            self.assertEqual(unit._bytes, full_size)
+            unit.stage(request)
+            self.assertEqual(unit.requests, (request,))
             self.assertEqual(unit.read_document(document._key).number, 'r2')
             unit.rollback()
 

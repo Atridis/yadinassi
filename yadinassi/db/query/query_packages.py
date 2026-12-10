@@ -259,7 +259,7 @@ def execute_package(statements, catalogs, parameters, manager=None, documents=No
                 if shared_snapshot: pin_query_snapshot(view)
             validate_view(bindings, view)
         result = BSLArray()
-        budget = [0, 0, 0, 0] if _enum_scope is not None else [0, 0]
+        budget = [0, 0]
         condition_budget = [0, 0]
         result_cells = result_text = 0
         for statement in statements:

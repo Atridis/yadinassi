@@ -160,19 +160,38 @@ class SQLiteHierarchyTests(unittest.TestCase):
         self.assertIsNone(self.read(root.key).parent)
         self.assertEqual(self.read(root.key).revision,r)
 
-    def test_depth_limit_includes_moved_descendants(self):
+    def test_deep_chain_can_move_but_not_cycle(self):
         chain=[];parent=None
-        tx=self.backend.begin_write(uuid4())
-        try:
-            for unused in range(32):
-                d=self.draft(folder=True,parent=parent);tx.create(d);chain.append(d);parent=d.key
-            with self.assertRaisesRegex(BackendError,'invalid_input'):tx.create(self.draft(parent=parent))
+        with closing(self.backend.begin_write(uuid4())) as tx:
+            for unused in range(80):
+                draft=self.draft(folder=True,parent=parent)
+                tx.create(draft);chain.append(draft);parent=draft.key
             tx.commit()
-        finally:tx.close()
         extra=self.draft(folder=True);self.save(extra)
         card=self.read(chain[0].key)
-        with self.assertRaisesRegex(BackendError,'invalid_input'):self.save(replace(chain[0],parent=extra.key),card.revision)
-        self.assertIsNone(self.read(chain[0].key).parent)
+        rev=self.save(replace(chain[0],parent=extra.key),card.revision).revision
+        self.assertEqual(self.read(chain[0].key).parent,extra.key)
+        with self.assertRaisesRegex(BackendError,'invalid_input'):
+            self.save(replace(chain[0],parent=chain[-1].key),rev)
+        self.assertEqual(self.read(chain[-1].key).parent,chain[-2].key)
+
+    def test_large_hierarchy_reopens_reads_and_accepts_new_child(self):
+        root=self.draft(folder=True,code='root');self.save(root)
+        catalog=str(self.schema.identity)
+        root_id=str(root.key.record_id)
+        table=self.backend._layout.table_name(self.schema.identity)
+        ids=[str(uuid4()) for _ in range(10000)]
+        with closing(self.backend._connect()) as db, db:
+            db.executemany(f'INSERT INTO "{table}"(record_id,revision,code,description,deletion_mark) '
+                           "VALUES(?,1,?,'item',0)",((key,str(i)) for i,key in enumerate(ids)))
+            db.executemany('INSERT INTO catalog_hierarchy(catalog_id,record_id,parent_id,is_folder) '
+                           'VALUES(?,?,?,0)',((catalog,key,root_id) for key in ids))
+        self.backend.close();self.backend=SQLiteCatalogBackend(self.path)
+        leaf=CatalogKey(self.backend.database_id,self.schema.identity,UUID(ids[-1]))
+        self.assertEqual(self.read(leaf).parent,root.key)
+        child=self.draft(parent=root.key,code='new');self.save(child)
+        self.assertEqual(self.read(child.key).parent,root.key)
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM catalog_hierarchy'),[(10002,)])
 
     def test_multiple_operations_in_one_view_see_current_graph(self):
         a=self.draft(folder=True);b=self.draft(parent=a.key)
