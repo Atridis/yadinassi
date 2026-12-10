@@ -115,12 +115,11 @@ class PeriodStatementRuntimeTests(unittest.TestCase):
             self.assertEqual(self.report(vm,'AmountClosingBalance,QuantityClosingBalance')._rows,
                              ((Decimal('1246.89'),Decimal('1.249')),))
 
-    def test_period_row_limit_is_charged_before_top_and_projection(self):
+    def test_count_includes_both_period_boundaries_from_one_movement(self):
         vm, _ = self.make()
         self.seed(vm,[('A',1,7,7,False,-1)])
-        with patch.object(syntax,'MAX_ROWS',1):
-            with self.assertRaisesRegex(ValueError,'period result row limit'):
-                self.report(vm,'COUNT(*) AS N',periodicity='Day')
+        self.assertEqual(self.report(vm,'COUNT(*) AS N',periodicity='Day')._rows,
+                         ((Decimal(2),),))
 
     def test_period_cells_are_charged_before_materialization(self):
         vm, _ = self.make()

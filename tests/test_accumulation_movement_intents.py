@@ -178,10 +178,8 @@ class AccumulationIntentTests(unittest.TestCase):
             with self.subTest(request=request), self.assertRaises(BackendError):
                 self.check(request)
 
-    def test_row_and_field_budgets_are_checked(self):
+    def test_field_budget_is_checked(self):
         from unittest.mock import patch
-        with patch('yadinassi.db.registers.accumulation_movements.MAX_MOVEMENT_ROWS', 0), self.assertRaises(BackendError):
-            self.check()
         with patch('yadinassi.db.registers.accumulation_movements.MAX_FIELDS', 1), self.assertRaises(BackendError):
             validate_schema(self.schema)
 

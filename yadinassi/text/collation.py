@@ -5,6 +5,7 @@ equal collation keys without being identical strings. No per-string cache is
 retained; the single lazily loaded, read-only table is shared by all callers.
 """
 
+from collections import deque
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
@@ -16,8 +17,6 @@ import pyuca
 
 TABLE_NAME = "allkeys-10.0.0.txt"
 TABLE_SHA256 = "d4c477aaeb59e026f34688ffb48096c7505aa48ce044757977ace647d0429a17"
-MAX_STRING_LENGTH = 4096
-MAX_NORMALIZED_LENGTH = 16384
 
 
 @lru_cache(maxsize=1)
@@ -31,15 +30,44 @@ def _collator() -> Collator_10_0_0:
         raise ValueError("Недоступна таблица сравнения строк UCA 10.0.0") from error
 
 
+def normalized_sort_key(collator, normalized: str) -> tuple[int, ...]:
+    """Read the pinned trie by cursor without copying each remaining suffix."""
+    pending = deque(map(ord, normalized))
+    root = collator.table.root
+    elements = []
+    while pending:
+        node = match = root
+        end, selected = 0, None
+        for length, point in enumerate(pending, 1):
+            if node.children is None or (node := node.children.get(point)) is None:
+                break
+            if node.value:
+                end, selected, match = length, node.value, node
+        for _ in range(end):
+            pending.popleft()
+
+        # A combining mark can extend the match across earlier marks of
+        # distinct classes. Discard only the mark that joins the contraction.
+        previous = 0
+        if match.children:
+            for index, point in enumerate(pending):
+                current = unicodedata.combining(chr(point))
+                if not current or current == previous:
+                    break
+                previous = current
+                descendant = match.children.get(point)
+                if descendant is not None and descendant.value:
+                    del pending[index]
+                    selected = descendant.value
+                    break
+        if selected is None:
+            selected = collator.implicit_weight(pending.popleft())
+        elements.extend(selected)
+    return collator.sort_key_from_collation_elements(elements)
+
+
 def string_key(value: str) -> tuple[int, ...]:
-    # pyuca's prefix lookup copies suffixes. Bound work before normalization
-    # and again before the quadratic collation pass, rather than caching input.
-    if len(value) > MAX_STRING_LENGTH:
-        raise ValueError("Сравнение строк: превышен ресурсный предел 4096 символов")
-    normalized = unicodedata.normalize("NFD", value)
-    if len(normalized) > MAX_NORMALIZED_LENGTH:
-        raise ValueError("Сравнение строк: превышен ресурсный предел нормализации")
-    return _collator().sort_key(normalized)
+    return normalized_sort_key(_collator(), unicodedata.normalize("NFD", value))
 
 
 # Definition-time pure kernel identity for the direct relational adapter.
@@ -51,7 +79,7 @@ def caseless_string_key(value: str) -> tuple[int, ...]:
 
     Tertiary weights distinguish case (and other variants). Keep secondary
     weights: sharp-s/SS and dotted-I/i are unequal in the owner's native probes.
-    Reuse the pinned table, NFD and both resource limits without case expansion.
+    Reuse the pinned table and NFD without case expansion.
     """
     key = string_key(value)
     second_separator = key.index(0, key.index(0) + 1)

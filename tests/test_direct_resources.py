@@ -51,6 +51,18 @@ class NakedResourcesTests(unittest.TestCase):
     def test_dimension_limit(self):
         self.compare((D(1),)*64,cap=127)
         self.compare((D(1),)*65,cap=129)
+    def test_local_bsl_array_constructor_has_no_fixed_dimension_ceiling(self):
+        vm=Interpreter()
+        self.addCleanup(vm.close)
+        plan=vm.prepare('A=New Array('+','.join(['1']*320)+');')
+        vm.execute_prepared(plan)
+        node=vm.variables['a']
+        for _ in range(320):
+            self.assertIs(type(node),PlainArray)
+            self.assertEqual(len(node),1)
+            node=list.__getitem__(node,0)
+        self.assertIsNone(node)
+
     def test_bad_values_match(self):
         for dimensions in ((D(-1),),(D('0.5'),),(True,),(D('NaN'),),(D('Infinity'),),(D(0),D(2)),(D(1),D(-2))):self.compare(dimensions)
     def test_huge_exponent_rejected_before_int(self):

@@ -13,12 +13,12 @@ import unicodedata
 
 from pyuca.collator import Collator_6_3_0
 
+from yadinassi.text.collation import normalized_sort_key
+
 TABLE_NAME = 'allkeys-6.0.0.txt'
 TABLE_VERSION = '6.0.0'
 TABLE_SHA256 = 'b6e440cff4c0b71215bb8a12dd64d56c95b5c973097377697a388ba7289b085d'
 TABLE_SIZE = 1_655_669
-MAX_STRING_LENGTH = 4096
-MAX_NORMALIZED_LENGTH = 16384
 
 
 class _DUCET60(Collator_6_3_0):
@@ -41,14 +41,7 @@ def _collator():
 
 
 def caseless_string_key(value):
-    """No user-string cache; bound both input and normalized collation work."""
-    if len(value) > MAX_STRING_LENGTH:
-        raise ValueError('Сортировка: превышен предел длины строки Yadinassi')
-    normalized = unicodedata.normalize('NFD', value)
-    if len(normalized) > MAX_NORMALIZED_LENGTH:
-        raise ValueError('Сортировка: превышен предел нормализации Yadinassi')
-    # Already normalized and checked; avoid a second normalization pass.
-    collator = _collator()
-    key = collator.sort_key_from_collation_elements(collator.collation_elements(normalized))
+    """Build collation weights with no user-string cache."""
+    key = normalized_sort_key(_collator(), unicodedata.normalize('NFD', value))
     second_separator = key.index(0, key.index(0) + 1)
     return key[:second_separator]

@@ -3,7 +3,6 @@ from decimal import Decimal
 from yadinassi.types.values import BSLObject,HostFunction
 from yadinassi.db.metadata.source_constant_store import _encode
 from yadinassi.db.tabular_row_positions import pop_row
-from .source_document_section_store import _MAX_ROWS,_MAX_DOCUMENT_BYTES
 
 _METHODS={'add':'add','добавить':'add','get':'get','получить':'get','count':'count','количество':'count','clear':'clear','очистить':'clear','delete':'delete','удалить':'delete'}
 
@@ -32,15 +31,9 @@ class SourceDocumentRow(BSLObject):
     def property_write(self,caller,name,value):
         self.authorize(caller);key=name.casefold()
         if key not in self.section.fields:raise ValueError('section field readonly or unknown')
-        raw=_encode(value,self.section.fields[key])
-        # Bound the entire live owner buffer, including not-yet-written rows.
-        previous=self.values.get(key);present=key in self.values
+        _encode(value,self.section.fields[key])
         self.values[key]=value
-        try:self.section.buffer_bound()
-        except BaseException:
-            if present:self.values[key]=previous
-            else:self.values.pop(key,None)
-            raise
+
 
 class SourceDocumentSection(BSLObject):
     def __init__(self,owner,definition,rows=()):
@@ -54,13 +47,6 @@ class SourceDocumentSection(BSLObject):
         self.live=False
         for row in self.rows:row.live=False
         self.version+=1
-    def buffer_bound(self):
-        total=0;count=0
-        for section in self.owner.sections.values():
-            count+=len(section.rows)
-            for row in section.rows:
-                total+=32+sum(len(_encode(v,section.fields[k]).encode())+len(k.encode()) for k,v in row.values.items())
-        if count>_MAX_ROWS or total>_MAX_DOCUMENT_BYTES:raise ValueError('document section buffer bound')
     def property_read(self,caller,name):
         self.authorize(caller);return self.get_member(name)
     def property_write(self,caller,name,value):
@@ -107,12 +93,6 @@ class SourceDocumentSection(BSLObject):
     def _add_row(self):
         row = SourceDocumentRow(self, {}, len(self.rows))
         self.rows.append(row)
-        try:
-            self.buffer_bound()
-        except BaseException:
-            self.rows.pop()
-            row.live = False
-            raise
         self.version += 1
         return row
 

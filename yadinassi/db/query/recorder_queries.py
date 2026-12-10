@@ -53,7 +53,6 @@ def load(manager,columns,view,budget):
     from yadinassi.db.sqlite.sqlite_documents import DocumentView
     from yadinassi.db.sqlite.sqlite_transactions import _recorder_port
     from .queries import _section_value,_MAX_CELLS,_MAX_RESULT_TEXT
-    from .query_parser import MAX_ROWS
     if type(view) is not DocumentView:raise BackendError('unsupported')
     owner=view._view;owner._require()
     config=owner._backend.posting_configuration
@@ -74,5 +73,4 @@ def load(manager,columns,view,budget):
             if any(c.field=='recorder' for c in columns):
                 values['recorder']=manager._documents_by_id[key.document_id]._ref(key.record_id)
             rows.append(tuple(values[c.field] for c in columns))
-            if len(rows)>MAX_ROWS:raise ValueError('Query input row limit exceeded')
     return rows

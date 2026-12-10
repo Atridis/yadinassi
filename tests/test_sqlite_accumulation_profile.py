@@ -105,6 +105,31 @@ class AccumulationProfileTests(unittest.TestCase):
         self.assertEqual(outcomes[0].result.revision.token,'1')
         self.assertEqual(outcomes[1].result,PostedIntent(draft.key,1,True))
         self.assertEqual(b.read_accumulation(request.register_id,draft.key).rows,request.rows)
+    def test_two_large_partitions_keep_totals_on_reopen(self):
+        b = self.create()
+        drafts = []
+        schema = self.config.registers[0]
+        for number,count in (('1',10001),('2',5000)):
+            draft = self.document(b,number)
+            with closing(b.begin_unit_of_work(uuid4())) as unit:
+                unit.stage(TransactionRequest('document_create',draft))
+                request = self.movement(unit,draft.key)
+                rows = tuple(replace(request.rows[0],line_number=i) for i in range(1,count+1))
+                unit.stage(TransactionRequest('accumulation_replace',replace(request,rows=rows)))
+                unit.commit()
+            drafts.append(draft)
+        b.close()
+        with closing(SQLiteCatalogBackend(self.path)) as reopened:
+            left,right = (reopened.read_accumulation(schema.identity,d.key).rows for d in drafts)
+            self.assertEqual((len(left),len(right)),(10001,5000))
+            self.assertEqual(sum(row.resources[0] for row in (*left,*right)),Decimal(75005))
+            with closing(reopened.begin_unit_of_work(uuid4())) as unit:
+                request = self.movement(unit,drafts[1].key)
+                unit.stage(TransactionRequest('accumulation_replace',replace(request,rows=())))
+                unit.commit()
+            self.assertEqual(reopened.read_accumulation(schema.identity,drafts[1].key).rows,())
+            self.assertEqual(len(reopened.read_accumulation(schema.identity,drafts[0].key).rows),10001)
+
     def test_rollback_removes_all_ports(self):
         b=self.create();operation,unit,draft,request=self.stage(b);unit.rollback()
         self.assertIsNone(b.read_document_posted(draft.key));self.assertEqual(b.read_accumulation(request.register_id,draft.key).rows,())

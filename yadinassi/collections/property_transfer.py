@@ -31,12 +31,6 @@ from .value_tables import (BSLValueTable,
 from .value_trees import (BSLValueTree, BSLValueTreeColumn, BSLValueTreeColumnCollection,
                           BSLValueTreeRow, BSLValueTreeRowCollection)
 
-MAX_FIELDS = 4096
-MAX_NAME_UNITS = 256
-MAX_SCHEMA_UNITS = 1_000_000
-MAX_LIST_UNITS = 65_536
-MAX_LIST_NAMES = 4096
-MAX_OWNER_ROWS = 100_000
 
 # Aliases are activated only by an endpoint that actually owns that standard
 # property. Two ordinary user fields are otherwise compared by name alone.
@@ -90,24 +84,16 @@ def _instance(value, expected):
                 _invalid('подмена метода объекта не поддерживается')
 
 
-def _sequence(value, kind, maximum=None):
-    if type(value) is not kind or (maximum is not None and len(value) > maximum):
-        _invalid('недопустимый состав или превышен предел ресурсов')
+def _sequence(value, kind):
+    if type(value) is not kind:
+        _invalid('недопустимый состав')
     return value
 
 
-class _Budget:
-    def __init__(self):
-        self.units = 0
-
-    def name(self, name):
-        if type(name) is not str or not name or len(name) > MAX_NAME_UNITS:
-            _invalid('недопустимое имя свойства')
-        units = len(name) + sum(ord(char) > 0xffff for char in name)
-        self.units += units
-        if units > MAX_NAME_UNITS or self.units > MAX_SCHEMA_UNITS:
-            _invalid('превышен предел имен свойств')
-        return _key(name)
+def _name(name):
+    if type(name) is not str or not name:
+        _invalid('недопустимое имя свойства')
+    return _key(name)
 
 
 @dataclass(frozen=True)
@@ -127,13 +113,13 @@ class _Endpoint:
     setter: object
 
 
-def _field_names(fields, budget):
-    _sequence(fields, tuple, MAX_FIELDS)
+def _field_names(fields):
+    _sequence(fields, tuple)
     result, seen = [], set()
     for field in fields:
         if type(field) is not FieldSchema:
             _invalid('недопустимая схема реквизита')
-        key = budget.name(field.name)
+        key = _name(field.name)
         if key in seen:
             _invalid('повторное имя реквизита')
         seen.add(key)
@@ -143,8 +129,7 @@ def _field_names(fields, budget):
                 or field.kind not in ('string', 'number', 'boolean', 'datetime', 'catalog_ref')
                 or type(field.qualifiers) is not tuple or len(field.qualifiers) > 4
                 or any(not (type(v) is int or type(v) is str) for v in field.qualifiers)
-                or any(type(v) is str and len(v) > 256 for v in field.qualifiers)
-                or any(type(v) is int and not 0 <= v <= 1_000_000 for v in field.qualifiers)
+                or any(type(v) is int and v < 0 for v in field.qualifiers)
                 or (field.target_catalog_id is not None and type(field.target_catalog_id) is not UUID)):
             _invalid('недопустимая схема реквизита')
         result.append(_Field(field.name, key))
@@ -152,7 +137,7 @@ def _field_names(fields, budget):
 
 
 def _mapping(values, keys):
-    _sequence(values, dict, MAX_FIELDS + 16)
+    _sequence(values, dict)
     if any(type(key) is not str for key in values) or set(values) != keys:
         _invalid('состав значений не соответствует схеме')
 
@@ -160,19 +145,16 @@ def _mapping(values, keys):
 def _qualifier_count(value, maximum):
     # Qualifier constructors store canonical nonnegative integer Decimals.
     # This validates metadata only, not cell values or assignment coercions.
-    if (type(value) is not Decimal or not value.is_finite()
-            or Decimal.__sizeof__ is object.__sizeof__
-            or Decimal.__sizeof__(value) > 256 or not 0 <= value <= maximum):
+    if type(value) is not Decimal or not value.is_finite() or not 0 <= value <= maximum:
         _invalid('недопустимый числовой квалификатор')
-    parts = value.as_tuple()
-    if parts.sign or parts.exponent != 0:
+    if value.is_signed() or not value.same_quantum(Decimal(0)):
         _invalid('неканонический числовой квалификатор')
     return int(value)
 
 
 def _descriptor_state(description):
     _instance(description, BSLTypeDescription)
-    kinds = _sequence(description.types, tuple, MAX_FIELDS)
+    kinds = _sequence(description.types, tuple)
     if any(type(kind) is not BSLType for kind in kinds):
         _invalid('недопустимое описание типов колонки')
     number, string, date, binary = (description.number_qualifiers, description.string_qualifiers,
@@ -214,7 +196,7 @@ def _descriptor(description):
             _invalid('несогласованное nullable описание колонки')
 
 
-def _row_endpoint(row, budget, target, readable_rows=False):
+def _row_endpoint(row, target, readable_rows=False):
     tree_row = type(row) is BSLValueTreeRow
     row_type = BSLValueTreeRow if tree_row else BSLValueTableRow
     _instance(row, row_type)
@@ -226,14 +208,14 @@ def _row_endpoint(row, budget, target, readable_rows=False):
     _instance(columns, BSLValueTreeColumnCollection if tree_row else BSLValueTableColumnCollection)
     if columns.table is not owner:
         _invalid('неверный владелец колонок')
-    items = (_sequence(columns.items, list, MAX_FIELDS) if tree_row
+    items = (_sequence(columns.items, list) if tree_row
              else _sequence(_get(columns, '_items'), list))
     if tree_row:
         collection = row.collection
         _instance(collection, BSLValueTreeRowCollection)
-        _sequence(collection.items, list, MAX_OWNER_ROWS)
+        _sequence(collection.items, list)
         from .value_trees import _registry_owned
-        if not _registry_owned(owner._all_rows,owner) or len(owner._all_rows)>MAX_OWNER_ROWS:
+        if not _registry_owned(owner._all_rows,owner):
             _invalid('неверный реестр строк дерева')
         if (collection.tree is not owner or collection.parent is not row.parent
                 or not any(item is row for item in collection.items)
@@ -283,7 +265,7 @@ def _row_endpoint(row, budget, target, readable_rows=False):
         if column.table is not owner or column._deleted is not False or id(column) in ids:
             _invalid('неверный владелец колонки')
         ids.add(id(column))
-        key = budget.name(column.name)
+        key = _name(column.name)
         if key in names or (tree_row and key in ('parent', 'родитель', 'rows', 'строки')):
             _invalid('повторное или зарезервированное имя колонки')
         names.add(key)
@@ -293,17 +275,17 @@ def _row_endpoint(row, budget, target, readable_rows=False):
             _descriptor(column.value_type)
         fields.append(_Field(column.name, key))
     if tree_row:
-        cells = _sequence(row.cells, dict, MAX_FIELDS)
+        cells = _sequence(row.cells, dict)
         if len(cells) != len(items) or any(type(c) is not BSLValueTreeColumn or id(c) not in ids for c in cells):
             _invalid('состав ячеек не соответствует колонкам')
-        fields.extend(_Field(name, budget.name(name), True, name == 'parent' or readable_rows, False)
+        fields.extend(_Field(name, _name(name), True, name == 'parent' or readable_rows, False)
                       for name in ('parent', 'rows'))
     # Use the canonical setters so table writes also publish reinsertion
     # order for any affected index. No lazy key cache is built here.
     return _Endpoint(row, tuple(fields), row_type.get_member, row_type.set_member)
 
 
-def _object_schema(value, budget, target):
+def _object_schema(value, target):
     document = type(value) is BSLDocumentObject
     cls = BSLDocumentObject if document else BSLCatalogObject
     _instance(value, cls)
@@ -315,17 +297,17 @@ def _object_schema(value, budget, target):
     if target and (value._pending_write is not None
                    or (not document and value._uncertain_write)):
         raise BackendError('uncertain_commit')
-    fields = [_Field(name, budget.name(name), True, True, name not in _READONLY)
+    fields = [_Field(name, _name(name), True, True, name not in _READONLY)
               for name in (_DOCUMENT if document else _CATALOG)]
-    fields.extend(_field_names(schema.fields, budget))
+    fields.extend(_field_names(schema.fields))
     _mapping(value._values, {field.key for field in fields})
-    sections = _sequence(schema.tabular_sections, tuple, MAX_FIELDS)
-    _sequence(value._sections, dict, MAX_FIELDS)
+    sections = _sequence(schema.tabular_sections, tuple)
+    _sequence(value._sections, dict)
     section_keys = set()
     for section in sections:
         if type(section) is not TabularSectionSchema:
             _invalid('недопустимая схема табличной части')
-        key = budget.name(section.name)
+        key = _name(section.name)
         if key in section_keys:
             _invalid('повторное имя табличной части')
         section_keys.add(key)
@@ -336,13 +318,12 @@ def _object_schema(value, budget, target):
         _invalid('состав табличных частей не соответствует схеме')
     for section in value._sections.values():
         _instance(section, BSLDocumentLines if document else BSLCatalogSection)
-        if (section._owner is not value or type(section._bytes) is not int
-                or not 0 <= section._bytes <= 4 * 1024 * 1024):
+        if section._owner is not value:
             _invalid('неверный владелец или размер табличной части')
     return _Endpoint(value, tuple(fields), cls.get_member, cls.set_member)
 
 
-def _section_endpoint(row, budget, target):
+def _section_endpoint(row, target):
     document = type(row) is BSLDocumentLine
     cls = BSLDocumentLine if document else BSLCatalogSectionRow
     _instance(row, cls)
@@ -351,35 +332,33 @@ def _section_endpoint(row, budget, target):
     owner = section._owner
     if type(owner) is not (BSLDocumentObject if document else BSLCatalogObject):
         _invalid('неверный владелец табличной части')
-    _object_schema(owner, budget, target)
+    _object_schema(owner, target)
     if row._attached is not True or type(row._identity) is not UUID:
         _invalid('отсоединенная строка табличной части')
-    _sequence(section._rows, list, MAX_OWNER_ROWS)
-    # LineNumber uses the existing list.index implementation. Keep foreign or
-    # subclass equality hooks out of that read, and validate mutable counters.
+    _sequence(section._rows, list)
+    # Exact owned rows keep foreign or subclass hooks out of transfer.
     if (any(type(item) is not cls for item in section._rows)
-            or any(item._section is not section or item._attached is not True for item in section._rows)
-            or type(row._bytes) is not int or not 0 <= row._bytes <= 4 * 1024 * 1024):
+            or any(item._section is not section or item._attached is not True for item in section._rows)):
         _invalid('недопустимое состояние строки табличной части')
     if not any(item is row for item in section._rows):
         _invalid('строка отсутствует в табличной части')
     schema = section._schema
     if type(schema) is not TabularSectionSchema:
         _invalid('недопустимая схема табличной части')
-    key = budget.name(schema.name)
+    key = _name(schema.name)
     if owner._sections.get(key) is not section or not any(item is schema for item in owner._manager._schema.tabular_sections):
         _invalid('табличная часть не принадлежит объекту')
-    fields = _field_names(schema.fields, budget)
+    fields = _field_names(schema.fields)
     _mapping(row._values, {field.key for field in fields})
     _mapping(section._fields, {field.key for field in fields})
     for descriptor in schema.fields:
         if section._fields[descriptor.name.casefold()] is not descriptor:
             _invalid('неверная схема поля табличной части')
-    fields.append(_Field('LineNumber', budget.name('LineNumber'), True, True, False))
+    fields.append(_Field('LineNumber', _name('LineNumber'), True, True, False))
     return _Endpoint(row, tuple(fields), cls.get_member, cls.set_member)
 
 
-def _endpoint(value, budget, target=False, readable_rows=False, *, direct_structure=False):
+def _endpoint(value, target=False, readable_rows=False, *, direct_structure=False):
     kind = type(value)
     direct = direct_structure and kind is _DirectStructure
     if direct or kind is BSLStructure or kind is BSLFixedStructure:
@@ -390,38 +369,35 @@ def _endpoint(value, budget, target=False, readable_rows=False, *, direct_struct
             _instance(value, kind)
             if target and kind is BSLFixedStructure:
                 _invalid('фиксированный приемник нового профиля недоступен для записи')
-            entries = _sequence(value._items, dict, MAX_FIELDS).items()
+            entries = _sequence(value._items, dict).items()
             getter, setter = kind.get_member, kind.set_member
         fields = []
         for key, pair in entries:
             if type(key) is not str or type(pair) is not tuple or len(pair) != 2:
                 _invalid('недопустимое свойство структуры')
-            folded = budget.name(pair[0])
+            folded = _name(pair[0])
             if key != folded:
                 _invalid('имя свойства не соответствует ключу')
             fields.append(_Field(pair[0], key))
         return _Endpoint(value, tuple(fields), getter, setter)
     if kind is BSLValueTableRow or kind is BSLValueTreeRow:
-        return _row_endpoint(value, budget, target, readable_rows)
+        return _row_endpoint(value, target, readable_rows)
     if kind is BSLCatalogObject or kind is BSLDocumentObject:
-        return _object_schema(value, budget, target)
+        return _object_schema(value, target)
     if kind is BSLCatalogSectionRow or kind is BSLDocumentLine:
-        return _section_endpoint(value, budget, target)
+        return _section_endpoint(value, target)
     raise TypeError('ЗаполнитьЗначенияСвойств: неподдерживаемый тип объекта')
 
 
-def _names(value, budget, empty_include=False):
+def _names(value, empty_include=False):
     if type(value) is not str:
         raise TypeError('ЗаполнитьЗначенияСвойств: список свойств должен быть строкой')
-    if (len(value) > MAX_LIST_UNITS or value.count(',') + 1 > MAX_LIST_NAMES
-            or len(value) + sum(ord(c) > 0xffff for c in value) > MAX_LIST_UNITS):
-        _invalid('превышен предел списка свойств')
     if empty_include and value == '':
         return []
     # !todo Measure row-list empty tokens, quoted names and Unicode whitespace.
     # No empty tokens, quoted names, tabs or Unicode trimming is inferred from
     # the simple comma-separated contract. Repeated valid names retain order.
-    return [budget.name(name.strip(' ')) for name in value.split(',')]
+    return [_name(name.strip(' ')) for name in value.split(',')]
 
 
 def _mapped(endpoint, aliases):
@@ -474,10 +450,9 @@ def _fill_admitted_database_properties(target, source, properties, exclude):
 
 
 def _fill_property_values(target, source, properties, exclude, *, direct_structure, linux_rows):
-    budget = _Budget()
     try:
-        destination = _endpoint(target, budget, True, direct_structure=direct_structure)
-        origin = _endpoint(source, budget, readable_rows=linux_rows, direct_structure=direct_structure)
+        destination = _endpoint(target, True, direct_structure=direct_structure)
+        origin = _endpoint(source, readable_rows=linux_rows, direct_structure=direct_structure)
     except (AttributeError, KeyError):
         _invalid('неполное внутреннее состояние объекта')
     if linux_rows:
@@ -501,7 +476,7 @@ def _fill_property_values(target, source, properties, exclude, *, direct_structu
 
     if properties is not None:
         selected = [aliases.get(name, name) for name in
-                    _names(properties, budget, empty_include=linux_rows)]
+                    _names(properties, empty_include=linux_rows)]
         if linux_rows:
             for key in reversed(selected):
                 check_selected(key)
@@ -512,7 +487,7 @@ def _fill_property_values(target, source, properties, exclude, *, direct_structu
     else:
         excluded, deferred = set(), None
         if exclude is not None:
-            for name in _names(exclude, budget):
+            for name in _names(exclude):
                 key = aliases.get(name, name)
                 if key not in sources:
                     _invalid('исключаемое свойство отсутствует в одном из объектов')

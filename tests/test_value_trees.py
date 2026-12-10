@@ -63,22 +63,18 @@ class ValueTreeTests(unittest.TestCase):
                 self.tree.rows.insert(value)
         self.assertEqual(self.tree.rows.count(), D(1))
 
-    def test_global_budgets_and_transactionality(self):
-        with patch('yadinassi.collections.value_trees._MAX_ROWS', 2):
-            with self.assertRaises(ValueError):
-                self.child.rows.add()
-        with patch('yadinassi.collections.value_trees._MAX_CELLS', 3):
-            with self.assertRaises(ValueError):
-                self.tree.columns.add('Extra')
-        self.assertEqual(len(self.tree.columns.items), 1)
-        self.assertEqual(len(self.tree._all_rows), 2)
+    def test_add_updates_registry_and_all_row_schemas(self):
+        added = self.child.rows.add()
+        column = self.tree.columns.add('Extra')
+        self.assertIn(added, self.tree._all_rows)
+        self.assertEqual(len(self.tree._all_rows), 3)
+        self.assertTrue(all(column in row.cells for row in self.tree._all_rows))
 
-    def test_depth_budget_and_iterative_clear(self):
+    def test_deep_tree_supports_iterative_clear(self):
         row = self.child
-        with patch('yadinassi.collections.value_trees._MAX_DEPTH', 2):
+        for _ in range(320):
             row = row.rows.add()
-            with self.assertRaises(ValueError):
-                row.rows.add()
+        self.assertGreater(row.depth, 256)
         self.tree.rows.clear()
         self.assertFalse(self.tree._all_rows)
 
@@ -192,17 +188,16 @@ class ValueTreeRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(BSLError, 'сериализация ДеревоЗначений'):
             self.vm.execute('ValueToStringInternal(a)')
 
-    def test_fixed_string_defaults_share_and_have_aggregate_budget(self):
+    def test_fixed_string_defaults_are_shared(self):
         self.vm.execute('q=New StringQualifiers(100,AllowedLength.Fixed); '
                         'd=New TypeDescription("String",,q); '
                         'b=t.Columns.Add("Big",d); later=t.Rows.Add();')
         root = self.vm.execute('r.Big')
         self.assertIs(root, self.vm.execute('child.Big'))
         self.assertIs(root, self.vm.execute('later.Big'))
-        with patch('yadinassi.collections.value_trees._MAX_DEFAULT_TEXT', 150):
-            with self.assertRaises(BSLError):
-                self.vm.execute('t.Columns.Add("TooBig",d);')
-        self.assertEqual(self.vm.execute('t.Columns.Count()'), D(2))
+        self.vm.execute('t.Columns.Add("Another",d);')
+        self.assertEqual(self.vm.execute('t.Columns.Count()'), D(3))
+        self.assertEqual(self.vm.execute('r.Another'), ' ' * 100)
         self.assertEqual(self.vm.execute('r.Big'), ' ' * 100)
 
     def test_required_holes_reject_before_effects(self):

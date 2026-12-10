@@ -10,7 +10,7 @@ _DIRECT_MOVEMENT_ORIGINS=WeakKeyDictionary()
 from enum import Enum
 from yadinassi.types.values import BSLObject, HostFunction
 from yadinassi.db.catalog.catalog_backend import BackendError
-from .document_movements import MAX_MOVEMENT_ROWS, RecorderMovementRow, RecorderReplacement
+from .document_movements import RecorderMovementRow, RecorderReplacement
 from yadinassi.db.transaction_backend import TransactionRequest
 
 
@@ -83,13 +83,11 @@ class BSLRecorderSet(BSLObject):
         if self._document._pending_write is not None and self._document._posting_active is None:
             raise BackendError('uncertain_commit')
         if not self._document._manager._writable(): raise BackendError('unsupported')
-    def _budget(self, delta=0, added_rows=0):
-        sets = self._document._movements._sets.values()
-        if sum(len(item._rows) for item in sets)+added_rows > MAX_MOVEMENT_ROWS: raise BackendError('unsupported')
+    def _budget(self, delta=0):
         if sum(item._bytes for item in self._document._movements._sets.values())+delta > MAX_BUFFER_BYTES: raise BackendError('unsupported')
     def add(self):
         self._mutable()
-        row = BSLRecorderRow(self); self._budget(row._bytes,1)
+        row = BSLRecorderRow(self); self._budget(row._bytes)
         self._rows.append(row); self._bytes += row._bytes; return row
     def clear(self):
         self._mutable(); self._rows = []; self._bytes = 0

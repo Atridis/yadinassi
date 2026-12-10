@@ -195,7 +195,7 @@ def check(boundary,value):
             raise BoundaryViolation('movement recorder identity changed')
     expected=tuple(s for s in schemas if any(key.document_id.int==identity.int for identity in s.recorder_documents))
     if len(sets)!=len(expected):raise BoundaryViolation('movement register inventory changed')
-    rows_total=0;bytes_total=0
+    bytes_total=0
     for current_schema in expected:
         item=sets.get(current_schema.name.casefold())
         if type(item) is not set_type:raise BoundaryViolation('movement set family changed')
@@ -203,8 +203,6 @@ def check(boundary,value):
         if (original is not document or original_schema is not current_schema or item._document is not document
                 or item._schema is not current_schema or type(item._rows) is not list or type(item._bytes) is not int or item._bytes<0):
             raise BoundaryViolation('movement set ownership changed')
-        rows_total+=len(item._rows)
-        if rows_total>recorder.MAX_MOVEMENT_ROWS:raise BoundaryViolation('movement row limit exceeded')
         schema_fields=current_schema.fields
         if type(schema_fields) is not tuple or any(type(field) is not FieldSchema or type(field.name) is not str for field in schema_fields):
             raise BoundaryViolation('movement field schema changed')

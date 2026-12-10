@@ -37,17 +37,15 @@ def _where(columns):
     return ' AND '.join(column + '=?' for column in columns)
 
 
-def read_physical_rows(connection, table, owner_columns, owner, columns, fields, max_rows):
+def read_physical_rows(connection, table, owner_columns, owner, columns, fields):
     """Stream only the selected owner's old payload, in the locked writer."""
     fields_sql = [bounded_value_sql('row_id',36),
                   "CASE WHEN typeof(row_number)='integer' THEN row_number END"]
     fields_sql.extend(bounded_attribute_sql(column,field) for column,field in zip(columns,fields))
     cursor = connection.execute('SELECT '+','.join(fields_sql)+' FROM '+table+
-                                ' WHERE '+_where(owner_columns)+' LIMIT ?', (*owner,max_rows+1))
+                                ' WHERE '+_where(owner_columns), owner)
     try:
-        for index,row in enumerate(cursor,1):
-            if index > max_rows:
-                raise BackendError('unsupported')
+        for row in cursor:
             yield row[0],row[1],row[2:]
     finally:
         cursor.close()
@@ -71,7 +69,7 @@ def _same_tagged_fields(old, new):
 
 
 def write_section(connection, table, owner_columns, owner, columns, rows,
-                  *, create, max_rows, previous=(), encode=None):
+                  *, create, previous=(), encode=None):
     """Persist the validated owner's changed UUIDs; the caller owns rollback.
 
     Catalog rows are physical; documents can reuse the already validated
@@ -88,18 +86,21 @@ def write_section(connection, table, owner_columns, owner, columns, rows,
     removed, moved, changed = [], [], []
     if not create:
         same_fields = _same_physical_fields if encode is None else _same_tagged_fields
-        # All stored and final positions are in 1..max_rows. Park the changed
-        # survivors once above that range so arbitrary swaps and cycles work,
-        # even when later bindings must be split across SQLite's limit.
+        # Park moved rows above both the actual old and new positions.
+        # This preserves unique positions through swaps and bind batches.
+        last_position = len(rows)
+        last_moved = 0
         try:
             for identity,position,old in previous:
-                if type(identity) is not str or len(identity)!=36 or type(position) is not int or not 1<=position<=max_rows:
+                if type(identity) is not str or len(identity)!=36 or type(position) is not int or position < 1:
                     raise BackendError('integrity')
+                last_position = max(last_position, position)
                 target = desired.pop(identity,None)
                 if target is None:
                     removed.append(identity)
                 elif position != target[0]:
                     moved.append(identity)
+                    last_moved = max(last_moved, position)
                     changed.append((identity,*target))
                 elif not same_fields(old,target[1]):
                     changed.append((identity,*target))
@@ -107,12 +108,14 @@ def write_section(connection, table, owner_columns, owner, columns, rows,
             # A streamed catalog SELECT must finish before DML can change
             # its table. A document's in-memory generator follows the same API.
             previous.close()
+        if moved and last_position + last_moved > (1 << 63) - 1:
+            raise BackendError('integrity')
         for chunk in _batches(removed, variables-len(owner), 1):
             _execute(connection,'DELETE FROM '+table+' WHERE '+where+' AND row_id IN ('+
                      _marks(len(chunk))+')',(*owner,*chunk),len(chunk))
         for chunk in _batches(moved, variables-len(owner)-1, 1):
             _execute(connection,'UPDATE '+table+' SET row_number=row_number+? WHERE '+where+
-                     ' AND row_id IN ('+_marks(len(chunk))+')',(max_rows,*owner,*chunk),len(chunk))
+                     ' AND row_id IN ('+_marks(len(chunk))+')',(last_position,*owner,*chunk),len(chunk))
 
     changed.extend((identity,*target) for identity,target in desired.items())
     if not changed:

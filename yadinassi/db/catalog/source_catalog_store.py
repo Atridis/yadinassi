@@ -2,13 +2,12 @@
 import json
 import sqlite3
 from uuid import UUID
-from yadinassi.db.metadata.source_constant_store import SourceConstantStore, _json, _encode, _decode, _DDL, _MAX_DATABASE_BYTES
+from yadinassi.db.metadata.source_constant_store import SourceConstantStore, _json, _encode, _decode, _DDL
 
 _RECORD_DDL = (
  'CREATE TABLE source_catalog_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)',
  'CREATE TABLE source_catalog_record(catalog_identity TEXT NOT NULL REFERENCES source_catalog_schema(identity), record_identity TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), payload TEXT NOT NULL CHECK(length(payload)<=65536), code TEXT NOT NULL, PRIMARY KEY(catalog_identity,record_identity), UNIQUE(catalog_identity,code))',
 )
-_MAX_RECORDS = 10000
 _HANDLED_CATALOG_WRITE = object()
 _MAX_RECORD_BYTES = 16 * 1024 * 1024
 
@@ -97,13 +96,11 @@ class SourceCatalogStore(SourceConstantStore):
             raise ValueError('source catalog schema byte bound')
         if self._connection.execute("SELECT count(*) FROM source_catalog_record WHERE typeof(catalog_identity)!='text' OR length(CAST(catalog_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(code)!='text' OR length(CAST(code AS BLOB))>256 OR typeof(payload)!='text' OR length(CAST(payload AS BLOB))>65536 OR typeof(revision)!='integer' OR revision<1 OR revision>9007199254740992").fetchone()[0]:
             raise ValueError('source catalog record storage bounds')
-        if self._connection.execute('PRAGMA page_count').fetchone()[0]*self._connection.execute('PRAGMA page_size').fetchone()[0]>_MAX_DATABASE_BYTES:
-            raise ValueError('source catalog database size bound')
         rows = tuple(self._connection.execute('SELECT identity,name,definition FROM source_catalog_schema ORDER BY identity LIMIT 4097'))
         if rows != self._catalog_rows:
             raise ValueError('source catalog schema binding integrity')
-        counts = self._connection.execute('SELECT count(*),coalesce(max(length(CAST(payload AS BLOB))),0),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM source_catalog_record').fetchone()
-        if counts[0] > _MAX_RECORDS or counts[1] > 65536 or counts[2] > _MAX_RECORD_BYTES:
+        counts = self._connection.execute('SELECT coalesce(max(length(CAST(payload AS BLOB))),0),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM source_catalog_record').fetchone()
+        if counts[0] > 65536 or counts[1] > _MAX_RECORD_BYTES:
             raise ValueError('source catalog record bounds')
 
     @classmethod
@@ -122,7 +119,7 @@ class SourceCatalogStore(SourceConstantStore):
 
     def validate_records(self):
         known = {str(d.identity):d for d in self.catalog_definitions.values()}
-        for cid, rid, rev, raw, code in self._connection.execute('SELECT catalog_identity,record_identity,revision,payload,code FROM source_catalog_record LIMIT ?', (_MAX_RECORDS+1,)):
+        for cid, rid, rev, raw, code in self._connection.execute('SELECT catalog_identity,record_identity,revision,payload,code FROM source_catalog_record'):
             if cid not in known or type(rid) is not str or str(UUID(rid)) != rid or UUID(rid).int == 0 or type(rev) is not int or not 1 <= rev <= 2**53:
                 raise ValueError('source catalog record identity/revision integrity')
             if decode_record(known[cid], raw)['code'] != code:
@@ -153,9 +150,8 @@ class SourceCatalogStore(SourceConstantStore):
             args = [str(definition.identity)]
             if identity is not None:
                 sql += ' AND record_identity=?'; args.append(str(identity))
-            sql += ' ORDER BY record_identity LIMIT ?';args.append(_MAX_RECORDS+1)
-            rows = self._connection.execute(sql, args).fetchall()
-            if len(rows)>_MAX_RECORDS:raise ValueError('source catalog record bound')
+            sql += ' ORDER BY record_identity'
+            rows = self._connection.execute(sql, args)
             result=[]
             for rid,rev,raw,code in rows:
                 if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:
@@ -181,8 +177,6 @@ class SourceCatalogStore(SourceConstantStore):
             if owned:self._connection.execute('BEGIN IMMEDIATE')
             self._open()
             if revision==0:
-                if self._connection.execute('SELECT count(*) FROM source_catalog_record').fetchone()[0]>=_MAX_RECORDS:
-                    raise ValueError('source catalog record bound')
                 self._connection.execute('INSERT INTO source_catalog_record VALUES(?,?,?,?,?)',(str(definition.identity),str(identity),1,raw,values['code']))
             else:
                 count=self._connection.execute('UPDATE source_catalog_record SET revision=?,payload=?,code=? WHERE catalog_identity=? AND record_identity=? AND revision=?',(revision+1,raw,values['code'],str(definition.identity),str(identity),revision)).rowcount

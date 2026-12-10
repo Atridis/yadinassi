@@ -80,17 +80,17 @@ def try_count(plan,view,budget):
     budget[0] += input_count
     if shape is not True and shape.deletion_mark is not None and len(plan.fields[0]) == 2:
         budget[0] += input_count  # Ref and DeletionMark are both bound.
-    if input_count>syntax.MAX_ROWS or budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
+    if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
         raise ValueError('Query input resource limit exceeded')
     if shape is True:
         if _MAX_CELLS<1:raise ValueError('Query result resource limit exceeded')
-        rows=((Decimal(result.count),),) if plan.query.limit else ()
+        rows=((Decimal(result.count),),)
     else:
         from .query_count import project
         row = project(plan, result.count if shape.include else 0)
         if len(row)>_MAX_CELLS or sum(len(value) for value in row if type(value) is str)>_MAX_RESULT_TEXT:
             raise ValueError('Query result resource limit exceeded')
-        rows=(row,) if plan.query.limit else ()
+        rows=(row,)
     return BSLQueryResult(plan.columns,rows)
 
 
@@ -130,7 +130,7 @@ def try_numeric(plan, view, budget):
     if (type(result) is not CatalogNumericAggregateResult or type(result.count) is not int or result.count<0
             or type(result.values) is not tuple or len(result.values)!=len(operations)):raise BackendError('integrity')
     budget[0]+=result.count*len(plan.fields[0])
-    if result.count>syntax.MAX_ROWS or budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
+    if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
         raise ValueError('Query input resource limit exceeded')
     if len(operations)>_MAX_CELLS:raise ValueError('Query result resource limit exceeded')
     context=Context(prec=80,rounding=ROUND_HALF_EVEN,Emin=-999999,Emax=999999,traps=[InvalidOperation])
@@ -149,7 +149,7 @@ def try_numeric(plan, view, budget):
         number=context.quantize(number,Decimal((0,(1,),-scale)))
         if number.copy_abs()>=Decimal((0,(1,),38-scale)):raise ValueError('Query aggregate Number range exceeded')
         values.append(number)
-    return BSLQueryResult(plan.columns,(tuple(values),) if plan.query.limit else ())
+    return BSLQueryResult(plan.columns,(tuple(values),))
 
 
 def _numeric_constant(plan, expression):
@@ -318,7 +318,7 @@ def try_ordered_select(plan, view, budget=None):
     """Select a bounded physical page, then project only proven safe values."""
     from .relational_queries import _BoundField
     q = plan.query
-    if (type(q) is not syntax.Select or not 0 < q.limit < syntax.MAX_ROWS
+    if (type(q) is not syntax.Select or q.limit is None or not 0 < q.limit < (1 << 63)
             or len(plan.sources) != 1 or q.family not in ('catalog','document','information_register','accumulation_register')
             or q.temporary or q.external or q.derived is not None or q.into is not None
             or q.virtual_condition is not None or q.joins or plan.grouped or q.having is not None

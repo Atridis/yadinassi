@@ -157,11 +157,9 @@ S=Q.Execute().Select();While S.Next() Do Message(S.Product);Message(S.Category);
         self.assertEqual(result._rows, (('01',Decimal(60)),))
         self.context.backend.begin_read().close()
 
-    def test_input_and_intermediate_limits_fail_not_truncate(self):
-        with patch('yadinassi.db.query.relational_queries.syntax.MAX_ROWS', 2):
+    def test_input_and_join_work_limits_fail_not_truncate(self):
+        with patch('yadinassi.db.query.queries._MAX_CELLS', 2):
             with self.assertRaisesRegex(ValueError, 'input resource'): self.rows('SELECT TOP 1 SUM(Amount) AS Total FROM Catalog.Products')
-        with patch('yadinassi.db.query.relational_queries.MAX_INTERMEDIATE_ROWS', 2):
-            with self.assertRaisesRegex(ValueError, 'intermediate'): self.rows('SELECT COUNT(*) AS N FROM Catalog.Products AS P JOIN Catalog.Products AS Q ON P.Text=Q.Text')
         with patch('yadinassi.db.query.relational_queries.MAX_JOIN_PAIRS', 1):
             with self.assertRaisesRegex(ValueError, 'join work'): self.rows('SELECT COUNT(*) AS N FROM Catalog.Products AS P JOIN Catalog.Products AS Q ON P.Amount<Q.Amount')
         self.context.backend.begin_read().close()

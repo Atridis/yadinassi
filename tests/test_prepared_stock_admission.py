@@ -226,7 +226,7 @@ class StockAdmissionChecks:
 
     def test_explicit_row_validation_still_runs_on_cache_hit(self):
         with closing(self.backend.begin_read()) as view:
-            with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.validate_database_budget', side_effect=BackendError('integrity')):
+            with patch('yadinassi.db.sqlite.sqlite_catalog.load_document_schemas', return_value=((), ())):
                 with self.assertRaises(BackendError):
                     self.admit(view._connection, validate_rows=True, _prepared=self.backend._prepared_source)
 

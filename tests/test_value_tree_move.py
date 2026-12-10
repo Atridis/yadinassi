@@ -88,13 +88,18 @@ class MoveTests(unittest.TestCase):
                     tree.rows.move(rows[1] if as_offset else invalid,invalid if as_offset else D(1))
                 self.assertEqual(tree.rows.items,rows)
 
-    def test_nonfinite_huge_values_and_coefficients_are_bounded_before_int(self):
-        for value in (D('NaN'),D('sNaN'),D('Infinity'),D('-Infinity'),D('1e999999'),D('1.'+'0'*4096),'9'*4097):
+    def test_nonfinite_and_out_of_range_values_are_rejected(self):
+        for value in (D('NaN'),D('sNaN'),D('Infinity'),D('-Infinity'),D('1e999999'),'9'*4097):
             for as_offset in (False,True):
                 tree,rows,_=fixture()
                 with self.assertRaises((TypeError,ValueError,IndexError)):
                     tree.rows.move(rows[1] if as_offset else value,value if as_offset else D(1))
                 self.assertEqual(tree.rows.items,rows)
+
+    def test_integral_offset_with_large_coefficient_moves_normally(self):
+        tree,rows,_=fixture()
+        tree.rows.move(rows[1], D('1.' + '0' * 4096))
+        self.assertEqual(tree.rows.items, [rows[0],rows[2],rows[1]])
 
     def test_invalid_text_does_not_leak_decimal_flags(self):
         tree,rows,_=fixture()
@@ -106,10 +111,8 @@ class MoveTests(unittest.TestCase):
             tree.rows.move(D('1.9'),D('-.5'))
             self.assertFalse(any(context.flags.values()))
 
-    def test_local_row_budget_and_corrupt_membership_guard_before_mutation(self):
+    def test_corrupt_membership_guard_before_mutation(self):
         tree,rows,_=fixture()
-        with mock.patch('yadinassi.collections.value_trees._MAX_ROWS',2),self.assertRaises(ValueError):tree.rows.move(rows[0],D(1))
-        self.assertEqual(tree.rows.items,rows)
         orphan=tree.rows.add();tree.rows.items.pop()
         with self.assertRaises(ValueError):tree.rows.move(orphan,D(0))
         self.assertEqual(tree.rows.items,rows)

@@ -5,7 +5,6 @@ from .source_document_store import SourceDocumentStore
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
 from yadinassi.db.metadata.source_constant_store import _json, _encode, _decode
 
-_MAX_ROWS=1000
 _MAX_SECTION_BYTES=262144
 _MAX_DOCUMENT_BYTES=1048576
 _SECTION_DDL=(
@@ -18,7 +17,7 @@ def _definitions(source,enums=None,refs=None):
     return definitions,errors,tuple(sorted((str(d.identity),d.name,_json(document_definition_record(d))) for d in definitions.values()))
 
 def encode_section(section,rows):
-    if type(rows) is not tuple or len(rows)>_MAX_ROWS:raise ValueError('section row count/type bound')
+    if type(rows) is not tuple:raise ValueError('invalid section rows')
     result=[];size=2
     for row in rows:
         if type(row) is not dict or set(row)!={f.name.casefold() for f in section.fields}:
@@ -39,7 +38,7 @@ def decode_section(section,raw):
     if type(raw) is not str or len(raw.encode())>_MAX_SECTION_BYTES:raise ValueError('section byte bound')
     try:
         rows=json.loads(raw)
-        if type(rows) is not list or len(rows)>_MAX_ROWS:raise ValueError('section row bound')
+        if type(rows) is not list:raise ValueError('invalid section rows')
         result=[]
         for row in rows:
             if type(row) is not list or len(row)!=len(section.fields):raise ValueError('section field inventory')
@@ -76,7 +75,6 @@ class SourceDocumentSectionStore(SourceDocumentStore):
         if {r[0] for r in rows}!=set(known) or len(rows)!=len(known):raise ValueError('section inventory integrity')
         if sum(len(raw.encode()) for _,raw in rows)>_MAX_DOCUMENT_BYTES:raise ValueError('document section byte bound')
         result={known[sid].name.casefold():decode_section(known[sid],raw) for sid,raw in rows}
-        if sum(map(len,result.values()))>_MAX_ROWS:raise ValueError('document section row bound')
         return result
     def validate_records(self):
         super().validate_records()
@@ -116,7 +114,7 @@ class SourceDocumentSectionStore(SourceDocumentStore):
             definition=self.document(name)
             if type(sections) is not dict or set(sections)!={s.name.casefold() for s in definition.sections}:raise ValueError('document section inventory')
             encoded=[(str(s.identity),encode_section(s,sections[s.name.casefold()])) for s in definition.sections]
-            if sum(len(raw.encode()) for _,raw in encoded)>_MAX_DOCUMENT_BYTES or sum(len(r) for r in sections.values())>_MAX_ROWS:raise ValueError('document section aggregate bound')
+            if sum(len(raw.encode()) for _,raw in encoded)>_MAX_DOCUMENT_BYTES:raise ValueError('document section aggregate bound')
             if owned:self.begin_transaction()
             new_revision=super().write_document(name,identity,revision,values,_handled=_handled)
             self._connection.execute('DELETE FROM source_document_section WHERE document_identity=? AND record_identity=?',(str(definition.identity),str(identity)))

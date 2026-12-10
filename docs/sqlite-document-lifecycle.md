@@ -166,7 +166,7 @@ No destructive upgrade, arbitrary SQL, module execution or implicit creation
 is added.
 
 Bounds: 512 combined catalog/document schemas, 64 fields per owner/section,
-16 sections per document, 512 combined sections, 1,000 lines per owner,
+16 sections per document, 512 combined sections,
 1 MiB canonical document write payload, 10,000 documents per kind and 16 MiB
 aggregate document read payload per kind. Existing configuration/file/database
 ceilings still apply. Corrupt stored values are rejected, never normalized on

@@ -142,6 +142,30 @@ def mutation_expectations():
 
 
 class ValueTableTests(unittest.TestCase):
+    def test_collection_indexes_exceed_former_definition_quota(self):
+        table = sample()
+        definitions = [table.indexes.add("Имя") for _ in range(257)]
+        self.assertEqual(list(table.indexes), definitions)
+        self.assertIs(table.find("row2", "Имя"), table.rows[1])
+
+    def test_large_integral_positions_use_table_bounds(self):
+        for argument in (2**80, -(2**80), D("1e99999999"), D("-1e99999999")):
+            with self.subTest(argument=argument):
+                table = sample()
+                columns = table.columns
+                row, column = table.rows[0], columns.items[0]
+                for action in (lambda: table.get(argument), lambda: columns.get(argument),
+                               lambda: table.move(row, argument),
+                               lambda: columns.move(column, argument)):
+                    with self.assertRaises(IndexError):
+                        action()
+                self.assertIs(table.rows[0], row)
+                self.assertIs(columns.items[0], column)
+                inserted = table.insert(argument)
+                self.assertIs(table.rows[-1], inserted)
+                added_column = columns.insert(argument, "Extra")
+                self.assertIs(columns.items[-1], added_column)
+
     def test_owner_grounded_mutation_states(self):
         actions = {
             "row-add": lambda t,c,r,k: t.add(),
@@ -285,9 +309,9 @@ class ValueTableTests(unittest.TestCase):
             single.columns.add("Value")
             single.add().set_member("Value", large)
             self.assertEqual(single.total("Value"), large)
-        with patch("yadinassi.collections.value_tables._MAX_TOTAL_PRECISION", 20):
-            with self.assertRaises(ValueError):
-                t.total("Value")
+        t.add().set_member("Value", D("1e-20000"))
+        expected = D((0, expected.as_tuple().digits + (0,) * 11808 + (1,), -20000))
+        self.assertEqual(t.total("Value"), expected)
 
     def test_total_mixed_column_preserves_decimal_signed_scaled_zero(self):
         t = BSLValueTable()

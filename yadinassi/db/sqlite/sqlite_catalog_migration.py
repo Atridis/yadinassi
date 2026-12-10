@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.db.catalog.catalog_qualifiers import validate_string
-from .sqlite_catalog import (_APPLICATION_ID, _MAX_CONFIG_BYTES, _MAX_DATABASE_BYTES,
+from .sqlite_catalog import (_APPLICATION_ID, _MAX_CONFIG_BYTES,
                              _MAX_FILES, _MAX_ROW_BYTES, _MAX_ROWS, _decode,
                              _private_parent, _schema)
 from .sqlite_catalog_layout import (REGISTRY_DDL, MIGRATION_MARKER_DDL, build_layout, save_layout, load_layout,
@@ -180,13 +180,11 @@ def _hash_layout(layout):
 def _source_hash(db):
     """Hash the exact owned v1 data without materializing entire tables."""
     digest = hashlib.sha256(b'yadinassi-sqlite-v1-plan\0')
-    # Limits apply to the database file as a whole, not the scan memory limit.
     # SQL predicates run before Python receives arbitrary-length values.
     malformed = db.execute("SELECT 1 FROM catalog_record WHERE typeof(catalog_id)!='text' OR length(CAST(catalog_id AS BLOB))>36 OR typeof(record_id)!='text' OR length(CAST(record_id AS BLOB))>36 OR typeof(revision)!='integer' OR typeof(code)!='text' OR length(CAST(code AS BLOB))>4096 OR typeof(description)!='text' OR length(CAST(description AS BLOB))>4096 OR typeof(deletion_mark)!='integer' OR typeof(values_json)!='text' OR length(CAST(values_json AS BLOB))>? LIMIT 1", (_MAX_ROW_BYTES*4,)).fetchone()
     if malformed: raise BackendError('integrity')
     tables = (('database_info', 'singleton'), ('configuration_file', 'path'),
               ('catalog_schema', 'identity'), ('catalog_record', 'catalog_id,record_id'))
-    total = 0
     for table, order in tables:
         digest.update(table.encode('ascii') + b'\0')
         for row in db.execute(f'SELECT * FROM {table} ORDER BY {order}'):
@@ -197,8 +195,6 @@ def _source_hash(db):
                 elif type(value) is str: tag, raw = b't', value.encode('utf-8')
                 elif type(value) is bytes: tag, raw = b'b', value
                 else: raise BackendError('integrity')
-                total += len(raw)
-                if total > _MAX_DATABASE_BYTES: raise BackendError('unsupported')
                 digest.update(tag); digest.update(len(raw).to_bytes(8, 'big')); digest.update(raw)
     return digest.hexdigest()
 
@@ -208,7 +204,7 @@ def _open(path, *, readonly):
     if type(raw) is not str or not raw or '\x00' in raw or raw.startswith(('file:', '//', '\\\\')): raise BackendError('invalid_input')
     absolute = _private_parent(os.path.abspath(raw))
     info = os.lstat(absolute)
-    if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400 or info.st_nlink != 1 or info.st_size > _MAX_DATABASE_BYTES: raise BackendError('invalid_input')
+    if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400 or info.st_nlink != 1: raise BackendError('invalid_input')
     db = sqlite3.connect(Path(absolute).as_uri() + ('?mode=ro' if readonly else '?mode=rw'), uri=True, isolation_level=None, detect_types=0, timeout=0.2)
     try:
         db.execute('PRAGMA foreign_keys=ON'); db.execute('PRAGMA trusted_schema=OFF')
@@ -261,11 +257,9 @@ def migrate_v1(path, plan, *, maintenance=False):
     failure = None
     try:
         db = _open(path, readonly=False)
-        page_size = db.execute('PRAGMA page_size').fetchone()[0]
         try: db.execute('BEGIN EXCLUSIVE')
         except sqlite3.OperationalError: raise BackendError('busy') from None
         transaction_started = True
-        db.execute('PRAGMA max_page_count=%d' % (_MAX_DATABASE_BYTES // page_size))
         database_id, schemas, layout, source_hash, layout_hash = _plan_data(db)
         if (database_id,source_hash,layout_hash) != (plan.database_uuid,plan.source_hash,plan.layout_hash): raise BackendError('conflict')
         for ddl in REGISTRY_DDL: db.execute(ddl)

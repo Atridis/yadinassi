@@ -110,24 +110,17 @@ class FindLocalPolicy(unittest.TestCase):
         self.assertIs(self.tree.rows.find('yes','Key',True),self.nodes[0])
         self.assertIs(self.nodes[0].get_member('Other'),bad)
 
-    def test_search_text_number_and_work_limits_are_preflight_bounded(self):
-        for value in ('x'*(trees._MAX_SEARCH_TEXT+1),D('9'*4097)):
-            with self.assertRaises(ValueError):self.tree.rows.find(value,'Key',True)
-        with self.assertRaises(ValueError):self.tree.rows.find('yes','x'*(trees._MAX_SEARCH_TEXT+1),True)
-        with self.assertRaises(ValueError):self.tree.rows.find('yes','Key,'*trees._MAX_COLUMNS,True)
-        with patch.object(trees,'_MAX_SEARCH_WORK',2):
-            with self.assertRaises(ValueError):self.tree.rows.find('yes','Key',True)
-        with patch.object(trees,'_MAX_ROWS',1):
-            with self.assertRaises(ValueError):self.tree.rows.find('absent','Key',True)
-        with patch.object(trees,'_MAX_CELLS',1):
-            with self.assertRaises(ValueError):self.tree.rows.find('absent','Key,Other',True)
+    def test_large_text_and_finite_numbers_are_searchable(self):
+        for value in ('x' * 1_000_001, D('9' * 4097)):
+            self.nodes[0].set_member('Key',value)
+            self.assertIs(self.tree.rows.find(value,'Key,' * 4300,True),self.nodes[0])
 
     def test_decimal_validation_preserves_ambient_flags(self):
         for initial in (False,True):
             with localcontext() as context:
                 context.flags[InvalidOperation]=initial
                 before=dict(context.flags)
-                for query in (D('NaN'),D('sNaN'),D('Infinity'),D('9'*4097)):
+                for query in (D('NaN'),D('sNaN'),D('Infinity')):
                     with self.assertRaises(ValueError):self.tree.rows.find(query,'Key',True)
                 self.assertEqual(dict(context.flags),before)
         for query in (D('1e999999'),D('1e-999999')):
@@ -163,14 +156,12 @@ class FindLocalPolicy(unittest.TestCase):
         with self.assertRaises(ValueError):self.tree.rows.find('absent','Key',True)
         self.assertEqual(calls,[])
 
-    def test_depth_guard_and_iterative_traversal(self):
+    def test_iterative_traversal_past_former_depth(self):
         tree=trees.BSLValueTree();tree.columns.add('Key');row=tree.rows.add();row.set_member('Key','no')
-        for _ in range(trees._MAX_DEPTH):
+        for _ in range(320):
             row=row.rows.add();row.set_member('Key','no')
         row.set_member('Key','deep')
         self.assertIs(tree.rows.find('deep','Key',True),row)
-        with patch.object(trees,'_MAX_DEPTH',2):
-            with self.assertRaises(ValueError):tree.rows.find('deep','Key',True)
 
 
 if __name__=='__main__':unittest.main()

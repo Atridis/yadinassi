@@ -91,7 +91,7 @@ class DirectSourceServerCallTemporaryNoVM(unittest.TestCase):
     get = _temporary.SourceTemporaryTests.get
     test_roundtrip_replacement_delete = _temporary.SourceTemporaryTests.test_roundtrip_replacement_delete
     test_close_releases_values = _temporary.SourceTemporaryTests.test_close_releases_values
-    test_atomic_admission_and_quotas = _temporary.SourceTemporaryTests.test_atomic_admission_and_quotas
+    test_atomic_admission = _temporary.SourceTemporaryTests.test_atomic_admission
     test_start_failure_cleans_store = _temporary.SourceTemporaryTests.test_start_failure_cleans_store
 
 

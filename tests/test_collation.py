@@ -10,7 +10,7 @@ import pyuca
 
 from yadinassi import BSLError, Interpreter
 from yadinassi.text.collation import (
-    MAX_STRING_LENGTH, TABLE_NAME, TABLE_SHA256, _collator, string_key,
+    TABLE_NAME, TABLE_SHA256, _collator, normalized_sort_key, string_key,
 )
 from yadinassi.numeric.numbers import minimum, maximum
 
@@ -58,24 +58,31 @@ class CollationTests(unittest.TestCase):
                 self.assertIs(function(a, b), a)
                 self.assertIs(function(b, a), b)
 
-    def test_bounded_work_and_no_input_cache(self):
+    def test_long_text_and_no_input_cache(self):
         self.assertIs(_collator(), _collator())
         self.assertEqual(_collator.cache_info().maxsize, 1)
         self.assertFalse(hasattr(string_key, 'cache_info'))
-        self.assertEqual(string_key('a' * MAX_STRING_LENGTH),
-                         string_key('a' * MAX_STRING_LENGTH))
-        with self.assertRaisesRegex(ValueError, 'ресурсный предел'):
-            string_key('a' * (MAX_STRING_LENGTH + 1))
-        with patch('yadinassi.text.collation.unicodedata.normalize', return_value='a' * 16385):
-            with self.assertRaisesRegex(ValueError, 'нормализации'):
-                string_key('a')
+        text = 'á' * 20_000
+        self.assertEqual(string_key(text), string_key('a\u0301' * 20_000))
         vm = Interpreter()
-        vm.variables['large'] = 'a' * (MAX_STRING_LENGTH + 1)
-        for expression in ('Min(large)', 'Max("a", large)', 'large < "b"'):
-            with self.assertRaises(BSLError):
-                vm.execute(expression)
-        # The ordering resource limit does not alter equality or string storage.
+        vm.variables['large'] = text
+        self.assertEqual(vm.execute('Min(large)'), text)
+        self.assertEqual(vm.execute('Max("", large)'), text)
+        self.assertTrue(vm.execute('large < "b"'))
         self.assertTrue(vm.execute('(large = large)'))
+
+    def test_shared_cursor_matches_both_pinned_collation_tables(self):
+        from yadinassi.collections.value_table_collation import _collator as table_collator
+        from random import Random
+        from unicodedata import normalize
+        random = Random(1906)
+        alphabet = (' aAAéáыйёİß\x00😀\u0345\u0315\u0300\u0301'
+                    '\u3099\u0e40\u0e01\u0eb0\u0ec4\u0e9a')
+        for collator in (_collator(), table_collator()):
+            for _ in range(1000):
+                text = ''.join(random.choices(alphabet, k=random.randrange(40)))
+                self.assertEqual(normalized_sort_key(collator, normalize('NFD', text)),
+                                 collator.sort_key(text))
 
     def test_rejects_modified_table(self):
         _collator.cache_clear()

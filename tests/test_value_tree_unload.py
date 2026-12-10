@@ -100,15 +100,6 @@ class UnloadColumnTests(unittest.TestCase):
         self.a.cells[self.value] = cell
         self.assertIs(self.tree.rows.unload_column(self.value).items[0], cell)
 
-    def test_text_and_schema_work_bounds(self):
-        with mock.patch.object(tree, '_MAX_SEARCH_TEXT', 2), self.assertRaises(ValueError):
-            self.tree.rows.unload_column('Value')
-        with mock.patch.object(tree, '_MAX_SEARCH_WORK', 3), self.assertRaises(ValueError):
-            self.tree.rows.unload_column('Id')
-        with mock.patch.object(tree, '_MAX_COLUMNS', 1), self.assertRaises(ValueError):
-            self.tree.rows.unload_column(self.id)
-        with mock.patch.object(tree, '_MAX_ROWS', 1), self.assertRaises(ValueError):
-            self.tree.rows.unload_column(self.id)
 
     def test_detached_rows_and_columns_rejected(self):
         self.tree.rows.delete(self.a)

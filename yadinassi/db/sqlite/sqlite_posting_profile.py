@@ -44,13 +44,9 @@ def admit(connection,database_id,documents,*,validate_rows=False,_prepared=None)
     for schema in config.registers:
         port._require(schema.identity,DocumentKey(database_id,schema.recorder_documents[0],UUID(int=1)))
     if validate_rows:
-        from .sqlite_recorder_movements import validate_database_budget as recorder_budget
-        recorder_budget(connection,config.registers)
         if connection.execute('PRAGMA foreign_key_check').fetchone():raise BackendError('integrity')
         for reg,doc,record in connection.execute('SELECT register_id,document_id,record_id FROM recorder_partition'):
             port.read(UUID(reg),DocumentKey(database_id,UUID(doc),UUID(record)))
-        from .sqlite_document_posting_state import validate_database_budget as posted_budget
-        posted_budget(connection)
         for doc,record in connection.execute('SELECT document_id,record_id FROM document_posting_state'):
             read_posted(connection,database_id,DocumentKey(database_id,UUID(doc),UUID(record)))
     if _prepared is not None:_prepared.remember(prepared_key,config)
@@ -70,7 +66,6 @@ def create(cls,path,configuration):
         connection=sqlite3.connect(absolute,isolation_level=None,detect_types=0)
         s.register_query_collations(connection)
         connection.execute('PRAGMA foreign_keys=ON');connection.execute('PRAGMA trusted_schema=OFF');connection.execute('PRAGMA journal_mode=DELETE');connection.execute('PRAGMA synchronous=FULL')
-        page=connection.execute('PRAGMA page_size').fetchone()[0];connection.execute('PRAGMA max_page_count=%d'%(s._MAX_DATABASE_BYTES//page))
         connection.execute('BEGIN IMMEDIATE')
         statements=tuple(d for d in s._DDL if not d.startswith('CREATE TABLE catalog_record('))
         for ddl in (*statements,*s.REGISTRY_DDL,s.MIGRATION_MARKER_DDL,*s.SECTION_REGISTRY_DDL,*s.DOCUMENT_DDL,s._SEQUENCE_DDL,*DDL):connection.execute(ddl)

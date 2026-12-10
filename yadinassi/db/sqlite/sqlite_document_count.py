@@ -177,7 +177,7 @@ def count(view, schema, section, *, deletion_mark=None):
             any(type(item) is not int or item<0 for item in row)):
         return None
     count, selected, cells, text, size, valid, attrs = row
-    if valid!=1 or attrs!=count or count>10000 or size>_MAX_TOTAL:
+    if valid!=1 or attrs!=count or size>_MAX_TOTAL:
         return None
     return count,selected,cells,text
 
@@ -216,7 +216,6 @@ def catalog_header_witness(view, schema, *, alias='', text_fields=()):
 def count_catalog_headers(view, schema, table, deletion_mark):
     """Validate all header scalars in the same statement, before counting matches."""
     from yadinassi.db.catalog.catalog_backend import BackendError, CatalogAggregateResult
-    from .sqlite_catalog import _MAX_ROWS
 
     witness = catalog_header_witness(view, schema)
     if witness is None: return None
@@ -235,5 +234,4 @@ def count_catalog_headers(view, schema, table, deletion_mark):
             or row[1] > row[0] or row[2] > row[0]):
         raise BackendError('integrity')
     if row[0] != row[1]: return None
-    if row[0] > _MAX_ROWS: raise BackendError('unsupported')
     return CatalogAggregateResult(row[2], row[0])

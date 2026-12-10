@@ -196,12 +196,8 @@ def load(manager, columns, view, budget, source, parameters):
                                 combined=source.section == 'balance_and_turnovers',
                                 enum_domain=owner._backend._enum_domain)
                if source.section == 'balance_and_turnovers' or periodicity else None)
-    count = 0
     for key, partition in _accumulation_port(owner).scan(schema.identity, _query_view=owner):
         for row in partition.rows:
-            count += 1
-            if count > syntax.MAX_ROWS:
-                raise ValueError('Query input row limit exceeded')
             if row.active is not True:
                 raise BackendError('unsupported')
             values = {f.identity: _section_value(manager, f, value)
@@ -240,7 +236,7 @@ def load(manager, columns, view, budget, source, parameters):
             group[1].append(row.resources)
             group[2].append(1 if row.direction is AccumulationDirection.RECEIPT else -1)
     if reducer is not None:
-        for dims, period, totals in reducer.rows(syntax.MAX_ROWS):
+        for dims, period, totals in reducer.rows():
             values = dict(zip((f.identity for f in dimensions), dims))
             if period is not None:
                 values['period'] = _from_parts((period.year, period.month, period.day,

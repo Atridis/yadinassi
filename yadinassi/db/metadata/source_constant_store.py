@@ -20,7 +20,6 @@ from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND
 from yadinassi.db.sqlite.sqlite_catalog import _private_parent
 
 _PROFILE = 'source-scalar-constants-extensions-v3'
-_MAX_DATABASE_BYTES = 1024 * 1024 * 1024
 _MAX_ENCODED_BYTES = 65536
 _MAX_NUMBER_TEXT = 256
 # Native fresh-DB observations, not inferred defaults of unrelated scalar types.
@@ -437,9 +436,6 @@ class SourceConstantStore:
                     or _file_identity(store.path) != store._identity
                     or connection.execute('PRAGMA foreign_key_check').fetchone() is not None):
                 raise ValueError('source update final integrity')
-            page_bytes = connection.execute('PRAGMA page_count').fetchone()[0] * connection.execute('PRAGMA page_size').fetchone()[0]
-            if page_bytes > _MAX_DATABASE_BYTES:
-                raise ValueError('source update database size bound')
             connection.execute('COMMIT')
             return {'source_sha256': digest, 'preserved_values': len(values),
                     'added_constants': len(names) - len(old_names)}
@@ -731,8 +727,7 @@ def _expected_schema():
 def _file_identity(path):
     info = os.lstat(path)
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-            or getattr(info, 'st_file_attributes', 0) & 0x400
-            or info.st_size > _MAX_DATABASE_BYTES):
+            or getattr(info, 'st_file_attributes', 0) & 0x400):
         raise ValueError('source constants file integrity')
     if hasattr(os, 'getuid') and (info.st_uid != os.getuid() or info.st_mode & 0o022):
         raise ValueError('source constants private file required')

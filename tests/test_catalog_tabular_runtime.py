@@ -185,15 +185,11 @@ Message(O.Lines[0].Text); Message(O.Lines[1].Text);'''), ['edited', 'edited'])
         else:
             self.fail('iteration visited rows appended after iteration started: %r' % remaining)
 
-    def test_row_limit_is_shared_across_sections_and_delete_frees_capacity(self):
+    def test_tabular_buffer_adds_rows_above_the_former_quota(self):
         self.vm.execute('''O=Catalogs.Products.CreateItem();
-For I=1 To 999 Do O.Lines.Add(); EndDo; O.Notes.Add();''')
-        with self.assertRaises(Exception):
-            self.vm.execute('O.Notes.Add();')
-        with self.assertRaises(Exception):
-            self.vm.execute('O.Lines.Add();')
+For I=1 To 1001 Do O.Lines.Add(); EndDo; O.Notes.Add();''')
         self.assertEqual(self.execute('''O.Lines.Delete(0); O.Notes.Add();
-Message(O.Lines.Count()); Message(O.Notes.Count());'''), ['998', '2'])
+Message(O.Lines.Count()); Message(O.Notes.Count());'''), ['1\xa0000', '2'])
 
     def test_uncertain_commit_freezes_buffer_and_preserves_committed_sections(self):
         obj, _, row = self.new_row()
@@ -255,21 +251,21 @@ Try R[0]="bad"; Except Message("nonstring"); EndTry;
 Try R["Missing"]="bad"; Except Message("unknown"); EndTry;
 Message(R.Text);'''), ['indexed', 'Да', 'nonstring', 'unknown', 'indexed'])
 
-    def test_buffer_limit_refuses_add_and_assignment_atomically(self):
-        obj, section, row = self.new_row()
-        row.set_member('Text', 'keep')
-        self.vm.execute('N=O.Notes.Add(); N.Text="note";')
-        size = obj._section_buffer_bytes()
-        with patch('yadinassi.db.catalog.catalog_sections._MAX_BUFFER_BYTES', size):
-            for code in ('O.Lines.Add();', 'O.Notes.Add();',
-                         'R.Text="longer";', 'N.Text="longer";'):
-                with self.subTest(code=code), self.assertRaisesRegex(BSLRuntimeError, 'buffer limit'):
-                    self.vm.execute(code)
-                self.assertEqual(obj._section_buffer_bytes(), size)
-            self.assertEqual(self.execute('''Message(O.Lines.Count()); Message(O.Notes.Count());
-Message(R.Text); Message(N.Text);'''), ['1', '1', 'keep', 'note'])
-            self.vm.execute('O.Lines.Clear(); O.Lines.Add();')
-            self.assertLessEqual(obj._section_buffer_bytes(), size)
+    def test_tabular_buffer_does_not_account_for_payload_size_on_assignment(self):
+        from contextlib import closing
+
+        files = dict(self.files)
+        name = 'Catalogs/Products.xml'
+        files[name] = files[name].replace(b'<v8:Length>128</v8:Length>', b'<v8:Length>4096</v8:Length>')
+        with SQLiteDBContext.create(Path(self.temp.name) / 'wide.sqlite', import_configuration(files)) as db:
+            with closing(Interpreter(database_context=db)) as vm:
+                obj = vm.execute('Catalogs.Products.CreateItem()')
+                section = obj.get_member('Notes')
+                text = 'a' * 4096
+                for _ in range(1025):
+                    section.add().set_member('Text',text)
+                self.assertEqual(section.count(),Decimal(1025))
+                self.assertEqual(section.get(Decimal(1024)).get_member('Text'),text)
 
     def test_numeric_precision_is_adjusted_before_buffer_and_write(self):
         obj, section, row = self.new_row()

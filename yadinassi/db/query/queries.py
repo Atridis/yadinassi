@@ -392,14 +392,13 @@ class BSLQuery(BSLObject):
         continuation = None
         seen = set()
         seen_continuations = set()
-        size = min(1000, query.limit)
+        size = min(1000, query.limit) if query.limit is not None else 1000
         view = _transaction_query_view(manager)
         try:
-            if query.limit < syntax.MAX_ROWS:
-                from .query_pushdown import try_ordered_select
-                pushed = try_ordered_select(plan, view)
-                if pushed is not None: return pushed
-            while len(rows) < query.limit:
+            from .query_pushdown import try_ordered_select
+            pushed = try_ordered_select(plan, view)
+            if pushed is not None: return pushed
+            while query.limit is None or len(rows) < query.limit:
                 request = CatalogScanRequest(predicate, order, size, continuation,
                                              string_comparison='casefold_v1')
                 if section is None:
@@ -438,7 +437,7 @@ class BSLQuery(BSLObject):
                                 raise BackendError('integrity')
                         seen.add(projected.key.record_id)
                         row = tuple(_logical(manager, column, value) for column,value in zip(columns,projected.values))
-                    if len(rows) >= query.limit:
+                    if query.limit is not None and len(rows) >= query.limit:
                         continue
                     text_units += sum(len(value) for value in row if type(value) is str)
                     rows.append(row)

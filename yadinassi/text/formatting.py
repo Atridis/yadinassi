@@ -1,4 +1,4 @@
-"""Bounded numeric and numeric-mask Date Format; native witnesses are documented.
+"""Numeric and numeric-mask Date Format; native witnesses are documented.
 
 No host locale, binary float, Decimal context, or host Decimal formatting is
 used. This is not the complete native date/Boolean/numeric format language.
@@ -9,7 +9,6 @@ from yadinassi.temporal.dates import BSLDate, _parts as date_parts
 from yadinassi.temporal.date_formatting import date_tokens as _date_tokens, local_date_tokens, render_date_tokens
 from yadinassi.types.values import NULL, to_string
 
-_MAX_TEXT = 4096
 _MAX_DIGITS = 4096
 _MAX_FRACTION = 324
 _ALIASES = {"NFD": "NFD", "ЧДЦ": "NFD", "NDS": "NDS", "ЧРД": "NDS",
@@ -28,14 +27,8 @@ def _unsupported():
     raise ValueError("Формат: формат вне поддержанного подмножества Yadinassi")
 
 
-def _bound(text):
-    if len(text) > _MAX_TEXT or len(text) + sum(ord(c) > 0xffff for c in text) > _MAX_TEXT:
-        raise ValueError("Формат: превышен предел текста Yadinassi")
-
-
 def _parameters(text):
     """Whole-input scanner with separate numeric and Date selection rules."""
-    _bound(text)
     result = {}
     date_entries = {}
     extended_names = {}
@@ -157,7 +150,7 @@ def _parameters(text):
 
 
 def _number_mask(mask):
-    """One number placeholder and bounded literal text; reject other grammar.
+    """One number placeholder and literal text; reject other grammar.
 
     The quoted literal and one-placeholder forms are documented by 1C and
     witnessed in extended48. More elaborate template grammar is !todo.
@@ -280,7 +273,6 @@ def format_value(value, specification=""):
             result = parameters["BT" if value else "BF"]
         else:
             result = to_string(value)
-        _bound(result)
         return result
     width = int(parameters.get("ND", "0"))
     if "NLZ" in parameters and width <= 0:
@@ -308,18 +300,6 @@ def format_value(value, specification=""):
     separator = parameters.get("NGS") or "\u00a0"
     widths = _grouping(parameters["NG"]) if "NG" in parameters else (3, 0)
     first = widths[0]
-    # Preflight the output bound before join can multiply a long separator.
-    separators = 0
-    if first and len(integer) > first:
-        separators = 1
-        if len(widths) == 2:
-            repeat = widths[1] or first
-            separators += (len(integer) - first - 1) // repeat
-    estimated = (len(integer) + len(fraction) + bool(negative)
-                 + separators * len(separator)
-                 + (len(parameters.get("NDS", ",")) if fraction else 0))
-    if estimated > _MAX_TEXT:
-        raise ValueError("Формат: превышен предел текста Yadinassi")
     if first and len(integer) > first:
         leading, last = integer[:-first], integer[-first:]
         if len(widths) == 2:
@@ -346,7 +326,6 @@ def format_value(value, specification=""):
     if "NF" in parameters:
         prefix, suffix = parameters["NF"]
         result = prefix + result + suffix
-    _bound(result)
     return result
 
 

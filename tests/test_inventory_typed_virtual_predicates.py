@@ -206,8 +206,6 @@ class TypedVirtualRuntimeTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.report('Grade IN (&V)',V=array(value))
 
     def test_unselected_rows_and_fields_charge_before_filter(self):
-        with patch.object(syntax,'MAX_ROWS',1):
-            with self.assertRaisesRegex(ValueError,'input row limit'):self.report('Unit=&U')
         with patch('yadinassi.db.query.queries._MAX_CELLS',20):
             with self.assertRaisesRegex(ValueError,'input resource limit'):self.report('Unit=&U')
 

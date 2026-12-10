@@ -9,7 +9,7 @@ from yadinassi.db.catalog.catalog_backend import BackendError, TabularSectionRow
 from yadinassi.db.catalog.catalogs import BSLCatalogManager
 from yadinassi.db.manager_selection import SelectionRows, current_selection_row
 from yadinassi.db.catalog.catalog_qualifiers import normalize_string, validate_string
-from yadinassi.db.catalog.catalog_sections import _MAX_ROWS, _MAX_BUFFER_BYTES, _changed_sections
+from yadinassi.db.catalog.catalog_sections import _changed_sections
 from yadinassi.temporal.dates import BSLDate, _date_from_datetime, _parts, TICKS_PER_SECOND
 from .document_backend import DocumentKey, DocumentDraft, DocumentSelection, DocumentWriteOutcome, DocumentRevision
 from .document_types import BSLDocumentReference, BSLDocumentType
@@ -366,10 +366,7 @@ class BSLDocumentObject(BSLObject):
         contents = {} if card is None else {s.section_id:s for s in card.tabular_sections}
         if card is not None and (len(contents) != len(card.tabular_sections) or set(contents) != {s.identity for s in manager._schema.tabular_sections}): raise BackendError('integrity')
         self._sections = {s.name.casefold():BSLDocumentLines(self,s,() if card is None else contents[s.identity].rows) for s in manager._schema.tabular_sections}
-        if self._section_row_count() > _MAX_ROWS or self._section_buffer_bytes() > _MAX_BUFFER_BYTES: raise BackendError('unsupported')
         self._full_section_image = False
-    def _section_row_count(self): return sum(len(s._rows) for s in self._sections.values())
-    def _section_buffer_bytes(self): return sum(s._bytes for s in self._sections.values())
     def is_new(self): return self._revision is None
     def _require_standalone_object(self):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation

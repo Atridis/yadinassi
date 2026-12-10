@@ -109,16 +109,10 @@ class LoadColumnTests(unittest.TestCase):
         opaque=Hostile();self.tree.rows.load_column(array(opaque),'Id')
         self.assertIs(self.a.cells[self.id],opaque)
 
-    def test_local_numeric_text_and_work_resource_limits(self):
+    def test_invalid_numeric_column_selectors(self):
         for selector in (D('NaN'),D('sNaN'),D('Infinity'),D('1e999999999'),D('9'*10001)):
             with self.assertRaises((TypeError,ValueError,IndexError)):
                 self.tree.rows.load_column(array(),selector)
-        for constant, limit, selector in (('_MAX_SEARCH_TEXT',2,'Value'),
-                ('_MAX_SEARCH_WORK',3,'Id'),('_MAX_COLUMNS',1,self.id),('_MAX_ROWS',1,self.id)):
-            with mock.patch.object(tree,constant,limit), self.assertRaises(ValueError):
-                self.tree.rows.load_column(array(D(7)),selector)
-        with mock.patch.object(tree,'_MAX_ROWS',2), self.assertRaises(ValueError):
-            self.c.rows.load_column(array(1,2,3), 'Id')
 
     def test_local_converter_failure_retains_written_prefix_only(self):
         # Synthetic converter failure, NOT a native LoadColumn behavior claim.

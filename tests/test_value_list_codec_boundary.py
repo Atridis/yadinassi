@@ -207,13 +207,14 @@ class ValueListCodecBoundaryTests(unittest.TestCase):
                          ('{0},"",-1,-1', '{0},"",0,-1')]:
             with self.subTest(new=new), self.assertRaisesRegex(ValueError, 'Ошибка формата потока'):
                 read(stream.replace(old, new, 1))
-        # A bounded defensive ID model, not a claimed native maximum.
+        # The wire format boundary is independent of in-memory allocation.
         values = sample()
         values._next_id = 2 ** 32
         last = read(write(values))
         self.assertEqual(last._next_id, 2 ** 32)
-        with self.assertRaisesRegex(ValueError, 'предел идентификаторов'):
-            last.add()
+        self.assertEqual(last.add().get_id(), 2 ** 32)
+        with self.assertRaisesRegex(ValueError, 'недопустимое состояние списка'):
+            write(last)
         from yadinassi.types.type_qualifiers import BSLNumberQualifiers
         # Host-corrupted descriptors must not silently lose hidden qualifiers.
         object.__setattr__(values.value_type, "number_qualifiers", BSLNumberQualifiers(D(1)))

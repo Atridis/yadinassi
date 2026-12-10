@@ -6,7 +6,7 @@ dictionary, separate mutation revision or recursive admission. Identifier lookup
 Native Python ordering replaces 1C collation. Typed lists/UI/serialization remain
 separate capabilities; this module does not grant access to them.
 """
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN
 from types import MappingProxyType
 from weakref import ReferenceType, ref
 
@@ -115,11 +115,11 @@ def _index(index, *, allow_boolean=False):
     if kind is int:
         return index
     if kind is Decimal:
-        return int(index)
+        return index.to_integral_value(rounding=ROUND_DOWN) if index.is_finite() else int(index)
     if kind is str:
         digits = index[1:] if index.startswith(('+', '-')) else index
         if digits.isascii() and digits.isdecimal():
-            return int(index)
+            return Decimal(index)
     if kind is bool and allow_boolean:
         return int(index)
     raise TypeError('ValueList index requires a number')
@@ -128,7 +128,14 @@ def _index(index, *, allow_boolean=False):
 def _checked_position(position, stop):
     if not 0 <= position < stop:
         raise IndexError('ValueList index out of bounds')
-    return position
+    return position if type(position) is int else int(position)
+
+
+def _destination(position, offset, count):
+    offset = _index(offset)
+    if not -position <= offset < count - position:
+        raise IndexError('ValueList index out of bounds')
+    return position + int(offset)
 
 
 def _same(left, right):
@@ -297,7 +304,9 @@ class PlainValueList(list):
 
     def get(self, index):
         position = _index(index)
-        if position < 0:
+        if type(position) is not int:
+            position = _checked_position(position, list.__len__(self))
+        elif position < 0:
             raise IndexError('ValueList index out of bounds')
         return _item(list.__getitem__(self, position))
 
@@ -306,7 +315,7 @@ class PlainValueList(list):
         if kind is Decimal:
             if not index.is_finite() or index != index.to_integral_value():
                 raise TypeError('ValueList bracket index requires an integer')
-            index = int(index)
+            index = _checked_position(index, list.__len__(self))
         elif kind is not int:
             raise TypeError('ValueList bracket index requires an integer')
         if index < 0:
@@ -371,10 +380,10 @@ class PlainValueList(list):
                     raise ValueError('Этот сдвиг чужого элемента списка значений пока не поддерживается')
                 position, destination = 0, 1
             else:
-                destination = _checked_position(position + _index(offset), count)
+                destination = _destination(position, offset, count)
         else:
             position = _checked_position(_index(item_or_index), count)
-            destination = _checked_position(position + _index(offset), count)
+            destination = _destination(position, offset, count)
         if destination == position:
             return
         item = list.pop(self, position)

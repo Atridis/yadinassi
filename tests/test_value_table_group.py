@@ -248,17 +248,16 @@ class GroupByTests(unittest.TestCase):
             group_by(table, 'Key', 'Amount')
         self.assertEqual(state(table), before)
 
-    def test_grouping_applies_column_argument_limits_not_an_aggregate_text_limit(self):
-        table = sample()
-        before = state(table)
-        with patch('yadinassi.collections.value_tables._MAX_TEXT', 2):
-            with self.assertRaises(ValueError):
-                table.group_by('Key', 'Amount')
-        self.assertEqual(state(table), before)
-        # Aggregate text does not impose a second limit on the direct table.
-        with patch('yadinassi.collections.value_table_group._MAX_GROUP_TEXT', 2):
-            table.group_by('Key', 'Amount')
-        self.assertEqual(table.count(), D(3))
+    def test_grouping_accepts_long_strings_and_wide_finite_numbers(self):
+        from yadinassi.collections.value_tables import BSLValueTable
+        table = BSLValueTable()
+        table.columns.add('Key')
+        long = "я" * 1_000_001
+        wide = D("1e5000")
+        for key in (long, wide, long, wide):
+            table.add().set_member('Key', key)
+        table.group_by('Key' + ' ' * 1_000_001)
+        self.assertEqual([row.get_member('Key') for row in table.rows], [long, wide])
 
 
 class NativeGroupByTests(unittest.TestCase):

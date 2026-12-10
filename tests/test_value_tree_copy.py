@@ -79,24 +79,15 @@ class CopyLocalPolicyTests(unittest.TestCase):
         self.assertIs(cloned_child.parent,c.rows.items[1]);self.assertIs(cloned_child.owner(),c)
         self.assertEqual(len(c._all_rows),3)
 
-    def test_width_coefficients_are_bounded_before_integral_conversion(self):
-        t=self.fixture();col=t.columns.items[0];col.width=D('1.00000000')
-        with mock.patch('yadinassi.collections.value_trees._MAX_NUMBER_DIGITS',8):
-            with self.assertRaises(ValueError):t.copy()
-        self.assertEqual(col.width,D('1.00000000'))
-        col.width=D('1.0000000')
-        with mock.patch('yadinassi.collections.value_trees._MAX_NUMBER_DIGITS',8):self.assertEqual(t.copy().columns.items[0].width,col.width)
+    def test_copy_preserves_width_quantum_without_digit_quota(self):
+        t=self.fixture();col=t.columns.items[0];col.width=D('1.'+'0'*4100)
+        self.assertEqual(t.copy().columns.items[0].width.as_tuple(),col.width.as_tuple())
 
-    def test_text_and_default_budgets_fail_without_mutating_source(self):
-        t=self.fixture();rows=tuple(t.rows.items);columns=tuple(t.columns.items)
-        with mock.patch('yadinassi.collections.value_trees._MAX_COPY_TEXT',1):
-            with self.assertRaises(ValueError):t.copy()
-        vm=Interpreter();vm.execute('t=New ValueTree; q=New StringQualifiers(10,AllowedLength.Fixed); t.Columns.Add("S",New TypeDescription("String",,q)); t.Rows.Add();')
-        padded=vm.execute('t')
-        with mock.patch('yadinassi.collections.value_trees._MAX_DEFAULT_TEXT',9):
-            with self.assertRaises(ValueError):padded.copy()
-        self.assertEqual(tuple(t.rows.items),rows);self.assertEqual(tuple(t.columns.items),columns)
-        self.assertEqual(len(padded.columns.items[0].default),10)
+    def test_copy_shares_long_metadata_values(self):
+        t=self.fixture()
+        title='a'*1_000_001
+        t.columns.items[0].title=title
+        self.assertIs(t.copy().columns.items[0].title,title)
 
     def test_foreign_cell_key_never_runs_equality_hook(self):
         t=self.fixture();column=t.columns.items[0]
@@ -117,12 +108,9 @@ class CopyLocalPolicyTests(unittest.TestCase):
             t=self.fixture();change(t)
             with self.subTest(change=change),self.assertRaises(ValueError):t.copy()
 
-    def test_deep_graph_clone_is_iterative_and_limit_is_inclusive(self):
+    def test_deep_graph_clone_is_iterative(self):
         t=self.fixture();row=t.rows.items[0]
-        for _ in range(32):row=row.rows.add()
-        with mock.patch('yadinassi.collections.value_trees._MAX_DEPTH',32):
-            c=t.copy();node=c.rows.items[0]
-            for _ in range(32):node=node.rows.items[0]
-            self.assertEqual(node.depth,32);self.assertIs(node.owner(),c)
-        with mock.patch('yadinassi.collections.value_trees._MAX_DEPTH',31):
-            with self.assertRaises(ValueError):t.copy()
+        for _ in range(320):row=row.rows.add()
+        c=t.copy();node=c.rows.items[0]
+        for _ in range(320):node=node.rows.items[0]
+        self.assertEqual(node.depth,320);self.assertIs(node.owner(),c)

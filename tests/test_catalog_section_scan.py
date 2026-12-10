@@ -217,14 +217,12 @@ class CatalogSectionScanTests(unittest.TestCase):
                     self.scan(view, CatalogScanRequest(page_size=1), section)
         finally: view.close()
 
-    def test_source_row_and_byte_budgets_refuse_before_payload(self):
+    def test_source_byte_budget_refuses_before_payload(self):
         self.seed(2, '10'); self.seed(2, '20')
-        self.assert_preflight_refusal('_MAX_ROWS', 3)
         self.assert_preflight_refusal('_MAX_CONFIG_BYTES', 1)
 
-    def test_per_owner_row_and_byte_budgets_refuse_before_payload(self):
+    def test_per_owner_byte_budget_refuses_before_payload(self):
         self.seed(3)
-        self.assert_preflight_refusal('_MAX_SECTION_ROWS', 2)
         self.assert_preflight_refusal('_MAX_ROW_BYTES', 1)
 
     def test_persisted_actual_owner_payload_above_one_mib_is_refused(self):

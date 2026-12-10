@@ -39,9 +39,9 @@ class ValueListExactTypeIndexTests(unittest.TestCase):
         with patch.dict(type_values._STATIC_VALUE_TYPES,{id(Unknown):(Decimal,None)}):
             with self.assertRaises(ValueError):_value(Unknown())
 
-    def test_value_constraints_and_failed_add_are_unchanged(self):
+    def test_nonfinite_values_are_rejected_without_allocating_an_item(self):
         values=BSLValueList()
-        for value in (Decimal('NaN'),Decimal('Infinity'),Decimal('1'*4097),'x'*1000001):
+        for value in (Decimal('NaN'),Decimal('Infinity')):
             with self.subTest(kind=type(value)):
                 with self.assertRaises(ValueError):values.add(value)
                 self.assertEqual(values.items,[])

@@ -213,7 +213,10 @@ D=Documents.Receipt.CreateDocument();D.Number="E";D.Date=Date(2024,1,1);D.Write(
                 finally:
                     connection.set_trace_callback(None)
                 self.assertEqual(len(trace),1,trace)
-                self.assertTrue(trace[0].endswith('LIMIT 1' if top=='TOP 1 ' else 'LIMIT 10001'),trace)
+                if top == 'TOP 1 ':
+                    self.assertTrue(trace[0].endswith('LIMIT 1'), trace)
+                else:
+                    self.assertNotIn(' LIMIT ', trace[0])
 
     def test_distinct_does_not_hide_an_invalid_duplicate_reference(self):
         from yadinassi import BSLRuntimeError

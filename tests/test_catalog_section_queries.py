@@ -206,11 +206,10 @@ T=Q.Execute().Unload();Message(T[0].Owner=O.Ref);''')
                 self.query('SELECT TOP 1001 Text FROM Catalog.Products.Lines').execute()
         view = self.context.backend.begin_read(); view.close()
 
-    def test_top_and_selective_filter_cannot_reduce_source_preflight_budget(self):
+    def test_top_and_selective_filter_see_all_section_owners(self):
         self.seed()
-        with patch('yadinassi.db.sqlite.sqlite_catalog._MAX_ROWS', 2):
-            with self.assertRaises(BackendError):
-                self.query('SELECT TOP 1 Text FROM Catalog.Products.Lines WHERE Amount=99').execute()
+        result = self.query('SELECT TOP 1 Text FROM Catalog.Products.Lines WHERE Amount=99').execute()
+        self.assertEqual(result._rows, (('other owner',),))
         view = self.context.backend.begin_read(); view.close()
 
     def test_custom_reference_parameters_require_target_and_runtime_snapshot(self):

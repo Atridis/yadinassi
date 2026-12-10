@@ -1,3 +1,5 @@
+from contextlib import closing
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +38,34 @@ class SourceCatalogQueryTests(unittest.TestCase):
         _,out=self.query('SELECT COUNT(*) AS X FROM Catalog.Items',rows=False);self.assertEqual(out,['0'])
     def test_count(self):
         _,out=self.query('SELECT COUNT(*) AS X FROM Catalog.Items');self.assertEqual(out,['2'])
+    def test_catalog_query_and_package_include_row_after_ten_thousand(self):
+        statements = (
+            'SELECT Code INTO T FROM Catalog.Items; SELECT COUNT(*) AS N FROM T',
+            'SELECT TOP 10001 Code FROM Catalog.Items ORDER BY Code',
+        )
+        body = (
+            'Q=New Query("' + statements[0] + '"); S=Q.Execute().Select(); S.Next(); Message(S.N); '
+            'Q.Text="' + statements[1] + '"; S=Q.Execute().Select(); '
+            'While S.Next() Do Last=S.Code; EndDo; Message(Last);'
+        )
+        source = package(body)
+        with closing(SourceCatalogStore.create(self.path, source)) as store:
+            definition = store.catalog('Items')
+            from yadinassi.db.catalog.source_catalog_store import encode_record
+            def values(code):
+                return {'code':code, 'description':'', 'deletionmark':False}
+            with closing(sqlite3.connect(self.path)) as conn, conn:
+                conn.executemany("INSERT INTO source_catalog_record VALUES(?,?,1,?,?)",
+                    ((str(definition.identity), f'00000000-0000-4000-8000-{i:012x}',
+                      encode_record(definition, values(f'{i:05d}')), f'{i:05d}')
+                     for i in range(1, 10001)))
+            store.write_record('Items', uuid4(), 0, values('10001'))
+        output = []
+        with closing(SourceApplication(source, existing_scratch_database=self.path,
+                                       source_catalog_records=True, output=output.append)) as app:
+            app.start()
+        self.assertEqual(output, ['10\u00a0001','10001'])
+
     def test_direct_local_query_execute_and_package(self):
         _, out = self.run_body(
             'Q=New Query; Q.Текст="SELECT Code FROM Catalog.Items WHERE Code = &Value"; '

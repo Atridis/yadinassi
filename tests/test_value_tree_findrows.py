@@ -105,12 +105,12 @@ class FindRowsLocalPolicy(unittest.TestCase):
 
     def test_decimal_flag_extension_is_separately_evidenced_conversion_policy(self):
         for flag, count in [(D(0), 2), (D('-0'), 2), (D(2), 6),
-                            (D('-3.5'), 6), (D('1E+999999'), 6), (D('1E-999999'), 6)]:
+                            (D('-3.5'), 6), (D('1E+999999'), 6), (D('1E-999999'), 6), (D('9' * 4097), 6)]:
             self.assertEqual(len(self.tree.rows.find_rows(self.query, flag).items), count)
         with localcontext() as context:
             context.traps[InvalidOperation] = True
             before = dict(context.flags)
-            for flag in (D('NaN'), D('sNaN'), D('Infinity'), D('9' * 4097)):
+            for flag in (D('NaN'), D('sNaN'), D('Infinity')):
                 with self.assertRaises(ValueError): self.tree.rows.find_rows(self.query, flag)
             self.assertEqual(dict(context.flags), before)
 
@@ -120,24 +120,16 @@ class FindRowsLocalPolicy(unittest.TestCase):
                 context.flags[InvalidOperation] = initial
                 context.traps[InvalidOperation] = True
                 before = dict(context.flags)
-                for value in (D('NaN'), D('sNaN'), D('Infinity'), D('9' * 4097)):
+                for value in (D('NaN'), D('sNaN'), D('Infinity')):
                     with self.assertRaises(ValueError):
                         self.tree.rows.find_rows(self.query, value)
                 self.assertEqual(dict(context.flags), before)
 
-    def test_number_reservation_precedes_converter_and_tuple_extraction(self):
-        for work in (0, 1, 3 * trees._MAX_NUMBER_DIGITS - 1):
-            with patch.object(trees, '_MAX_SEARCH_WORK', work), \
-                    patch.object(trees, '_number_value', side_effect=AssertionError('unreserved number')), \
-                    patch.object(trees, '_boolean_value', side_effect=AssertionError('unreserved flag')):
-                with self.assertRaises(ValueError):
-                    self.tree.rows.find_rows(self.query, D(1))
-        # Oversized coefficients are rejected before the old tuple-based helper,
-        # including zero padding that numeric-value equality would not detect.
-        for value in (D('9' * 100_000), D('1' + '0' * 100_000)):
-            with patch.object(trees, '_number_value', side_effect=AssertionError('unbounded tuple')):
-                with self.assertRaises(ValueError):
-                    self.tree.rows.find_rows(BSLStructure('Key', value))
+    def test_wide_finite_key_does_not_require_number_conversion(self):
+        for value in (D('9' * 5000), D('1' + '0' * 5000)):
+            self.nodes[0].set_member('Key',value)
+            with patch.object(trees, '_number_value', side_effect=AssertionError('unneeded conversion')):
+                self.assertIn(self.nodes[0],self.tree.rows.find_rows(BSLStructure('Key',value)).items)
 
     def test_number_guard_preserves_extreme_exponents_and_ambient_context(self):
         from decimal import MAX_EMAX, MIN_ETINY
@@ -230,58 +222,25 @@ class FindRowsLocalPolicy(unittest.TestCase):
         tree.columns.add('K')
         row = tree.rows.add()
         row.set_member('K', True)
-        for _ in range(trees._MAX_DEPTH):
+        for _ in range(320):
             row = row.rows.add()
             row.set_member('K', True)
         class Registry(dict):
             def __iter__(self): raise AssertionError('registry traversal')
         tree._all_rows = Registry(tree._all_rows)
-        self.assertEqual(len(tree.rows.find_rows(BSLStructure('K', True), True).items), 257)
+        self.assertEqual(len(tree.rows.find_rows(BSLStructure('K', True), True).items), 321)
 
-    def test_row_cell_depth_limits_fail_without_mutation(self):
-        old = self.tree.rows.find_rows(self.query, True)
+    def test_find_rows_preserves_cell_contents(self):
         before = [dict(row.cells) for row in self.nodes]
-        for limit, value in (('_MAX_ROWS', 5), ('_MAX_CELLS', 5),
-                             ('_MAX_DEPTH', 1), ('_MAX_COLUMNS', 1)):
-            with patch.object(trees, limit, value), self.assertRaises(ValueError):
-                self.tree.rows.find_rows(self.query, True)
-        self.assertEqual(before, [row.cells for row in self.nodes])
-        self.assertEqual(len(old.items), 6)
+        self.assertEqual(len(self.tree.rows.find_rows(self.query,True).items),6)
+        self.assertEqual(before,[row.cells for row in self.nodes])
 
-    def test_text_and_work_limits_charge_before_equality(self):
-        with patch.object(trees, '_MAX_SEARCH_TEXT', 2), self.assertRaises(ValueError):
-            self.tree.rows.find_rows(self.query)
-        # Determine exact work from the public deterministic model, not timing.
-        charges = []
-        original = trees._SearchBudget.charge
-        def charged(budget, units):
-            charges.append(units)
-            return original(budget, units)
-        with patch.object(trees._SearchBudget, 'charge', charged):
-            self.tree.rows.find_rows(self.query, True)
-        exact = sum(charges)
-        with patch.object(trees, '_MAX_SEARCH_WORK', exact):
-            self.assertEqual(len(self.tree.rows.find_rows(self.query, True).items), 6)
-        with patch.object(trees, '_MAX_SEARCH_WORK', exact - 1), self.assertRaises(ValueError):
-            self.tree.rows.find_rows(self.query, True)
-        # Budget enough for preparation, but not the first row's complete pair.
-        first_row_cost = 1 + len('yes') * 2
-        preparation = exact - 6 * first_row_cost
-        with patch.object(trees, '_MAX_SEARCH_WORK', preparation + first_row_cost - 1), \
-                patch.object(trees, 'equal', side_effect=AssertionError('unreserved equality')):
-            with self.assertRaises(ValueError): self.tree.rows.find_rows(self.query, True)
 
-    def test_aggregate_names_and_repeated_content_spend_budget(self):
-        tree = trees.BSLValueTree()
-        for name in ('LongNameA', 'LongNameB', 'LongNameC'): tree.columns.add(name)
-        with patch.object(trees, '_MAX_SEARCH_WORK', 30), self.assertRaises(ValueError):
-            tree.rows.find_rows(BSLStructure('LongNameA', 'x'))
-        tree = trees.BSLValueTree()
-        tree.columns.add('K')
-        for _ in range(3): tree.rows.add().set_member('K', 'x' * 100)
-        query = BSLStructure('K', 'x' * 100)
-        with patch.object(trees, '_MAX_SEARCH_WORK', 500), self.assertRaises(ValueError):
-            tree.rows.find_rows(query)
+    def test_long_text_matches_on_each_row(self):
+        tree=trees.BSLValueTree();tree.columns.add('K')
+        text='a' * 1_000_001
+        for _ in range(3):tree.rows.add().set_member('K',text)
+        self.assertEqual(tree.rows.find_rows(BSLStructure('K',text)).items, tree.rows.items)
 
     def test_corrupted_cycle_or_foreign_row_fails_boundedly(self):
         self.nodes[-1].rows.items.append(self.nodes[0])

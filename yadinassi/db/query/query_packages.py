@@ -15,7 +15,6 @@ from threading import Lock
 from yadinassi.types.values import BSLArray, BSLObject, HostFunction
 
 MAX_TABLES = 16
-MAX_ROWS = 10000
 MAX_CELLS = 100000
 MAX_TEXT = 8000000
 
@@ -35,8 +34,6 @@ def _check_tables(tables):
         raise ValueError('Temporary table count limit exceeded')
     cells = text = 0
     for table in tables.values():
-        if len(table.rows) > MAX_ROWS:
-            raise ValueError('Temporary table row limit exceeded')
         c, t = _cost(table.columns, table.rows)
         cells += c; text += t
         if cells > MAX_CELLS or text > MAX_TEXT:

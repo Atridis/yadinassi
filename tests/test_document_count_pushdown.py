@@ -44,6 +44,32 @@ class DocumentCountTests(_Queries,unittest.TestCase):
     seed = fixture.DocumentQueryPortTests.seed
     sql = fixture.DocumentQueryPortTests.sql
 
+    def test_document_query_reads_and_counts_past_ten_thousand(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from test_document_configuration_xml import document_files
+        from sqlite_document_physical_fixture import seed_document_headers
+        from yadinassi.configuration.configuration_xml import import_configuration
+        from yadinassi.db.database_context import SQLiteDBContext
+        from yadinassi import Interpreter
+
+        imported = import_configuration(document_files(fields=False, catalogs=False))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'wide.sqlite'
+            with (closing(SQLiteDBContext.create(path, imported)) as context,
+                  closing(Interpreter(database_context=context)) as vm):
+                vm.execute('D=Documents.Orders.CreateDocument(); D.Date=Date(2026,11,9); D.Write();')
+                seed_document_headers(path, imported.documents[0], 10001)
+                def query(text):
+                    return vm.execute('Q=New Query("'+text+'"); Q.Execute()')._rows
+                text = 'Number FROM Document.Orders ORDER BY Number'
+                expected = query('SELECT '+text)
+                self.assertEqual(len(expected), 10001)
+                self.assertEqual(expected[-1], ('000010001',))
+                self.assertEqual(query('SELECT COUNT(*) AS N FROM Document.Orders'),
+                                 ((Decimal(10001),),))
+                self.assertEqual(query('SELECT TOP 10001 '+text), expected)
+
     def test_configured_document_and_parts_count_variants_and_empty(self):
         for count in (0, 4):
             if count: self.seed(count)

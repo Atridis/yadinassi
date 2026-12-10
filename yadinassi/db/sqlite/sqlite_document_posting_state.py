@@ -4,8 +4,6 @@ from uuid import UUID
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.db.document.document_backend import DocumentKey
 
-MAX_POSTED_RECORDS=10000
-
 _POSTED_VALUES = 'r.revision,p.document_revision,p.posted'
 _POSTED_ON = ' ON p.document_id=r.document_id AND p.record_id=r.record_id'
 _POSTED_JOIN = ' LEFT JOIN document_posting_state p'+_POSTED_ON
@@ -50,11 +48,6 @@ def decode_posted(revision, state_revision, posted):
 
 
 
-def validate_database_budget(connection):
-    if connection.execute('SELECT COUNT(*) FROM document_posting_state').fetchone()[0]>MAX_POSTED_RECORDS:
-        raise BackendError('unsupported')
-
-
 def stage_posted(connection,database_id,intent):
     """Caller owns the root transaction; no commit here.
 
@@ -66,13 +59,10 @@ def stage_posted(connection,database_id,intent):
     if type(key) is not DocumentKey or key.database_id!=database_id or any(type(v) is not UUID or not v.int for v in (database_id,key.document_id,key.record_id)):raise BackendError('invalid_input')
     if not connection.in_transaction:raise BackendError('closed')
     fields = (str(key.document_id),str(key.record_id))
-    current, count, exists = connection.execute(
-        'SELECT (SELECT revision FROM document_record WHERE document_id=? AND record_id=?),'
-        '(SELECT COUNT(*) FROM document_posting_state),'
-        'EXISTS(SELECT 1 FROM document_posting_state WHERE document_id=? AND record_id=?)',
-        fields+fields).fetchone()
-    if current!=intent.document_revision:raise BackendError('conflict')
-    if count+(0 if exists else 1)>MAX_POSTED_RECORDS:raise BackendError('unsupported')
+    current = connection.execute(
+        'SELECT revision FROM document_record WHERE document_id=? AND record_id=?',
+        fields).fetchone()
+    if current != (intent.document_revision,):raise BackendError('conflict')
     connection.execute('INSERT INTO document_posting_state VALUES(?,?,?,?) ON CONFLICT(document_id,record_id) DO UPDATE SET document_revision=excluded.document_revision,posted=excluded.posted',(*fields,intent.document_revision,int(intent.posted)))
     return intent
 

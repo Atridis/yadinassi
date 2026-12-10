@@ -1,4 +1,4 @@
-"""Private direct accounting preserves source temporary values, not copies."""
+"""Private direct capture preserves snapshot shape and temporary value identity."""
 from decimal import Decimal
 import unittest
 from unittest.mock import patch
@@ -18,14 +18,13 @@ class DirectTemporaryCaptureTests(unittest.TestCase):
             with self.assertRaises(snapshots.SnapshotError): snapshots.capture(value)
             snapshots.capture(value, _source_direct=True)
 
-    def test_same_accounting_and_shared_occurrences(self):
+    def test_same_snapshot_and_shared_occurrences(self):
         child = new_structure('Key', Decimal(7))
         native_child = BSLStructure('Key', Decimal(7))
         native = BSLArray(); native.items = [native_child, native_child]
         direct = snapshots.capture([child, child], _source_direct=True)
         ordinary = snapshots.capture(native)
         self.assertEqual(direct._root, ordinary._root)
-        self.assertEqual(storage._cost(direct), storage._cost(ordinary))
 
     def test_cycles_subclasses_and_malformed_fields_no_callbacks(self):
         values = []; values.append(values)
@@ -49,7 +48,7 @@ class DirectTemporaryCaptureTests(unittest.TestCase):
         with patch.object(snapshots, 'MAX_TEXT_UNITS', 2):
             with self.assertRaises(snapshots.SnapshotError): snapshots.capture(new_structure('Long', None), _source_direct=True)
 
-    def test_store_identity_remeasurement_and_failed_replace_atomicity(self):
+    def test_store_identity_and_failed_replace_atomicity(self):
         app = SourceApplication(configuration(''), output=lambda _: None)
         self.addCleanup(app.close); app.start()
         vm = app.interpreter; vm._context_stack.append('server')
@@ -60,13 +59,13 @@ class DirectTemporaryCaptureTests(unittest.TestCase):
             self.assertIs(store.get(vm, address), retained)
             retained.append('later')
             self.assertIs(store.get(vm, address), retained)
-            before = (store._entries.copy(), store._units, store._nodes)
+            before = store._entries.copy()
             with patch.object(storage, 'capture', side_effect=ValueError('capture failed')):
                 with self.assertRaisesRegex(ValueError, 'capture failed'):
                     store.put(vm, [], address)
-            self.assertEqual((store._entries, store._units, store._nodes), before)
+            self.assertEqual(store._entries, before)
             retained.append(retained)
             with self.assertRaises(snapshots.SnapshotError): store.get(vm, address)
-            self.assertEqual((store._entries, store._units, store._nodes), before)
+            self.assertEqual(store._entries, before)
         finally:
             vm._context_stack.pop()

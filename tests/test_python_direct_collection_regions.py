@@ -248,9 +248,11 @@ class CollectionRegionsTests(unittest.TestCase):
         self.paired('T=New ValueTable;T.Columns.Add("N");For I=0 To 2 Do Row=T.Add();Row.Absent=1%I;EndDo;')
         self.paired('T=New ValueTable;T.Columns.Add("N");For I=0 To 2 Do Row=T.Add();R=Row.Absent;EndDo;')
 
-    def test_numeric_digit_budget_in_real_fast_loop(self):
-        values,error=self.paired('T=New ValueList;X='+('9'*4097)+';For I=0 To 2 Do T.Add(X);EndDo;')
-        self.assertIsNotNone(error);self.assertEqual(len(values['t'][1]),0)
+    def test_wide_number_is_stored_in_real_fast_loop(self):
+        digits='9'*4097
+        values,error=self.paired('T=New ValueList;X='+digits+';For I=0 To 2 Do T.Add(X);EndDo;')
+        self.assertIsNone(error)
+        self.assertEqual([entry[0][0] for entry in values['t'][1]], [Decimal(digits)]*3)
 
     def test_prior_host_local_finalizer_cannot_invalidate_loop_proof(self):
         outputs=[];notifications=[];interceptions=[]

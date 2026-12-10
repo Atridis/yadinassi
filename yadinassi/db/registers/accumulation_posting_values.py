@@ -83,7 +83,7 @@ class BSLAccumulationSet(BSLRecorderSet):
     def add(self):
         self._mutable()
         row = BSLAccumulationRow(self)
-        self._budget(row._bytes, 1)
+        self._budget(row._bytes)
         self._rows.append(row)
         self._bytes += row._bytes
         return row

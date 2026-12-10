@@ -1,4 +1,4 @@
-"""Bounded merge of two ordered cursors on one caller-owned read snapshot.
+"""Merge of two ordered cursors on one caller-owned read snapshot.
 
 The caller checks declaration/FK and payload byte limits before opening these
 cursors. This helper neither changes the transaction nor owns the connection.
@@ -20,7 +20,7 @@ def recorder_key(database_id, document, record):
         raise BackendError('integrity') from None
 
 
-def ordered_partitions(metadata, movements, *, max_partitions, max_rows):
+def ordered_partitions(metadata, movements):
     """Yield each stored partition, including empties; reject unmatched rows.
 
     Payload buffering is at most one partition, already covered by the source's
@@ -28,16 +28,9 @@ def ordered_partitions(metadata, movements, *, max_partitions, max_rows):
     The caller closes both cursors, including on decoder failure/interruption.
     """
     current = next(movements, None)
-    partition_count = row_count = 0
     for document, record, revision in metadata:
-        partition_count += 1
-        if partition_count > max_partitions:
-            raise BackendError('unsupported')
         rows = []
         while current is not None and current[:2] == (document, record):
-            row_count += 1
-            if row_count > max_rows:
-                raise BackendError('unsupported')
             rows.append(current[2:])
             current = next(movements, None)
         yield document, record, revision, rows

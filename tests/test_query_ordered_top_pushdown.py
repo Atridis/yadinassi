@@ -149,12 +149,6 @@ class OrderedTopMainDemoTests(unittest.TestCase):
 
         manager = self._seed_ascii_case_page()
         one = 'CASE WHEN Code=Code THEN Description ELSE Description END'
-        with patch('yadinassi.db.query.query_parser.MAX_ROWS', 2):
-            with self.assertRaisesRegex(ValueError, 'input resource'):
-                self.bound(f'SELECT TOP 1 {one} AS Caption FROM Catalog.Склады ORDER BY Code').execute()
-        with patch('yadinassi.db.sqlite.sqlite_catalog._MAX_ROWS', 2):
-            with self.assertRaisesRegex(BackendError, 'unsupported'):
-                self.bound(f'SELECT TOP 1 {one} AS Caption FROM Catalog.Склады ORDER BY Code').execute()
         with patch('yadinassi.db.query.queries._MAX_RESULT_TEXT', 17):
             with self.assertRaisesRegex(ValueError, 'input resource'):
                 self.bound(f'SELECT TOP 1 {one} AS Caption FROM Catalog.Склады ORDER BY Code').execute()

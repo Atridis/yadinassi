@@ -74,7 +74,7 @@ def load_register(manager, columns, view, budget, *, source=None, parameters=Non
         boundary=moment(parameters[source.period_boundary.name.casefold()])
         # Validate and charge the entire historical source before deriving the
         # slice, so projection and edge reduction do not bypass query budgets.
-        records=[];continuation=None;historical_count=0
+        records=[];continuation=None
         if condition is not None: condition.require_current(manager)
         while True:
             page=view.scan_register(manager._schema.identity,RegisterScanRequest(1000,continuation))
@@ -82,9 +82,7 @@ def load_register(manager, columns, view, budget, *, source=None, parameters=Non
                 raise BackendError('integrity')
             for record in page.rows:
                 values=_record_values(manager,record,view,seen,digests,budget)
-                historical_count += 1
                 if condition is None or condition.matches(values): records.append(record)
-                if historical_count>syntax.MAX_ROWS: raise ValueError('Query input row limit exceeded')
             if page.continuation is None: break
             if not page.rows or type(page.continuation) is not str or len(page.continuation)!=32 or page.continuation in cursors: raise BackendError('integrity')
             continuation=page.continuation;cursors.add(continuation)
@@ -106,7 +104,6 @@ def load_register(manager, columns, view, budget, *, source=None, parameters=Non
         for record in page.rows:
             values = _record_values(manager, record, view, seen, digests, budget)
             rows.append(tuple(values[column.field] for column in columns))
-            if len(rows) > syntax.MAX_ROWS: raise ValueError('Query input row limit exceeded')
         if page.continuation is None: return rows
         if not page.rows: raise BackendError('integrity')
         continuation = page.continuation
@@ -202,8 +199,8 @@ def try_count_register(plan,view,budget):
     # The residual charges every logical field, even under COUNT(*).
     budget[0]+=len(manager._schema.fields)*count
     budget[1]+=text
-    if count>syntax.MAX_ROWS or (count and (budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT)):
+    if count and (budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT):
         raise ValueError('Query input resource limit exceeded')
     if _MAX_CELLS<1:
         raise ValueError('Query result resource limit exceeded')
-    return BSLQueryResult(plan.columns,((Decimal(count),),) if q.limit else ())
+    return BSLQueryResult(plan.columns,((Decimal(count),),))

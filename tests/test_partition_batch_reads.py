@@ -94,8 +94,7 @@ class AccumulationBatchTests(BatchContract, unittest.TestCase):
             self.port.replace(self.request(key, rows))
         self.assertEqual([part.rows for _, part in self.port.scan(self.reg)], [rows, rows])
 
-    def test_configurable_partition_limit_is_not_register_limit(self):
+    def test_scan_keeps_distinct_one_row_partitions(self):
         for key in [self.key, self.other_key()]:
             self.port.replace(self.request(key))
-        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_MOVEMENT_ROWS', 1):
-            self.assertEqual(len(self.port.scan(self.reg)), 2)
+        self.assertEqual(len(self.port.scan(self.reg)), 2)

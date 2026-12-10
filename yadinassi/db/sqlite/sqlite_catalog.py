@@ -54,11 +54,9 @@ _ZERO_RECORD_ID = '00000000-0000-0000-0000-000000000000'
 _MAX_ROWS = 10000
 _MAX_FILES = 2048
 _MAX_CONFIG_BYTES = 16 * 1024 * 1024
-_MAX_DATABASE_BYTES = 256 * 1024 * 1024
 _MAX_ROW_BYTES = 1024 * 1024
 _MAX_SECTIONS = 16
 _MAX_DATABASE_SECTIONS = 512
-_MAX_SECTION_ROWS = 1000
 _OWNER_BATCH = 128
 _UNLOADED = object()
 _DEMO_SOURCE_ISSUES = {
@@ -748,7 +746,7 @@ class SQLiteCatalogBackend:
     def _check_file(self):
         try:
             info = os.lstat(self.path)
-            if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400 or info.st_nlink != 1 or info.st_size > _MAX_DATABASE_BYTES:
+            if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400 or info.st_nlink != 1:
                 raise BackendError('invalid_input')
             _private_parent(self.path)
             identity = (info.st_dev, info.st_ino)
@@ -770,9 +768,6 @@ class SQLiteCatalogBackend:
             connection.execute('PRAGMA foreign_keys=ON')
             connection.execute('PRAGMA trusted_schema=OFF')
             connection.execute('PRAGMA synchronous=FULL')
-            if not readonly:
-                page_size = connection.execute('PRAGMA page_size').fetchone()[0]
-                connection.execute('PRAGMA max_page_count=%d' % (_MAX_DATABASE_BYTES // page_size))
             if connection.execute('PRAGMA foreign_keys').fetchone()[0] != 1:
                 raise BackendError('unsupported')
             if connection.execute('PRAGMA journal_mode').fetchone()[0].lower() != 'delete':
@@ -2312,7 +2307,7 @@ class _View:
         for section in schema.tabular_sections:
             table, columns = self._section_source(schema, section)
             invalid = ["typeof(row_id)!='text'", "length(CAST(row_id AS BLOB))!=36",
-                       "typeof(row_number)!='integer'", 'row_number<1', 'row_number>%d' % _MAX_SECTION_ROWS]
+                       "typeof(row_number)!='integer'", 'row_number<1']
             lengths = ['36', '16']
             for field, column in zip(section.fields, columns):
                 expected = (number_storage(field).lower() if field.kind == 'number'
@@ -2327,14 +2322,14 @@ class _View:
                 raise BackendError('integrity')
             count, size = self._connection.execute('SELECT COUNT(*),COALESCE(SUM(%s),0) FROM %s WHERE owner_id=?' % ('+'.join(lengths), table), args).fetchone()
             owner_count += count; owner_bytes += size
-            if owner_count > _MAX_SECTION_ROWS or owner_bytes > _MAX_ROW_BYTES: raise BackendError('unsupported')
+            if owner_bytes > _MAX_ROW_BYTES: raise BackendError('unsupported')
             prepared.append((section, table, columns, count))
         budget[0] += owner_count; budget[1] += owner_bytes
         if budget[0] > _MAX_ROWS or budget[1] > _MAX_CONFIG_BYTES: raise BackendError('unsupported')
         result = []
         for section, table, columns, count in prepared:
-            rows = self._connection.execute('SELECT row_id,row_number%s FROM %s WHERE owner_id=? ORDER BY row_number LIMIT ?' %
-                ((',' + ','.join(columns)) if columns else '', table), (str(record_id), _MAX_SECTION_ROWS + 1)).fetchall()
+            rows = self._connection.execute('SELECT row_id,row_number%s FROM %s WHERE owner_id=? ORDER BY row_number' %
+                ((',' + ','.join(columns)) if columns else '', table), (str(record_id),)).fetchall()
             if len(rows) != count: raise BackendError('integrity')
             values = []
             for position, row in enumerate(rows, 1):
@@ -2533,11 +2528,9 @@ class _View:
         # Validate actual scalar rows once; filtering must not hide malformed
         # owner values. No preliminary COUNT/SUM or typeof scan is needed.
         table, columns, where, args = self._source(schema)
-        owners = set(); seen = 0
-        for row in self._connection.execute('SELECT %s FROM %s WHERE %s LIMIT ?' %
-                (columns, table, where), args + (_MAX_ROWS + 1,)):
-            seen += 1
-            if seen > _MAX_ROWS: raise BackendError('unsupported')
+        owners = set()
+        for row in self._connection.execute('SELECT %s FROM %s WHERE %s' %
+                (columns, table, where), args):
             scalar = self._scalar(catalog_id, row, schema=schema)
             if retain_owners: owners.add(str(scalar.key.record_id))
         if self._cache_validation_allowed():
@@ -2636,7 +2629,7 @@ class _View:
                 expected_counts = None
                 if not verified:
                     invalid = ["typeof(row_id)!='text'", "length(CAST(row_id AS BLOB))!=36",
-                               "typeof(row_number)!='integer'", 'row_number<1', 'row_number>%d' % _MAX_SECTION_ROWS]
+                               "typeof(row_number)!='integer'", 'row_number<1']
                     lengths = ['36', '16']
                     for field, column in zip(section.fields, columns):
                         expected = (number_storage(field).lower() if field.kind == 'number'
@@ -2654,7 +2647,7 @@ class _View:
                             'SELECT owner_id,COUNT(*),COALESCE(SUM(%s),0) FROM %s WHERE %s GROUP BY owner_id' %
                             ('+'.join(lengths), table, where), batch):
                         totals[owner][0] += count; totals[owner][1] += size
-                        if totals[owner][0] > _MAX_SECTION_ROWS or totals[owner][1] > _MAX_ROW_BYTES:
+                        if totals[owner][1] > _MAX_ROW_BYTES:
                             raise BackendError('unsupported')
                         expected_counts[owner] = count
                 prepared.append((section,table,columns,batch,where,expected_counts))
@@ -2808,7 +2801,6 @@ class _View:
                     or type(row[1]) is not int or not 0 <= row[1] <= row[0]):
                 raise BackendError('integrity')
             if row[0]!=row[1]: return None
-            if row[0]>_MAX_ROWS: raise BackendError('unsupported')
             return CatalogAggregateResult(row[0])
         if self._query_language and not _validate:
             clause = '' if where == '1' and not args else ' WHERE ' + where
@@ -2828,7 +2820,7 @@ class _View:
                 'FROM %s%s' % (table, clause), args).fetchone()
             if (type(row) is not tuple or len(row) != 2
                     or any(type(value) is not int for value in row)
-                    or not 0 <= row[0] <= _MAX_ROWS or row[0] != row[1]):
+                    or not 0 <= row[0] or row[0] != row[1]):
                 raise BackendError('integrity')
             count = row[0]
             if self._cache_validation_allowed():self._validated_sources[proof] = (count,)
@@ -2875,7 +2867,7 @@ class _View:
                 or type(fields) is not tuple or not 1 <= len(fields) <= 128):
             raise BackendError('invalid_input')
         try:
-            self._validate_catalog_scan(schema, request, fields, _MAX_ROWS, field_pairs=True)
+            self._validate_catalog_scan(schema, request, fields, (1 << 63) - 1, field_pairs=True)
         except BackendError as error:
             if error.code != 'unsupported': raise
             return None
@@ -3005,8 +2997,7 @@ class _View:
         table, fields = self._section_source(schema, section)
         invalid = ["typeof(owner_id)!='text'", "length(CAST(owner_id AS BLOB))!=36",
                    "typeof(row_id)!='text'", "length(CAST(row_id AS BLOB))!=36",
-                   "typeof(row_number)!='integer'", 'row_number<1',
-                   'row_number>%d' % _MAX_SECTION_ROWS]
+                   "typeof(row_number)!='integer'", 'row_number<1']
         lengths = ['36', '36', '16']
         for field, column in zip(section.fields, fields):
             expected = (number_storage(field).lower() if field.kind == 'number'
@@ -3024,11 +3015,11 @@ class _View:
         count, total = self._connection.execute(
             'SELECT COUNT(*),COALESCE(SUM(%s),0) FROM %s' % (size, table)).fetchone()
         if (type(count) is not int or type(total) is not int
-                or count > _MAX_ROWS or total > _MAX_CONFIG_BYTES):
+                or total > _MAX_CONFIG_BYTES):
             raise BackendError('unsupported')
         if self._connection.execute(
-                'SELECT 1 FROM %s GROUP BY owner_id HAVING COUNT(*)>? OR SUM(%s)>? LIMIT 1' %
-                (table, size), (_MAX_SECTION_ROWS, _MAX_ROW_BYTES)).fetchone():
+                'SELECT 1 FROM %s GROUP BY owner_id HAVING SUM(%s)>? LIMIT 1' %
+                (table, size), (_MAX_ROW_BYTES,)).fetchone():
             raise BackendError('unsupported')
         if self._connection.execute(
                 'SELECT 1 FROM %s GROUP BY owner_id HAVING MIN(row_number)!=1 '
@@ -3055,8 +3046,7 @@ class _View:
         table, fields, count = self._preflight_section_scan(schema, section)
         columns = 'owner_id,row_id,row_number' + (',' + ','.join(fields) if fields else '')
         rows = self._connection.execute(
-            'SELECT %s FROM %s ORDER BY owner_id,row_number LIMIT ?' % (columns, table),
-            (_MAX_ROWS + 1,)).fetchall()
+            'SELECT %s FROM %s ORDER BY owner_id,row_number' % (columns, table)).fetchall()
         if len(rows) != count: raise BackendError('integrity')
         records = []
         seen = set()
@@ -3170,7 +3160,7 @@ class _View:
     def _read_catalog_reference_marks(self, schema, identities):
         """Ref and DeletionMark only, over this already-owned catalog view."""
         self._require()
-        if (type(identities) is not tuple or len(identities)>_MAX_SECTION_ROWS
+        if (type(identities) is not tuple
                 or any(type(identity) is not UUID or not identity.int for identity in identities)):
             raise BackendError('invalid_input')
         if not identities:return ()
@@ -3293,14 +3283,12 @@ class _View:
 
     def _encode_draft_sections(self, schema, sections, sparse, physical, references):
         by_id = {s.identity: s for s in schema.tabular_sections}
-        supplied = {}; count = 0; size = 0; stored_size = 0
+        supplied = {}; size = 0; stored_size = 0
         for section in sections:
             if type(section) is not TabularSectionRows: raise BackendError('invalid_input')
             _uuid(section.section_id)
             if section.section_id not in by_id or section.section_id in supplied or type(section.rows) is not tuple:
                 raise BackendError('invalid_input')
-            count += len(section.rows)
-            if count > _MAX_SECTION_ROWS: raise BackendError('invalid_input')
             definition = by_id[section.section_id]
             seen = set(); rows = []
             encoded_rows = [] if physical is not None else None
@@ -3342,9 +3330,9 @@ class _View:
             rows = physical.get(section.identity,())
             table, fields = self._section_source(schema, section)
             previous = () if create or not rows else read_physical_rows(
-                self._connection,table,owner_columns,owner,fields,section.fields,_MAX_SECTION_ROWS)
+                self._connection,table,owner_columns,owner,fields,section.fields)
             write_section(self._connection,table,owner_columns,owner,fields,rows,
-                          create=create,max_rows=_MAX_SECTION_ROWS,previous=previous)
+                          create=create,previous=previous)
 
     @contextmanager
     def _atomic_record(self):
@@ -3384,17 +3372,14 @@ class _View:
         candidate = self._connection.execute('SELECT next_value FROM catalog_sequence WHERE catalog_id=?',
             (str(schema.identity),)).fetchone()[0]
         ceiling = 10 ** schema.code_length
-        # The admitted source contains at most _MAX_ROWS records. This bounds
-        # collision skipping without relying on user-controlled numeric casts.
-        for unused in range(_MAX_ROWS + 1):
-            if candidate >= ceiling: raise BackendError('code_exhausted')
+        while candidate < ceiling:
             code = str(candidate).zfill(schema.code_length)
             candidate += 1
             if self._connection.execute('SELECT 1 FROM %s WHERE code=?' % table, (code,)).fetchone() is None:
                 self._connection.execute('UPDATE catalog_sequence SET next_value=? WHERE catalog_id=?',
                     (candidate, str(schema.identity)))
                 return code
-        raise BackendError('unsupported')
+        raise BackendError('code_exhausted')
 
     @_boundary
     def create(self,draft):
@@ -3402,9 +3387,6 @@ class _View:
         physical = {}
         sections = self._draft_sections(draft, schema, physical=physical); self._section_write_budget(sections)
         table, columns, where, args = self._source(schema)
-        clause = '' if where == '1' and not args else ' WHERE ' + where
-        if self._connection.execute('SELECT COUNT(*) FROM %s%s' % (table,clause),args).fetchone()[0] >= _MAX_ROWS:
-            raise BackendError('unsupported')
         with self._atomic_record():
             hierarchy_storage.prepare(self,schema,draft,creating=True)
             if draft.auto_number:

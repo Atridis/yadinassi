@@ -167,7 +167,7 @@ class InformationRegisterTests(unittest.TestCase):
             scans=[sql for sql in statements if f'FROM "{self.table}"' in sql
                    and ('COUNT(*)' in sql or "typeof(revision)" in sql)]
             self.assertEqual(len(scans),2,scans)
-            self.assertTrue(all('COUNT(*)' in sql and 'typeof(revision)' in sql for sql in scans),scans)
+            self.assertTrue(all('COUNT(*)' not in sql and 'typeof(revision)' in sql for sql in scans),scans)
             mutation=next(i for i,sql in enumerate(statements)
                           if sql.startswith((f'UPDATE "{self.table}"',f'DELETE FROM "{self.table}"')))
             self.assertLess(statements.index(scans[0]),mutation)
@@ -201,7 +201,7 @@ class InformationRegisterTests(unittest.TestCase):
         with patch('yadinassi.db.sqlite.sqlite_registers.MAX_TOTAL',size), \
                 patch.object(RegisterView,'_preflight',check),self.assertRaises(BSLRuntimeError):
             self.execute('S.Write();')
-        self.assertEqual(checks,[len(before),'unsupported'])
+        self.assertEqual(checks,[None,'unsupported'])
         self.assertEqual(self.sql(f'SELECT {layout.columns} FROM {layout.table} ORDER BY {layout.key_order}'),before)
         self.assertEqual(self.sql('SELECT next_value FROM information_register_sequence'),sequence)
         self.assertIsNone(self.context.backend._active)

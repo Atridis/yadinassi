@@ -17,7 +17,7 @@ def ordered_part_rows(view, request, section, table, physical, parent, identity,
     if not view._query_language or view._operation_id is not None: return None
     if view._backend._active is not view: raise BackendError('closed')
     if (type(request) is not CatalogScanRequest or type(request.page_size) is not int
-            or not 1<=request.page_size<=10000 or request.continuation is not None
+            or not 1<=request.page_size<(1<<63) or request.continuation is not None
             or type(request.order) is not tuple or not 1<=len(request.order)<=16
             or type(request.string_comparison) is not str or request.string_comparison!='casefold_v1'):
         raise BackendError('invalid_input')

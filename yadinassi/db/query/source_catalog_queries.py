@@ -3,7 +3,7 @@ from dataclasses import fields, is_dataclass, replace
 from decimal import Decimal
 from . import query_parser as syntax
 from .queries import _Column
-from .query_packages import _Table, _check_tables, MAX_ROWS, MAX_CELLS, MAX_TEXT
+from .query_packages import _Table, _check_tables, MAX_CELLS, MAX_TEXT
 from .source_constant_queries import _local_nodes, _private_name
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
 from yadinassi.db.document.source_document_store import SourceDocumentStore
@@ -144,7 +144,7 @@ def read(query, caller, statements, *, batch=False):
                         row.append(entry[field.name.casefold()])
                         if field.name in aliases:row.append(entry[field.name.casefold()])
                     cells+=len(row);text+=sum(len(v) for v in row if type(v) is str)
-                    if len(rows)>=MAX_ROWS or cells>MAX_CELLS or text>MAX_TEXT:
+                    if cells>MAX_CELLS or text>MAX_TEXT:
                         raise ValueError('source query snapshot resource limit')
                     rows.append(tuple(row))
             tables[parameter]=_Table(tables[parameter].columns,tuple(rows))

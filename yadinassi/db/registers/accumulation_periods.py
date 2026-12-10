@@ -145,9 +145,8 @@ class StatementReducer:
                               -field.qualifiers[1]))
                      for value, field in zip(coefficients, self.schema.resources))
 
-    def rows(self, limit):
+    def rows(self, limit=None):
         candidates = 0
-        plans = []
         last = self.span.count - 1 if self.span else 0
         for dimensions, opening, flows in self.groups.values():
             indices = set(flows)
@@ -158,13 +157,12 @@ class StatementReducer:
             if self.combined:
                 if any(opening): indices.add(0)
                 if any(closing): indices.add(last)
-            candidates += len(indices)
-            if candidates > limit:
-                raise ValueError('Query period result row limit exceeded')
-            plans.append((dimensions, opening, flows, sorted(indices)))
-        for dimensions, opening, flows, indices in plans:
+            if limit is not None:
+                candidates += len(indices)
+                if candidates > limit:
+                    raise ValueError('Query period result row limit exceeded')
             balance = list(opening)
-            for index in indices:
+            for index in sorted(indices):
                 receipt, expense = flows.get(index, ([0] * self.width, [0] * self.width))
                 net = [r - e for r, e in zip(receipt, expense)]
                 totals = {'turnover': net, 'receipt': receipt, 'expense': expense}

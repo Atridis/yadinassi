@@ -34,7 +34,7 @@ exact ownership/types, unique acyclic reachable rows, registry agreement, depth,
 column/cell-key identity and existing row/column/cell/work limits. Cell values are
 opaque and no equality, string, numeric or iteration hooks are invoked. Every measured forwarded operation prevalidates the active graph. Forwarded
 Add/Insert additionally validate exact descriptor/qualifier types, finite numeric
-metadata and cached-default budgets before invoking ordinary root insertion.
+metadata and cached-default types before invoking ordinary root insertion.
 Root/owner and semantic-target guards apply to forwarding. These hostile-host-graph policies and
 maximum-limit tests are local safety constraints, not claims of native parity at
 all limits or a general transactional guarantee outside the observed cases.

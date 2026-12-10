@@ -108,16 +108,13 @@ class NumericRadixTests(unittest.TestCase):
                 with self.subTest(function=function, arguments=arguments), self.assertRaises(BSLError):
                     self.vm.execute(f'{function}({arguments})')
 
-    def test_local_resource_limits_include_leading_zeros(self):
-        for function, prefix, limit, digit in ((number_from_binary_string, '0b', 4096, '1'),
-                                              (number_from_hex_string, '0x', 1024, 'F')):
-            self.assertEqual(function(prefix + '0' * limit), 0)
-            self.assertEqual(function(prefix + digit * limit), Decimal(2**4096 - 1))
-            for payload in ('0' * (limit + 1), digit * (limit + 1), '0' * 100000):
-                with self.assertRaisesRegex(ValueError, 'предел Yadinassi'):
-                    function(prefix + payload)
+    def test_long_radix_payloads_are_exact_including_leading_zeros(self):
+        for function, prefix, length, digit, bits in ((number_from_binary_string, '0b', 5000, '1', 1),
+                (number_from_hex_string, '0x', 2000, 'F', 4)):
+            self.assertEqual(function(prefix + '0' * 100000), 0)
+            self.assertEqual(function(prefix + digit * length), Decimal(2**(bits*length) - 1))
 
-    def test_maximum_local_width_still_fits_existing_numeric_codec(self):
+    def test_wide_number_roundtrips_through_existing_numeric_codec(self):
         self.vm.variables['input'] = '0x' + 'F' * 1024
         self.vm.execute('n = NumberFromHexString(input); s = ValueToStringInternal(n); '
                         'copy = ValueFromStringInternal(s);')

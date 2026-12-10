@@ -686,6 +686,17 @@ class DirectValueTreeTests(unittest.TestCase):
         self.assertIs(vm.variables['parent'], first)
         self.assertEqual(checks, [])
 
+    def test_generated_tree_is_navigable_past_former_depth_quota(self):
+        vm=self.vm()
+        plan=vm.prepare(
+            'T=New ValueTree; T.Columns.Add("Name"); R=T.Rows.Add(); '
+            'For I=1 To 320 Do R=R.Rows.Add(); EndDo; '
+            'R.Name="deep"; C=R.Rows.Count(); F=T.Rows.Find("deep","Name",True);')
+        vm.execute_prepared(plan)
+        self.assertEqual(vm.variables['c'],0)
+        self.assertIs(vm.variables['f'],vm.variables['r'])
+        self.assertEqual(vm.variables['r'].depth,320)
+
     def test_structurally_returned_row_still_checks_cells_before_read(self):
         vm = self.vm()
         tree, row = self.setup_tree(vm)
@@ -697,14 +708,13 @@ class DirectValueTreeTests(unittest.TestCase):
             self.assertIs(vm.variables['last'], row)
             with self.assertRaises(BoundaryViolation):
                 vm.execute('Last.Name')
-            with patch.object(trees, '_MAX_COLUMNS', 1):
-                row.cells = {**row.cells, tree.columns.items[0]: 'one'}
-                # Retrieving a row handle does not read or scan its cells.
-                # The guard still acts before the projected value is observed.
-                vm.execute('Reached=T.Rows.Get(0);')
-                self.assertIs(vm.variables['reached'],row)
-                with self.assertRaises(BoundaryViolation):
-                    vm.execute('Reached.Name')
+            row.cells = {**row.cells, tree.columns.items[0]: 'one'}
+            # Retrieving a row handle does not read or scan its cells.
+            # The guard still acts before the projected value is observed.
+            vm.execute('Reached=T.Rows.Get(0);')
+            self.assertIs(vm.variables['reached'],row)
+            with self.assertRaises(BoundaryViolation):
+                vm.execute('Reached.Name')
         finally:
             row.cells = cells
         vm.execute('Last.Name = "current";')

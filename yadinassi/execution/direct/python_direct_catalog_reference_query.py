@@ -3,7 +3,6 @@ from uuid import UUID
 
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.db.catalog.catalog_types import BSLCatalogReference, BSLCatalogType
-from yadinassi.db.catalog.catalog_sections import _MAX_ROWS as _MAX_SECTION_ROWS
 from yadinassi.db.query import query_parser as syntax
 
 
@@ -26,7 +25,7 @@ class ReferenceQuery:
         if (type(query) is not syntax.Select or query.family!='catalog' or query.section is not None
                 or query.temporary or query.external or query.derived is not None or query.into is not None
                 or query.joins or query.groups or query.having is not None or query.order
-                or query.distinct or query.limit!=syntax.MAX_ROWS
+                or query.distinct or query.limit is not None
                 or len(query.projections)!=2 or type(query.predicate) is not syntax.Membership):
             raise ValueError('catalog preparation: unsupported reference query')
         condition=query.predicate
@@ -45,8 +44,6 @@ class ReferenceQuery:
     def set_parameter(self, name, values):
         if type(name) is not str or name.casefold()!=self.parameter or type(values) is not list:
             raise TypeError('catalog preparation: reference-array parameter required')
-        if len(values)>_MAX_SECTION_ROWS:
-            raise ValueError('catalog preparation: reference-array is too large')
         self.references=tuple(values)
 
     _bsl_proc_setparameter = set_parameter

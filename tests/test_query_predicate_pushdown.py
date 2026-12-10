@@ -139,11 +139,10 @@ class InnerPredicatePushdownTests(unittest.TestCase):
                 _, scans = self.scans(text)
                 self.assertTrue(all(predicate is None for predicate, _ in scans))
 
-    def test_unfiltered_join_still_obeys_intermediate_limit(self):
-        with patch('yadinassi.db.query.relational_queries.MAX_INTERMEDIATE_ROWS', 2):
-            with self.assertRaisesRegex(ValueError, 'intermediate'):
-                self.execute('SELECT TOP 1 P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
-                             'JOIN Catalog.Products AS Q ON P.Text=Q.Text')
+    def test_explicit_top_limits_output_not_join_cardinality(self):
+        rows = self.execute('SELECT TOP 1 P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
+                            'JOIN Catalog.Products AS Q ON P.Text=Q.Text ORDER BY A,B')
+        self.assertEqual(len(rows), 1)
 
     def test_hidden_corruption_is_not_removed_by_pushed_filter(self):
         backend = self.context.backend; schema = self.vm._catalogs.get_index('Products')._schema

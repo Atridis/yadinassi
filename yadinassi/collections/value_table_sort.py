@@ -15,7 +15,7 @@ as well as CompareValues instances, remain deferred. Budgets are local limits.
 """
 from decimal import Decimal
 
-from .value_table_collation import caseless_string_key, MAX_STRING_LENGTH
+from .value_table_collation import caseless_string_key
 from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
 from yadinassi.execution.codegen.native_target_sort import introsort
 from yadinassi.temporal.dates import BSLDate
@@ -23,10 +23,6 @@ from .plain_table_storage import table_object_sort_rank
 from yadinassi.types.values import NULL
 from .value_tables import _text
 
-_MAX_SORT_CELLS = 1_000_000
-_MAX_SORT_TOKENS = 16_384
-_MAX_SORT_TEXT = 1_000_000
-_MAX_KEY_WEIGHTS = 8_000_000
 _ALLOWED = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
                      '0123456789 !-áÁ'
                      'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'
@@ -34,23 +30,14 @@ _ALLOWED = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
 _SPECIAL = frozenset(('😀', '😁', '\U00010000', '\ue000'))
 
-def _string_key(value, budget):
-    if len(value) > MAX_STRING_LENGTH:
-        raise ValueError('Сортировка: превышен предел длины строки Yadinassi')
-    budget[0] += len(value)
-    if budget[0] > _MAX_SORT_TEXT:
-        raise ValueError('Сортировка: превышен предел текста Yadinassi')
+def _string_key(value):
     value = value.rstrip(' ')
     if value not in _SPECIAL and any(char not in _ALLOWED for char in value):
         raise ValueError('Сортировка: строка вне подтвержденного набора сравнения Yadinassi')
-    result = caseless_string_key(value)
-    budget[1] += len(result)
-    if budget[1] > _MAX_KEY_WEIGHTS:
-        raise ValueError('Сортировка: превышен предел ключей Yadinassi')
-    return result
+    return caseless_string_key(value)
 
 
-def _value_key(value, budget):
+def _value_key(value):
     kind = type(value)
     if value is None:
         return False, (0, 0)
@@ -61,34 +48,27 @@ def _value_key(value, budget):
     if kind is Decimal:
         if not value.is_finite():
             raise ValueError('Сортировка: ожидается конечное число')
-        if len(value.as_tuple().digits) > 4096 or abs(value.adjusted()) > 4096:
-            raise ValueError('Сортировка: число вне ресурсных границ Yadinassi')
         return False, (3, value)
     if kind is str:
-        return False, (4, _string_key(value, budget))
+        return False, (4, _string_key(value))
     if kind is BSLDate:
         return False, (5, value.require_known().ticks)
     rank = table_object_sort_rank(kind)
     if rank is not None:
-        return True, (rank, _string_key(str(value), budget) if rank == 2 else 0)
+        return True, (rank, _string_key(str(value)) if rank == 2 else 0)
     raise ValueError('Сортировка: тип ключа пока не поддерживается в Yadinassi')
 
 
 def sort_table(table, columns, comparator=None):
     """Validate every key before committing an identity-preserving target order."""
     columns = _text(columns)
-    if len(columns) > _MAX_SORT_TEXT:
-        raise ValueError("Сортировка: превышен предел списка колонок Yadinassi")
     if comparator is not None:
         raise TypeError('Сортировка: объект сравнения пока не поддерживается в Yadinassi')
     # Resolve names once: repeated tokens must not rescan the whole schema.
-    # The text cap bounds allocation; the token cap also bounds empty chunks.
     by_name = {column.name.casefold(): column for column in table.columns.items}
     specs = []
     seen = set()
-    for token_index, chunk in enumerate(columns.split(',')):
-        if token_index >= _MAX_SORT_TOKENS:
-            raise ValueError('Сортировка: превышен предел элементов списка Yadinassi')
+    for chunk in columns.split(','):
         parts = chunk.strip(' ').split(None, 2)
         if not parts:
             continue
@@ -104,15 +84,12 @@ def sort_table(table, columns, comparator=None):
         seen.add(name)
     if not specs:
         raise ValueError('Сортировка: не указаны колонки')
-    if len(table.rows) * len(specs) > _MAX_SORT_CELLS:
-        raise ValueError('Сортировка: превышен предел ячеек Yadinassi')
-    budget = [0, 0]
     keys = []
     for column, descending in specs:
         family = None
         column_keys = {}
         for row in table.rows:
-            object_family, key = _value_key(row.cells[column], budget)
+            object_family, key = _value_key(row.cells[column])
             if family is not None and family != object_family:
                 raise ValueError('Сортировка: смешанный порядок простых и объектных типов пока не поддерживается')
             family = object_family

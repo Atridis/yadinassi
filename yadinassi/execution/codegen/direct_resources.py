@@ -16,7 +16,7 @@ def array_widths(dimensions=(), *, max_slots=None, max_dimensions=None):
     sizes=tuple(dimensions) or (Decimal(0),)
     limit=values._MAX_ARRAY_CONSTRUCTION if max_slots is None else max_slots
     dimension_limit=values._MAX_ARRAY_DIMENSIONS if max_dimensions is None else max_dimensions
-    if len(sizes)>dimension_limit:
+    if len(sizes)>dimension_limit and (max_dimensions is not None or not _trusted_local_allocation()):
         raise ValueError('Массив: превышен предел измерений Yadinassi (64)')
     # Validate all dimensions before any allocation or integer materialization.
     for size in sizes:
@@ -66,10 +66,22 @@ def array_contents(dimensions, *, max_slots=None, max_dimensions=None):
         return _copy_fixed_array(dimensions[0],max_slots,max_dimensions)
     widths=array_widths(dimensions,max_slots=max_slots,max_dimensions=max_dimensions)
 
-    def contents(depth):
-        if depth==len(widths)-1:return [None]*widths[depth]
-        return (PlainArray(contents(depth+1)) for _ in range(widths[depth]))
-    return contents(0)
+    root = [None] * widths[0]
+    if len(widths) == 1:
+        return root
+    pending = [(root, enumerate(root), 1)]
+    while pending:
+        parent, slots, depth = pending[-1]
+        slot = next(slots, None)
+        if slot is None:
+            pending.pop()
+            continue
+        index, _ = slot
+        child = PlainArray([None] * widths[depth])
+        list.__setitem__(parent, index, child)
+        if depth + 1 < len(widths):
+            pending.append((child, enumerate(list.__iter__(child)), depth + 1))
+    return root
 
 
 def bounded_insert(array,index,value=None,*,max_growth=None):
@@ -95,10 +107,13 @@ def _copy_fixed_array(source,max_slots,max_dimensions):
     """Preflight exact fixed snapshots before allocating native mutable arrays."""
     limit=values._MAX_ARRAY_CONSTRUCTION if max_slots is None else max_slots
     depth_limit=values._MAX_ARRAY_DIMENSIONS if max_dimensions is None else max_dimensions
-    active=set();cost=0
-    def check(array,depth):
+    active=set()
+    cost=0
+
+    def children(array, depth):
         nonlocal cost, limit
-        if depth>depth_limit:raise ValueError('Массив: превышен предел измерений Yadinassi')
+        if depth>depth_limit and (max_dimensions is not None or not _trusted_local_allocation()):
+            raise ValueError('Массив: превышен предел измерений Yadinassi')
         items=object.__getattribute__(array,'items')
         if type(items) is not tuple:raise TypeError('Некорректный фиксированный массив')
         identity=id(array)
@@ -111,15 +126,33 @@ def _copy_fixed_array(source,max_slots,max_dimensions):
                 raise ValueError('Размер массива вне диапазона Python')
             limit=maxsize
         active.add(identity)
+        return identity,iter(items),depth
+
+    stack=[children(source,1)]
+    while stack:
+        identity,items,depth=stack[-1]
         try:
-            for item in items:
-                if type(item) is values.BSLFixedArray:check(item,depth+1)
-                elif any(base is values.BSLFixedArray for base in type.__getattribute__(type(item),'__mro__')):
-                    raise TypeError('Подкласс фиксированного массива не поддерживается')
-        finally:active.remove(identity)
-    try:check(source,1)
-    finally:del check
-    def contents(array):
-        return (PlainArray(contents(item)) if type(item) is values.BSLFixedArray else item
-                for item in object.__getattribute__(array,'items'))
-    return contents(source)
+            item=next(items)
+        except StopIteration:
+            active.remove(identity);stack.pop();continue
+        if type(item) is values.BSLFixedArray:
+            stack.append(children(item,depth+1))
+        elif any(base is values.BSLFixedArray for base in type.__getattribute__(type(item),'__mro__')):
+            raise TypeError('Подкласс фиксированного массива не поддерживается')
+    del children
+
+    root=[]
+    stack=[(root,iter(object.__getattribute__(source,'items')))]
+    while stack:
+        target,items=stack[-1]
+        try:
+            item=next(items)
+        except StopIteration:
+            stack.pop();continue
+        if type(item) is values.BSLFixedArray:
+            child=PlainArray()
+            list.append(target,child)
+            stack.append((child,iter(object.__getattribute__(item,'items'))))
+        else:
+            list.append(target,item)
+    return root

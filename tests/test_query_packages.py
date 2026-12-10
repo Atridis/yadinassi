@@ -226,8 +226,8 @@ Message(З.ВыполнитьПакет()[1].Выгрузить()[0].Итог);�
         self.assertEqual(self.rows('SELECT COUNT(*) AS N FROM Original',manager),((Decimal(3),),))
         with self.assertRaises(ValueError):self.rows('SELECT Amount FROM Added',manager)
 
-    def test_manager_row_cell_and_text_budgets_fail_atomically(self):
-        for limit,value,projection in [('MAX_ROWS',2,'Amount'),('MAX_CELLS',2,'Amount'),('MAX_TEXT',2,'Text')]:
+    def test_manager_cell_and_text_budgets_fail_atomically(self):
+        for limit,value,projection in [('MAX_CELLS',2,'Amount'),('MAX_TEXT',2,'Text')]:
             manager=self.manager()
             with self.subTest(limit=limit),patch('yadinassi.db.query.query_packages.'+limit,value):
                 with self.assertRaises(ValueError):
@@ -246,7 +246,7 @@ Message(З.ВыполнитьПакет()[1].Выгрузить()[0].Итог);�
                     self.query(';'.join(['SELECT Amount FROM Catalog.Products']*3)).execute_batch()
 
     def test_materialization_does_not_hide_source_overflow_behind_top(self):
-        with patch('yadinassi.db.query.query_parser.MAX_ROWS',2):
+        with patch('yadinassi.db.query.queries._MAX_CELLS',2):
             with self.assertRaises(ValueError):
                 self.rows('SELECT TOP 1 Amount INTO Prepared FROM Catalog.Products; SELECT Amount FROM Prepared')
         self.context.backend.begin_read().close()

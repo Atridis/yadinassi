@@ -24,7 +24,6 @@ from yadinassi.types.values import NULL
 from . import query_dereference as deref
 
 MAX_JOIN_PAIRS = 1000000
-MAX_INTERMEDIATE_ROWS = 10000
 MAX_MEMBERSHIP_WORK = 1000000
 
 
@@ -73,7 +72,7 @@ def snapshot_parameters(parameters):
         if kind not in (BSLArray, BSLFixedArray, list, PlainArray): continue
         unboxed = kind is list or kind is PlainArray
         items = value if unboxed else value.items
-        if type(items) not in (list, PlainArray, tuple) or len(items) > syntax.MAX_ROWS:
+        if type(items) not in (list, PlainArray, tuple):
             raise ValueError('Query parameter list limit exceeded')
         # Only the native list representation carries unboxed BSL integers.
         # Normalize the checked immutable snapshot without mutating the input.
@@ -878,7 +877,7 @@ class _Plan:
                             or ref.catalog_id!=identity or parent.catalog_id!=identity or ref.record_id in parents): raise BackendError('integrity')
                     parents[ref.record_id]=parent.record_id
                     budget[0]+=2;budget[1]+=72
-                    if len(parents)>syntax.MAX_ROWS or budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT: raise ValueError('Query hierarchy resource limit exceeded')
+                    if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT: raise ValueError('Query hierarchy resource limit exceeded')
                 if page.continuation is None: break
                 if type(page.continuation) is not str or page.continuation in tokens or not page.rows: raise BackendError('integrity')
                 tokens.add(page.continuation);continuation=page.continuation
@@ -892,7 +891,7 @@ class _Plan:
             # Charge all materialized columns, not just those referenced outside.
             budget[0] += len(output._rows) * len(output._columns)
             budget[1] += sum(len(v) for row in output._rows for v in row if type(v) is str)
-            if len(output._rows) > syntax.MAX_ROWS or budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
+            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
                 raise ValueError('Query derived source resource limit exceeded')
             return [tuple(row[column.field] for column in columns) for row in output._rows]
         if self.sources[index].temporary or self.sources[index].external:
@@ -901,7 +900,7 @@ class _Plan:
             rows = [tuple(row[column.field] for column in columns) for row in table.rows]
             budget[0] += len(rows) * len(columns)
             budget[1] += sum(len(v) for row in rows for v in row if type(v) is str)
-            if len(rows) > syntax.MAX_ROWS or budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
+            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
                 raise ValueError('Query input resource limit exceeded')
             return rows
         if self.sources[index].family == 'accumulation_register':
@@ -956,7 +955,7 @@ class _Plan:
                 rows.append(row)
                 budget[0] += len(columns)
                 budget[1] += sum(len(v) for v in row if type(v) is str)
-                if len(rows) > syntax.MAX_ROWS or budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
+                if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
                     raise ValueError('Query input resource limit exceeded')
             if page.continuation is None: return rows
             if not page.rows: raise BackendError('integrity')
@@ -1001,15 +1000,11 @@ class _Plan:
                 row = left + (item,)
                 if self.test(condition, row) is True:
                     result.append(row); found = True; matched.add(position)
-                    if len(result) > MAX_INTERMEDIATE_ROWS: raise ValueError('Query intermediate row limit exceeded')
             if not found and kind in ('left', 'full'): result.append(left + (None,))
-            if len(result) > MAX_INTERMEDIATE_ROWS: raise ValueError('Query intermediate row limit exceeded')
         if kind in ('right', 'full'):
             for position, item in enumerate(right):
                 if position not in matched:
                     result.append((None,) * index + (item,))
-                    if len(result) > MAX_INTERMEDIATE_ROWS:
-                        raise ValueError('Query intermediate row limit exceeded')
         return result
 
     def execute(self, view=None, budget=None):

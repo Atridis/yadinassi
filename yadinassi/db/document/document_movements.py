@@ -11,7 +11,6 @@ from yadinassi.db.catalog.catalog_backend import BackendError, FieldSchema
 from yadinassi.db.catalog.catalog_qualifiers import normalize_field
 from .document_backend import DocumentKey
 
-MAX_MOVEMENT_ROWS = 10000
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +69,7 @@ def validate_replacement(schema, request, database_id):
         raise BackendError('unsupported')
     if (type(request.expected_snapshot) is not str or len(request.expected_snapshot) != 64
             or any(c not in '0123456789abcdef' for c in request.expected_snapshot)
-            or type(request.rows) is not tuple or len(request.rows) > MAX_MOVEMENT_ROWS):
+            or type(request.rows) is not tuple):
         raise BackendError('invalid_input')
     scalar_types = {'string': str, 'number': Decimal, 'boolean': bool, 'datetime': datetime}
     if any(f.kind not in scalar_types or f.target_catalog_id is not None or f.target_enum_id is not None

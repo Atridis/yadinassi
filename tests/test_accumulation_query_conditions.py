@@ -262,8 +262,6 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
 
     def test_all_rows_charge_input_budget_before_condition(self):
         self.seed()
-        with patch.object(syntax,'MAX_ROWS',4):
-            with self.assertRaisesRegex(ValueError,'input row limit'):self.report()
         with patch('yadinassi.db.query.queries._MAX_CELLS',49):
             with self.assertRaisesRegex(ValueError,'input resource limit'):self.report()
 
@@ -271,11 +269,10 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
         self.vm.execute('A=Move("A",P,W,Date(2023,12,31),5);'
             'B=Move("B",Other,W,Date(2023,12,31),10);'
             'C=Move("C",P,W2,Date(2023,12,31),20);')
-        with patch.object(syntax,'MAX_ROWS',4):
-            self.assertEqual(len(self.report('BalanceAndTurnovers',mode='Month')._rows),2)
-            with self.assertRaisesRegex(ValueError,'period result row limit'):
-                self.query('SELECT TOP 1 QuantityClosingBalance FROM '+REG+
-                    'BalanceAndTurnovers(&A,&B,Month) WHERE Product=&P AND Warehouse=&W')
+        self.assertEqual(len(self.report('BalanceAndTurnovers',mode='Month')._rows),2)
+        result = self.query('SELECT TOP 1 QuantityClosingBalance FROM '+REG+
+                            'BalanceAndTurnovers(&A,&B,Month) WHERE Product=&P AND Warehouse=&W')
+        self.assertEqual(len(result._rows), 1)
 
     def test_unselected_raw_edit_is_still_detected_after_warm_read(self):
         self.seed();self.report()

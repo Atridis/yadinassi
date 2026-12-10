@@ -9,7 +9,6 @@ import gc
 import unittest
 from unittest.mock import patch
 
-from yadinassi.collections import value_lists
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.type_values import type_by_name, type_of
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
@@ -394,6 +393,21 @@ class ValueListTests(unittest.TestCase):
         self.assertFalse(values.get(D(0))._decoded_standalone)
         self.assertEqual(values.get(D(0)).get_id(), D(0))
 
+    def test_large_integral_arguments_use_collection_bounds(self):
+        values = base()
+        before = fields(values)
+        for argument in (2**80, -(2**80), D("1e99999999"), D("-1e99999999"),
+                         str(2**80)):
+            with self.subTest(argument=argument):
+                self.assertIsNone(values.find_by_id(argument))
+                for action in (lambda: values.get(argument),
+                               lambda: values.insert(argument, D(30)),
+                               lambda: values.delete(argument),
+                               lambda: values.move(0, argument)):
+                    with self.assertRaises(IndexError):
+                        action()
+                self.assertEqual(fields(values), before)
+
     def test_negative_fraction_and_fractional_text_conversions_are_bounded(self):
         values = base()
         before = fields(values)
@@ -497,19 +511,18 @@ class ValueListTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             next(iterator)
 
-    def test_identifier_limit_fails_before_mutation_or_id_consumption(self):
+    def test_in_memory_ids_continue_past_old_ceiling(self):
         values = base()
-        before = fields(values)
-        with patch.object(value_lists, "_MAX_ID", 2):
-            with self.assertRaisesRegex(ValueError, "идентификаторов"):
-                values.add(D(30))
-            with self.assertRaisesRegex(ValueError, "идентификаторов"):
-                values.load_values(array(D(1), D(2), D(3)))
-        self.assertEqual(fields(values), before)
-        self.assertEqual(values.add(D(40)).get_id(), D(2))
-        with patch.object(value_lists, "_MAX_ID", 3):
-            with self.assertRaisesRegex(ValueError, "идентификаторов"):
-                values.add(D(50))
+        values._next_id = 2**32 - 1
+        last = values.add(D(30))
+        first_above = values.add(D(40))
+        self.assertEqual(last.get_id(), 2**32 - 1)
+        self.assertEqual(first_above.get_id(), 2**32)
+        self.assertIs(values.find_by_id(2**32), first_above)
+        values.load_values(array(D(50), D(60)))
+        self.assertEqual([item.get_id() for item in values], [2**32 + 1, 2**32 + 2])
+        self.assertEqual(first_above.get_id(), -1)
+
 
     def test_load_accepts_more_than_former_item_limit(self):
         source = array()
@@ -519,25 +532,27 @@ class ValueListTests(unittest.TestCase):
         self.assertEqual(values.count(), D(100_001))
         self.assertIsNone(values.get(D(100_000)).value)
 
-    def test_text_and_numeric_budgets_are_bounded_and_context_independent(self):
+    def test_large_stored_values_and_indices_are_context_independent(self):
         values = base()
-        before = fields(values)
-        with patch.object(value_lists, "_MAX_TEXT", 4):
-            for value, presentation in (("longer", ""), (None, "longer")):
-                with self.assertRaises(ValueError):
-                    values.add(value, presentation)
-            with self.assertRaises(ValueError):
-                str(values)
-        for selector in (D("1e1000000"), D("NaN"), D("Infinity"), "1" * 5000):
+        text = "я" * 1_000_001
+        number = D("1" * 4097)
+        item = values.add(number, text)
+        self.assertIs(item.value, number)
+        self.assertIs(item.presentation, text)
+        self.assertIs(values.add(text).value, text)
+        for selector in (D("1e1000000"), "1" * 5000):
+            with self.assertRaises(IndexError):
+                values.get(selector)
+        for selector in (D("NaN"), D("Infinity")):
             with self.assertRaises(ValueError):
                 values.get(selector)
-        self.assertEqual(fields(values), before)
         with localcontext() as context:
             context.prec = 1
             for signal in context.traps:
                 context.traps[signal] = True
             self.assertIs(values.get(D("0.999999999999999999999")), values.items[0])
             self.assertIs(values.get("1"), values.items[1])
+
 
     def test_host_hooks_and_unexposed_properties_are_not_called(self):
         class Hostile:

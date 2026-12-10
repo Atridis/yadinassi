@@ -115,7 +115,7 @@ def _snapshot(value, budget, catalogs=None, documents=None):
             or columns_view.table is not value or type(columns_view._items) is not list):
         raise TypeError('Malformed external query table')
     original, schema = columns_view._items, storage.schema
-    if not 1 <= len(original) <= 128 or len(storage.rows) > syntax.MAX_ROWS:
+    if not 1 <= len(original) <= 128:
         raise ValueError('External query source size limit exceeded')
     try:offsets = _owned_offsets(schema)[2]
     except StorageError as error:raise TypeError('Malformed external query table schema') from error
@@ -261,7 +261,6 @@ class _UnionPlan:
                     if key in unique: continue
                     unique[key] = row
                 rows.append(row)
-                if len(rows) > syntax.MAX_ROWS: raise ValueError('UNION row limit exceeded')
         for index, descending in reversed(self.orders):
             rows.sort(key=lambda row: (row[index] is not NULL, _key(row[index])), reverse=descending)
         return BSLQueryResult(self.columns, tuple(rows))

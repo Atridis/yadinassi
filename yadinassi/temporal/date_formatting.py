@@ -5,7 +5,6 @@ selection and the empty-date policy stay in formatting.py. Textual names and
 local formats use an explicit standalone Russian profile, not OS settings.
 """
 
-MAX_TEXT = 4096
 _MONTHS = ('Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
            'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь')
 _MONTHS_GENITIVE = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
@@ -34,16 +33,10 @@ def _unsupported():
     raise ValueError('Формат: формат вне поддержанного подмножества Yadinassi')
 
 
-def _units(text):
-    return len(text) + sum(ord(c) > 0xffff for c in text)
-
-
 def date_tokens(mask):
     """Scan documented case-sensitive tokens and single-quoted literals."""
     if type(mask) is not str:
         raise TypeError('Формат: ожидается строка формата даты')
-    if _units(mask) > MAX_TEXT:
-        raise ValueError('Формат: превышен предел текста Yadinassi')
     tokens = []
     i = 0
     while i < len(mask):
@@ -83,7 +76,6 @@ def render_date_tokens(parts, tokens):
                   'h': parts.hour % 12 or 12, 'H': parts.hour, 'm': parts.minute, 's': parts.second,
                   'q': (parts.month - 1) // 3 + 1}
     output = []
-    size = 0
     for kind, token in tokens:
         if not kind:
             text = token
@@ -99,8 +91,5 @@ def render_date_tokens(parts, tokens):
             text = str(parts.year).zfill(4)
         else:
             text = str(components[token[0]]).zfill(len(token))
-        size += _units(text)
-        if size > MAX_TEXT:
-            raise ValueError('Формат: превышен предел текста Yadinassi')
         output.append(text)
     return ''.join(output)

@@ -193,10 +193,7 @@ Message(A[2].IsEmpty());M.Close();''')
         self.context.backend.begin_read().close()
 
     def test_union_input_and_output_limits_are_not_hidden_by_top_or_distinct(self):
-        with patch.object(syntax, 'MAX_ROWS', 4):
-            with self.assertRaisesRegex(ValueError, 'UNION row limit'):
-                self.rows('SELECT Amount FROM Catalog.Products UNION ALL SELECT Amount FROM Catalog.Products')
-        with patch.object(syntax, 'MAX_ROWS', 2):
+        with patch.object(query_runtime, '_MAX_CELLS', 2):
             with self.assertRaisesRegex(ValueError, 'input resource'):
                 self.rows('SELECT TOP 1 Amount FROM Catalog.Products UNION SELECT TOP 1 Amount FROM Catalog.Products')
         # Scalar projections expand output text independently of narrow input.
@@ -363,7 +360,6 @@ Message(A[2].IsEmpty());M.Close();''')
     def test_external_resource_limits_count_entire_source_before_top(self):
         source = table([('N',number()),('S',string())], [(Decimal(1),'hello'),(Decimal(2),'world')])
         for module, limit, value, diagnostic in (
-                (syntax, 'MAX_ROWS', 1, 'source size'),
                 (query_runtime, '_MAX_CELLS', 3, 'source cell'),
                 (query_runtime, '_MAX_RESULT_TEXT', 9, 'source text')):
             with self.subTest(limit=limit), patch.object(module, limit, value):

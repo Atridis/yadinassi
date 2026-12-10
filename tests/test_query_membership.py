@@ -113,12 +113,12 @@ class MembershipTests(unittest.TestCase):
             with self.subTest(predicate=predicate), self.assertRaises(TypeError):
                 self.rows('SELECT Code FROM Catalog.Products WHERE Code="missing" AND '+predicate)
 
-    def test_bad_array_types_and_bounds(self):
+    def test_bad_array_types_and_large_membership(self):
         for value in (array(Decimal(1), '1'), array(array(Decimal(1))), array(object()), array(Decimal('NaN'))):
             with self.subTest(value=type(value).__name__), self.assertRaises((TypeError,ValueError)):
                 self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &V', [('V', value)])
-        with self.assertRaises(ValueError):
-            self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &V', [('V', array(*([Decimal(1)]*10001)))])
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &V',
+            [('V', array(*([Decimal(1)]*10000+[Decimal(10)])))]), (('1',),))
 
     def test_scalar_and_table_parameters_are_not_membership_lists(self):
         for value in (Decimal(10), '10', True):

@@ -119,7 +119,7 @@ def prepare(path, target, *, maintenance=False, operation_id=None):
 def apply(path, plan, *, maintenance=False):
     """One explicit v11-to-v12 update. Unknown commit outcomes require resolve."""
     from .sqlite_migration_plan import _open
-    from .sqlite_catalog import _json, _schema_data, _encode, _View, _MAX_DATABASE_BYTES
+    from .sqlite_catalog import _json, _schema_data, _encode, _View
     from .sqlite_catalog_layout import quote_identifier as q, catalog_ddl
     from .sqlite_typed_rows import encode_typed_columns
     from .sqlite_query_indexes import (catalog_query_index_ddls, read_index_bundle_ddls,
@@ -132,9 +132,6 @@ def apply(path, plan, *, maintenance=False):
     if current!=plan: raise BackendError('conflict')
     db=_open(path,readonly=False);committing=False
     try:
-        page_size=db.execute('PRAGMA page_size').fetchone()[0]
-        maximum=_MAX_DATABASE_BYTES//page_size
-        if db.execute('PRAGMA max_page_count=%d'%maximum).fetchone()[0]>maximum:raise BackendError('unsupported')
         # Table rebuild requires deferred whole-database FK verification. No
         # cascade/delete action is permitted during the maintenance transaction.
         db.execute('PRAGMA foreign_keys=OFF')
@@ -209,7 +206,6 @@ def apply(path, plan, *, maintenance=False):
             validator._validate_scan_scalars(schema.identity,schema)
         validate(db,candidate)
         check_index_bundle_budget(db,())
-        if db.execute('PRAGMA page_count').fetchone()[0]*page_size>_MAX_DATABASE_BYTES:raise BackendError('unsupported')
         db.execute('PRAGMA user_version=12')
         committing=True;db.execute('COMMIT');db.close();db=None
     except BaseException:

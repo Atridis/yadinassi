@@ -180,15 +180,14 @@ def admitted_receiver(boundary,value,*,graph=False):
     local(root.columns);local(root.rows)
     if type(root.columns.items) is not list or type(root.rows.items) is not list:
         raise BoundaryViolation('ValueTree root collections changed')
-    _TREE._budget(len(root._all_rows),len(root.columns.items))
     # Follow only this receiver's birth links, never scan unrelated rows on a
     # Count/read/Add checkpoint. Methods traversing the graph opt in below.
     node=value;seen=set()
     while type(node) in (_ROW,_ROWS):
-        if id(node) in seen or len(seen)>2*model._MAX_DEPTH+3:raise BoundaryViolation('ValueTree ancestor cycle')
+        if id(node) in seen:raise BoundaryViolation('ValueTree ancestor cycle')
         seen.add(id(node));local(node)
         if type(node) is _ROW:
-            if type(node.cells) is not dict or type(node._deleted) is not bool or type(node.rows) is not _ROWS or type(node.depth) is not int or not 0<=node.depth<=model._MAX_DEPTH:
+            if type(node.cells) is not dict or type(node._deleted) is not bool or type(node.rows) is not _ROWS or type(node.depth) is not int or node.depth<0:
                 raise BoundaryViolation('ValueTree row storage changed')
             if node.parent is None:
                 if node.depth!=0:raise BoundaryViolation('ValueTree depth changed')
@@ -216,14 +215,11 @@ _STRUCTURAL_REGISTRY_TYPE=dict(model._ROW_REGISTRY_BINDINGS)['_RowRegistry']
 _STRUCTURAL_REGISTRY=dict(model._ROW_REGISTRY_BINDINGS)['_ROW_REGISTRY_STATE']
 _STRUCTURAL_MRO={cls:mro for cls,mro,_ in model._DIRECT_TREE_CLASS_ABI}
 _STRUCTURAL_FIELDS=dict(zip(_CLASSES,_FIELDS))
-_STRUCTURAL_LIMITS=tuple((name,maxval) for name,maxval in _LIMITS
-                         if name in ('_MAX_ROWS','_MAX_COLUMNS','_MAX_CELLS','_MAX_DEPTH'))
 _STRUCTURAL_METHODS={cls:tuple((name,method) for name,method in methods
-    if name in ('get_member','get_method','count','_clear_target','_live','_budget'))
+    if name in ('get_member','get_method','count','_clear_target','_live'))
     for cls,_,methods in model._DIRECT_TREE_CLASS_ABI}
 _READ_METHODS=model._DIRECT_TREE_READ_METHODS
 _POSITION,_POSITION_CODE,_POSITION_DEFAULTS=model._DIRECT_TREE_READ_POSITION
-_NAME_LIMIT_MODULE,_MAX_NAME_TEXT=model._DIRECT_TREE_NAME_LIMIT
 _READ_UNAVAILABLE=object()
 _GET_NAMES=frozenset(('get','получить'))
 _COLUMN_FIELDS={'name':'name','имя':'name','title':'title','заголовок':'title',
@@ -257,12 +253,6 @@ def _structural_state(boundary,value,kind):
     if (model._ROW_REGISTRY_STATE is not _STRUCTURAL_REGISTRY or model._RowRegistry is not _STRUCTURAL_REGISTRY_TYPE
             or model._DIRECT_TREE_ORIGINS is not _ORIGINS):
         raise BoundaryViolation('ValueTree structural provenance changed')
-    limits={}
-    for name,maximum in _STRUCTURAL_LIMITS:
-        current=vars(model).get(name)
-        if type(current) is not int or not 0<current<=maximum:
-            raise BoundaryViolation('ValueTree quota changed')
-        limits[name]=current
     root=value if kind is _TREE else _structural_fields(value,kind).get('table' if kind in (_COLUMNS,_COLUMN) else 'tree')
     if type(root) is not _TREE:
         raise BoundaryViolation('foreign ValueTree root')
@@ -284,11 +274,7 @@ def _structural_state(boundary,value,kind):
     column_items=column_data.get('items');root_items=root_rows_data.get('items')
     if type(column_items) is not list or type(root_items) is not list:
         raise BoundaryViolation('ValueTree root collections changed')
-    rows=len(state[2]);width=len(column_items)
-    if rows>limits['_MAX_ROWS'] or width>limits['_MAX_COLUMNS'] or rows*width>limits['_MAX_CELLS']:
-        raise ValueError('ДеревоЗначений: превышен предел ресурсов Yadinassi')
-
-    return root,root_rows,columns,state[2],root_rows_data,column_data,limits
+    return root,root_rows,columns,state[2],root_rows_data,column_data
 
 
 def structural_count(boundary,value,projection,spelling):
@@ -300,7 +286,7 @@ def structural_count(boundary,value,projection,spelling):
         current=vars(cls)
         if any(current.get(name) is not method for name,method in _STRUCTURAL_METHODS[cls]):
             raise BoundaryViolation('ValueTree structural methods changed')
-    root,root_rows,columns,_,root_rows_data,column_data,limits=_structural_state(boundary,value,kind)
+    root,root_rows,columns,_,root_rows_data,column_data=_structural_state(boundary,value,kind)
     root_items=root_rows_data['items']
     width=len(column_data['items'])
 
@@ -323,11 +309,13 @@ def structural_count(boundary,value,projection,spelling):
             raise BoundaryViolation('foreign ValueTree child collection')
         projected_parent=value
     else:collection=value;projected_parent=None
-    current=collection;direct_parent=None;items=None;depth=0
+    current=collection;direct_parent=None;items=None
     first_deleted=False;forward=False
+    seen = set()
     while current is not root_rows:
-        if type(current) is not _ROWS or depth>limits['_MAX_DEPTH']:
+        if type(current) is not _ROWS or id(current) in seen:
             raise BoundaryViolation('ValueTree ancestor changed')
+        seen.add(id(current))
         current_data=_structural_fields(current,_ROWS)
         parent=current_data.get('parent')
         if current_data.get('tree') is not root or (parent is not None and type(parent) is not _ROW):
@@ -341,7 +329,7 @@ def structural_count(boundary,value,projection,spelling):
         if data.get('tree') is not root:
             raise BoundaryViolation('ValueTree ancestor changed')
         deleted=data.get('_deleted');parent_depth=data.get('depth')
-        if type(deleted) is not bool or type(parent_depth) is not int or not 0<=parent_depth<=limits['_MAX_DEPTH'] or type(up) is not _ROWS:
+        if type(deleted) is not bool or type(parent_depth) is not int or parent_depth<0 or type(up) is not _ROWS:
             raise BoundaryViolation('ValueTree row storage changed')
         origin(parent,(root,up,data.get('parent'),data.get('rows')))
         current_items=current_data.get('items')
@@ -354,7 +342,7 @@ def structural_count(boundary,value,projection,spelling):
             items=current_items
         elif direct_parent != parent_depth+1:
             raise BoundaryViolation('ValueTree depth changed')
-        direct_parent=parent_depth;current=up;depth+=1
+        direct_parent=parent_depth;current=up
     if direct_parent is not None and direct_parent!=0:
         raise BoundaryViolation('ValueTree depth changed')
     # Row.Rows itself is invalid after deletion even when a previously
@@ -419,12 +407,12 @@ def _read_position(index,size):
 
 
 def _row_state(state,row):
-    root,_,_,entries,_,_,limits=state
+    root,_,_,entries,_,_=state
     if type(row) is not _ROW:raise BoundaryViolation('foreign ValueTree result')
     data=_structural_fields(row,_ROW)
     collection=data['collection'];parent=data['parent'];children=data['rows'];depth=data['depth']
     if (data['tree'] is not root or type(collection) is not _ROWS or type(children) is not _ROWS
-            or type(depth) is not int or not 0<=depth<=limits['_MAX_DEPTH']
+            or type(depth) is not int or depth<0
             or type(data['_deleted']) is not bool or type(data['cells']) is not dict):
         raise BoundaryViolation('ValueTree row storage changed')
     origin(row,(root,collection,parent,children))
@@ -436,12 +424,14 @@ def _row_state(state,row):
 
 
 def _rows_state(state,collection,*,binding=False):
-    root,root_rows,_,_,root_data,_,limits=state
+    root,root_rows,_,_,root_data,_=state
     if type(collection) is not _ROWS:raise BoundaryViolation('foreign ValueTree row collection')
-    current=collection;child_data=None;child_depth=None;depth=0
+    current=collection;child_data=None;child_depth=None
+    seen = set()
     while current is not root_rows:
-        if type(current) is not _ROWS or depth>limits['_MAX_DEPTH']:
+        if type(current) is not _ROWS or id(current) in seen:
             raise BoundaryViolation('ValueTree ancestor changed')
+        seen.add(id(current))
         data=_structural_fields(current,_ROWS);parent=data['parent']
         if data['tree'] is not root or type(data['items']) is not list:
             raise BoundaryViolation('ValueTree row collection storage changed')
@@ -456,7 +446,7 @@ def _rows_state(state,collection,*,binding=False):
             if data['_columns_clear_forward'] is not False:return _READ_UNAVAILABLE
             if parent_data['_deleted'] and not binding:raise ValueError(_DELETED_ROW)
             child_data=data
-        current=parent_data['collection'];depth+=1
+        current=parent_data['collection']
     if child_depth is not None and child_depth!=0:
         raise BoundaryViolation('ValueTree depth changed')
     if child_data is not None:return child_data
@@ -483,10 +473,6 @@ def _column_items(root,collection):
 
 
 def _named_column(root,columns,name,*,missing=_READ_UNAVAILABLE):
-    limit=vars(_NAME_LIMIT_MODULE).get('_MAX_TEXT')
-    if type(limit) is not int or not 0<limit<=_MAX_NAME_TEXT:
-        raise BoundaryViolation('ValueTree name quota changed')
-    if len(name)>limit:raise ValueError('ТаблицаЗначений: превышен предел ресурсов Yadinassi')
     key=name.casefold()
     for column in columns:
         data=_column_state(root,column);spelling=data['name']
@@ -556,11 +542,8 @@ def _read_row_item(state,collection,data,item):
     if (raw['collection'] is not collection or raw['parent'] is not parent or raw['_deleted']
             or raw['depth']!=(0 if parent is None else _row_state(state,parent)['depth']+1)):
         raise BoundaryViolation('foreign ValueTree row result')
-    # Expose the checked row identity, not its cell contents. The exact
-    # dictionary shape and size still apply; readers that look up cell data
-    # independently seal every key before using Python's hashing.
-    if len(raw['cells'])>state[-1]['_MAX_COLUMNS']:
-        raise BoundaryViolation('ValueTree cell budget changed')
+    # Expose the checked row identity, not its cell contents. Readers that
+    # look up cell data independently seal keys before Python dictionary access.
     return item
 
 
@@ -572,7 +555,7 @@ def _read_column_item(root,item):
 def _structural_member(boundary,value,kind,key,name):
     boundary._check_effect()
     _read_methods(kind,'get_member')
-    state=_structural_state(boundary,value,kind);root,root_rows,columns,_,_,column_data,_=state
+    state=_structural_state(boundary,value,kind);root,root_rows,columns,_,_,column_data=state
     if kind is _TREE:return root_rows if key in ('rows','строки') else columns
     if kind is _COLUMN:
         data=_column_state(root,value);field=_COLUMN_FIELDS[key]
@@ -588,8 +571,6 @@ def _structural_member(boundary,value,kind,key,name):
     data=_row_state(state,value)
     parent_collection=_rows_state(state,data['collection'])
     if parent_collection is _READ_UNAVAILABLE:return _READ_UNAVAILABLE
-    if len(data['cells'])>state[-1]['_MAX_COLUMNS']:
-        raise BoundaryViolation('ValueTree cell budget changed')
     if data['_deleted']:raise ValueError(_DELETED_ROW)
     if key in ('rows','строки'):
         child=data['rows']
@@ -766,7 +747,6 @@ def _structural_iter(boundary,value,kind):
 def cell_keys(row,root):
     # Iteration does not hash or compare adversarial keys. Never do a canonical
     # dict lookup until every key has passed the exact identity gate.
-    if len(row.cells)>model._MAX_COLUMNS:raise BoundaryViolation('ValueTree cell budget changed')
     for key in row.cells:
         if type(key) is not _COLUMN or local(key) is not root:
             raise BoundaryViolation('ValueTree cell key changed')
@@ -803,7 +783,7 @@ def row_read_admission(root, start, *, track_rows=True):
             if type(collection) is not _ROWS or local(collection) is not root:
                 raise BoundaryViolation('foreign ValueTree read child collection')
             if (collection._columns_clear_forward is not False
-                    or type(collection.items) is not list or len(collection.items) > model._MAX_ROWS):
+                    or type(collection.items) is not list):
                 raise BoundaryViolation('ValueTree read child collection changed')
             return
         if type(row) is not _ROW or local(row) is not root:
@@ -814,7 +794,7 @@ def row_read_admission(root, start, *, track_rows=True):
                 or (seen is not None and identity in seen)
                 or row.collection is not collection or row.parent is not collection.parent
                 or row._deleted is not False or type(row.depth) is not int
-                or row.depth != start_depth + depth or row.depth > model._MAX_DEPTH):
+                or row.depth != start_depth + depth):
             raise BoundaryViolation('ValueTree read row is not attached')
         cells = row.cells
         if (type(cells) is not dict or len(cells) != len(column_ids)
@@ -1083,12 +1063,10 @@ class ValueTreeBoundary:
         if key in ('loadcolumn','загрузитьколонку') and type(arguments[0]) is list:
             from yadinassi.types.values import _DIRECT_COLLECTION_CLASS_ABI as abi
             source=arguments[0]
-            if len(source)>model._MAX_ROWS:raise ValueError('ValueTree load source exceeds row budget')
             canonical=abi[2][0];field='items'
         elif key in ('findrows','найтистроки') and type(arguments[0]) is _DirectStructure:
             from yadinassi.collections.structures import _DIRECT_COLLECTION_CLASS_ABI as abi
             source=arguments[0]
-            if len(source)>model._MAX_COLUMNS:raise ValueError('ValueTree filters exceed column budget')
             canonical=abi[1][0];field='_items'
         else:return arguments
         for cls,mro,fields in abi:

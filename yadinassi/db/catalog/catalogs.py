@@ -10,7 +10,7 @@ from yadinassi.temporal.dates import BSLDate, _date_from_datetime, _parts, TICKS
 from yadinassi.db.manager_selection import PAGE_SIZE, SelectionRows, current_selection_row
 from .catalog_types import BSLCatalogReference, BSLCatalogType
 from .catalog_backend import CatalogKey, CatalogDraft, CatalogSelection, CatalogScanRequest, CatalogComparison, Revision, BackendError, CatalogValuePage, CatalogValueRow, CatalogWriteOutcome
-from .catalog_sections import BSLCatalogSection, _MAX_ROWS as _MAX_SECTION_ROWS, _MAX_BUFFER_BYTES, _changed_sections
+from .catalog_sections import BSLCatalogSection, _changed_sections
 from .catalog_backend import TabularSectionRows
 from .catalog_qualifiers import normalize_field, normalize_string, validate_string
 from yadinassi.types.unique_identifiers import BSLUUID
@@ -425,10 +425,6 @@ class BSLCatalogObject(BSLObject):
             name=schema.name.casefold()
             if name in reserved or name in self._sections:raise BackendError('unsupported')
             self._sections[name]=BSLCatalogSection(self,schema,() if card is None else contents[schema.identity].rows)
-        if self._section_row_count()>_MAX_SECTION_ROWS or self._section_buffer_bytes()>_MAX_BUFFER_BYTES:
-            raise BackendError('unsupported')
-    def _section_row_count(self):return sum(len(section._rows) for section in self._sections.values())
-    def _section_buffer_bytes(self):return sum(section._bytes for section in self._sections.values())
     def _section_draft(self):
         sections=self._sections.values()
         if not any(section._dirty for section in sections):return None

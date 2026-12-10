@@ -71,6 +71,17 @@ class SQLiteDocumentTests(unittest.TestCase):
             for connection in connections:
                 connection.close()
 
+    def test_document_sections_roundtrip_above_former_row_quota(self):
+        self.object()
+        vm = self.vm
+        vm.execute_prepared(vm.prepare(
+            'For I=1 To 1100 Do R=D.Lines.Add(); R.Flag=True; EndDo; '
+            'D.Write(); D=D.Ref.GetObject(); C=D.Lines.Count();'))
+        self.assertEqual(vm.variables['c'], Decimal(1100))
+        vm.execute('D.Lines.Delete(0); D.Write(); D=D.Ref.GetObject(); C=D.Lines.Count();')
+        self.assertEqual(vm.variables['c'], Decimal(1099))
+        self.assertEqual(vm.execute('D.Lines.Get(1098).Flag'), True)
+
     def test_direct_plain_document_write_keeps_omission_and_owner(self):
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 

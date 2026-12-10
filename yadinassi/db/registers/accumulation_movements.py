@@ -16,7 +16,6 @@ from yadinassi.db.catalog.catalog_backend import BackendError, CatalogKey, Field
 from yadinassi.db.catalog.catalog_qualifiers import normalize_field
 from yadinassi.db.document.document_backend import DocumentKey
 
-MAX_MOVEMENT_ROWS = 10000
 MAX_FIELDS = 64
 MAX_DIMENSIONS = 16
 MAX_RECORDERS = 256
@@ -187,7 +186,7 @@ def validate_schema(schema, *, enum_domain=None):
 def _sum_resource_vectors(schema, vectors, weights, *, enum_domain=None):
     """Exact host arithmetic, not Balance/Turnovers or a result-field schema.
 
-    Accept bounded exact tuples of normalized resource tuples and caller-chosen
+    Accept exact tuples of normalized resource tuples and caller-chosen
     exact int +1/-1 weights. Direction mapping, row selection and grouping are
     deliberately absent. Stored numeric qualifiers validate inputs only: an
     output may exceed their width or be negative for a Nonnegative resource.
@@ -197,7 +196,7 @@ def _sum_resource_vectors(schema, vectors, weights, *, enum_domain=None):
     """
     validate_schema(schema, enum_domain=enum_domain)
     if (type(vectors) is not tuple or type(weights) is not tuple
-            or len(vectors) > MAX_MOVEMENT_ROWS or len(weights) != len(vectors)):
+            or len(weights) != len(vectors)):
         raise BackendError('invalid_input')
     totals = [0] * len(schema.resources)
     for vector, weight in zip(vectors, weights):
@@ -255,7 +254,7 @@ def validate_replacement(schema, request, database_id, *, enum_domain=None):
         raise BackendError('unsupported')
     if (type(request.expected_snapshot) is not str or len(request.expected_snapshot) != 64
             or any(c not in '0123456789abcdef' for c in request.expected_snapshot)
-            or type(request.rows) is not tuple or len(request.rows) > MAX_MOVEMENT_ROWS):
+            or type(request.rows) is not tuple):
         raise BackendError('invalid_input')
     for index, row in enumerate(request.rows, 1):
         if (type(row) is not AccumulationMovementRow or type(row.line_number) is not int

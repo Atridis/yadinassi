@@ -16,10 +16,10 @@ from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.direct_method_names import DirectMethodNames
 from yadinassi.types.values import BSLFixedArray, BSLNull, BSLObject, BSLType
 from yadinassi.types.unique_identifiers import BSLUUID, _CANONICAL as _UUID_TEXT_PATTERN
-from yadinassi.types.type_descriptions import BSLTypeDescription, _ORDER, _MAX_NUMBER_DIGITS, _MAX_STRING_UNITS
+from yadinassi.types.type_descriptions import BSLTypeDescription, _ORDER, _MAX_NUMBER_DIGITS
 from yadinassi.types.type_qualifiers import (
     BSLAllowedLength, BSLAllowedSign, BSLBinaryDataQualifiers, BSLDateFractions,
-    BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
+    BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers, _MAX_LENGTH_UNITS,
 )
 from yadinassi.execution.codegen.direct_collections import _reject_opaque_date_key
 from collections.abc import ItemsView, KeysView
@@ -102,7 +102,7 @@ def _scalar_map_key(value):
     b_length, b_mode = _map_state(binary, BSLBinaryDataQualifiers, 'length', 'allowed_length')
     digits = _map_count(digits, _MAX_NUMBER_DIGITS)
     fraction = _map_count(fraction, digits)
-    length = _map_count(length, _MAX_STRING_UNITS)
+    length = _map_count(length, _MAX_LENGTH_UNITS)
     _map_count(b_length, 0)
     if (id(sign) not in _MAP_SIGN or id(length_mode) not in _MAP_LENGTH or id(fractions) not in _MAP_DATE
             or (not length and length_mode is not BSLAllowedLength.VARIABLE)

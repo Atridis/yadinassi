@@ -11,7 +11,6 @@ import re
 MAX_TEXT = 65536
 MAX_TOKENS = 2048
 MAX_PREDICATE_DEPTH = 32
-MAX_ROWS = 10000
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +123,7 @@ class Select:
     projections: tuple[Projection, ...]
     predicate: Comparison | Predicate | None
     order: tuple[Order, ...]
-    limit: int
+    limit: int | None
     section: str | None = None
     joins: tuple[Join, ...] = ()
     groups: tuple[object, ...] = ()
@@ -519,13 +518,13 @@ class _Parser:
     def parse(self, *, complete=True):
         self.take('select')
         distinct = self.accept('distinct')
-        limit = MAX_ROWS
+        limit = None
         if self.accept('top'):
             raw = self.take('number')
-            if not raw.isascii() or not raw.isdigit() or len(raw) > 5:
-                raise ValueError('TOP requires bounded integer')
+            if not raw.isascii() or not raw.isdigit():
+                raise ValueError('TOP requires a positive integer')
             limit = int(raw)
-            if not 1 <= limit <= MAX_ROWS:
+            if limit < 1:
                 raise ValueError('TOP outside supported bounds')
         projections = []
         while True:
@@ -644,10 +643,9 @@ def _prepared_package(text, limits):
 def execution_package(text):
     """Parse lazily at Execute and share successful syntax by exact text."""
     # The limits are used by _Parser. A different policy must not reuse a
-    # successful parse from a less restrictive policy (including MAX_ROWS,
-    # which also supplies a default stored in Select).
+    # successful parse from a less restrictive policy.
     return _prepared_package(text, (MAX_TEXT, MAX_TOKENS, MAX_PREDICATE_DEPTH,
-                                    MAX_ROWS, MAX_STATEMENTS, MAX_UNION_ARMS))
+                                    MAX_STATEMENTS, MAX_UNION_ARMS))
 
 def walk_nodes(value):
     """Walk only closed grammar nodes, including nested membership sources."""

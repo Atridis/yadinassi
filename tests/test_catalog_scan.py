@@ -1,4 +1,5 @@
 """Backend-neutral typed scan contract exercised on owned SQLite only."""
+from contextlib import closing
 from dataclasses import replace
 from decimal import Decimal
 from uuid import uuid4
@@ -19,6 +20,13 @@ class ScanTests(unittest.TestCase):
             tx.create(replace(self.draft(code=str(i).zfill(4),amount=Decimal(i)),
                 description='same' if i < 2 else 'row'+str(i)))
         tx.commit()
+
+    def test_owned_writer_keeps_sqlite_page_capacity(self):
+        import sqlite3
+        with closing(self.backend.begin_write(uuid4())) as tx:
+            with closing(sqlite3.connect(':memory:')) as default:
+                expected = default.execute('PRAGMA max_page_count').fetchone()
+            self.assertEqual(tx._connection.execute('PRAGMA max_page_count').fetchone(), expected)
 
     def test_pages_complete_order_and_consumed_tokens(self):
         self.seed();view=self.backend.begin_read()
@@ -89,9 +97,9 @@ class ScanTests(unittest.TestCase):
         queries.clear()
         tx._connection.set_trace_callback(queries.append)
         tx.create(self.draft(code='new'))
-        self.assertIn('SELECT COUNT(*) FROM ' + table, queries)
+        self.assertFalse(any(sql.startswith('SELECT COUNT(*)') for sql in queries), queries)
 
-    def test_v1_create_count_keeps_catalog_filter(self):
+    def test_v1_create_omits_quota_count(self):
         from test_sqlite_catalog_migration import MigrationTests
         from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
         from yadinassi.db.catalog.catalog_backend import CatalogDraft
@@ -106,9 +114,8 @@ class ScanTests(unittest.TestCase):
         tx._connection.set_trace_callback(queries.append)
         tx.create(CatalogDraft(CatalogKey(backend.database_id, fixture.b, uuid4()),
             'new', 'New', False, (CatalogKey(backend.database_id, fixture.a, fixture.ra),)))
-        expected = "SELECT COUNT(*) FROM catalog_record WHERE catalog_id='" + str(fixture.b) + "'"
-        self.assertIn(expected, queries)
-        self.assertNotIn('SELECT COUNT(*) FROM catalog_record', queries)
+        self.assertFalse(any(sql.startswith('SELECT COUNT(*)') for sql in queries), queries)
+        self.assertTrue(any(sql.startswith('INSERT INTO catalog_record VALUES(') for sql in queries), queries)
 
     def test_scan_schema_reuse_keeps_continuation_order_and_validation(self):
         self.seed()

@@ -45,14 +45,6 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
         _,out=self.run_body('BeginTransaction(); D.Lines.Clear(); D.Write(); Q=New Query("SELECT COUNT(*) AS N FROM Document.Invoice.Lines"); S=Q.Execute().Select(); S.Next(); Message(S.N); RollbackTransaction(); S=Q.Execute().Select(); S.Next(); Message(S.N);');self.assertEqual(out,['0','2'])
     def test_failed_package_keeps_temp(self):
         _,out=self.run_body('M=New TempTablesManager; Q=New Query("SELECT Ref AS R INTO T FROM Document.Invoice.Lines"); Q.TempTablesManager=M; Q.Execute(); Q.Text="DESTROY T; SELECT Missing FROM Document.Invoice.Lines"; Try Q.Execute(); Except EndTry; Q.Text="SELECT R FROM T"; Message(Q.Execute().Unload().Count());');self.assertEqual(out,['2'])
-    def test_low_row_budget_rolls_back_snapshot(self):
-        from yadinassi.db.query.source_constant_queries import SourceConstantQuery
-        app,_=self.run_body('');query=SourceConstantQuery(app.interpreter,app,'SELECT Ref FROM Document.Invoice.Lines')
-        app.interpreter._context_stack.append('server');self.addCleanup(app.interpreter._context_stack.pop)
-        with patch('yadinassi.db.query.source_catalog_queries.MAX_ROWS',1):
-            with self.assertRaisesRegex(ValueError,'resource limit'):query.read(app.interpreter)
-        self.assertFalse(app.constant_store.transaction_active)
-        self.assertEqual(len(app.constant_store.read_document_bundle('Invoice',app.constant_store.read_documents('Invoice')[0][0])[3]['lines']),2)
     def test_low_cell_budget_rolls_back_snapshot(self):
         from yadinassi.db.query.source_constant_queries import SourceConstantQuery
         app,_=self.run_body('');query=SourceConstantQuery(app.interpreter,app,'SELECT Ref FROM Document.Invoice.Lines')

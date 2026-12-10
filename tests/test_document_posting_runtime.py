@@ -41,7 +41,7 @@ class PostingRuntimeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self._counter = 0
         self.make()
-    def make(self,module=None):
+    def make(self,module=None, *, allow_extensions=True):
         self._counter += 1
         self.path = Path(self.temp.name)/('posting%d.sqlite'%self._counter)
         self.config = import_posting_configuration(posting_source(module),posting_runtime=PROFILE)
@@ -49,7 +49,7 @@ class PostingRuntimeTests(unittest.TestCase):
         self.addCleanup(self.context.close)
         self.backend = self.context.backend
         self.lines = []
-        self.vm = Interpreter(database_context=self.context,output=self.lines.append, allow_extensions=True)
+        self.vm = Interpreter(database_context=self.context,output=self.lines.append, allow_extensions=allow_extensions)
         self.addCleanup(self.vm.close)
     def new(self,number=3,mode=None):
         mode = number if mode is None else mode
@@ -305,12 +305,18 @@ EndProcedure''')
             with self.assertRaises(BSLRuntimeError):self.vm.execute('O.Write("Posting");')
             begin_call.assert_not_called()
 
-    def test_movement_rows_are_bounded_before_buffer_growth(self):
-        self.new(3)
-        with patch('yadinassi.db.document.document_posting_values.MAX_MOVEMENT_ROWS',1):
-            self.vm.execute('O.RegisterRecords.OwnedPostingRows.Add();')
-            with self.assertRaises(BSLRuntimeError):self.vm.execute('O.RegisterRecords.OwnedPostingRows.Add();')
-        self.assertEqual(self.vm.execute('O.RegisterRecords.OwnedPostingRows.Count()'),Decimal(1))
+    def test_single_document_posts_more_than_ten_thousand_movement_rows(self):
+        self.make(
+            'Procedure Posting(Cancel,Mode) '
+            'S=RegisterRecords.OwnedPostingRows; '
+            'For I=1 To 10001 Do R=S.Add(); R.Key=I; R.Amount=2; EndDo; '
+            'S.Write(); EndProcedure', allow_extensions=False)
+        obj = self.new(3)
+        self.post()
+        rows = self.rows(obj)
+        self.assertEqual(len(rows), 10001)
+        self.assertEqual(rows[-1].line_number, 10001)
+        self.assertEqual(sum(row.values[1] for row in rows), Decimal(20002))
 
     def test_movement_bytes_are_bounded_before_buffer_growth(self):
         self.new(3)

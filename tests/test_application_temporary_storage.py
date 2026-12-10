@@ -1,4 +1,4 @@
-"""Bounded application storage contracts and the pinned native replay."""
+"""Application storage contracts and the pinned native replay."""
 from decimal import Decimal
 from unittest import mock
 import unittest
@@ -43,31 +43,21 @@ First=GetFromTempStorage(Address);First[0]="changed";Return GetFromTempStorage(A
         app=self.app();address=self.put(app)
         self.assertEqual(app.interpreter.execute('Store.Put("second","'+address+'")'),address)
         self.assertEqual(self.get(app,address),'second');self.assertEqual(len(app.temporary_storage._entries),1)
-    def test_failed_replacement_keeps_value_and_accounting(self):
-        app=self.app();address=self.put(app);before=(app.temporary_storage._units,app.temporary_storage._nodes)
+    def test_failed_replacement_keeps_value(self):
+        app=self.app();address=self.put(app)
         with mock.patch.object(storage,'capture',side_effect=ValueError('unsupported')):
             with self.assertRaises(BSLRuntimeError):app.interpreter.execute('Store.Put("bad","'+address+'")')
-        self.assertEqual(self.get(app,address),'first');self.assertEqual(before,(app.temporary_storage._units,app.temporary_storage._nodes))
-    def test_entry_quota_and_replacement(self):
+        self.assertEqual(self.get(app,address),'first')
+
+    def test_entries_are_not_limited_to_former_quota(self):
         app=self.app()
-        with mock.patch.object(storage,'MAX_ENTRIES',1):
-            address=self.put(app)
-            with self.assertRaises(BSLRuntimeError):self.put(app)
-            app.interpreter.execute('Store.Put("new","'+address+'")')
-        self.assertEqual(self.get(app,address),'new')
-    def test_aggregate_byte_quota_atomic(self):
-        app=self.app();address=self.put(app);before=app.temporary_storage._units
-        with mock.patch.object(storage,'MAX_RETAINED_UNITS',before):
-            with self.assertRaises(BSLRuntimeError):self.put(app)
-        self.assertEqual(app.temporary_storage._units,before);self.assertEqual(self.get(app,address),'first')
-    def test_aggregate_node_quota_atomic(self):
-        app=self.app();address=self.put(app);before=app.temporary_storage._nodes
-        with mock.patch.object(storage,'MAX_SNAPSHOT_NODES',before):
-            with self.assertRaises(BSLRuntimeError):self.put(app)
-        self.assertEqual(app.temporary_storage._nodes,before);self.assertEqual(self.get(app,address),'first')
-    def test_delete_releases_retained_units(self):
+        addresses={self.put(app) for _ in range(129)}
+        self.assertEqual(len(addresses),129)
+        self.assertTrue(all(self.get(app,address)=='first' for address in addresses))
+
+    def test_delete_removes_entry(self):
         app=self.app();address=self.put(app);app.interpreter.execute('Store.Delete("'+address+'")')
-        self.assertIsNone(self.get(app,address));self.assertEqual(app.temporary_storage._units,0)
+        self.assertIsNone(self.get(app,address));self.assertEqual(app.temporary_storage._entries,{})
         app.interpreter.execute('Store.Delete("'+address+'")');self.assertTrue(app.interpreter.execute('Store.IsAddress("'+address+'")'))
     def test_another_application_cannot_read_or_replace(self):
         app=self.app();address=self.put(app);other=self.app();self.assertIsNone(self.get(other,address))
@@ -75,7 +65,7 @@ First=GetFromTempStorage(Address);First[0]="changed";Return GetFromTempStorage(A
         self.assertEqual(self.get(app,address),'first')
     def test_close_clears_storage_and_invalidates_handles(self):
         app=self.app();self.put(app);store=app.temporary_storage;app.close()
-        self.assertFalse(store._entries);self.assertEqual(store._units,0)
+        self.assertFalse(store._entries)
         with self.assertRaises(ValueError):store.authorize(app.interpreter)
     def test_client_denial_precedes_argument_effects(self):
         app=self.app(application=('Var Effects; Function SideEffect() Export Effects=1; '

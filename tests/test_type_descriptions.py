@@ -399,12 +399,15 @@ class DescriptionAdjustmentTests(unittest.TestCase):
             with self.subTest(value_type=type(value)), self.assertRaises(ValueError):
                 TD('').adjust_value(value)
 
-    def test_resource_and_nonfinite_guards_do_not_become_default_values(self):
-        for value in ('1' * 4097, D('1' * 4097), D('NaN'), D('Infinity')):
-            with self.subTest(value_type=type(value)), self.assertRaises(ValueError):
+    def test_wide_conversion_and_typed_string_length(self):
+        digits = '1' * 4097
+        for value in (digits, D(digits)):
+            self.assertEqual(TD('Number').adjust_value(value), D(digits))
+        for value in (D('NaN'), D('Infinity')):
+            with self.assertRaises(ValueError):
                 TD('Number').adjust_value(value)
-        with self.assertRaisesRegex(ValueError, 'ресурсов Yadinassi'):
-            TD('String', None, SQ(D(1))).adjust_value('a' * 1_000_001)
+        self.assertEqual(TD('String', None, SQ(D(1))).adjust_value('a' * 1_000_001), 'a')
+
 
 
 class DescriptionRuntimeTests(unittest.TestCase):

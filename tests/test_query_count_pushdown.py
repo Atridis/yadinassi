@@ -4,7 +4,7 @@ from decimal import Decimal
 import sqlite3
 import unittest
 from unittest.mock import patch
-from yadinassi.db.query import query_pushdown, relational_queries, queries, query_parser
+from yadinassi.db.query import query_pushdown, relational_queries, queries
 from yadinassi.db.catalog.catalog_backend import BackendError, CatalogAggregateRequest, CatalogAggregateResult
 from yadinassi.db.query.queries import BSLQuery
 from yadinassi.db.sqlite.sqlite_catalog import _View
@@ -118,9 +118,38 @@ class CountPushdownTests(unittest.TestCase):
                          ((Decimal(3),),))
         with self.assertRaisesRegex(BackendError,'integrity'):
             self.query('SELECT Amount FROM Catalog.Products')
-    def test_input_and_result_limits_preserved(self):
-        for module,name in ((query_parser,'MAX_ROWS'),(queries,'_MAX_CELLS')):
-            with patch.object(module,name,2),self.assertRaises(ValueError):self.query()
+    def test_cell_bound_preserved(self):
+        with patch.object(queries,'_MAX_CELLS',2),self.assertRaises(ValueError):self.query()
+
+    def test_catalog_query_reads_and_counts_past_ten_thousand(self):
+        table = self.table()
+        self.sql(f"""WITH RECURSIVE n(i) AS (VALUES(4) UNION ALL SELECT i+1 FROM n WHERE i<10001)
+             INSERT INTO {table}
+             SELECT printf('00000000-0000-4000-8000-%012x', i), 1, printf('n%05d', i),
+                    'item', 0, '', 0, 1, '20240229000000', NULL FROM n""")
+        query = 'Code FROM Catalog.Products ORDER BY Code'
+        expected = self.query('SELECT '+query)._rows
+        self.assertEqual(len(expected), 10001)
+        self.assertEqual(expected[-1], ('n10001',))
+        self.assertEqual(self.query()._rows, ((Decimal(10001),),))
+        for limit in (1, 10000, 10001, 2**63):
+            with self.subTest(limit=limit):
+                self.assertEqual(self.query(f'SELECT TOP {limit} '+query)._rows, expected[:limit])
+        self.assertEqual(self.query('SELECT Code FROM Catalog.Products GROUP BY Code ORDER BY Code')._rows,
+                         expected)
+    def test_join_can_produce_more_than_ten_thousand_rows(self):
+        table = self.table()
+        self.sql(f"""WITH RECURSIVE n(i) AS (VALUES(4) UNION ALL SELECT i+1 FROM n WHERE i<101)
+             INSERT INTO {table}
+             SELECT printf('00000000-0000-4000-8000-%012x', i), 1, printf('n%05d', i),
+                    'item', 0, 'text', 0, 1, '20240229000000', NULL FROM n""")
+        relation = 'Catalog.Products AS A JOIN Catalog.Products AS B ON A.Description=B.Description'
+        self.assertEqual(self.query('SELECT COUNT(*) AS N FROM '+relation)._rows,
+                         ((Decimal(10201),),))
+        rows = self.query('SELECT A.Code, B.Code AS Other FROM '+relation)._rows
+        self.assertEqual(len(rows), 10201)
+        self.assertIn(('n00101', 'n00101'), rows)
+
     def test_out_of_shape_declines_and_capability_optional(self):
         for suffix in (' WHERE Active=TRUE',' GROUP BY Active',' ORDER BY COUNT(DISTINCT Ref)'):
             with patch.object(_View,'aggregate_catalog',side_effect=AssertionError('unexpected pushdown')):

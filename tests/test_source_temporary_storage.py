@@ -54,7 +54,7 @@ class SourceTemporaryTests(unittest.TestCase):
 
     def test_close_releases_values(self):
         app=self.app();self.put(app);store=app.temporary_storage;app.close()
-        self.assertEqual(store._entries,{});self.assertEqual(store._units,0)
+        self.assertEqual(store._entries,{})
         with self.assertRaises(ValueError):store.authorize(app.interpreter)
 
     def test_start_failure_cleans_store(self):
@@ -146,7 +146,7 @@ Procedure Restricted() SetSafeMode(True); PutToTempStorage(Touch(),New UUID); En
             self.assertEqual(self.execute(app,f'GetFromTempStorage("{address}")'),'hit')
         finally:
             sys.setprofile(previous)
-        self.assertEqual(scans,['_measure'])
+        self.assertEqual(scans,[])
 
     def test_client_get_does_not_reach_a_different_or_closed_session(self):
         first,other=self.app(),self.app()
@@ -168,16 +168,12 @@ Procedure Restricted() SetSafeMode(True); PutToTempStorage(Touch(),New UUID); En
         app=self.app(BODY+'\nFunction Probe() Export Return GetFromTempStorage(Touch(),Touch()); EndFunction\nFunction Touch() Raise "wrong-side-effect"; EndFunction')
         with self.assertRaisesRegex(BSLError,'arity'):self.execute(app,'ServerAPI.Probe()')
 
-    def test_atomic_admission_and_quotas(self):
-        app=self.app();address=self.put(app);before=(app.temporary_storage._units,app.temporary_storage._nodes)
-        for name,limit in [('MAX_ENTRIES',1),('MAX_RETAINED_UNITS',before[0]),('MAX_SNAPSHOT_NODES',before[1])]:
-            with self.subTest(name=name),mock.patch.object(storage,name,limit):
-                with self.assertRaises(BSLError):self.put(app)
-                self.assertEqual(self.get(app,address),'first')
+    def test_atomic_admission(self):
+        app=self.app();address=self.put(app)
         with mock.patch.object(storage,'capture',side_effect=ValueError('unsupported')):
             with self.assertRaises(BSLError):self.put(app,'1','"'+address+'"')
         self.assertEqual(self.get(app,address),'first')
-        self.assertEqual((app.temporary_storage._units,app.temporary_storage._nodes),before)
+        self.assertEqual(len(app.temporary_storage._entries),1)
 
     def test_unknown_owner_and_invalid_address_closed(self):
         app=self.app()

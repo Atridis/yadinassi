@@ -20,7 +20,6 @@ REGISTER_DDL = (
 )
 MAX_ROW = 1024 * 1024
 MAX_TOTAL = 16 * 1024 * 1024
-MAX_ROWS = 10000
 _RESERVED = {'read','прочитать','write','записать','delete','удалить','clear','очистить',
     'selected','выбран','metadata','метаданные','next','следующий','period','период',
     'recorder','регистратор','active','активность','linenumber','номерстроки'}
@@ -147,12 +146,11 @@ class RegisterView:
         return schema,raw
     def _preflight(self,schema):
         layout=self._layout(schema)
-        invalid,count,size=self._connection.execute(
+        invalid,size=self._connection.execute(
             f"SELECT COALESCE(MAX(typeof(revision)!='integer' OR revision<1 OR ({layout.bytes})>?),0),"
-            f"COUNT(*),COALESCE(SUM({layout.bytes}+64),0) FROM {layout.table}",(MAX_ROW,)).fetchone()
+            f"COALESCE(SUM({layout.bytes}+64),0) FROM {layout.table}",(MAX_ROW,)).fetchone()
         if invalid: raise BackendError('integrity')
-        if count>MAX_ROWS or size>MAX_TOTAL: raise BackendError('unsupported')
-        return count
+        if size>MAX_TOTAL: raise BackendError('unsupported')
     def _record(self,schema,row):
         layout=self._layout(schema)
         revision=row[0]
@@ -239,7 +237,7 @@ class RegisterView:
             return None
         if self._view._backend._active is not self._view: raise BackendError('closed')
         if (type(order) is not tuple or not 1<=len(order)<=16
-                or type(limit) is not int or not 1<=limit<MAX_ROWS):
+                or type(limit) is not int or not 1<=limit<(1<<63)):
             raise BackendError('invalid_input')
         schema=self.register_schema(identity);layout=self._layout(schema)
         admitted={field.identity:(field,col) for field,col in zip(schema.fields,(*layout.keys,*layout.values))}
@@ -396,11 +394,10 @@ class RegisterView:
         schema,raw,values,keys=self._intent(draft,expected,deleted)
         layout=self._layout(schema)
         self._scan=None
-        count=self._preflight(schema)
+        self._preflight(schema)
         old=self._lookup(schema,keys)
         if expected is None:
             if old is not None: raise BackendError('duplicate_identity')
-            if count>=MAX_ROWS: raise BackendError('unsupported')
         elif old is None or old.revision!=expected: raise BackendError('conflict')
         with self._view._atomic_record():
             revision=self._connection.execute('SELECT next_value FROM information_register_sequence WHERE register_id=?',(str(schema.identity),)).fetchone()[0]

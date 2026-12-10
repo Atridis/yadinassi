@@ -84,18 +84,17 @@ class TreeTotalTests(unittest.TestCase):
             context.clear_flags();context.traps[InvalidOperation]=False
             self.assertEqual(tree.rows.total('N'),D(2));self.assertFalse(any(context.flags.values()))
 
-    def test_nonfinite_huge_coefficient_exponents_and_work_are_bounded(self):
-        for value in (D('NaN'),D('sNaN'),D('Infinity'),D('9'*4097),D('1e4097'),D('1e-4097')):
-            tree,_=fixture();tree.rows.add().cells[tree.columns.items[0]]=value;before=snapshot(tree)
+    def test_nonfinite_values_rejected_but_wide_totals_are_exact(self):
+        for value in (D('NaN'),D('sNaN'),D('Infinity')):
+            tree,column=fixture();tree.rows.add().cells[column]=value;before=snapshot(tree)
             with self.assertRaises(ValueError):tree.rows.total('N')
             self.assertEqual(snapshot(tree),before)
-        tree,_=fixture(['9'*4097],'String')
-        with self.assertRaises(ValueError):tree.rows.total('N')
-        tree,_=fixture([D('1e4096'),D('1e-4096')])
-        with mock.patch('yadinassi.collections.value_trees._MAX_TOTAL_PRECISION',10),self.assertRaises(ValueError):tree.rows.total('N')
-        tree,_=fixture([D(1),D(2),D(3)])
-        for name,bound in (('_MAX_ROWS',2),('_MAX_CELLS',2),('_MAX_SEARCH_WORK',2)):
-            with mock.patch('yadinassi.collections.value_trees.'+name,bound),self.assertRaises(ValueError):tree.rows.total('N')
+        digits = '9' * 4097
+        tree,_=fixture([digits],'String')
+        self.assertEqual(tree.rows.total('N'),D(digits))
+        tree,_=fixture([D('1e5000'),D('1e-12000')])
+        expected=D((0,(1,)+(0,)*16999+(1,),-12000))
+        self.assertEqual(tree.rows.total('N'),expected)
 
     def test_opaque_untyped_values_are_ignored_without_host_hooks(self):
         class Poison:

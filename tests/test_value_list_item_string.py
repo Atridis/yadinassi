@@ -159,27 +159,14 @@ class ValueListItemStringTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "пока не поддерживается"):
                     str(item)
 
-    def test_rendered_text_budget_covers_fallbacks_and_labels(self):
+    def test_long_item_text_for_label_and_fallback(self):
         owner = BSLValueList()
-        for value, label, expected in (
-                (None, "", "<Пустое значение>"),
-                (NULL, "", "<Пустое значение>"),
-                (False, "", "Нет"),
-                (D("1234.5"), "", "1\u00a0234,5"),
-                ("Я😀\n", "", "Я😀\n"),
-                (BSLDate(0), "", "01.01.0001 0:00:00"),
-                (BSLArray(), "label", "label")):
+        text = "я" * 1_000_001
+        for value, label in ((text, ""), (None, text)):
             item = owner.add(value, label)
             before = item.__dict__.copy()
-            with self.subTest(value=value, label=label):
-                with patch.object(value_lists, "_MAX_TEXT", len(expected)):
-                    self.assertEqual(str(item), expected)
-                with patch.object(value_lists, "_MAX_TEXT", len(expected) - 1):
-                    with self.assertRaisesRegex(ValueError, "предел ресурсов"):
-                        str(item)
-                self.assertEqual(item.__dict__, before)
-        with patch.object(value_lists, "_MAX_TEXT", 0):
-            self.assertEqual(str(owner.add("")), "")
+            self.assertEqual(str(item), text)
+            self.assertEqual(item.__dict__, before)
 
     def test_numeric_and_date_rejections_preserve_values_and_labels_bypass_them(self):
         owner = BSLValueList()

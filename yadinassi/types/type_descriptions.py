@@ -48,7 +48,6 @@ _QUALIFIERS = (("number_qualifiers", BSLNumberQualifiers),
 _OMITTED = object()
 _MAX_TYPE_ARGUMENT = 4096
 _MAX_NUMBER_DIGITS = 4096
-_MAX_STRING_UNITS = 1_000_000
 
 
 def _unsupported(message):
@@ -190,16 +189,12 @@ def _number_value(value):
     if type(value) is Decimal:
         if not value.is_finite():
             raise ValueError("ПривестиЗначение: ожидается конечное число")
-        if len(value.as_tuple().digits) > _MAX_NUMBER_DIGITS:
-            raise ValueError("ПривестиЗначение: превышен предел ресурсов Yadinassi (4096 разрядов)")
         return value
     if value is None:
         return Decimal(0)
     if type(value) is bool:
         return Decimal(int(value))
     if type(value) is str:
-        if len(value) > _MAX_NUMBER_DIGITS:
-            raise ValueError("ПривестиЗначение: превышен предел ресурсов Yadinassi (4096 символов числа)")
         # Invalid text is zero in the native checkpoint. Keep malformed text's
         # Decimal InvalidOperation flag out of the caller's ambient context.
         with localcontext():
@@ -230,12 +225,13 @@ def _qualified_number(value, qualifiers):
 def _qualified_string(value, qualifiers):
     if not any(type(value) is kind for kind in (str, bool, Decimal, BSLDate)) and value is not None:
         _unsupported("это преобразование в Строку")
-    if type(value) is str and len(value) > _MAX_STRING_UNITS:
-        raise ValueError("ПривестиЗначение: превышен предел ресурсов Yadinassi (1000000 символов)")
     text = to_string(value)
     length = int(qualifiers.length)
     if not length:
         return text
+    if text.isascii():
+        text = text[:length]
+        return text.ljust(length) if qualifiers.allowed_length is BSLAllowedLength.FIXED else text
     # Native counts UTF-16 units. surrogatepass preserves a split high surrogate
     # instead of silently replacing it or counting an emoji as one unit.
     encoded = text.encode("utf-16-le", errors="surrogatepass")
@@ -419,8 +415,6 @@ class BSLTypeDescription(BSLObject):
     def _adjust_bsl_value(self, value=_OMITTED):
         # The emitter keeps whole numbers as ints; typed BSL values use Decimal.
         if type(value) is int:
-            if value.bit_length() > _MAX_NUMBER_DIGITS * 4:
-                raise ValueError("ПривестиЗначение: превышен предел ресурсов Yadinassi (4096 разрядов)")
             value = Decimal(value)
         return self.adjust_value(value)
 

@@ -142,12 +142,14 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 format_value(Decimal(value))
 
-    def test_resource_limits_and_no_host_hooks(self):
-        for mask in ('x' * 4097, 'NZ=' + '😀' * 2048):
-            with self.assertRaises(ValueError):
-                format_value(Decimal(1), mask)
-        with self.assertRaises(ValueError):
-            format_value(Decimal('1E4095'))  # Grouped output exceeds text budget.
+    def test_long_text_mask_and_grouped_result(self):
+        literal = '😀' * 4097
+        self.assertEqual(format_value(Decimal(0), 'NZ=' + literal), literal)
+        self.assertEqual(format_value(literal), literal)
+        self.assertEqual(format_value(Decimal('1E4095')),
+                         '1' + '\u00a0000' * 1365)
+
+    def test_no_host_hooks(self):
         class Hostile:
             def __str__(self):
                 raise AssertionError('must not call arbitrary string hook')

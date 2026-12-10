@@ -421,12 +421,8 @@ EndProcedure''')
             with self.subTest(command=command), self.assertRaises(BSLRuntimeError):
                 self.vm.execute(command)
 
-    def test_buffer_count_and_bytes_are_checked_before_growth(self):
+    def test_buffer_bytes_are_checked_before_growth(self):
         self.new(row=False)
-        with patch('yadinassi.db.document.document_posting_values.MAX_MOVEMENT_ROWS', 1):
-            self.vm.execute('S.Add();')
-            with self.assertRaises(BSLRuntimeError): self.vm.execute('S.Add();')
-        self.vm.execute('S.Clear();')
         with patch('yadinassi.db.document.document_posting_values.MAX_BUFFER_BYTES', 1):
             with self.assertRaises(BSLRuntimeError): self.vm.execute('S.Add();')
         self.assertEqual(self.vm.execute('S.Count()'), Decimal(0))

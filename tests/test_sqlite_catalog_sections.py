@@ -469,18 +469,14 @@ class CatalogSectionTests(unittest.TestCase):
                 finally:
                     tx.rollback()
 
-    def test_row_limit_counts_all_sections_for_one_owner(self):
-        lines = tuple(self.row() for _ in range(600))
-        notes = tuple(TabularRow(uuid4(), ('note',)) for _ in range(400))
-        draft = self.draft(self.expected(*lines, notes=notes))
+    def test_write_read_and_reorder_above_former_section_row_quota(self):
+        rows = tuple(self.row(text=str(i)) for i in range(1100))
+        draft = self.draft((self.section(*rows),))
         revision = self.create(draft)
-        self.assertEqual(sum(len(s.rows) for s in self.read(draft.key).tabular_sections), 1000)
-        too_many = replace(draft, tabular_sections=self.expected(
-            *lines, notes=notes + (TabularRow(uuid4(), ('one too many',)),)))
-        with self.assertRaises(BackendError):
-            self.update(too_many, revision)
-        self.assertEqual(self.read(draft.key).revision, revision)
-        self.assertEqual(sum(len(s.rows) for s in self.read(draft.key).tabular_sections), 1000)
+        self.assertEqual(self.read(draft.key).tabular_sections[0].rows, rows)
+        reordered = rows[::-1]
+        self.update(replace(draft, tabular_sections=(self.section(*reordered),)), revision)
+        self.assertEqual(self.read(draft.key).tabular_sections[0].rows, reordered)
 
     def test_section_payload_limit_is_aggregate_not_per_row(self):
         notes = tuple(TabularRow(uuid4(), ('x' * 65536,)) for _ in range(17))

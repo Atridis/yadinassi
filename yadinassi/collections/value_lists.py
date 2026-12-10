@@ -6,7 +6,7 @@ uses the separate, bounded owner-confirmed ValueList sort checkpoint.
 Resource budgets below are Yadinassi limits, not asserted native limits.
 """
 
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN
 from dataclasses import dataclass
 import re
 import weakref
@@ -20,10 +20,6 @@ from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.values import BSLArray, BSLObject, HostFunction, NULL, equal, to_string
 
 
-_MAX_TEXT = 1_000_000
-_MAX_NUMBER_DIGITS = 4096
-_MAX_INTEGER = 2 ** 32
-_MAX_ID = 2 ** 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,22 +35,14 @@ def _unsupported(message):
     raise ValueError(f"СписокЗначений: {message} пока не поддерживается в Yadinassi")
 
 
-def _budget(message="превышен предел ресурсов"):
-    raise ValueError(f"СписокЗначений: {message} Yadinassi")
-
-
 def _integer(value, *, allow_boolean=False):
     """Observed method conversions; no generic host Number/String hooks."""
     kind = type(value)
     if kind is int:
-        if not -_MAX_INTEGER <= value <= _MAX_INTEGER:
-            _budget()
         return value
     if kind is bool and allow_boolean:
         return int(value)
     if kind is str:
-        if len(value) > _MAX_NUMBER_DIGITS:
-            _budget()
         # Only integer text was observed; fractional/localized formats remain
         # distinct from the observed positive fractional Decimal conversion.
         if re.fullmatch(r"[+-]?[0-9]+", value) is None:
@@ -64,19 +52,18 @@ def _integer(value, *, allow_boolean=False):
         raise TypeError("СписокЗначений: ожидается число")
     if not value.is_finite():
         raise ValueError("СписокЗначений: ожидается конечное число")
-    if (len(value.as_tuple().digits) > _MAX_NUMBER_DIGITS
-            or value.copy_abs() > _MAX_INTEGER):
-        _budget()
-    if value < 0 and value != value.to_integral_value():
+    whole = value.to_integral_value(rounding=ROUND_DOWN)
+    if value < 0 and value != whole:
         _unsupported("отрицательный дробный числовой аргумент")
-    return int(value)
+    # Keep a large Decimal compact until the real collection bounds are known.
+    return whole
 
 
 def _position(value, count, *, inserting=False):
     position = _integer(value, allow_boolean=inserting)
-    if not 0 <= position < count + int(inserting):
+    if not 0 <= position < count + inserting:
         raise IndexError("Индекс списка значений вне границ")
-    return position
+    return position if type(position) is int else int(position)
 
 
 def _presentation(value):
@@ -88,8 +75,6 @@ def _presentation(value):
         value = to_string(value)
     if type(value) is not str:
         _unsupported("это преобразование представления")
-    if len(value) > _MAX_TEXT:
-        _budget()
     return value
 
 
@@ -132,10 +117,6 @@ def _value(value):
     if type(value) is Decimal:
         if not value.is_finite():
             raise ValueError("СписокЗначений: ожидается конечное число")
-        if len(value.as_tuple().digits) > _MAX_NUMBER_DIGITS:
-            _budget()
-    if type(value) is str and len(value) > _MAX_TEXT:
-        _budget()
     return value
 
 
@@ -185,17 +166,13 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
             elif kind is str:
                 text = value
             elif kind is Decimal:
-                # Validate stored precision before the scalar formatter guards
-                # expanded fixed-point text. Do not broaden its numeric limits.
-                text = to_string(_value(value))
+                text = to_string(value)
             elif kind is bool or kind is BSLDate:
                 text = to_string(value)
             else:
                 # Native scalar observations do not establish object fallbacks.
                 # Exact types also keep arbitrary host conversion hooks out.
                 _unsupported("строковое представление этого типа значения элемента")
-        if len(text) > _MAX_TEXT:
-            _budget()
         return text
 
     def get_id(self):
@@ -275,22 +252,15 @@ class BSLValueList(BSLObject, DirectMethodNames):
             _unsupported("этот контейнер элементов")
         cached = self._text_cache
         if cached is not None and cached[0] == self._revision:
-            text = cached[1]
-            if len(text) > _MAX_TEXT:
-                _budget()
-            return text
+            return cached[1]
         # Structural operations and sorts advance _revision; _sort carries a
         # valid singleton cache forward. Fields, FillChecks, zero Move and failed
         # mutations preserve it. Never publish a partial/failed render.
-        parts, size = [], 0
+        parts = []
         for item in self.items:
             if type(item) is not BSLValueListItem:
                 _unsupported("этот тип элемента")
-            text = str(item)
-            size += len(text) + (2 if parts else 0)
-            if size > _MAX_TEXT:
-                _budget()
-            parts.append(text)
+            parts.append(str(item))
         text = "; ".join(parts)
         self._text_cache = (self._revision, text)
         return text
@@ -317,7 +287,11 @@ class BSLValueList(BSLObject, DirectMethodNames):
         return Decimal(self._bsl_value_count())
 
     def get(self, index):
-        return self.items[_position(index, len(self.items))]
+        if type(index) is not int:
+            index = _position(index, len(self.items))
+        elif index < 0:
+            raise IndexError("Индекс списка значений вне границ")
+        return self.items[index]
 
     def get_index(self, index):
         # Native Light observation: 0.9 selects row 0, but -0.1 is rejected.
@@ -331,12 +305,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
     __getitem__ = get_index
     __setitem__ = set_index
 
-    def _allocation(self, count):
-        if self._next_id + count > _MAX_ID:
-            _budget("превышен предел идентификаторов")
-
     def _insert(self, position, value, presentation, check):
-        self._allocation(1)
         value, presentation, check = _value(value), _presentation(presentation), _check(check)
         # An explicitly replaced Python weakref hook can run host code during
         # item construction. The normal built-in weakref cannot.
@@ -416,9 +385,10 @@ class BSLValueList(BSLObject, DirectMethodNames):
             position, destination = 0, 1
         else:
             position = self._selected_position(selector)
-            destination = position + _integer(offset)
-        if not 0 <= destination < len(self.items):
-            raise IndexError("Сдвиг элемента списка значений вне границ")
+            offset = _integer(offset)
+            if not -position <= offset < len(self.items) - position:
+                raise IndexError("Сдвиг элемента списка значений вне границ")
+            destination = position + int(offset)
         if destination != position:
             item = self.items.pop(position)
             self.items.insert(destination, item)
@@ -452,7 +422,6 @@ class BSLValueList(BSLObject, DirectMethodNames):
             values = values.items
         if type(values) is not list and type(values) is not PlainArray:
             raise TypeError("ЗагрузитьЗначения ожидает Массив")
-        self._allocation(list.__len__(values))
         # Validate and allocate the replacement before detaching any live item.
         items = [BSLValueListItem(self, self._next_id + index, _value(value))
                  for index, value in enumerate(list.__iter__(values))]

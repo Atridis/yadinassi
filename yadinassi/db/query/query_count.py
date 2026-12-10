@@ -134,13 +134,12 @@ def try_document(plan, view, budget, shape):
     manager._check_view(view)
     proof = count(view, manager._schema, section, deletion_mark=shape.deletion_mark)
     if proof is None: return None
-    holders, selected, cells, text = proof
+    _, selected, cells, text = proof
     budget[0] += cells
     budget[1] += text
-    if max(holders,selected)>syntax.MAX_ROWS: raise ValueError('Query input row limit exceeded')
     if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
         raise ValueError('Query input resource limit exceeded')
     row = project(plan, selected if shape.include else 0)
     if len(row)>_MAX_CELLS or sum(len(value) for value in row if type(value) is str)>_MAX_RESULT_TEXT:
         raise ValueError('Query result resource limit exceeded')
-    return BSLQueryResult(plan.columns, (row,) if plan.query.limit else ())
+    return BSLQueryResult(plan.columns, (row,))

@@ -93,9 +93,12 @@ class QueryParserTests(unittest.TestCase):
     def test_duplicate_projection_and_invalid_top(self):
         for text in ('SELECT Code, Code FROM Catalog.Products',
                      'SELECT Code AS X, Description AS x FROM Catalog.Products',
-                     *('SELECT TOP '+n+' Code FROM Catalog.Products' for n in ('0','10001','1.1','-1'))):
+                     *('SELECT TOP '+n+' Code FROM Catalog.Products' for n in ('0','1.1','-1'))):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 parse_query(text)
+
+    def test_large_explicit_top_is_not_capped(self):
+        self.assertEqual(parse_query('SELECT TOP 10001 Code FROM Catalog.Products').limit, 10001)
 
     def test_resource_bounds_and_host_types(self):
         with self.assertRaises(TypeError): parse_query(object())

@@ -207,24 +207,27 @@ Message(Q.Execute().Unload()[0].Total);''')
         self.assertEqual(self.rows('SELECT COUNT(*) AS N FROM InformationRegister.Rates'), ((Decimal(5),),))
         self.assertEqual(self.rows('SELECT COUNT(DISTINCT Key) AS N FROM InformationRegister.Rates'), ((Decimal(4),),))
 
-    def test_input_budget_and_row_bound_fail_before_top_result(self):
+    def test_input_budget_fails_before_top_result(self):
         self.seed()
         with patch('yadinassi.db.query.queries._MAX_CELLS', 1), self.assertRaisesRegex(ValueError, 'input resource'):
             self.rows('SELECT TOP 1 Key FROM InformationRegister.Rates')
-        with patch('yadinassi.db.query.query_parser.MAX_ROWS', 2), self.assertRaisesRegex(ValueError, 'input row'):
-            self.rows('SELECT TOP 1 Key FROM InformationRegister.Rates')
         self.assertIsNone(self.context.backend._active)
 
-    def test_more_than_1000_records_are_scanned_without_truncation(self):
+    def test_more_than_ten_thousand_records_are_scanned_without_truncation(self):
         self.seed()
         with closing(sqlite3.connect(self.path)) as connection, connection:
             schema=self.context.backend._register_schemas[0]
             table=register_table(schema)
             row=connection.execute(f'SELECT * FROM {table} LIMIT 1').fetchone()
-            additions=((row[0],str(i),*row[2:]) for i in range(4,1002))
+            additions=((row[0],str(i),*row[2:]) for i in range(4,10002))
             placeholders=','.join('?' for _ in row)
             connection.executemany(f'INSERT INTO {table} VALUES({placeholders})', additions)
-        self.assertEqual(self.rows('SELECT COUNT(*) AS N FROM InformationRegister.Rates'), ((Decimal(1001),),))
+        self.assertEqual(self.rows('SELECT COUNT(*) AS N FROM InformationRegister.Rates'), ((Decimal(10001),),))
+        records = self.rows('SELECT Key FROM InformationRegister.Rates ORDER BY Key')
+        self.assertEqual(len(records), 10001)
+        self.assertIn(('10001',), records)
+        self.assertEqual(self.rows('SELECT TOP 10001 Key FROM InformationRegister.Rates ORDER BY Key'), records)
+
 
     def test_typed_ordered_top_provider_uses_native_fields_and_keeps_empty_ref_identity(self):
         from yadinassi.db.catalog.catalog_backend import CatalogOrder

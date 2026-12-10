@@ -203,9 +203,8 @@ class DocumentObjectSession:
         values = self._members(image.values, self.fields)
         names = tuple(s.name for s in self.schema.tabular_sections)
         sections = self._members(image.sections, names)
-        if (any(type(rows) is not tuple for rows in sections.values())
-                or sum(len(rows) for rows in sections.values()) > 1000):
-            raise ValueError('document form row limit')
+        if any(type(rows) is not tuple for rows in sections.values()):
+            raise ValueError('invalid document form rows')
         candidate = BSLDocumentObject(self.manager)
         candidate._key = self.object._key
         candidate._revision = self.object._revision

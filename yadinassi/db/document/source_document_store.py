@@ -2,8 +2,8 @@
 import json
 import sqlite3
 from uuid import UUID
-from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore, _MAX_RECORDS, _MAX_RECORD_BYTES
-from yadinassi.db.metadata.source_constant_store import _json, _encode, _decode, _MAX_DATABASE_BYTES
+from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore, _MAX_RECORD_BYTES
+from yadinassi.db.metadata.source_constant_store import _json, _encode, _decode
 
 _HANDLED_DOCUMENT_WRITE = object()
 
@@ -75,19 +75,17 @@ class SourceDocumentStore(SourceCatalogStore):
             raise ValueError('source document schema byte bound')
         if self._connection.execute("SELECT count(*) FROM source_document_record WHERE typeof(document_identity)!='text' OR length(CAST(document_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(number)!='text' OR length(CAST(number AS BLOB))>36 OR typeof(payload)!='text' OR length(CAST(payload AS BLOB))>65536 OR typeof(revision)!='integer' OR revision<1 OR revision>9007199254740992").fetchone()[0]:
             raise ValueError('source document record storage bounds')
-        if self._connection.execute('PRAGMA page_count').fetchone()[0]*self._connection.execute('PRAGMA page_size').fetchone()[0]>_MAX_DATABASE_BYTES:
-            raise ValueError('source document database size bound')
         rows = tuple(self._connection.execute('SELECT identity,name,definition FROM source_document_schema ORDER BY identity LIMIT 4097'))
         if rows != self._document_rows:
             raise ValueError('source document schema binding integrity')
-        counts = self._connection.execute('SELECT count(*),coalesce(max(length(CAST(payload AS BLOB))),0),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM source_document_record').fetchone()
-        if counts[0] > _MAX_RECORDS or counts[1] > 65536 or counts[2] > _MAX_RECORD_BYTES:
+        counts = self._connection.execute('SELECT coalesce(max(length(CAST(payload AS BLOB))),0),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM source_document_record').fetchone()
+        if counts[0] > 65536 or counts[1] > _MAX_RECORD_BYTES:
             raise ValueError('source document record bounds')
 
     def validate_records(self):
         super().validate_records()
         known = {str(d.identity):d for d in self.document_definitions.values()}
-        for cid, rid, rev, raw, number in self._connection.execute('SELECT document_identity,record_identity,revision,payload,number FROM source_document_record LIMIT ?', (_MAX_RECORDS+1,)):
+        for cid, rid, rev, raw, number in self._connection.execute('SELECT document_identity,record_identity,revision,payload,number FROM source_document_record'):
             if cid not in known or type(rid) is not str or str(UUID(rid)) != rid or UUID(rid).int == 0 or type(rev) is not int or not 1 <= rev <= 2**53:
                 raise ValueError('source document record identity/revision integrity')
             if decode_record(known[cid], raw)['number'] != number:
@@ -118,9 +116,8 @@ class SourceDocumentStore(SourceCatalogStore):
             args = [str(definition.identity)]
             if identity is not None:
                 sql += ' AND record_identity=?'; args.append(str(identity))
-            sql += ' ORDER BY record_identity LIMIT ?';args.append(_MAX_RECORDS+1)
-            rows = self._connection.execute(sql, args).fetchall()
-            if len(rows)>_MAX_RECORDS:raise ValueError('source document record bound')
+            sql += ' ORDER BY record_identity'
+            rows = self._connection.execute(sql, args)
             result=[]
             for rid,rev,raw,number in rows:
                 if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:
@@ -147,8 +144,6 @@ class SourceDocumentStore(SourceCatalogStore):
             if owned:self._connection.execute('BEGIN IMMEDIATE')
             self._open()
             if revision==0:
-                if self._connection.execute('SELECT count(*) FROM source_document_record').fetchone()[0]>=_MAX_RECORDS:
-                    raise ValueError('source document record bound')
                 self._connection.execute('INSERT INTO source_document_record VALUES(?,?,?,?,?)',(str(definition.identity),str(identity),1,raw,values['number']))
             else:
                 count=self._connection.execute('UPDATE source_document_record SET revision=?,payload=?,number=? WHERE document_identity=? AND record_identity=? AND revision=?',(revision+1,raw,values['number'],str(definition.identity),str(identity),revision)).rowcount

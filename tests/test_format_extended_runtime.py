@@ -77,9 +77,9 @@ class ExtendedFormatTests(unittest.TestCase):
             self.assertEqual((ctx.prec, ctx.Emin, ctx.Emax, ctx.rounding),
                              (before.prec, before.Emin, before.Emax, before.rounding))
 
-    def test_bounded_output_and_no_untrusted_conversion(self):
-        with self.assertRaises(ValueError):
-            format_value(True, 'BT=' + 'x' * 4097)
+    def test_long_output_and_no_untrusted_conversion(self):
+        text = 'x' * 4097
+        self.assertEqual(format_value(True, 'BT=' + text), text)
         class Hostile:
             def __str__(self):
                 raise AssertionError('must not invoke host callback')

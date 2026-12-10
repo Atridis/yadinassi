@@ -248,5 +248,5 @@ class QueryParsingReuseTests(unittest.TestCase):
         self.assertIs(vm.variables['caught'], True)
         vm.execute('Q = New Query("SELECT TOP 2 17 AS Result FROM Catalog.Categories"); Q.Execute();')
         from yadinassi.types.errors import BSLRuntimeError
-        with patch.object(syntax, 'MAX_ROWS', 1), self.assertRaisesRegex(BSLRuntimeError, 'TOP outside supported bounds'):
+        with patch.object(syntax, 'MAX_TOKENS', 1), self.assertRaisesRegex(BSLRuntimeError, 'Query token budget exceeded'):
             vm.execute('Q.Execute();')

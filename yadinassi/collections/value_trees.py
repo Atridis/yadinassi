@@ -6,7 +6,7 @@ Limits apply to the whole tree, not independently to each child collection.
 from operator import is_
 from weakref import WeakKeyDictionary, ref
 
-from decimal import Context, Decimal, DecimalException, InvalidOperation, MAX_EMAX, MIN_EMIN, Overflow, ROUND_DOWN, Rounded, localcontext
+from decimal import Context, Decimal, DecimalException, InvalidOperation, MAX_EMAX, MIN_EMIN, Overflow, ROUND_DOWN, ROUND_HALF_EVEN, Rounded, localcontext
 
 from yadinassi.types.values import BSLArray, BSLObject, BSLType, HostFunction, NULL, equal, number
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
@@ -14,7 +14,8 @@ from yadinassi.types.unique_identifiers import BSLUUID, _ZERO as _ZERO_UUID
 from .structures import BSLStructure, _key
 from yadinassi.types.type_descriptions import BSLTypeDescription, _boolean_value, _number_value, _MAX_NUMBER_DIGITS
 from .value_tables import (BSLValueTableColumn, BSLValueTableColumnCollection,
-                           _default, _adjust, _method, _text, _MAX_TOTAL_PRECISION)
+                           _default, _adjust, _method, _text)
+from yadinassi.numeric.numbers import exact_sum
 
 _UUID_TEXT = vars(BSLUUID)['text']
 _UUID_DICT = vars(BSLObject)['__dict__']
@@ -95,8 +96,6 @@ def _registry_store(state, row):
         if previous() is not row:
             raise ValueError('ValueTree row identity reused')
         return
-    if len(entries) >= _MAX_ROWS:
-        raise ValueError('ValueTree registry row limit')
     def expired(dead):
         state[3] = True
     entries[key] = ref(row, expired)
@@ -202,14 +201,6 @@ def _registry_matches_graph(registry, owner, seen):
             return False
     return True
 
-_MAX_ROWS = 100_000
-_MAX_COLUMNS = 4096
-_MAX_CELLS = 1_000_000
-_MAX_DEPTH = 256
-_MAX_DEFAULT_TEXT = 1_000_000
-_MAX_SEARCH_WORK = 8_000_000
-_MAX_SEARCH_TEXT = 1_000_000
-_MAX_COPY_TEXT = 1_000_000
 
 
 def _clear_fields(value, names):
@@ -220,85 +211,39 @@ def _clear_fields(value, names):
             and all(type(key) is str for key in fields) and set(fields) == names)
 
 
-class _SearchBudget:
-    """Local logical-work limit, not a native platform limit."""
-    def __init__(self):
-        self.remaining = _MAX_SEARCH_WORK
-
-    def charge(self, units):
-        if units > self.remaining:
-            raise ValueError("ДеревоЗначений: превышен предел работы поиска Yadinassi")
-        self.remaining -= units
-
-
-def _search_scalar(value, budget):
-    # Identity-only type gates: even type membership/equality can call an
-    # extension metaclass. Unknown objects never supply conversion/equality.
+def _search_scalar(value):
+    # Exact types only: never call host conversion or equality hooks.
     kind = type(value)
-    if value is None or value is NULL or kind is bool:
-        units = 1
-    elif kind is str:
-        units = max(1, len(value))
-        if units > _MAX_SEARCH_TEXT:
-            raise ValueError("ДеревоЗначений: превышен предел текста поиска Yadinassi")
-    elif kind is Decimal:
-        # Reserve before coefficient inspection/conversion. A bounded Decimal
-        # context first rejects oversized coefficients without materializing an
-        # arbitrarily large Python digits tuple (including trailing zeroes).
-        reserve = 3 * _MAX_NUMBER_DIGITS
-        budget.charge(reserve)
+    if value is None or value is NULL or kind is bool or kind is str:
+        return
+    if kind is Decimal:
         if not value.is_finite():
             raise ValueError("ДеревоЗначений: ожидается конечное число поиска")
-        try:
-            context = Context(prec=_MAX_NUMBER_DIGITS, Emax=MAX_EMAX, Emin=MIN_EMIN,
-                              traps=[Rounded, InvalidOperation, Overflow])
-            # Scale only the temporary validation value, so extreme exponents
-            # neither expand text nor underflow an otherwise bounded coefficient.
-            context.scaleb(value, -value.adjusted())
-        except DecimalException:
-            raise ValueError("ДеревоЗначений: число вне ресурсных границ поиска") from None
-        _number_value(value)  # Existing validated converter, now size-bounded.
-        units = len(value.as_tuple().digits)
-        budget.remaining += reserve - 3 * units
-        return units
-    else:
-        raise TypeError("ДеревоЗначений: этот тип значения поиска пока не поддерживается")
-    budget.charge(units)
-    return units
+        return
+    raise TypeError("ДеревоЗначений: этот тип значения поиска пока не поддерживается")
 
 
 def _bsl_tree_number(value):
     """Adapt generated integers at tree operations that consume BSL numbers."""
     if type(value) is not int:
         return value
-    # Bound conversion even if a large integer came from BSL arithmetic.
-    # Existing operation validation enforces the exact decimal digit limit.
-    if value.bit_length() > 4 * _MAX_NUMBER_DIGITS:
-        raise ValueError("ДеревоЗначений: число вне ресурсных границ")
     return Decimal(value)
 
 
-def _search_name(name, budget):
+def _search_name(name):
     if type(name) is not str:
         raise TypeError("ДеревоЗначений: ожидается имя колонки")
-    _search_scalar(name, budget)  # Charge before casefold, not after its work.
-    key = name.casefold()
-    _search_scalar(key, budget)  # Charge before hashing/comparing normalized text.
-    return key
+    return name.casefold()
 
 
-def _search_recursive(value, budget):
+def _search_recursive(value):
     # Undefined differs from omission here, unlike TypeDescription's converter.
     kind = type(value)
     if value is None or value is NULL or not (kind is bool or kind is Decimal or kind is str):
         raise TypeError("ДеревоЗначений: неподдерживаемый флаг поиска")
-    units = _search_scalar(value, budget)
+    _search_scalar(value)
     if kind is str and value != "True":
         raise ValueError("ДеревоЗначений: неподдерживаемый строковый флаг поиска")
-    # Number 1 and String True were measured for FindRows. Other bounded finite
-    # Decimal flags use the separately evidenced converter as a local extension,
-    # not a claim that all native FindRows flag coercions have been established.
-    budget.charge(units)  # Converter repeats number validation/string comparison.
     return _boolean_value(value)
 
 
@@ -317,21 +262,19 @@ def _position(value, count, inserting=False):
 
 
 def _move_number(value):
-    """Method-local bounded Number conversion, not TypeDescription defaulting."""
+    """Method-local Number conversion, not TypeDescription defaulting."""
     kind = type(value)
     if kind is not Decimal and kind is not bool and kind is not str:
         raise TypeError("ДеревоЗначений: ожидается число сдвига")
-    if kind is str and len(value) > _MAX_NUMBER_DIGITS:
-        raise ValueError("ДеревоЗначений: превышен предел текста сдвига Yadinassi")
     if kind is Decimal:
-        _search_scalar(value, _SearchBudget())  # Guard coefficient before conversion.
+        _search_scalar(value)
         return value
     try:
         with localcontext():
             result = number(value)
     except (DecimalException, ValueError):
         raise ValueError("ДеревоЗначений: неверное число сдвига") from None
-    _search_scalar(result, _SearchBudget())
+    _search_scalar(result)
     return result
 
 
@@ -484,11 +427,8 @@ class BSLValueTreeColumnCollection(BSLObject):
             raise TypeError("Ожидается ОписаниеТипов")
         title = _text(title)
         width = _column_width(width)
-        self.table._budget(len(self.table._all_rows), len(self.items) + 1)
+
         default = _default(value_type)
-        if (sum(len(c.default) for c in self.items if type(c.default) is str)
-                + (len(default) if type(default) is str else 0) > _MAX_DEFAULT_TEXT):
-            raise ValueError("ДеревоЗначений: превышен предел текста значений по умолчанию Yadinassi")
         column = BSLValueTreeColumn(self.table, name, value_type, title, width)
         column.default = default
         self.items.insert(position, column)
@@ -523,23 +463,22 @@ class BSLValueTreeColumnCollection(BSLObject):
                 or type(self.table) is not BSLValueTree or self.table.columns is not self):
             raise ValueError("Неверная коллекция удаления колонок дерева")
         rows = BSLValueTree._clear_graph(self.table)
-        budget = _SearchBudget()
         schema = {}
         for item in self.items:
             if (not _clear_fields(item, {"table", "name", "value_type", "title", "width", "_deleted", "default"})
                     or type(item.name) is not str or type(item.title) is not str
                     or type(item.width) is not Decimal):
                 raise ValueError("Неверная колонка удаления дерева")
-            key = _search_name(item.name, budget)
-            _search_scalar(item.title, budget)
-            _search_scalar(item.width, budget)
+            key = _search_name(item.name)
+            _search_scalar(item.title)
+            _search_scalar(item.width)
             if (key and key in schema) or not 0 <= item.width <= 2 ** 32 - 1 or item.width != item.width.to_integral_value():
                 raise ValueError("Неверная схема удаления дерева")
             schema[key] = item
         BSLValueTreeRowCollection._clear_defaults(self.table.rows)
         named = type(column) is str
         if named:
-            selected = schema.get(_search_name(column, budget))
+            selected = schema.get(_search_name(column))
             if selected is None:
                 raise ValueError("Колонка дерева не найдена")
         elif type(column) is BSLValueTreeColumn:
@@ -547,7 +486,7 @@ class BSLValueTreeColumnCollection(BSLObject):
             if selected is None:
                 raise ValueError("Колонка не принадлежит дереву")
         elif type(column) is Decimal:
-            _search_scalar(column, budget)
+            _search_scalar(column)
             selected = self.items[_position(column, len(self.items))]
         else:
             raise TypeError("Ожидается колонка, имя или числовой индекс дерева")
@@ -590,24 +529,22 @@ class BSLValueTreeColumnCollection(BSLObject):
             raise ValueError("Сдвиг колонок дерева для этой платформы пока не подтвержден")
         if (type(self) is not BSLValueTreeColumnCollection
                 or type(self.table) is not BSLValueTree or self.table.columns is not self
-                or type(self.items) is not list or len(self.items) > _MAX_COLUMNS):
+                or type(self.items) is not list):
             raise ValueError("Неверная коллекция колонок сдвига дерева")
-        budget = _SearchBudget()
         schema, identities = {}, set()
         for item in self.items:
-            budget.charge(1)
             if (type(item) is not BSLValueTreeColumn or item.table is not self.table
                     or item._deleted is not False or id(item) in identities):
                 raise ValueError("Неверная колонка сдвига дерева")
             identities.add(id(item))
-            name = _search_name(item.name, budget)
+            name = _search_name(item.name)
             if name in schema:
                 raise ValueError("Повторное имя колонки сдвига дерева")
             schema[name] = item
         column, offset = arguments
         count = len(self.items)
         if type(column) is str:
-            column = schema.get(_search_name(column, budget))
+            column = schema.get(_search_name(column))
             if column is None:
                 raise ValueError("Колонка сдвига дерева не найдена")
         if type(column) is BSLValueTreeColumn:
@@ -738,10 +675,7 @@ class BSLValueTreeRow(BSLObject):
                 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
                 raise BoundaryViolation('invalid ValueTree parent depth')
             self.depth = depth + 1
-            if self.depth > _MAX_DEPTH:
-                raise ValueError("ДеревоЗначений: превышена глубина Yadinassi")
-        # Immutable string defaults are shared; never allocate padded strings
-        # once per row (which would bypass the bounded column-default budget).
+        # Immutable string defaults are shared rather than padded per row.
         cells = {}
         for column in self.tree.columns.items:
             value = column.default
@@ -913,9 +847,7 @@ class BSLValueTreeRowCollection(BSLObject):
                 or type(self.tree.columns) is not BSLValueTreeColumnCollection
                 or self.tree.columns.table is not self.tree or type(self.tree.columns.items) is not list):
             raise ValueError("Неверная корневая коллекция дерева")
-        BSLValueTree._budget(len(self.tree._all_rows), len(self.tree.columns.items))
-        if len(root.items) > _MAX_ROWS:
-            raise ValueError("ДеревоЗначений: превышен предел строк Yadinassi")
+
         BSLValueTree._clear_graph(self.tree)
         return root
 
@@ -928,15 +860,13 @@ class BSLValueTreeRowCollection(BSLObject):
         """
         from yadinassi.types.type_qualifiers import (BSLNumberQualifiers, BSLStringQualifiers,
             BSLDateQualifiers, BSLBinaryDataQualifiers, BSLAllowedSign,
-            BSLAllowedLength, BSLDateFractions)
+            BSLAllowedLength, BSLDateFractions, _MAX_LENGTH_UNITS)
         from yadinassi.temporal.dates import BSLDate
-        budget = _SearchBudget()
-        text_size = 0
         fields = {"types", "number_qualifiers", "string_qualifiers", "date_qualifiers", "binary_data_qualifiers"}
         def count(value, maximum):
             if type(value) is not Decimal:
                 raise ValueError("Неверный квалификатор вставки дерева")
-            _search_scalar(value, budget)
+            _search_scalar(value)
             if not 0 <= value <= maximum or value != value.to_integral_value():
                 raise ValueError("Неверный квалификатор вставки дерева")
         for column in self.tree.columns.items:
@@ -958,13 +888,9 @@ class BSLValueTreeRowCollection(BSLObject):
                     or type(d.date_fractions) is not BSLDateFractions):
                 raise ValueError("Неверные квалификаторы вставки дерева")
             count(n.digits, _MAX_NUMBER_DIGITS); count(n.fraction_digits, n.digits)
-            count(q.length, _MAX_DEFAULT_TEXT); count(b.length, _MAX_DEFAULT_TEXT)
+            count(q.length, _MAX_LENGTH_UNITS); count(b.length, _MAX_LENGTH_UNITS)
             default = column.default
-            if type(default) is str:
-                text_size += len(default)
-                if text_size > _MAX_DEFAULT_TEXT:
-                    raise ValueError("ДеревоЗначений: превышен предел значений по умолчанию")
-            elif type(default) is BSLUUID:
+            if type(default) is BSLUUID:
                 # Only the canonical zero UUID default of a UUID column.
                 # Read the original slots, not a host attribute hook.
                 try:
@@ -975,9 +901,9 @@ class BSLValueTreeRowCollection(BSLObject):
                 if (description.types != (BSLType.UUID,) or type(text) is not str
                         or text != _ZERO_UUID or type(state) is not dict or state):
                     raise ValueError("Неверное значение по умолчанию вставки дерева")
-            elif (description.types == (BSLType.STRING,)
+            elif (type(default) is not str and (description.types == (BSLType.STRING,)
                     or not (default is None or default is NULL or type(default) is bool
-                            or type(default) is Decimal or type(default) is BSLDate)):
+                            or type(default) is Decimal or type(default) is BSLDate))):
                 raise ValueError("Неверное значение по умолчанию вставки дерева")
 
     def __str__(self):
@@ -1043,7 +969,7 @@ class BSLValueTreeRowCollection(BSLObject):
         state = _registry_state(self.tree._all_rows)
         if state[1]() is not self.tree:
             raise ValueError('Foreign ValueTree registry owner')
-        self.tree._budget(len(state[2]) + 1, len(self.tree.columns.items))
+
         row = BSLValueTreeRow(self)
         _registry_store(state, row)
         self.items.insert(position, row)
@@ -1055,7 +981,7 @@ class BSLValueTreeRowCollection(BSLObject):
     def move(self, row, offset):
         """Reorder this receiver only; validate everything before the single move."""
         self._live()
-        if type(self.items) is not list or len(self.items) > _MAX_ROWS:
+        if type(self.items) is not list:
             raise ValueError("ДеревоЗначений: неверная коллекция сдвига")
         count = len(self.items)
         if type(row) is BSLValueTreeRow:
@@ -1136,18 +1062,17 @@ class BSLValueTreeRowCollection(BSLObject):
 
     def _find(self, value, columns="", recursive=False, *, admit=None, direct=False):
         self._live()
-        budget = _SearchBudget()
         if direct or admit is not None:
             value = _bsl_tree_number(value)
             recursive = _bsl_tree_number(recursive)
-        query_units = _search_scalar(value, budget)
+        _search_scalar(value)
         # Only the two measured scalar forms extend the Boolean domain here.
         # Keep FindRows' separately documented converter policy unchanged.
         if type(recursive) is not bool:
             kind = type(recursive)
             if kind is not Decimal and kind is not str:
                 raise TypeError("ДеревоЗначений: неподдерживаемый флаг поиска")
-            _search_scalar(recursive, budget)  # Before equality, including sNaN.
+            _search_scalar(recursive)  # Before equality, including sNaN.
             if not ((kind is Decimal and recursive == Decimal(1))
                     or (kind is str and recursive == "True")):
                 raise ValueError("ДеревоЗначений: неизмеренный флаг поиска")
@@ -1156,16 +1081,13 @@ class BSLValueTreeRowCollection(BSLObject):
             columns = ""
         if type(columns) is not str:
             raise TypeError("ДеревоЗначений: ожидается список имен колонок")
-        _search_scalar(columns, budget)  # Bound before splitting or stripping.
         if type(self.tree.columns.items) is not list or type(self.items) is not list:
             raise ValueError("Неверная коллекция поиска дерева")
-        if len(self.tree.columns.items) > _MAX_COLUMNS or columns.count(',') >= _MAX_COLUMNS:
-            raise ValueError("ДеревоЗначений: превышен предел колонок поиска Yadinassi")
         schema = {}
         for column in self.tree.columns.items:
             if type(column) is not BSLValueTreeColumn or column.table is not self.tree or column._deleted:
                 raise ValueError("Колонка не принадлежит дереву поиска")
-            schema[_search_name(column.name, budget)] = column
+            schema[_search_name(column.name)] = column
         if columns == "":
             selected = list(self.tree.columns.items)
         else:
@@ -1179,7 +1101,7 @@ class BSLValueTreeRowCollection(BSLObject):
             selected = []
             seen = set()
             for name in names:
-                column = schema.get(_search_name(name, budget))
+                column = schema.get(_search_name(name))
                 if column is None:
                     raise ValueError("Колонка поиска дерева не найдена")
                 # Duplicate names do not repeat work or alter row selection.
@@ -1189,19 +1111,15 @@ class BSLValueTreeRowCollection(BSLObject):
         if not selected:
             return None
         pending = [(self, iter(self.items))]
-        visited = cells = 0
+        active = {id(self)}
         while pending:
             collection, iterator = pending[-1]
             try:
                 row = next(iterator)
             except StopIteration:
+                active.remove(id(collection))
                 pending.pop()
                 continue
-            visited += 1
-            cells += len(selected)
-            if visited > _MAX_ROWS or cells > _MAX_CELLS:
-                raise ValueError("ДеревоЗначений: превышен предел ресурсов поиска Yadinassi")
-            budget.charge(1)
             if admit is not None:
                 admit(collection, len(pending) - 1, row)
             if type(row) is not BSLValueTreeRow or row.tree is not self.tree or row.collection is not collection:
@@ -1214,15 +1132,14 @@ class BSLValueTreeRowCollection(BSLObject):
                 row._check_direct_cell_keys(len(self.tree.columns.items))
             if type(row.cells) is not dict:
                 raise ValueError("Неверные ячейки строки поиска дерева")
-            if type(row.depth) is not int or not 0 <= row.depth <= _MAX_DEPTH:
-                raise ValueError("ДеревоЗначений: превышена глубина поиска Yadinassi")
+            if type(row.depth) is not int or row.depth < 0:
+                raise ValueError("ДеревоЗначений: неверная глубина строки поиска")
             values = []
             for column in selected:
                 cell = row.cells[column]
                 if (direct or admit is not None) and type(cell) is int:
                     cell = _bsl_tree_number(cell)
-                _search_scalar(cell, budget)
-                budget.charge(query_units)
+                _search_scalar(cell)
                 values.append(cell)
             if any(equal(cell, value) for cell in values):
                 return row
@@ -1235,8 +1152,9 @@ class BSLValueTreeRowCollection(BSLObject):
                         or type(children.items) is not list):
                     raise ValueError("Неверная дочерняя коллекция поиска дерева")
                 if children.items:
-                    if len(pending) >= _MAX_DEPTH + 1:
-                        raise ValueError("ДеревоЗначений: превышена глубина поиска Yadinassi")
+                    if id(children) in active:
+                        raise ValueError("ДеревоЗначений: цикл поиска")
+                    active.add(id(children))
                     pending.append((children, iter(children.items)))
         return None
 
@@ -1260,12 +1178,9 @@ class BSLValueTreeRowCollection(BSLObject):
             fields = filters
         else:
             raise TypeError("Ожидается Структура отбора")
-        if len(fields) > _MAX_COLUMNS or len(self.tree.columns.items) > _MAX_COLUMNS:
-            raise ValueError("ДеревоЗначений: превышен предел колонок поиска Yadinassi")
-        budget = _SearchBudget()
         if direct or admit is not None:
             recursive = _bsl_tree_number(recursive)
-        recursive = _search_recursive(recursive, budget)
+        recursive = _search_recursive(recursive)
         if direct and (BSLArray is not _DIRECT_TREE_ARRAY_CLASS
                        or _DIRECT_TREE_ARRAY_CLASS.__init__ is not _DIRECT_TREE_ARRAY_INIT):
             from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
@@ -1276,35 +1191,31 @@ class BSLValueTreeRowCollection(BSLObject):
 
         # Resolve every field before any empty-receiver shortcut or cell scan.
         # This temporary schema map is not a row index; hierarchy determines order.
-        columns = {_search_name(column.name, budget): column
+        columns = {_search_name(column.name): column
                    for column in self.tree.columns.items}
         selected = []
         for name, value in dict.values(fields):
-            key = _search_name(name, budget)
+            key = _search_name(name)
             column = columns.get(key)
             if column is None:
                 raise ValueError("Колонка поиска дерева не найдена")
             if (direct or admit is not None) and type(value) is int:
                 value = _bsl_tree_number(value)
             selected.append((column, value))
-        prepared = [(column, value, _search_scalar(value, budget))
-                    for column, value in selected]
+        for _, value in selected:
+            _search_scalar(value)
 
         # Iterator frames, not recursion or the insertion-order _all_rows registry.
         pending = [(self, iter(self.items))]
-        visited = cells = 0
+        active = {id(self)}
         while pending:
             collection, iterator = pending[-1]
             try:
                 row = next(iterator)
             except StopIteration:
+                active.remove(id(collection))
                 pending.pop()
                 continue
-            visited += 1
-            cells += len(prepared)
-            if visited > _MAX_ROWS or cells > _MAX_CELLS:
-                raise ValueError("ДеревоЗначений: превышен предел ресурсов поиска Yadinassi")
-            budget.charge(1)
             if admit is not None:
                 admit(collection, len(pending) - 1, row)
             if type(row) is not BSLValueTreeRow or row.tree is not self.tree or row.collection is not collection:
@@ -1312,32 +1223,32 @@ class BSLValueTreeRowCollection(BSLObject):
             row._live()
             if direct:
                 row._check_direct_cell_keys(len(columns))
-            if row.depth > _MAX_DEPTH:
-                raise ValueError("ДеревоЗначений: превышена глубина поиска Yadinassi")
+            if type(row.depth) is not int or row.depth < 0:
+                raise ValueError("ДеревоЗначений: неверная глубина строки поиска")
             values = []
             # Validate ALL selected cells before conjunction short-circuiting.
             # Charge both operands before equality, including repeated query text.
-            for column, query, units in prepared:
+            for column, query in selected:
                 value = row.cells[column]
                 if (direct or admit is not None) and type(value) is int:
                     value = _bsl_tree_number(value)
-                _search_scalar(value, budget)
-                budget.charge(units)
+                _search_scalar(value)
                 values.append(value)
-            if all(equal(value, query) for value, (_, query, _) in zip(values, prepared)):
+            if all(equal(value, query) for value, (_, query) in zip(values, selected)):
                 result.items.append(row)
             if recursive:
                 children = row.rows
                 if admit is not None:
                     admit(children, len(pending))
                 if children.items:
-                    if len(pending) >= _MAX_DEPTH + 1:
-                        raise ValueError("ДеревоЗначений: превышена глубина поиска Yadinassi")
+                    if id(children) in active:
+                        raise ValueError("ДеревоЗначений: цикл поиска")
+                    active.add(id(children))
                     pending.append((children, iter(children.items)))
         return result
 
     def load_column(self, source, column):
-        """Load the local prefix only; resource limits are local Yadinassi policy."""
+        """Load the local prefix only."""
         if type(source) is not BSLArray:
             raise TypeError("ДеревоЗначений: источник загрузки должен быть Массивом")
         self._load_column(source.items, column)
@@ -1351,19 +1262,16 @@ class BSLValueTreeRowCollection(BSLObject):
 
     def _load_column(self, items, column, *, direct=False):
         self._live()
-        if type(items) not in (list, PlainArray) or len(items) > _MAX_ROWS:
+        if type(items) not in (list, PlainArray):
             raise ValueError("ДеревоЗначений: источник вне границ загрузки Yadinassi")
         columns = self.tree.columns.items
         if type(columns) is not list or type(self.items) is not list:
             raise ValueError("Неверная коллекция загрузки дерева")
-        if len(columns) > _MAX_COLUMNS or len(self.items) > _MAX_ROWS:
-            raise ValueError("ДеревоЗначений: превышен предел загрузки Yadinassi")
-        budget = _SearchBudget()
         kind = type(column)
         if kind is str:
-            key = _search_name(column, budget)
+            key = _search_name(column)
         elif kind is Decimal:
-            _search_scalar(column, budget)  # Bound before numeric comparison/conversion.
+            _search_scalar(column)
             # Native 0.5/1.5/1.9/-0.5 witnesses select 0/1/1/0. This
             # method-local conversion does not change other tree index rules.
             integral = column.to_integral_value(rounding=ROUND_DOWN)
@@ -1378,7 +1286,7 @@ class BSLValueTreeRowCollection(BSLObject):
                     or candidate.table is not self.tree or candidate._deleted):
                 raise ValueError("Колонка не принадлежит дереву загрузки")
             if kind is str:
-                matches = _search_name(candidate.name, budget) == key
+                matches = _search_name(candidate.name) == key
             elif kind is Decimal:
                 matches = position == index
             else:
@@ -1424,9 +1332,8 @@ class BSLValueTreeRowCollection(BSLObject):
             if self.tree.rows is not self:
                 raise ValueError("ДеревоЗначений: посторонний корневой получатель итога")
         elif (self.parent.tree is not self.tree or self.parent.rows is not self
-              or type(self.parent.depth) is not int or not 0 <= self.parent.depth <= _MAX_DEPTH):
+              or type(self.parent.depth) is not int or self.parent.depth < 0):
             raise ValueError("ДеревоЗначений: посторонний дочерний получатель итога")
-        budget = _SearchBudget()
         if admit is not None:
             column = _bsl_tree_number(column)
             recursive = _bsl_tree_number(recursive)
@@ -1434,20 +1341,19 @@ class BSLValueTreeRowCollection(BSLObject):
             kind = type(recursive)
             if kind is not Decimal and kind is not str:
                 raise TypeError("ДеревоЗначений: неподдерживаемый флаг итога")
-            _search_scalar(recursive, budget)
+            _search_scalar(recursive)
             if not ((kind is Decimal and recursive == Decimal(1))
                     or (kind is str and recursive == "True")):
                 raise ValueError("ДеревоЗначений: неизмеренный флаг итога")
             recursive = True
         columns = self.tree.columns.items
-        if (type(columns) is not list or type(self.items) is not list
-                or len(columns) > _MAX_COLUMNS or len(self.items) > _MAX_ROWS):
+        if type(columns) is not list or type(self.items) is not list:
             raise ValueError("ДеревоЗначений: неверная коллекция итога")
         kind = type(column)
         if kind is str:
-            key = _search_name(column, budget)
+            key = _search_name(column)
         elif kind is Decimal:
-            _search_scalar(column, budget)
+            _search_scalar(column)
             # Total witnesses0,.5,-.5 select0. Unlike Move, range-check after
             # truncation toward zero; other methods keep their own contracts.
             integral = column.to_integral_value(rounding=ROUND_DOWN)
@@ -1461,7 +1367,7 @@ class BSLValueTreeRowCollection(BSLObject):
             if (type(candidate) is not BSLValueTreeColumn
                     or candidate.table is not self.tree or candidate._deleted):
                 raise ValueError("ДеревоЗначений: чужая колонка итога")
-            matches = (_search_name(candidate.name, budget) == key if kind is str
+            matches = (_search_name(candidate.name) == key if kind is str
                        else position == index if kind is Decimal else candidate is column)
             if matches:
                 if selected is not None:
@@ -1492,9 +1398,8 @@ class BSLValueTreeRowCollection(BSLObject):
             except StopIteration:
                 pending.pop()
                 continue
-            budget.charge(1)
-            if len(seen) >= min(_MAX_ROWS, _MAX_CELLS) or id(row) in seen:
-                raise ValueError("ДеревоЗначений: цикл или предел строк итога")
+            if id(row) in seen:
+                raise ValueError("ДеревоЗначений: цикл в строках итога")
             if admit is not None:
                 admit(collection, len(pending) - 1, row)
             if (type(row) is not BSLValueTreeRow or row.tree is not self.tree
@@ -1504,10 +1409,10 @@ class BSLValueTreeRowCollection(BSLObject):
             if direct:
                 row._check_direct_cell_keys(len(columns))
             parent = collection.parent
-            if parent is not None and (type(parent.depth) is not int or not 0 <= parent.depth < _MAX_DEPTH):
+            if parent is not None and (type(parent.depth) is not int or parent.depth < 0):
                 raise ValueError("ДеревоЗначений: неверная глубина родителя итога")
             expected_depth = 0 if parent is None else parent.depth + 1
-            if (type(row.depth) is not int or row.depth != expected_depth or row.depth > _MAX_DEPTH
+            if (type(row.depth) is not int or row.depth != expected_depth
                     or type(row.cells) is not dict or selected not in row.cells):
                 raise ValueError("ДеревоЗначений: неверная строка итога")
             seen.add(id(row))
@@ -1516,7 +1421,7 @@ class BSLValueTreeRowCollection(BSLObject):
                 if kinds == frozenset((BSLType.STRING,)):
                     if type(cell) is not str:
                         raise TypeError("ДеревоЗначений: нестроковая ячейка итога")
-                    _search_scalar(cell, budget)
+                    _search_scalar(cell)
                     value = _number_value(cell)
                 elif kinds == frozenset((BSLType.BOOLEAN,)):
                     if type(cell) is not bool:
@@ -1531,36 +1436,19 @@ class BSLValueTreeRowCollection(BSLObject):
                 else:
                     value = None  # Numeric-only untyped/composite policy; no object hooks.
                 if value is not None:
-                    _search_scalar(value, budget)  # Bound coefficient before as_tuple().
-                    if abs(value.adjusted()) > 4096:
-                        raise ValueError("ДеревоЗначений: предел числа итога Yadinassi")
                     numbers.append(value)
             if recursive:
                 children = row.rows
                 if admit is not None:
                     admit(children, len(pending))
                 if (type(children) is not BSLValueTreeRowCollection or children.tree is not self.tree
-                        or children.parent is not row or type(children.items) is not list
-                        or len(children.items) > _MAX_ROWS):
+                        or children.parent is not row or type(children.items) is not list):
                     raise ValueError("ДеревоЗначений: неверная дочерняя коллекция итога")
                 if children.items:
-                    if len(pending) >= _MAX_DEPTH + 1:
-                        raise ValueError("ДеревоЗначений: предел глубины итога Yadinassi")
                     pending.append((children, iter(children.items)))
         if undefined:
             return None
-        if not numbers:
-            return Decimal(0)
-        precision = (max(v.adjusted() for v in numbers) - min(v.as_tuple().exponent for v in numbers)
-                     + 1 + len(str(len(numbers))))
-        if precision > _MAX_TOTAL_PRECISION:
-            raise ValueError("ДеревоЗначений: предел точности итога Yadinassi")
-        budget.charge(len(numbers) * max(1, precision))
-        # Reuse only existing exact arithmetic, never Table/GroupBy type policy.
-        # A fresh Context isolates every ambient flag/trap/rounding/exponent limit.
-        from .value_table_group import _sum
-        with localcontext(Context(prec=max(1, precision), Emax=999999, Emin=-999999)):
-            return _sum(numbers)
+        return exact_sum(numbers, rounding=ROUND_HALF_EVEN)
 
     def unload_column(self, column):
         """Local-row value snapshot; cells are shared, array membership is not."""
@@ -1576,16 +1464,13 @@ class BSLValueTreeRowCollection(BSLObject):
         columns = self.tree.columns.items
         if type(columns) is not list or type(self.items) is not list:
             raise ValueError("Неверная коллекция выгрузки дерева")
-        if len(columns) > _MAX_COLUMNS or len(self.items) > _MAX_ROWS:
-            raise ValueError("ДеревоЗначений: превышен предел выгрузки Yadinassi")
-        budget = _SearchBudget()
         if admit is not None:
             column = _bsl_tree_number(column)
         kind = type(column)
         if kind is str:
-            key = _search_name(column, budget)
+            key = _search_name(column)
         elif kind is Decimal:
-            _search_scalar(column, budget)  # Bound before numeric comparison/conversion.
+            _search_scalar(column)
             # Native 0.5/1.5/1.9/-0.5 witnesses select 0/1/1/0. This
             # method-local conversion does not change other tree index rules.
             integral = column.to_integral_value(rounding=ROUND_DOWN)
@@ -1600,7 +1485,7 @@ class BSLValueTreeRowCollection(BSLObject):
                     or candidate.table is not self.tree or candidate._deleted):
                 raise ValueError("Колонка не принадлежит дереву выгрузки")
             if kind is str:
-                matches = _search_name(candidate.name, budget) == key
+                matches = _search_name(candidate.name) == key
             elif kind is Decimal:
                 matches = position == index
             else:
@@ -1676,13 +1561,13 @@ class BSLValueTreeRowCollection(BSLObject):
         pending = [self]
         while pending:
             collection = pending.pop()
-            if type(collection.items) is not list or len(collection.items) > _MAX_ROWS:
+            if type(collection.items) is not list:
                 raise ValueError("Неверная коллекция очистки строк")
             for row in collection.items:
                 identity = id(row)
                 saved = entries.get(identity)
                 if (type(row) is not BSLValueTreeRow or identity in seen
-                        or len(seen) >= _MAX_ROWS or row.collection is not collection
+                        or row.collection is not collection
                         or row.parent is not collection.parent or row.tree is not tree
                         or row._deleted is not False or type(saved) is not ref or saved() is not row
                         or type(row.cells) is not dict or type(row.rows) is not BSLValueTreeRowCollection
@@ -1736,11 +1621,6 @@ class BSLValueTree(BSLObject):
     def __str__(self):
         return "ДеревоЗначений"
 
-    @staticmethod
-    def _budget(rows, columns):
-        if rows > _MAX_ROWS or columns > _MAX_COLUMNS or rows * columns > _MAX_CELLS:
-            raise ValueError("ДеревоЗначений: превышен предел ресурсов Yadinassi")
-
     def get_member(self, name):
         if name.casefold() in ("columns", "колонки"):
             return self.columns
@@ -1750,7 +1630,7 @@ class BSLValueTree(BSLObject):
 
 
     def _clear_graph(self):
-        """Bounded structural preflight, never inspecting or converting cell values."""
+        """Structural preflight, never inspecting or converting cell values."""
         if (type(self) is not BSLValueTree or not _clear_fields(self, {"_all_rows", "columns", "rows"})
                 or type(self.columns) is not BSLValueTreeColumnCollection
                 or self.columns.table is not self or type(self.columns.items) is not list
@@ -1760,11 +1640,9 @@ class BSLValueTree(BSLObject):
                 or (entries := _registry_owned_entries(self._all_rows,self)) is None):
             raise ValueError("Неверная структура очистки дерева")
         columns = self.columns.items
-        BSLValueTree._budget(len(entries), len(columns))
-        budget = _SearchBudget()
+
         column_ids = set()
         for column in columns:
-            budget.charge(1)
             if (type(column) is not BSLValueTreeColumn or column.table is not self
                     or column._deleted is not False or id(column) in column_ids):
                 raise ValueError("Неверная колонка очистки дерева")
@@ -1773,10 +1651,9 @@ class BSLValueTree(BSLObject):
         pending = [(self.rows, 0)]
         while pending:
             collection, depth = pending.pop()
-            if (type(collection.items) is not list or len(collection.items) > _MAX_ROWS
-                    or collection._columns_clear_forward is not False or (collection.items and depth > _MAX_DEPTH)):
+            if (type(collection.items) is not list
+                    or collection._columns_clear_forward is not False):
                 raise ValueError("Неверная коллекция очистки дерева")
-            budget.charge(len(collection.items))
             for row in collection.items:
                 if (type(row) is not BSLValueTreeRow or id(row) in seen
                         or row.tree is not self or row.collection is not collection
@@ -1786,11 +1663,10 @@ class BSLValueTree(BSLObject):
                         or type(row.rows) is not BSLValueTreeRowCollection
                         or row.rows.tree is not self or row.rows.parent is not row):
                     raise ValueError("Неверная строка очистки дерева")
-                budget.charge(len(row.cells))
                 if any(type(key) is not BSLValueTreeColumn or id(key) not in column_ids for key in row.cells):
                     raise ValueError("Неверные ячейки очистки дерева")
                 seen.add(id(row)); ordered.append(row)
-                BSLValueTree._budget(len(ordered), len(columns))
+
                 pending.append((row.rows, depth + 1))
         if not _registry_matches_graph(self._all_rows, self, seen):
             raise ValueError("Неверный реестр очистки дерева")
@@ -1799,7 +1675,7 @@ class BSLValueTree(BSLObject):
     def copy(self, *args):
         """Native-backed structural copy; cell values stay shared references.
 
-        Resource limits and corrupt-host-graph rejection are local policy.
+        Corrupt host graphs are rejected before copying.
         Preflight is iterative and never invokes a cell's equality/conversion/
         cloning hooks. No source object is modified, including on failure.
         """
@@ -1820,10 +1696,8 @@ class BSLValueTree(BSLObject):
                 or type(self.rows.items) is not list):
             raise ValueError("ДеревоЗначений: неверный источник копирования")
         columns = self.columns.items
-        BSLValueTree._budget(len(entries), len(columns))
+
         column_ids, names = set(), set()
-        text_size = default_size = 0
-        width_budget = _SearchBudget()
         for column in columns:
             if (type(column) is not BSLValueTreeColumn or column.table is not self
                     or column._deleted is not False or id(column) in column_ids
@@ -1831,22 +1705,13 @@ class BSLValueTree(BSLObject):
                     or type(column.value_type) is not BSLTypeDescription
                     or type(column.width) is not Decimal):
                 raise ValueError("ДеревоЗначений: неверная колонка копирования")
-            # Bound coefficient work before comparisons/integral conversion,
-            # including an in-range value with excessive trailing zero digits.
-            _search_scalar(column.width, width_budget)
+            _search_scalar(column.width)
             if not 0 <= column.width <= 2 ** 32 - 1 or column.width != column.width.to_integral_value():
                 raise ValueError("ДеревоЗначений: неверная ширина колонки копирования")
-            text_size += len(column.name) + len(column.title)
-            default_size += len(column.default) if type(column.default) is str else 0
-            if text_size > _MAX_COPY_TEXT or default_size > _MAX_DEFAULT_TEXT:
-                raise ValueError("ДеревоЗначений: превышен предел текста копирования Yadinassi")
             key = column.name.casefold()
-            text_size += len(key)
-            if text_size > _MAX_COPY_TEXT or (key and key in names):
+            if key and key in names:
                 raise ValueError("ДеревоЗначений: неверные имена колонок копирования")
             names.add(key); column_ids.add(id(column))
-        if len(self.rows.items) > _MAX_ROWS:
-            raise ValueError("ДеревоЗначений: превышен предел строк копирования Yadinassi")
         ordered, seen = [], set()
         pending = [(self.rows, iter(self.rows.items), 0)]
         while pending:
@@ -1861,22 +1726,20 @@ class BSLValueTree(BSLObject):
             if (type(row) is not BSLValueTreeRow or id(row) in seen
                     or row.tree is not self or row.collection is not collection
                     or row.parent is not collection.parent or row._deleted is not False
-                    or type(row.depth) is not int or row.depth != depth or depth > _MAX_DEPTH
+                    or type(row.depth) is not int or row.depth != depth
                     or type(row.cells) is not dict or len(row.cells) != len(columns)
                     or type(row.rows) is not BSLValueTreeRowCollection
                     or row.rows.tree is not self or row.rows.parent is not row
                     or row.rows._columns_clear_forward is not False
-                    or type(row.rows.items) is not list or len(row.rows.items) > _MAX_ROWS):
+                    or type(row.rows.items) is not list):
                 raise ValueError("ДеревоЗначений: неверная структура копирования")
             # Inspect key types/identity before any cell dictionary lookup: a
             # hostile foreign key must never get an equality callback.
             if any(type(key) is not BSLValueTreeColumn or id(key) not in column_ids for key in row.cells):
                 raise ValueError("ДеревоЗначений: неверные ячейки копирования")
-            BSLValueTree._budget(len(ordered) + 1, len(columns))
+
             seen.add(id(row)); ordered.append(row)
             if row.rows.items:
-                if depth >= _MAX_DEPTH:
-                    raise ValueError("ДеревоЗначений: превышена глубина копирования Yadinassi")
                 pending.append((row.rows, iter(row.rows.items), depth + 1))
         if not _registry_matches_graph(self._all_rows, self, seen):
             raise ValueError("ДеревоЗначений: неверный реестр строк копирования")
@@ -2028,4 +1891,3 @@ _DIRECT_TREE_READ_METHODS = {
     for cls, _, fields in _DIRECT_TREE_CLASS_ABI
 }
 _DIRECT_TREE_READ_POSITION = (_position, _position.__code__, _position.__defaults__)
-_DIRECT_TREE_NAME_LIMIT = (_direct_tables, _direct_tables._MAX_TEXT)

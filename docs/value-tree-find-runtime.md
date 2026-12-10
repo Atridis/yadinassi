@@ -36,14 +36,11 @@ All selected cells of a visited row are validated before equality short-circuits
 Later rows after the first match are not traversed. No mutation occurs during
 search. The returned row is shared and live; detached-row lifetime is deferred.
 
-## Local resource and safety policy
+## Validation
 
-Existing tree limits apply: 100000 visited rows, 4096 selector/schema columns,
-1000000 scanned cells, depth 256, 1000000 characters per string and an 8000000-unit
-logical work budget. These are Yadinassi limits, not claims about native limits.
-Text is bounded before splitting/casefolding and charged before equality. Decimal
-coefficients are bounded without expansion of extreme exponents or changing
-ambient decimal flags. Iterative frames avoid Python recursion limits.
+Search uses iterative frames and rejects cycles on the active path. It does
+not count rows, characters or comparison work. Decimal keys must be finite;
+comparison does not expand their coefficient into a digit tuple.
 
 Exact type gates reject hostile query/cell/name/flag subclasses before conversion
 or equality hooks. Corrupt row/schema/container identities fail closed; schema

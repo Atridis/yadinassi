@@ -147,10 +147,6 @@ class PeriodicQueryConditions(unittest.TestCase):
         with patch('yadinassi.db.query.queries._MAX_CELLS',5),self.assertRaises(ValueError):
             self.filtered('Item=&Item',Item='absent').execute()
 
-    def test_filtered_rows_still_charge_historical_count(self):
-        self.seed()
-        with patch('yadinassi.db.query.query_parser.MAX_ROWS',2),self.assertRaises(ValueError):
-            self.filtered('Item=&Item',Item='absent').execute()
 
 
 class PeriodicReferenceConditions(unittest.TestCase):

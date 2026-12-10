@@ -323,11 +323,10 @@ class DerivedQueryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'work limit'): self.rows(text)
         self.assertEqual(len(self.rows(text)),3)
 
-    def test_outer_null_rows_obey_intermediate_limit(self):
-        import yadinassi.db.query.relational_queries as relational
-        text='SELECT P.Code FROM Catalog.Products AS P FULL JOIN Catalog.Products AS Q ON P.Amount>100'
-        with patch.object(relational,'MAX_INTERMEDIATE_ROWS',4):
-            with self.assertRaisesRegex(ValueError,'intermediate row'): self.rows(text)
+    def test_outer_join_preserves_unmatched_rows_on_both_sides(self):
+        rows = self.rows('SELECT P.Code FROM Catalog.Products AS P '
+                         'FULL JOIN Catalog.Products AS Q ON P.Amount>100')
+        self.assertEqual(len(rows), 6)
 
     def test_bsl_multilayer_report_end_to_end(self):
         self.vm.execute('Q=New Query("SELECT D.Total FROM (SELECT SUM(Amount) AS Total FROM Catalog.Products WHERE Active=TRUE) AS D");'

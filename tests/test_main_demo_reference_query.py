@@ -145,6 +145,9 @@ class MainDemoReferenceQueryTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 ReferenceQuery(text)
         q = ReferenceQuery(prefix+'Ref IN (&Refs)')
-        for values in ((), 1, [None]*1001):
+        for values in ((), 1):
             with self.assertRaises((ValueError, TypeError)):
                 q.set_parameter('Refs', values)
+        values = [self.vm.execute('Склад.Ref')] * 1001
+        q.set_parameter('Refs', values)
+        self.assertEqual(q.references, tuple(values))

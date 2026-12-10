@@ -75,7 +75,7 @@ def _card_values(manager, card, view, seen, budget):
     values = {'ref': manager._ref(card.key.record_id), 'number': card.number,
               'date': _date_from_datetime(card.date), 'deletion_mark': card.deletion_mark, 'posted': getattr(card, 'posted', False)}
     values.update((f.identity, _section_value(manager, f, v)) for f, v in zip(schema.fields, card.values))
-    sections, total_rows = {}, 0
+    sections = {}
     # Cost accounts for unprojected values too, before buffers can accumulate.
     def charge(cells):
         budget[0] += len(cells)
@@ -89,8 +89,6 @@ def _card_values(manager, card, view, seen, budget):
                 or item.section_id not in definitions or item.section_id in sections or type(item.rows) is not tuple):
             raise BackendError('integrity')
         section = definitions[item.section_id]
-        total_rows += len(item.rows)
-        if total_rows > 1000: raise BackendError('integrity')
         row_ids, rows = set(), []
         for number, row in enumerate(item.rows, 1):
             if (type(row) is not TabularRow or type(row.identity) is not UUID or not row.identity.int
@@ -113,7 +111,6 @@ def _load_sqlite_values(manager, section, columns, view, budget, predicate=()):
     count, cells, text = view._validate_query_source(schema)
     budget[0] += cells
     budget[1] += text
-    if count > syntax.MAX_ROWS: raise ValueError('Query input row limit exceeded')
     if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
         raise ValueError('Query input resource limit exceeded')
     continuation = None
@@ -129,7 +126,7 @@ def _load_sqlite_values(manager, section, columns, view, budget, predicate=()):
                     type(row.key.record_id) is not UUID or not row.key.record_id.int or
                     type(row.values) is not tuple or len(row.values) != len(columns) or
                     type(row.line_number) is not int or
-                    not (row.line_number == 0 if section is None else 1 <= row.line_number <= 1000) or
+                    not (row.line_number == 0 if section is None else row.line_number >= 1) or
                     (row.key.record_id, row.line_number) in seen):
                 raise BackendError('integrity')
             seen.add((row.key.record_id, row.line_number))
@@ -153,14 +150,12 @@ def _load_sqlite_values(manager, section, columns, view, budget, predicate=()):
                     if type(value) is not Decimal or value != row.line_number: raise BackendError('integrity')
                 values.append(value)
             rows.append(tuple(values))
-            if len(rows) > syntax.MAX_ROWS: raise ValueError('Query input row limit exceeded')
         if page.continuation is None: return rows
         if type(page.continuation) is not str or len(page.continuation) != 32 or page.continuation in cursors:
             raise BackendError('integrity')
         # Empty sections may legitimately produce an empty page for an owner.
         continuation = page.continuation
         cursors.add(continuation)
-        if len(cursors) > syntax.MAX_ROWS: raise BackendError('integrity')
 
 
 def _ordered_header_value(manager, field, value):
@@ -191,8 +186,7 @@ def load_documents(manager, section, columns, view, budget, *, predicate=()):
     rows, seen, cursors = [], set(), set()
     continuation = None
     while True:
-        # A card can contain up to 1000 lines. Keep raw logical pages small;
-        # projections and budgets are processed before requesting the next card.
+        # Keep the raw logical page to one card, independent of its line count.
         page = view.scan_documents(manager._schema.identity, DocumentScanRequest(1, continuation))
         if (type(page) is not DocumentPage or type(page.rows) is not tuple or len(page.rows) > 1
                 or (page.continuation is not None and (type(page.continuation) is not str
@@ -200,11 +194,9 @@ def load_documents(manager, section, columns, view, budget, *, predicate=()):
             raise BackendError('integrity')
         for card in page.rows:
             values, sections = _card_values(manager, card, view, seen, budget)
-            if len(seen) > syntax.MAX_ROWS: raise ValueError('Query input row limit exceeded')
             selected = (values,) if section is None else sections[section.identity]
             for values in selected:
                 rows.append(tuple(values[column.field] for column in columns))
-                if len(rows) > syntax.MAX_ROWS: raise ValueError('Query input row limit exceeded')
         if page.continuation is None: return rows
         if not page.rows: raise BackendError('integrity')
         continuation = page.continuation

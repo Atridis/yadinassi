@@ -157,7 +157,7 @@ def _converter(plan, expression, manager):
                         raise BackendError('integrity')
                     return _date_from_datetime(value)
                 elif column.kind == 'number':
-                    if type(value) is not Decimal or not value.is_finite() or not 1 <= value <= 10000:
+                    if type(value) is not Decimal or not value.is_finite() or not 1 <= value < (1 << 63):
                         raise BackendError('integrity')
                 else:
                     raise BackendError('integrity')
@@ -256,8 +256,7 @@ class Dereference:
         # duplicate; other DISTINCT shapes validate the whole sorted input once
         # before dropping duplicates and applying the result limit.
         unique = set() if plan.query.distinct and count!=1 else None
-        input_count = syntax.MAX_ROWS if unique is not None else count
-        limit = input_count + (input_count == syntax.MAX_ROWS)
+        limit = count if unique is None and count is not None and count < (1 << 63) else None
         if self.predicate is None:
             result = provider(view, self.source, self.paths, self.order, limit)
         else:
@@ -265,10 +264,8 @@ class Dereference:
                               predicate=self.predicate)
         if result is None:
             raise ValueError('Query dereference is unsupported for this source')
-        if type(result) is not tuple or len(result) > limit:
+        if type(result) is not tuple or (limit is not None and len(result) > limit):
             raise BackendError('integrity')
-        if len(result) > input_count:
-            raise ValueError('Query input row limit exceeded')
         rows, text = [], 0
         for raw in result:
             if type(raw) is not tuple or len(raw) != len(self.paths):
@@ -287,4 +284,4 @@ class Dereference:
             rows.append(row)
             if len(rows)*len(self.projection) > _MAX_CELLS or text > _MAX_RESULT_TEXT:
                 raise ValueError('Query dereference resource limit exceeded')
-        return BSLQueryResult(plan.columns, tuple(rows if unique is None else rows[:count]))
+        return BSLQueryResult(plan.columns, tuple(rows[:count]))

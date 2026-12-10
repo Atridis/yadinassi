@@ -370,7 +370,6 @@ def _where(view, source, predicate):
 def project(document_view, source, paths, order, limit, *, predicate=None):
     from .sqlite_catalog import SQLiteCatalogBackend, _View, _close_document_scan
     from .sqlite_documents import DocumentView
-    from yadinassi.db.query.query_parser import MAX_ROWS
     from yadinassi.db.query.queries import _MAX_CELLS, _MAX_RESULT_TEXT
 
     if type(document_view) is not DocumentView: return None
@@ -391,7 +390,7 @@ def project(document_view, source, paths, order, limit, *, predicate=None):
             or type(source[1]) is not UUID or not source[1].int
             or source[2] is not None and (type(source[2]) is not UUID or not source[2].int)
             or type(paths) is not tuple or not 1<=len(paths)<=128 or type(order) is not tuple
-            or len(order)>16 or type(limit) is not int or not 1<=limit<=MAX_ROWS+1):
+            or len(order)>16 or (limit is not None and (type(limit) is not int or not 1<=limit<(1<<63)))):
         raise BackendError('invalid_input')
     relation = _source(view,*source)
     if relation is None: return None
@@ -432,19 +431,21 @@ def project(document_view, source, paths, order, limit, *, predicate=None):
     where = ' AND '.join(term for term in (relation.where,filter_sql) if term)
     if where: where = ' WHERE '+where
     sql = (f'SELECT {",".join(selected)} FROM {relation.table} {" ".join(joins)}{where}'
-           +' ORDER BY '+','.join((*order_sql,*relation.ties))+' LIMIT ?')
+           +' ORDER BY '+','.join((*order_sql,*relation.ties)))
+    bindings_sql = params+relation.parameters+filter_args
+    if limit is not None:
+        sql += ' LIMIT ?'
+        bindings_sql += (limit,)
     _close_document_scan(view)
     view._scan_cursor = None
-    cursor = view._connection.execute(sql,params+relation.parameters+filter_args+(limit,))
+    cursor = view._connection.execute(sql,bindings_sql)
     rows = []
     text = 0
     try:
         for raw in cursor:
             proof_count = len(relation.proofs)
             for (kind,_),value in zip(relation.proofs,raw):
-                if kind=='int': _integer(value)
-                elif kind=='line':
-                    if type(value) is not int or not 1<=value<=1000: raise BackendError('integrity')
+                if kind in ('int', 'line'): _integer(value)
                 elif kind=='active':
                     if type(value) is not int or value!=1: raise BackendError('integrity')
                 elif kind=='date': _decode_cell(view,_Cell((None,),'datetime'),(value,))

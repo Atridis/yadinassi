@@ -159,7 +159,7 @@ EndDo;''')
         self.assertIsNone(vm.execute('S.GetObject()'))
         self.assertFalse(vm.execute('S.Next()'))
 
-    def test_exact_full_page_has_normal_terminal_state_and_selected_part_bounds(self):
+    def test_exact_full_page_has_normal_terminal_state_and_reads_large_selected_part(self):
         db, vm, path, _ = self.database(document_files())
         self.seed_documents(vm,16)
         vm.execute('S=Documents.Orders.Select();For I=1 To 16 Do S.Next();EndDo;')
@@ -181,7 +181,9 @@ EndDo;''')
                 SELECT r.document_id,r.record_id,printf('%08x-0000-4000-8000-000000000000',n),n,1
                 FROM document_record r,line WHERE r.number='101'
             '''.format(table=table,flag=attribute_column(flag)))
-        with self.assertRaisesRegex(BackendError,'unsupported'): manager.select()
+        vm.execute('Wide=Documents.Orders.Select(); Wide.Next();')
+        self.assertEqual(vm.execute('Wide.Number'),'101')
+        self.assertEqual(vm.execute('Wide.GetObject().Lines.Count()'),1001)
         self.assertIsNone(db.backend._active)
 
     def test_explicit_transaction_neither_acquires_nor_is_held_by_selection(self):

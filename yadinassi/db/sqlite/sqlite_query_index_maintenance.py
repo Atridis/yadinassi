@@ -167,10 +167,6 @@ def apply(path, plan, *, maintenance=False):
                 or db.execute('PRAGMA schema_version').fetchone() != (plan.schema_version,)
                 or _fingerprint(db) != plan.source_hash):
             raise BackendError('conflict')
-        from .sqlite_catalog import _MAX_DATABASE_BYTES
-        page_size = db.execute('PRAGMA page_size').fetchone()[0]
-        if db.execute('PRAGMA max_page_count=%d' % (_MAX_DATABASE_BYTES // page_size)).fetchone()[0] > _MAX_DATABASE_BYTES // page_size:
-            raise BackendError('unsupported')
         check_index_bundle_budget(db,current.additions)
         for ddl in current.additions: db.execute(ddl)
         if not admit_query_indexes(db, plan.baseline, plan.additions): raise BackendError('integrity')

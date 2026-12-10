@@ -57,23 +57,6 @@ def references(family, schema):
         quote_identifier(attribute_column(field)) for field in schema.fields)
 
 
-def database_budget(connection, family, schemas, *, max_rows, max_bytes, max_partitions):
-    tables = [quote_identifier(table_name(family, schema)) for schema in schemas]
-    rows = size = 0
-    # Stay below SQLite's default compound-select limit for wide configurations.
-    for offset in range(0, len(tables), 128):
-        sql = ' UNION ALL '.join('SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM ' + table
-                                 for table in tables[offset:offset+128])
-        for count, total in connection.execute(sql):
-            rows += count
-            size += total
-            if rows > max_rows or size > max_bytes:
-                raise BackendError('unsupported')
-    partitions = connection.execute(f'SELECT COUNT(*) FROM {family}_partition').fetchone()[0]
-    if partitions > max_partitions:
-        raise BackendError('unsupported')
-
-
 def payload_cost(columns):
     # Recheck actual bytes before materializing typed values from an external
     # database. Wide numbers occupy 16 bytes even if their logical tag is
@@ -82,13 +65,13 @@ def payload_cost(columns):
     return f'MAX(payload_bytes,({physical})-{16 * len(columns)})'
 
 
-def scoped_budget(connection, table, columns, where, args, *, max_rows, max_bytes,
+def scoped_budget(connection, table, columns, where, args, *, max_bytes,
                   max_row_bytes, oversize_code='unsupported'):
     cost = payload_cost(columns)
     count, size, largest = connection.execute(
         f'SELECT COUNT(*),COALESCE(SUM({cost}),0),COALESCE(MAX({cost}),0) FROM '
         + table + where, args).fetchone()
-    if count > max_rows or size > max_bytes:
+    if size > max_bytes:
         raise BackendError('unsupported')
     if largest > max_row_bytes:
         raise BackendError(oversize_code)

@@ -17,8 +17,7 @@ from yadinassi.types.type_qualifiers import (BSLAllowedLength, BSLAllowedSign, B
                               BSLStringQualifiers)
 from yadinassi.collections.value_tables import (BSLCollectionIndex, BSLCollectionIndexes, BSLValueTable,
                            BSLValueTableColumn, BSLValueTableColumnCollection,
-                           BSLValueTableRow, _index_key_units, _index_token,
-                           _MAX_INDEX_UNITS)
+                           BSLValueTableRow, _index_key_units, _index_token)
 from yadinassi.types.values import BSLArray, BSLObject, BSLType, NULL
 
 _INDEX_FIELDS = vars(BSLObject)['__dict__']
@@ -31,6 +30,7 @@ MAX_TITLE_UNITS = 1_000_000
 MAX_INDEXES = 64
 MAX_INDEX_COLUMNS = 256
 MAX_INDEX_CELLS = 16_384
+_MAX_INDEX_UNITS = 8_000_000  # Existing snapshot capture policy, not a table limit.
 
 # These are private tuple positions, not native stream ordinals. BinaryData,
 # UUID, references and arbitrary object descriptors are deliberately excluded.

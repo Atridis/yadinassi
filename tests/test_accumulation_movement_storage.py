@@ -257,33 +257,27 @@ class AccumulationStorageTests(unittest.TestCase):
                     self.port.replace(request)
         self.assertEqual(self.port.read(self.reg, self.key).revision, 0)
 
-    def test_database_row_budget_rolls_back_rows_and_revision(self):
+    def test_rejected_insert_rolls_back_replacement(self):
         original = self.port.replace(self.request())
-        request = self.request(rows=(self.row, replace(self.row, line_number=2)))
-        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_DATABASE_ROWS', 1), self.assertRaises(BackendError):
+        self.c.execute('CREATE TEMP TRIGGER refuse_movement BEFORE INSERT ON ' + self.table
+                       + " BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+        request = self.request(rows=(self.row, replace(self.row,line_number=2)))
+        with self.assertRaisesRegex(sqlite3.IntegrityError,'fixture failure'):
             self.port.replace(request)
-        self.assertEqual(self.port.read(self.reg, self.key).snapshot, original.snapshot)
+        self.assertEqual(self.port.read(self.reg,self.key).snapshot,original.snapshot)
 
-    def test_database_byte_budget_failure_keeps_previous_state(self):
-        request = self.request()
-        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_DATABASE_BYTES', 1), self.assertRaises(BackendError):
-            self.port.replace(request)
-        self.assertEqual(self.port.read(self.reg, self.key).revision, 0)
-
-    def test_partition_budget_includes_empty_partitions(self):
-        self.port.replace(self.request(rows=()))
+    def test_scan_retains_empty_partitions(self):
         other = self.other_key()
-        request = self.request(other, ())
-        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_DATABASE_PARTITIONS', 1), self.assertRaises(BackendError):
-            self.port.replace(request)
-        self.assertEqual(self.port.read(self.reg, other).revision, 0)
+        self.port.replace(self.request(rows=()))
+        self.port.replace(self.request(other, ()))
+        self.assertEqual({key: part.revision for key,part in self.port.scan(self.reg)},
+                         {self.key:1,other:1})
 
-    def test_read_and_scan_enforce_payload_budgets(self):
+    def test_read_and_scan_enforce_per_row_payload_contract(self):
         self.port.replace(self.request())
-        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_ROW_BYTES', 1), self.assertRaises(BackendError):
-            self.port.read(self.reg, self.key)
-        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_DATABASE_ROWS', 0), self.assertRaises(BackendError):
-            self.port.scan(self.reg)
+        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_ROW_BYTES',1):
+            with self.assertRaises(BackendError): self.port.read(self.reg,self.key)
+            with self.assertRaises(BackendError): self.port.scan(self.reg)
 
     def test_decimal_round_trip_ignores_host_precision_and_traps(self):
         request = self.request()

@@ -12,7 +12,7 @@ from uuid import UUID
 
 from yadinassi.db.registers.accumulation_movements import (
     AccumulationDirection, AccumulationMovementRow, AccumulationOutcome,
-    AccumulationPartition, AccumulationReplacement, MAX_MOVEMENT_ROWS,
+    AccumulationPartition, AccumulationReplacement,
     mutation_identity, validate_replacement, validate_schema,
 )
 from yadinassi.db.catalog.catalog_backend import BackendError, CatalogKey, CatalogSchema, FieldSchema
@@ -24,9 +24,6 @@ from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ROW_BYTES = 1024 * 1024
 MAX_SCHEMA_BYTES = 65536
-MAX_DATABASE_ROWS = 10000
-MAX_DATABASE_BYTES = 16 * 1024 * 1024
-MAX_DATABASE_PARTITIONS = 10000
 _PERIOD_FIELD = FieldSchema(UUID(int=1), 'Period', 'datetime', ('DateTime',))
 
 ACCUMULATION_DDL = (
@@ -77,12 +74,6 @@ def accumulation_movement_ddls(schemas, catalog_layout, *, enum_domain=None):
     return movement.data_ddls('accumulation', schemas, catalog_layout, enum_domain=enum_domain)
 
 
-def validate_database_budget(connection, schemas):
-    """Bound all accumulation partitions, including retained empty revisions."""
-    movement.database_budget(connection, 'accumulation', schemas, max_rows=MAX_DATABASE_ROWS,
-                             max_bytes=MAX_DATABASE_BYTES, max_partitions=MAX_DATABASE_PARTITIONS)
-
-
 def _grouped(schema, flat):
     widths = (len(schema.dimensions), len(schema.resources))
     left, right = widths[0], sum(widths)
@@ -95,7 +86,7 @@ def _canonical_rows(rows):
 
 def decode_movement_row(schema, database_id, raw, *, enum_domain=None):
     line, period, active, direction, byte_count, *physical = raw
-    if (type(line) is not int or not 1 <= line <= MAX_MOVEMENT_ROWS or type(period) is not str
+    if (type(line) is not int or line < 1 or type(period) is not str
             or len(period) != 14 or type(active) is not int or active not in (0, 1)
             or type(direction) is not str or type(byte_count) is not int
             or not 0 <= byte_count <= MAX_ROW_BYTES):
@@ -254,7 +245,7 @@ class AccumulationMovementPort:
             raise BackendError('integrity')
         table, columns = movement.references('accumulation', schema)
         where = ' WHERE register_id=? AND document_id=? AND record_id=?'
-        count = movement.scoped_budget(self.connection, table, (*columns, 'period', 'direction'), where, key, max_rows=MAX_MOVEMENT_ROWS,
+        count = movement.scoped_budget(self.connection, table, (*columns, 'period', 'direction'), where, key,
                                        max_bytes=MAX_BYTES, max_row_bytes=MAX_ROW_BYTES)
         if not revision and count:
             raise BackendError('integrity')
@@ -270,7 +261,6 @@ class AccumulationMovementPort:
             raise BackendError('integrity')
         rows = []
         for raw in source:
-            if len(rows) >= MAX_MOVEMENT_ROWS: raise BackendError('unsupported')
             if raw[0] != len(rows) + 1: raise BackendError('integrity')
             rows.append(decode_movement_row(schema, self.database_id, raw, enum_domain=self._enum_domain))
         if revision == 0 and rows: raise BackendError('integrity')
@@ -297,15 +287,14 @@ class AccumulationMovementPort:
         if schema is None:
             raise BackendError('unsupported')
         self._require(register_id, DocumentKey(self.database_id, schema.recorder_documents[0], UUID(int=1)), _query_view=_query_view)
-        validate_database_budget(self.connection, tuple(self.schemas.values()))
         args = (str(register_id),)
         table, columns = movement.references('accumulation', schema)
         cost = movement.payload_cost((*columns, 'period', 'direction'))
         if self.connection.execute(
             'SELECT 1 FROM ' + table + ' WHERE register_id=? '
-            'GROUP BY document_id,record_id HAVING COUNT(*)>? OR '
+            'GROUP BY document_id,record_id HAVING '
             f'SUM({cost})>? OR MAX({cost})>? LIMIT 1',
-            (*args, MAX_MOVEMENT_ROWS, MAX_BYTES, MAX_ROW_BYTES)).fetchone():
+            (*args, MAX_BYTES, MAX_ROW_BYTES)).fetchone():
             raise BackendError('unsupported')
         for relation in ('accumulation_register_document', 'accumulation_partition', table):
             if self.connection.execute('PRAGMA foreign_key_check(' + relation + ')').fetchone():
@@ -317,8 +306,7 @@ class AccumulationMovementPort:
             projection = ','.join(('document_id','record_id','line_number','period','active','direction','payload_bytes',*columns))
             with closing(self.connection.execute('SELECT ' + projection + ' FROM ' + table
                     + ' WHERE register_id=? ORDER BY document_id,record_id,line_number', args)) as movements:
-                for document,record,revision,raw_rows in ordered_partitions(
-                        metadata,movements,max_partitions=MAX_DATABASE_PARTITIONS,max_rows=MAX_DATABASE_ROWS):
+                for document,record,revision,raw_rows in ordered_partitions(metadata, movements):
                     key = recorder_key(self.database_id,document,record)
                     if type(revision) is not int or not 1 <= revision < 2**63:
                         raise BackendError('integrity')
@@ -371,7 +359,6 @@ class AccumulationMovementPort:
                 [(*key, line, period, int(active), direction,
                   len(raw.encode('utf-8')) + len(period) + len(direction) + 64, *values)
                  for line, period, active, direction, raw, values in rows])
-            validate_database_budget(self.connection, tuple(self.schemas.values()))
             self.connection.execute('RELEASE accumulation_replace')
         except BaseException:
             self.connection.execute('ROLLBACK TO accumulation_replace')

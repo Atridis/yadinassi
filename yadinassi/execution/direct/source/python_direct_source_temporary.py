@@ -87,8 +87,7 @@ def captured(boundary, function, *, require_value=False, allow_references=False,
                 raise BoundaryViolation('custom source temporary hooks are not integrated')
         if (type(owner._application) is not weakref.ReferenceType
                 or owner._application() is not boundary.app
-                or type(owner._closed) is not bool or type(owner._entries) is not dict
-                or type(owner._units) is not int or type(owner._nodes) is not int):
+                or type(owner._closed) is not bool or type(owner._entries) is not dict):
             raise BoundaryViolation('source temporary owner state changed')
 
     def check_transfer():
@@ -109,12 +108,11 @@ def captured(boundary, function, *, require_value=False, allow_references=False,
         if client:
             check_transfer()
         else:
-            # Preserve the old server lane. For the client crossing, the
-            # store itself owns its entries and performs existing quota work.
+            # Retain the server's exact bookkeeping validation independent
+            # of admission of the value touched by this call.
             for address, entry in owner._entries.items():
-                if (type(address) is not str or type(entry) is not tuple or len(entry) != 4
-                        or type(entry[1]) is not int or type(entry[2]) is not int
-                        or type(entry[3]) is not str):
+                if (type(address) is not str or type(entry) is not tuple or len(entry) != 2
+                        or type(entry[1]) is not str):
                     raise BoundaryViolation('source temporary bookkeeping changed')
             owner.authorize(boundary.vm)
         boundary._validate_host_function(function, require_value, allow_references)

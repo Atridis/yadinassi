@@ -260,12 +260,21 @@ class ConfigurationUpdateRecoveryTests(unittest.TestCase):
         with closing(self.backend.begin_read()) as view:
             self.assertEqual(view.read_catalog(draft.key).revision, revision)
 
-    def test_writer_page_cap_refuses_before_commit(self):
-        self.backend.close();plan=prepare(self.path,self.target,maintenance=True);before=self.path.read_bytes()
-        with patch('yadinassi.db.sqlite.sqlite_catalog._MAX_DATABASE_BYTES',len(before)):
-            with self.assertRaises(BackendError):apply(self.path,plan,maintenance=True)
-        self.assertEqual(self.path.read_bytes(),before)
-        self.assertEqual(resolve(self.path,plan,maintenance=True),'not_committed')
+    def test_update_preserves_sqlite_page_capacity(self):
+        self.backend.close()
+        plan = prepare(self.path, self.target, maintenance=True)
+        from yadinassi.db.sqlite import sqlite_migration_plan
+        opened = sqlite_migration_plan._open
+        statements = []
+        def traced(*args, **kwargs):
+            connection = opened(*args, **kwargs)
+            if not kwargs['readonly']: connection.set_trace_callback(statements.append)
+            return connection
+        with patch.object(sqlite_migration_plan, '_open', side_effect=traced):
+            apply(self.path, plan, maintenance=True)
+        self.assertTrue(any(s.startswith('BEGIN EXCLUSIVE') for s in statements))
+        self.assertFalse(any('MAX_PAGE_COUNT' in s.upper() for s in statements))
+        self.assertEqual(resolve(self.path, plan, maintenance=True), 'committed')
 
     def test_retained_base_profile_matrix(self):
         from sqlite_catalog_fixture import configuration_files

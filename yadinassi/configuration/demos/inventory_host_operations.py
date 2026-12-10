@@ -212,8 +212,6 @@ class InventoryRootOperations(RootPostingOperations):
         references(schema.fields, draft.values)
         if tuple(s.section_id for s in draft.tabular_sections) != tuple(s.identity for s in schema.tabular_sections):
             raise BackendError('invalid_input')
-        if sum(len(section.rows) for section in draft.tabular_sections) > 1000:
-            raise BackendError('invalid_input')
         for definition, section in zip(schema.tabular_sections, draft.tabular_sections):
             for row in section.rows:
                 references(definition.fields, row.values)

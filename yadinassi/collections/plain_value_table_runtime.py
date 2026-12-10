@@ -11,7 +11,7 @@ from yadinassi.types.values import BSLObject, BSLArray, HostFunction
 from yadinassi.execution.direct.python_direct_plain_array import _DIRECT_PLAIN_ARRAY_TYPE
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from .plain_table_search import SearchIndexes
-from .value_tables import _adjust, _column_total, _default, _integer as _native_column_width_number, _text
+from .value_tables import _adjust, _column_total, _default, _text, _width as _column_width
 from .structures import _key as _identifier_name
 from .value_table_group import _scalar_key, _total_values
 from .plain_table_storage import RowStorage, TableStorage, Schema, scalar_equal, validate_row, _owned_offsets
@@ -38,12 +38,6 @@ def _insertion_position(value, size):
 def _column_name(name):
     if type(name) is not str:raise TypeError('column name must be str')
     if name:_identifier_name(name)  # The native anonymous column is valid.
-
-
-def _column_width(value):
-    # The existing native column protocol truncates then uses unsigned width.
-    # Check its established finite range before materializing a Python int.
-    return Decimal(_native_column_width_number(value) % (2 ** 32))
 
 
 def _writable(table):
@@ -644,9 +638,11 @@ class BSLValueTable(BSLObject):
     def move(self,row,offset):
         _writable(self)
         if type(offset) is int:distance=offset
-        elif type(offset) is Decimal and offset.is_finite():distance=int(offset.to_integral_value(rounding=ROUND_DOWN))
+        elif type(offset) is Decimal and offset.is_finite():distance=offset.to_integral_value(rounding=ROUND_DOWN)
         else:raise TypeError('row offset must be a finite number')
-        self._storage.move(self._row_index(row),distance)
+        old=self._row_index(row)
+        if not -old<=distance<len(self.rows)-old:raise IndexError('table index out of range')
+        self._storage.move(old,int(distance))
         if self._search.declarations:self._search.reordered()
     _bsl_proc_move = move
     def _selection(self,names):

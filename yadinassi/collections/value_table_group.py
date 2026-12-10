@@ -4,15 +4,14 @@ Single-type totals preserve singleton cells and qualify after each merge,
 as established by the genuine owner supplement 6e8d31f. Unsupported composite
 conversion targets and object grouping keys fail before mutation.
 """
-from decimal import Decimal, localcontext
+from decimal import Decimal
 
 from yadinassi.temporal.dates import BSLDate
 from yadinassi.types.type_descriptions import _number_value
 from yadinassi.types.values import BSLType, NULL
-from .value_tables import _adjust, _text, _MAX_TOTAL_PRECISION
+from .value_tables import _adjust, _text
+from yadinassi.numeric.numbers import exact_sum as _sum
 
-
-_MAX_GROUP_TEXT = 1_000_000
 
 
 def _columns(table, specification):
@@ -35,41 +34,17 @@ def _scalar_key(value):
         return (type(value), value)
     kind = type(value)
     if kind is str or kind is bool:
-        if kind is str:
-            _text(value)
         return (kind, value)
     if type(value) is int:
         return (Decimal, value)
     if type(value) is Decimal:
-        _number_value(value)
-        if abs(value.adjusted()) > 4096:
-            raise ValueError('Свернуть: превышен предел числа Yadinassi')
+        if not value.is_finite():
+            raise ValueError('Свернуть: ожидается конечное число')
         return (Decimal, value)
     if type(value) is BSLDate:
         value.require_known()
         return (BSLDate, value.ticks)
     raise ValueError('Свернуть: группировка этого типа пока не подтверждена')
-
-
-def _sum(values):
-    if not values:
-        return Decimal(0)
-    if all(type(value) is int for value in values):
-        return Decimal(sum(values))
-    values = [Decimal(value) if type(value) is int else value for value in values]
-    for value in values:
-        _number_value(value)
-        if abs(value.adjusted()) > 4096:
-            raise ValueError('Свернуть: превышен предел числа Yadinassi')
-    precision = (max(v.adjusted() for v in values)
-                 - min(v.as_tuple().exponent for v in values)
-                 + 1 + len(str(len(values))))
-    if precision > _MAX_TOTAL_PRECISION:
-        raise ValueError('Свернуть: превышен предел точности Yadinassi')
-    with localcontext() as ctx:
-        ctx.prec = max(1, precision)
-        ctx.Emax, ctx.Emin = 999999, -999999
-        return sum(values[1:], values[0])
 
 
 def _numeric(value):
@@ -128,14 +103,6 @@ def group_by(table, grouping_columns, totaling_columns=None):
         raise ValueError('Списки колонок группировки и суммирования пересекаются')
     retained = set(groups + totals)
     # Build every key and total before touching row values or schema.
-    text_budget = 0
-    for row in table.rows:
-        for column in retained:
-            value = row.cells[column]
-            if type(value) is str:
-                text_budget += len(value)
-                if text_budget > _MAX_GROUP_TEXT:
-                    raise ValueError('Свернуть: превышен предел текста Yadinassi')
     buckets = {}
     if retained:
         for row in table.rows:

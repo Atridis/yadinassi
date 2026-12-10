@@ -38,7 +38,7 @@ def _scalar_fields(schema, layout):
 @_boundary
 def count_register(reader, schema):
     """Return (rows, input_text), or decline to the strict full-source reader."""
-    from .sqlite_registers import MAX_ROWS, MAX_ROW, MAX_TOTAL
+    from .sqlite_registers import MAX_ROW, MAX_TOTAL
     layout=reader._layout(schema)
     proof=_scalar_fields(schema,layout)
     if proof is None:return None
@@ -78,6 +78,6 @@ def count_register(reader, schema):
             or any(type(item) is not int or item<0 for item in result)):
         raise BackendError('integrity')
     rows,keys,size,units,invalid=result
-    if invalid or keys!=rows or rows>MAX_ROWS or size>MAX_TOTAL:
+    if invalid or keys!=rows or size>MAX_TOTAL:
         return None  # Preserve the original decoder's error and precedence.
     return rows,units

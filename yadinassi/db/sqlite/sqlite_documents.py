@@ -187,7 +187,7 @@ class DocumentView:
             if largest > _MAX_ROW: raise BackendError('integrity')
             size += used
             if size > _MAX_TOTAL: raise BackendError('unsupported')
-        if count > 10000 or size > _MAX_TOTAL: raise BackendError('unsupported')
+        if size > _MAX_TOTAL: raise BackendError('unsupported')
         if self._view._cache_validation_allowed():
             self._view._validated_sources[cache_key] = (count,)
         return count
@@ -214,7 +214,6 @@ class DocumentView:
         if type(contents) is not (tuple if writing else list) or len(contents) > 16:
             return
         definitions = {s.identity: s for s in schema.tabular_sections}
-        total = 0
         for item in contents:
             if writing:
                 if type(item) is not TabularSectionRows or type(item.rows) is not tuple:
@@ -227,8 +226,6 @@ class DocumentView:
                 except (ValueError, TypeError, AttributeError): continue
                 rows = item[1]
             if type(identity) is not UUID or identity not in definitions: continue
-            total += len(rows)
-            if total > 1000: return
             for row in rows:
                 if writing:
                     if type(row) is not TabularRow: continue
@@ -298,7 +295,7 @@ class DocumentView:
         if presence is None and (writing or self._view._backend.format_version in (15, 16)):
             presence = self._presence(self._section_candidates(schema, contents, writing=writing))
         definitions = {s.identity:s for s in schema.tabular_sections}
-        supplied = {}; total = 0; size = 0
+        supplied = {}; size = 0
         for item in contents:
             if writing:
                 if type(item) is not TabularSectionRows or type(item.rows) is not tuple: raise BackendError('invalid_input')
@@ -308,8 +305,6 @@ class DocumentView:
                 identity, rows = UUID(item[0]), item[1]
                 if str(identity) != item[0]: raise BackendError('integrity')
             if identity not in definitions or identity in supplied: raise BackendError('integrity')
-            total += len(rows)
-            if total > 1000: raise BackendError('unsupported')
             result = []; seen = set()
             for row in rows:
                 if writing:
@@ -382,7 +377,6 @@ class DocumentView:
     def _part_rows(self, schema, rows, sections, *, page_budget=None):
         owners = tuple(dict.fromkeys(row[0] for row in rows))
         contents = {owner:[] for owner in owners}
-        totals = dict.fromkeys(owners,0)
         for section in sections:
             table = quote_identifier(section_table(schema,section))
             projected = ['record_id','row_id','row_number']
@@ -404,15 +398,12 @@ class DocumentView:
                     for owner, raw_id, position, *fields in cur:
                         target = result.get(owner)
                         if target is None: raise BackendError('integrity')
-                        totals[owner] += 1
                         if page_budget is not None:
-                            if totals[owner]>1000: raise BackendError('unsupported')
                             size = fields.pop()
                             if size>_MAX_ROW: raise BackendError('integrity')
                             page_budget[0] += size
                             if page_budget[0]>_MAX_TOTAL: raise BackendError('unsupported')
-                        if totals[owner] <= 1001:
-                            target.append((raw_id,position,fields))
+                        target.append((raw_id,position,fields))
                 finally:
                     cur.close()
             for owner, lines in result.items(): contents[owner].append((section,lines))
@@ -420,7 +411,6 @@ class DocumentView:
 
     def _physical_parts(self, contents):
         domain = self._view._backend._enum_domain
-        if sum(len(lines) for _,lines in contents)>1000: raise BackendError('unsupported')
         sections = []
         for section, lines in contents:
             selected = []
@@ -689,7 +679,7 @@ class DocumentView:
                       'number':'r.number COLLATE yadinassi_casefold_v1',
                       'date':'r.date COLLATE BINARY','deletion_mark':'r.deletion_mark'}
         if (type(request) is not CatalogScanRequest or type(request.page_size) is not int
-                or not 1 <= request.page_size <= 10000 or request.continuation is not None
+                or not 1 <= request.page_size < (1 << 63) or request.continuation is not None
                 or type(request.order) is not tuple or len(request.order)>16
                 or type(request.string_comparison) is not str or request.string_comparison != 'casefold_v1'
                 or type(fields) is not tuple):
@@ -1021,7 +1011,7 @@ class DocumentView:
             old_rows = () if previous is None else (
                 (row_id,n,data) for n,(row_id,data) in enumerate(previous[identity],1))
             write_section(self._connection,table,owner_columns,owner,columns,rows,
-                          create=previous is None,max_rows=1000,previous=old_rows,
+                          create=previous is None,previous=old_rows,
                           encode=lambda data:encode_typed_columns(data,section,enum_domain=domain))
 
     def _write(self, draft, expected):
@@ -1034,13 +1024,12 @@ class DocumentView:
         # the entire stage, including outcome creation, in its savepoint.
         schema,intent,(intent_size,envelope) = admitted
         _,document,record,number,date,mark,values,sections,auto,_ = intent
-        count = self._preflight(schema)
+        self._preflight(schema)
         row = self._load_record(schema,draft.key)
         stored = None if row is None else self._full_rows(schema,(row,))[0]
         old = None if stored is None else self._card(schema,stored)
         if expected is None:
             if old is not None: raise BackendError('duplicate_identity')
-            if count >= 10000: raise BackendError('unsupported')
             revision = 1
         else:
             if old is None or old.revision != expected: raise BackendError('conflict')
@@ -1060,7 +1049,6 @@ class DocumentView:
                 # Charge the same resulting logical document, but persist
                 # only explicitly modified physical child tables.
                 merged = dict(stored[6]); merged.update(sections)
-                if sum(len(rows) for rows in merged.values()) > 1000: raise BackendError('unsupported')
                 intent_size = envelope+len(dump(sorted(merged.items())))
                 if intent_size > _MAX_ROW: raise BackendError('invalid_input')
                 if max_intent is not None and intent_size > max_intent: raise BackendError('unsupported')

@@ -18,9 +18,6 @@ from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns
 
 MAX_BYTES=16*1024*1024
 MAX_ROW_BYTES=1024*1024
-MAX_DATABASE_ROWS=10000
-MAX_DATABASE_BYTES=16*1024*1024
-MAX_DATABASE_PARTITIONS=10000
 RECORDER_DDL=(
     'CREATE TABLE recorder_register_schema(register_id TEXT PRIMARY KEY, definition TEXT NOT NULL)',
     'CREATE TABLE recorder_register_document(register_id TEXT NOT NULL REFERENCES recorder_register_schema(register_id), document_id TEXT NOT NULL REFERENCES document_schema(identity), PRIMARY KEY(register_id,document_id))',
@@ -30,12 +27,6 @@ RECORDER_DDL=(
 
 def recorder_movement_ddls(schemas):
     return movement.data_ddls('recorder', schemas)
-
-
-def validate_database_budget(connection, schemas):
-    """Same aggregate bounds for writer savepoints and fresh admission."""
-    movement.database_budget(connection, 'recorder', schemas, max_rows=MAX_DATABASE_ROWS,
-                             max_bytes=MAX_DATABASE_BYTES, max_partitions=MAX_DATABASE_PARTITIONS)
 
 
 def _canonical_rows(rows):
@@ -82,7 +73,7 @@ def schema_data(schema,database_id):
 
 def decode_movement_row(schema, database_id, raw):
     line, active, byte_count, *physical = raw
-    if (type(line) is not int or not 1 <= line <= MAX_DATABASE_ROWS or type(active) is not int
+    if (type(line) is not int or line < 1 or type(active) is not int
             or active not in (0,1) or type(byte_count) is not int or not 0 <= byte_count <= MAX_ROW_BYTES):
         raise BackendError('integrity')
     try:
@@ -154,7 +145,6 @@ class RecorderMovementPort:
         rows=[]
         for raw in source:
             if raw[0] != len(rows)+1: raise BackendError('integrity')
-            if len(rows) >= MAX_DATABASE_ROWS: raise BackendError('unsupported')
             rows.append(decode_movement_row(schema,self.database_id,raw))
         if revision == 0 and rows: raise BackendError('integrity')
         rows=tuple(rows)
@@ -170,12 +160,14 @@ class RecorderMovementPort:
         if schema is None: raise BackendError('unsupported')
         self._require(register_id,DocumentKey(self.database_id,schema.recorder_documents[0],UUID(int=1)), _query_view=_query_view)
         args = (str(register_id),)
-        count = self.connection.execute('SELECT COUNT(*) FROM recorder_partition WHERE register_id=?',args).fetchone()[0]
-        if count > MAX_DATABASE_PARTITIONS: raise BackendError('unsupported')
         table, columns = movement.references('recorder', schema)
-        movement.scoped_budget(self.connection, table, columns, ' WHERE register_id=?', args,
-                               max_rows=MAX_DATABASE_ROWS, max_bytes=MAX_BYTES, max_row_bytes=MAX_ROW_BYTES,
-                                       oversize_code='integrity')
+        cost = movement.payload_cost(columns)
+        if self.connection.execute(
+                'SELECT 1 FROM ' + table + ' WHERE register_id=? '
+                'GROUP BY document_id,record_id HAVING '
+                f'SUM({cost})>? OR MAX({cost})>? LIMIT 1',
+                (*args, MAX_BYTES, MAX_ROW_BYTES)).fetchone():
+            raise BackendError('unsupported')
         if self.connection.execute('PRAGMA foreign_key_check').fetchone():raise BackendError('integrity')
         # Cursor acquisition is nested so even a failure opening the second
         # stream cannot retain the first cursor on the borrowed connection.
@@ -186,8 +178,7 @@ class RecorderMovementPort:
             projection = ','.join(('document_id','record_id','line_number','active','payload_bytes',*columns))
             with closing(self.connection.execute('SELECT ' + projection + ' FROM ' + table
                     + ' WHERE register_id=? ORDER BY document_id,record_id,line_number', args)) as movements:
-                for doc,record,revision,raw_rows in ordered_partitions(
-                        metadata,movements,max_partitions=MAX_DATABASE_PARTITIONS,max_rows=MAX_DATABASE_ROWS):
+                for doc,record,revision,raw_rows in ordered_partitions(metadata, movements):
                     key=recorder_key(self.database_id,doc,record)
                     partition=self._decoded_partition(schema,key,revision,raw_rows)
                     if schema.dimension_count:
@@ -206,7 +197,7 @@ class RecorderMovementPort:
         if type(revision) is not int or not 0<=revision<2**63:raise BackendError('integrity')
         table, columns = movement.references('recorder', schema)
         where = ' WHERE register_id=? AND document_id=? AND record_id=?'
-        count = movement.scoped_budget(self.connection, table, columns, where, key, max_rows=10000,
+        count = movement.scoped_budget(self.connection, table, columns, where, key,
                                        max_bytes=MAX_BYTES, max_row_bytes=MAX_ROW_BYTES,
                                        oversize_code='integrity')
         if revision == 0 and count: raise BackendError('integrity')
@@ -246,7 +237,6 @@ class RecorderMovementPort:
             marks = ','.join('?' for _ in range(6 + len(columns)))
             self.connection.executemany('INSERT INTO ' + table + '(' + names + ') VALUES(' + marks + ')',
                 [(*key,line,int(active),len(raw.encode()),*values) for line,active,raw,values in rows])
-            validate_database_budget(self.connection, tuple(self.schemas.values()))
             self.connection.execute('RELEASE recorder_replace')
         except BaseException:
             self.connection.execute('ROLLBACK TO recorder_replace');self.connection.execute('RELEASE recorder_replace');raise

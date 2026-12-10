@@ -246,27 +246,22 @@ class PropertyTransferSelectionTests(unittest.TestCase):
             for include, excluded in ((value, None), (None, value)):
                 with self.assertRaises(TypeError): fill_property_values(row(), BSLStructure('Text'), include, excluded)
 
-    def test_list_count_length_and_schema_name_budgets(self):
-        target = row(); source = BSLStructure('Text,Amount', 'new', D(1))
-        for constant, limit, include in (('MAX_LIST_NAMES', 1, 'Text,Amount'),
-                                         ('MAX_LIST_UNITS', 3, 'Text')):
-            with mock.patch.object(policy, constant, limit), self.assertRaises(ValueError):
-                fill_property_values(target, source, include)
-        with mock.patch.object(policy, 'MAX_FIELDS', 1), self.assertRaises(ValueError):
-            fill_property_values(target, source)
-        with mock.patch.object(policy, 'MAX_NAME_UNITS', 3), self.assertRaises(ValueError):
-            fill_property_values(target, source)
-        with mock.patch.object(policy, 'MAX_SCHEMA_UNITS', 19), self.assertRaises(ValueError):
-            fill_property_values(target, source)
-        self.assertEqual(target.get_member('Text'), 'old')
+    def test_large_names_and_explicit_property_lists(self):
+        label = '𐐀' * 140
+        target = row(names=(label,), values=(0,))
+        source = BSLStructure(label, 1)
+        fill_property_values(target, source, ' ' * 70_000 + label)
+        self.assertEqual(target.get(D(0)), 1)
 
-    def test_real_list_boundary_and_utf16_names(self):
+    def test_utf16_names_are_not_limited_by_code_units(self):
         target = row(names=('𐐀' * 128,), values=(0,))
         source = BSLStructure('𐐀' * 128, 1)
         fill_property_values(target, source)
         self.assertEqual(target.get(D(0)), 1)
-        target.table.columns.items[0].name += 'a'
-        with self.assertRaises(ValueError): fill_property_values(target, source)
+        longer = '𐐀' * 129
+        target = row(names=(longer,), values=(0,))
+        fill_property_values(target, BSLStructure(longer, 2))
+        self.assertEqual(target.get(D(0)), 2)
 
 
 class PropertyTransferLinuxRowTests(unittest.TestCase):
@@ -396,16 +391,10 @@ class PropertyTransferLinuxRowTests(unittest.TestCase):
                 fill_property_values(target, BSLStructure('Text,Amount', 'new', BSLArray()), 'Amount,Text')
             self.assertEqual((target.get_member('Text'), target.get_member('Amount')), ('new', D(0)))
 
-    def test_schema_alias_and_list_guards_still_precede_linux_assignments(self):
+    def test_duplicate_schema_alias_still_precedes_linux_assignments(self):
         target, source = self.fixture('tree')
         source.insert('Parent', None); source.insert('Родитель', None)
         with self.assertRaises(ValueError): fill_property_values(target, source, 'First,Last')
-        self.assertEqual(target.get_member('Last'), 'old')
-        target, source = self.fixture('table')
-        with mock.patch.object(policy, 'MAX_LIST_NAMES', 1), self.assertRaises(ValueError):
-            fill_property_values(target, source, 'First,Last')
-        with mock.patch.object(policy, 'MAX_FIELDS', 1), self.assertRaises(ValueError):
-            fill_property_values(target, source, '')
         self.assertEqual(target.get_member('Last'), 'old')
 
     def test_windows_and_default_profile_is_not_reinterpreted_as_linux(self):
@@ -605,11 +594,10 @@ class PropertyTransferObjectTests(unittest.TestCase):
 
     def test_catalog_tabular_rows_use_typed_setters_and_dirty_bookkeeping(self):
         section = self.catalog.get_member('Lines'); target = section.add()
-        section._dirty = False; old_bytes = section._bytes
+        section._dirty = False
         fill_property_values(target, BSLStructure('Text,Amount', 'longer caption', D('3.456')))
         self.assertEqual(target.get_member('Amount'), D('3.46'))
-        self.assertTrue(section._dirty); self.assertGreater(section._bytes, old_bytes)
-        self.assertEqual(section._bytes, sum(item._bytes for item in section._rows))
+        self.assertTrue(section._dirty)
         self.assertIs(target._section, section)
         self.assertEqual(target.get_member('LineNumber'), D(1))
 

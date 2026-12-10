@@ -161,15 +161,9 @@ class NativeSortTests(unittest.TestCase):
         finally:
             sort_collation._collator.cache_clear()
 
-    def test_pinned_collation_helper_checks_limits_before_work(self):
-        with patch.object(sort_collation, '_collator', side_effect=AssertionError('unbounded collation')):
-            with self.assertRaises(ValueError):
-                sort_collation.caseless_string_key('a' * 4097)
-            with patch.object(sort_collation, 'MAX_NORMALIZED_LENGTH', 5):
-                with self.assertRaisesRegex(ValueError, 'нормализации'):
-                    sort_collation.caseless_string_key('á' * 3)
-        self.assertEqual(sort_collation.caseless_string_key('á'),
-                         sort_collation.caseless_string_key('a\u0301'))
+    def test_pinned_collation_handles_long_text_and_normalization(self):
+        self.assertEqual(sort_collation.caseless_string_key('á' * 20_000),
+                         sort_collation.caseless_string_key('a\u0301' * 20_000))
         for value in ('a', 'b', 'я', '😀'):
             sort_collation.caseless_string_key(value)
         self.assertLessEqual(sort_collation._collator.cache_info().currsize, 1)
@@ -183,7 +177,7 @@ class NativeSortTests(unittest.TestCase):
         objects = [BSLArray(), BSLArray(), BSLStructure(), BSLStructure(),
                    BSLType.STRING, BSLType.NUMBER]
         for values in (scalar, objects):
-            keys = [_value_key(value, [0, 0])[1] for value in values]
+            keys = [_value_key(value)[1] for value in values]
             for a in keys:
                 self.assertEqual(a, a)
                 self.assertFalse(a < a)

@@ -193,29 +193,27 @@ class RuntimeQualifierTests(unittest.TestCase):
                     receiver.set_member('Amount', True)
                 self.assertEqual(receiver.get_member('Amount'), result)
 
-    def test_bad_assignments_preserve_values_bytes_dirty_revision_and_operation(self):
+    def test_bad_assignments_preserve_values_dirty_revision_and_operation(self):
         self.row.set_member('Text', 'old'); self.obj.write()
         for target, name, value in [(self.obj, 'Code', 'ab😀'), (self.obj, 'Description', 'ab😀'),
                 (self.obj, 'Text', 'ab😀'), (self.row, 'Text', 'ab😀'),
                 (self.row, 'Text', 'abc\ud800'), (self.obj, 'Text', 'x' * 65537),
                 (self.row, 'Amount', Decimal('1' * 10000)), (self.obj, 'Amount', True),
                 (self.row, 'Amount', Decimal('NaN'))]:
-            before = (dict(self.obj._values), dict(self.row._values), self.row._bytes,
-                      self.section._bytes, self.section._dirty, self.obj._revision, self.obj._operation_id)
+            before = (dict(self.obj._values), dict(self.row._values),
+                      self.section._dirty, self.obj._revision, self.obj._operation_id)
             with self.subTest(name=name, value=repr(value)[:80]), self.assertRaises((TypeError, ValueError)):
                 target.set_member(name, value)
-            self.assertEqual((dict(self.obj._values), dict(self.row._values), self.row._bytes,
-                      self.section._bytes, self.section._dirty, self.obj._revision, self.obj._operation_id), before)
+            self.assertEqual((dict(self.obj._values), dict(self.row._values),
+                      self.section._dirty, self.obj._revision, self.obj._operation_id), before)
             self.assertIsNone(self.obj._pending_write)
 
-    def test_conversion_and_budget_exceptions_are_before_mutation(self):
+    def test_conversion_exception_is_before_mutation(self):
         self.obj.write()
-        before = (self.row._bytes, self.section._bytes, self.section._dirty, dict(self.row._values))
+        before = (self.section._dirty, dict(self.row._values))
         with patch('yadinassi.db.catalog.catalogs.normalize_field', side_effect=MemoryError('injected')):
             with self.assertRaises(MemoryError): self.row.set_member('Amount', Decimal('1.245'))
-        with patch('yadinassi.db.catalog.catalog_sections._MAX_BUFFER_BYTES', self.obj._section_buffer_bytes()):
-            with self.assertRaisesRegex(ValueError, 'buffer limit'): self.row.set_member('Text', 'abcdef')
-        self.assertEqual((self.row._bytes, self.section._bytes, self.section._dirty, dict(self.row._values)), before)
+        self.assertEqual((self.section._dirty, dict(self.row._values)), before)
 
     def test_nonnegative_owner_and_row_conversion_is_on_assignment(self):
         files = {name: data.replace(b'<v8:AllowedSign>Any', b'<v8:AllowedSign>Nonnegative')

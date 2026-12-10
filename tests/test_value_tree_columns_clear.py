@@ -182,8 +182,7 @@ class ClearPolicyTests(unittest.TestCase):
                        lambda c:object.__setattr__(c.value_type.string_qualifiers,'length',Poison()),
                        lambda c:object.__setattr__(c.value_type.number_qualifiers,'digits',D('1e1000000')),
                        lambda c:object.__setattr__(c.value_type,'adjust_value',lambda:(_ for _ in ()).throw(AssertionError('method hook'))),
-                       lambda c:setattr(c,'default',Poison()),
-                       lambda c:setattr(c,'default','x'*1_000_001)):
+                       lambda c:setattr(c,'default',Poison())):
             for operation in ('add','insert'):
                 tree,column,rows=self.fixture();held=rows[1].rows;tree.columns.clear();column=tree.columns.add('Key');mutate(column)
                 with self.subTest(operation=operation,mutate=mutate),self.assertRaises(ValueError):
@@ -213,20 +212,14 @@ class ClearPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):held.clear()
         self.assertFalse(root._deleted)
 
-    def test_row_column_cell_and_work_budgets(self):
-        for name,limit in (('_MAX_ROWS',3),('_MAX_COLUMNS',0),('_MAX_CELLS',3),('_MAX_SEARCH_WORK',2)):
-            tree,column,rows=self.fixture()
-            with patch('yadinassi.collections.value_trees.'+name,limit),self.assertRaises(ValueError):tree.columns.clear()
-            self.assertFalse(rows[0]._deleted)
+    def test_retained_collection_can_add_after_columns_clear(self):
         tree,column,rows=self.fixture();held=rows[1].rows;tree.columns.clear()
-        with patch('yadinassi.collections.value_trees._MAX_ROWS',0),self.assertRaises(ValueError):held.add()
+        self.assertIs(held.add(),tree.rows.items[0])
 
-    def test_depth_boundary_and_iterative_work(self):
+    def test_iterative_clear_at_large_depth(self):
         tree=BSLValueTree();tree.columns.add('Key');row=tree.rows.add()
-        for _ in range(256):row=row.rows.add()
+        for _ in range(320):row=row.rows.add()
         held=row.rows;tree.columns.clear();self.assertEqual(held.add().depth,0)
-        tree,column,rows=self.fixture()
-        with patch('yadinassi.collections.value_trees._MAX_DEPTH',1),self.assertRaises(ValueError):tree.columns.clear()
 
     def test_linux_target_not_host_os_procedure_arity_and_expression(self):
         tree,column,rows=self.fixture()

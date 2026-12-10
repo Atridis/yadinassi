@@ -70,12 +70,12 @@ class DirectCollationTests(unittest.TestCase):
             vm.execute('R=Left()<Right();')
         self.assertIs(vm.variables['r'],True);self.assertEqual(seen,['left','right'])
 
-    def test_prepared_reuse_still_checks_resource_bounds(self):
+    def test_prepared_reuse_accepts_long_strings(self):
         vm=Interpreter();vm.variables.update(a='a',b='A');plan=vm.prepare('R=A<B;')
         vm.execute_prepared(plan);self.assertIs(vm.variables['r'],True)
-        vm.variables['a']='a'*(collation.MAX_STRING_LENGTH+1)
-        with self.assertRaises(BSLError):vm.execute_prepared(plan)
-        self.assertIs(vm.variables['r'],True)
+        vm.variables['a']='a'*20_000
+        vm.execute_prepared(plan)
+        self.assertIs(vm.variables['r'],False)
         self.assertTrue(vm.execute('(A=A)'))
 
     def test_equality_map_keys_and_find_do_not_use_collation_equivalence(self):

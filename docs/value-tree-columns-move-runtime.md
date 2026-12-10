@@ -48,12 +48,9 @@ unchanged. This is not a claim of native transactionality outside these inputs.
 
 ## Local safety policy and exclusions
 
-Exact receiver/owner/list/column types, identity uniqueness and unique bounded
-names are checked without invoking arbitrary host equality or conversion hooks.
-At most 4096 columns and the existing 8,000,000-unit local schema work budget are
-admitted. Existing text and coefficient budgets apply before normalization or
-conversion; the numeric magnitude is bounded before conversion to a Python
-integer. These are Yadinassi safety limits, not measured platform limits.
+The receiver, owner, list and columns are checked before mutation, without
+invoking arbitrary host hooks. The offset is compared against actual column
+positions before conversion to an integer.
 
 No whole-tree or cell-value scan is needed for a pure schema permutation; row
 and cell storage is neither traversed nor rewritten. Unsupported host objects,
