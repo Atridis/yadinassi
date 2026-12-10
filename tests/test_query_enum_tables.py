@@ -260,14 +260,6 @@ class EnumTableTests(unittest.TestCase):
             self.assertIs(type(c.reference_binding), _EnumBinding)
             self.assertFalse(hasattr(c.reference_binding, '_scope'))
 
-    def test_budgets_fail_before_publish(self):
-        from yadinassi.db.query import query_packages
-        m = BSLTempTablesManager()
-        with patch.object(query_packages, 'MAX_CELLS', 2):
-            with self.assertRaises(ValueError):
-                self.q('SELECT Unit INTO Saved FROM Catalog.Products', manager=m).execute()
-        self.assertEqual(m._tables, {})
-
     def test_mixed_enum_schema_refused_before_source_scan(self):
         q = self.q('SELECT Unit FROM Catalog.Products UNION ALL SELECT &State AS Unit FROM Catalog.Products')
         q.set_parameter('State', self.vm.execute('Enums.States.Draft'))

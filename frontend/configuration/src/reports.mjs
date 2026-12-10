@@ -25,7 +25,7 @@ function choiceNavigation(choice) {
   const nav=choice.navigation;
   if(choice.error!==null)return choice.error==='snapshot_limit'&&nav===null&&choice.rows.length===0;
   if(!keys(nav,['page','pages','total','query','previous','next']) ||
-      !['page','pages','total'].every(k=>Number.isSafeInteger(nav[k])) || nav.total<0 || nav.total>8192 ||
+      !['page','pages','total'].every(k=>Number.isSafeInteger(nav[k])) || nav.total<0 ||
       nav.pages!==Math.max(1,Math.ceil(nav.total/32)) || nav.page<1 || nav.page>nav.pages || !text(nav.query,128) ||
       choice.rows.length!==Math.min(32,Math.max(0,nav.total-(nav.page-1)*32)) ||
       (nav.previous===null)!==(nav.page===1) || (nav.next===null)!==(nav.page===nav.pages))return false;

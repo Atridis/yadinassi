@@ -1,4 +1,4 @@
-"""Scoped preparation budgets cover intermediate work, not only final output."""
+"""Catalog preparation retains scoped authority without text/work quotas."""
 from types import CodeType
 import unittest
 from unittest.mock import patch
@@ -26,17 +26,16 @@ class DirectCatalogBoundsTests(unittest.TestCase):
     def setUp(self):
         catalog_fixture.CatalogObjectPreparationTests.setUp(self)
 
-    def test_intermediate_expansion_rejects_before_assignment_without_vm(self):
-        source=handler('Наименование="changed";x="'+'x'*1024+'";'+'x=x+x;'*8+'Наименование="success";')
+    def test_large_source_and_intermediate_text_without_database_writes(self):
+        source=handler('x="'+'x'*1024+'";'+'x=x+x;'*8+'Если СтрДлина(x)=262144 Тогда Наименование="success"; КонецЕсли;') + ' '*17000
         with patch.object(self.context.backend,'begin_write',side_effect=AssertionError('write')):
-            with self.assertRaisesRegex(BSLError,'text budget'):prepare_catalog_object(source,self.card)
-        # Existing partial candidate mutation is not rollback or committed success.
-        self.assertEqual(self.card.get_member('Description'),'changed');self.assertTrue(self.card.is_new())
+            self.assertEqual(prepare_catalog_object(source,self.card),(False,()))
+        self.assertEqual(self.card.get_member('Description'),'success');self.assertTrue(self.card.is_new())
         self.assertIsNone(self.card._pending_write)
 
-    def test_cumulative_utf8_budget_when_each_value_is_bounded(self):
+    def test_large_cumulative_intermediate_text(self):
         source=handler('x="'+'я'*2048+'";'+'x=x+x;'*4+'x;'*20)
-        with self.assertRaisesRegex(BSLError,'text budget'):prepare_catalog_object(source,self.card)
+        self.assertEqual(prepare_catalog_object(source,self.card),(False,()))
 
     def test_numeric_intermediate_and_literal_bounds(self):
         for body in ('x=100000000000000000000000000000000;x=x*x;x=x*x;',
@@ -46,24 +45,14 @@ class DirectCatalogBoundsTests(unittest.TestCase):
             with self.subTest(body=body[:30]),self.assertRaisesRegex(BSLError,'numeric budget'):
                 prepare_catalog_object(handler(body),self.card)
 
-    def test_loop_and_nested_routines_share_steps(self):
-        for _ in range(20):self.card.get_member('Склады').add()
-        for body in ('','Продолжить;'):
-            source=handler('Для Каждого Р Из Склады Цикл '+body+'КонецЦикла;Наименование="success";')
-            with patch('yadinassi.db.catalog.catalog_object_preparation._MAX_STEPS',20),self.assertRaisesRegex(BSLError,'step budget'):
-                prepare_catalog_object(source,self.card)
-        self.assertNotEqual(self.card.get_member('Description'),'success')
-        recursive=handler('Helper();')+' Процедура Helper() Helper();КонецПроцедуры'
-        with patch('yadinassi.db.catalog.catalog_object_preparation._MAX_STEPS',20),self.assertRaisesRegex(BSLError,'step budget'):
-            prepare_catalog_object(recursive,self.card)
+    def test_long_handler_and_nested_routine(self):
+        source=handler('Helper();') + ' Процедура Helper() I=0; Пока I<17000 Цикл I=I+1; Продолжить; КонецЦикла; Если I=17000 Тогда Наименование="success"; КонецЕсли; КонецПроцедуры'
+        self.assertEqual(prepare_catalog_object(source,self.card),(False,()))
+        self.assertEqual(self.card.get_member('Description'),'success')
 
-    def test_cached_validator_counters_reset_per_invocation_and_after_error(self):
+    def test_cached_validator_rejects_stale_plan(self):
         source=handler('x="abc";')
-        with patch('yadinassi.db.catalog.catalog_object_preparation._MAX_STEPS',5):
-            for _ in range(5):self.assertEqual(prepare_catalog_object(source,self.card),(False,()))
         first=prepared_validator(self.card._manager,source)
-        self.assertIs(first,prepared_validator(self.card._manager,source))
-        with patch('yadinassi.db.catalog.catalog_object_preparation._MAX_STEPS',0),self.assertRaises(BSLError):prepare_catalog_object(source,self.card)
         self.assertEqual(prepare_catalog_object(source,self.card),(False,()))
         self.assertIs(first,prepared_validator(self.card._manager,source))
         from dataclasses import replace
@@ -114,8 +103,8 @@ class DirectCatalogBoundsWriteTests(unittest.TestCase):
     def setUp(self):
         main_fixture.DirectCatalogPreparationTests.setUp(self, allow_extensions=True)
 
-    def test_selected_standalone_write_budget_failure_never_persists(self):
-        with patch('yadinassi.db.catalog.catalog_object_preparation._MAX_STEPS',0),self.assertRaisesRegex(BSLError,'step budget'):
+    def test_selected_standalone_write_failure_never_persists(self):
+        with patch.object(CatalogPreparationBoundary,'preparation_step',side_effect=ValueError('fixture preparation failure')),self.assertRaisesRegex(BSLError,'fixture preparation failure'):
             self.card.write()
         self.assertTrue(self.card.is_new());self.assertIsNone(self.card._pending_write)
         self.assertIsNone(self.db.backend._active)
@@ -127,7 +116,7 @@ class DirectCatalogBoundsWriteTests(unittest.TestCase):
         self.assertEqual(selection.get_member('Ref').reference_uuid,self.card.get_member('Ref').reference_uuid)
         self.assertIs(selection.next(),False)
 
-    def test_uncaught_budget_failure_rolls_back_owned_transaction_prior_stage(self):
+    def test_uncaught_preparation_failure_rolls_back_owned_transaction_prior_stage(self):
         ref=self.warehouse.get_member('Ссылка');original=ref.get_object(ref).get_member('Наименование')
         owners=[]
         def probe():
@@ -135,9 +124,9 @@ class DirectCatalogBoundsWriteTests(unittest.TestCase):
                 tx.begin(self.db.backend)
                 self.warehouse.set_member('Наименование','must rollback');self.warehouse.write()
                 owners.append(tx.current(self.db.backend))
-                with patch('yadinassi.db.catalog.catalog_object_preparation._MAX_STEPS',0):self.card.write()
+                with patch.object(CatalogPreparationBoundary,'preparation_step',side_effect=ValueError('fixture preparation failure')):self.card.write()
         self.vm.register_function('Probe',probe)
-        with self.assertRaisesRegex(BSLError,'step budget'):self.vm.execute('Probe();')
+        with self.assertRaisesRegex(BSLError,'fixture preparation failure'):self.vm.execute('Probe();')
         transaction_fixture.DirectTransactionPreparationTests.clean(self)
         self.assertEqual(ref.get_object(ref).get_member('Наименование'),original)
         self.assertIs(self.card._manager.select().next(),False)
@@ -150,7 +139,7 @@ class DirectCatalogBoundsWriteTests(unittest.TestCase):
                 tx.begin(self.db.backend)
                 self.warehouse.set_member('Наименование','prior stage');self.warehouse.write()
                 owner=tx.current(self.db.backend);requests=owner.unit.requests;participants=owner.participants
-                with patch('yadinassi.db.catalog.catalog_object_preparation._MAX_STEPS',0),self.assertRaisesRegex(BSLError,'step budget'):
+                with patch.object(CatalogPreparationBoundary,'preparation_step',side_effect=ValueError('fixture preparation failure')),self.assertRaisesRegex(BSLError,'fixture preparation failure'):
                     self.card.write()
                 self.assertIs(owner.unit.requests,requests);self.assertIs(owner.participants,participants)
                 self.assertEqual(len(requests),1);self.assertEqual(owner.leases,0)
@@ -160,7 +149,7 @@ class DirectCatalogBoundsWriteTests(unittest.TestCase):
         transaction_fixture.DirectTransactionPreparationTests.clean(self)
         self.assertIs(self.card._manager.select().next(),False)
         ref=self.warehouse.get_member('Ссылка');self.assertEqual(ref.get_object(ref).get_member('Наименование'),'prior stage')
-        # New admitted root/preparation gets new counters after the caught failure.
+        # New admitted root/preparation can reuse its plan after the caught failure.
         self.vm.register_function('WriteCard',self.card.write);self.vm.execute('WriteCard();')
         self.assertFalse(self.card.is_new());transaction_fixture.DirectTransactionPreparationTests.clean(self)
 

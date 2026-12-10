@@ -304,7 +304,7 @@ class InventoryReportControlTests(ControlsFixture,unittest.TestCase):
                  replace(snapshot,source_digest='0'*64),replace(snapshot,dimension='Warehouse'),
                  replace(snapshot,rows=(replace(snapshot.rows[0],key=replace(snapshot.rows[0].key,catalog_id=uuid4())),)),
                  replace(snapshot,rows=list(snapshot.rows)),replace(snapshot,error='too_many_matches')]
-        invalid.append(replace(snapshot,rows=tuple(replace(snapshot.rows[0],key=replace(snapshot.rows[0].key,record_id=UUID(int=i+100)),description='x'*1024) for i in range(4096))))
+        invalid.append(replace(snapshot,rows=(replace(snapshot.rows[0],description='x'*1025),)))
         for value in invalid:
             with self.subTest(value=value),patch.object(InventoryReports,'choice_snapshot',return_value=value),self.assertRaises(BackendError):self.begin()
             self.assertIsNone(self.controls.state['choice'])
@@ -396,15 +396,22 @@ class InventoryReportControlTests(ControlsFixture,unittest.TestCase):
         self.assertEqual((fresh['navigation']['total'],fresh['navigation']['query']),(2,'P'))
         with self.assertRaises(BackendError):self.act('apply',choice=fresh['ticket'],value=unchanged['rows'][0]['choice'])
 
-    def test_snapshot_overflow_exact_recovers_full_search_refuses_partial(self):
-        self.catalog('Products','P1','One');self.catalog('Products','P2','Two');self.open()
-        with patch('yadinassi.configuration.demos.inventory_application_reports.MAX_CHOICE_SNAPSHOT_ROWS',1):
-            over=self.begin()['choice']
-            self.assertEqual((over['rows'],over['navigation'],over['error']),([],None,'snapshot_limit'))
-            exact=self.act('filter',choice=over['ticket'],code='P2')['choice']
-            self.assertEqual(exact['navigation']['total'],1)
-            full=self.act('search',choice=exact['ticket'],query='P2')['choice']
-            self.assertEqual((full['rows'],full['navigation'],full['error']),([],None,'snapshot_limit'))
+    def test_full_choice_above_old_count_and_bytes_can_apply_last_row(self):
+        present = self.catalog('Products','P8192','Last')
+        snapshot=self.service.choice_snapshot('StockStatement','Product')
+        template=snapshot.rows[0]
+        rows=tuple(replace(template,key=replace(present,record_id=UUID(int=i+100)),
+                           code=f'P{i:04d}',description='x'*600) for i in range(8192))+(template,)
+        self.assertGreater(sum(len(row.description) for row in rows),4*1024*1024)
+        self.open()
+        with patch.object(InventoryReports,'choice_snapshot',return_value=replace(snapshot,rows=rows)):
+            old=self.begin()['choice']
+        self.assertEqual((old['navigation']['total'],old['navigation']['pages'],len(old['rows'])),(8193,257,32))
+        last=self.act('search',choice=old['ticket'],query='P8192')['choice']
+        self.assertEqual(last['navigation']['total'],1)
+        with self.assertRaises(BackendError):self.act('apply',choice=last['ticket'],value=old['rows'][0]['choice'])
+        self.apply_first()
+        self.assertEqual(self.report().filters[0].key,present)
 
     def test_new_snapshot_choice_can_be_historical_after_external_deletion_mark(self):
         key=self.catalog('Products','P1','Old');self.open();choice=self.begin()['choice']

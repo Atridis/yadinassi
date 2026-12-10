@@ -10,15 +10,11 @@ from types import MethodType
 from uuid import UUID
 
 from . import query_parser as syntax
-from yadinassi.db.registers.accumulation_movements import MAX_DIMENSIONS
 from yadinassi.db.catalog.catalog_types import BSLCatalogReference, BSLCatalogType
 from yadinassi.db.catalog.catalogs import BSLCatalogManager
 from yadinassi.temporal.dates import BSLDate
 from yadinassi.db.metadata.enum_types import BSLEnumReference
 from yadinassi.types.values import NULL
-
-MAX_LIST_MEMBERS = 256
-
 
 def _issued_method(value, issuer, function):
     # Never use equality on an externally supplied callable. Identity checks
@@ -35,14 +31,14 @@ class DimensionCondition:
         return all(values[field].reference_uuid == record for field, record in self.terms)
 
 
-def bind_condition(manager, source, parameters, *, typed=False, budget=None):
+def bind_condition(manager, source, parameters, *, typed=False):
     node = source.virtual_condition
     if node is None:
         return DimensionCondition(())
     if source.section not in ('balance', 'turnovers', 'balance_and_turnovers'):
         raise ValueError('Dimension conditions require an accumulation virtual source')
     if typed:
-        return _bind_typed(manager, node, parameters, budget if budget is not None else [0, 0])
+        return _bind_typed(manager, node, parameters)
     terms = []
 
     def bind(node, depth=0):
@@ -79,8 +75,6 @@ def bind_condition(manager, source, parameters, *, typed=False, budget=None):
                 or not _issued_method(value.get_object, issuer, BSLCatalogManager._get_object)):
             raise TypeError('Virtual dimension condition requires an owned catalog reference')
         terms.append((field.identity, value.reference_uuid))
-        if len(terms) > MAX_DIMENSIONS:
-            raise ValueError('Virtual dimension condition term limit exceeded')
 
     bind(node)
     return DimensionCondition(tuple(terms))
@@ -149,9 +143,9 @@ def _owned_catalog(manager, value, field):
         raise TypeError('Virtual dimension reference requires the declared catalog')
 
 
-def _bind_typed(manager, node, parameters, budget):
+def _bind_typed(manager, node, parameters):
     from yadinassi.configuration.demos.inventory_enum_runtime import query_binding
-    from .queries import _parameter_value, _MAX_CELLS, _MAX_RESULT_TEXT
+    from .queries import _parameter_value
     from .relational_queries import _ParameterList
     binding = query_binding(manager._catalogs)
     if binding is None:
@@ -188,17 +182,11 @@ def _bind_typed(manager, node, parameters, budget):
             if type(value) is not _ParameterList or type(value.values) is not tuple:
                 raise TypeError('Virtual IN requires an Array or FixedArray parameter')
             values = value.values
-            if len(values) > MAX_LIST_MEMBERS:
-                raise ValueError('Virtual IN parameter member limit exceeded')
         else:
             values = (value,)
         # Charge each use, including repeated parameters and duplicates, before
         # collation/deduplication. The plan shares this across virtual sources;
         # snapshotting a caller buffer once is not a free key-compilation pass.
-        budget[0] += len(values)
-        budget[1] += sum(len(value) for value in values if type(value) is str)
-        if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-            raise ValueError('Virtual condition binding resource limit exceeded')
         keys = set()
         for value in values:
             if value is NULL:
@@ -219,8 +207,6 @@ def _bind_typed(manager, node, parameters, budget):
                 raise TypeError('Virtual dimension parameter type is outside the measured profile')
             keys.add(owned)
         terms.append((field.identity, frozenset(keys)))
-        if len(terms) > MAX_DIMENSIONS:
-            raise ValueError('Virtual dimension condition term limit exceeded')
 
     bind(node)  # Never short-circuit binding of empty/nonmatching earlier terms.
     return TypedDimensionCondition(tuple(terms), binding)

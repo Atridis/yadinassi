@@ -16,7 +16,6 @@ from yadinassi.db.document.document_movements import (RecorderMovementRow, Recor
 from . import sqlite_movement_layout as movement
 from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns
 
-MAX_BYTES=16*1024*1024
 MAX_ROW_BYTES=1024*1024
 RECORDER_DDL=(
     'CREATE TABLE recorder_register_schema(register_id TEXT PRIMARY KEY, definition TEXT NOT NULL)',
@@ -116,14 +115,12 @@ class RecorderMovementPort:
 
     def _encoded(self, schema, rows):
         result = []
-        size = 0
         for row in rows:
             data = [_storage()._encode(movement.canonical_number(value, field), field, self.database_id)
                     for value, field in zip(row.values, schema.fields)]
             raw = _json(data)
             n = len(raw.encode())
-            size += n
-            if n > MAX_ROW_BYTES or size > MAX_BYTES:
+            if n > MAX_ROW_BYTES:
                 raise BackendError('unsupported')
             result.append([row.line_number, row.active, raw, encode_typed_columns(data, schema)])
         return result
@@ -161,13 +158,8 @@ class RecorderMovementPort:
         self._require(register_id,DocumentKey(self.database_id,schema.recorder_documents[0],UUID(int=1)), _query_view=_query_view)
         args = (str(register_id),)
         table, columns = movement.references('recorder', schema)
-        cost = movement.payload_cost(columns)
-        if self.connection.execute(
-                'SELECT 1 FROM ' + table + ' WHERE register_id=? '
-                'GROUP BY document_id,record_id HAVING '
-                f'SUM({cost})>? OR MAX({cost})>? LIMIT 1',
-                (*args, MAX_BYTES, MAX_ROW_BYTES)).fetchone():
-            raise BackendError('unsupported')
+        movement.check_row_bytes(self.connection, table, columns,
+                                 ' WHERE register_id=?', args, max_row_bytes=MAX_ROW_BYTES)
         if self.connection.execute('PRAGMA foreign_key_check').fetchone():raise BackendError('integrity')
         # Cursor acquisition is nested so even a failure opening the second
         # stream cannot retain the first cursor on the borrowed connection.
@@ -197,30 +189,25 @@ class RecorderMovementPort:
         if type(revision) is not int or not 0<=revision<2**63:raise BackendError('integrity')
         table, columns = movement.references('recorder', schema)
         where = ' WHERE register_id=? AND document_id=? AND record_id=?'
-        count = movement.scoped_budget(self.connection, table, columns, where, key,
-                                       max_bytes=MAX_BYTES, max_row_bytes=MAX_ROW_BYTES,
-                                       oversize_code='integrity')
-        if revision == 0 and count: raise BackendError('integrity')
+        movement.check_row_bytes(self.connection, table, columns, where, key,
+                                 max_row_bytes=MAX_ROW_BYTES, oversize_code='integrity')
         projection = ','.join(('line_number','active','payload_bytes',*columns))
         with closing(self.connection.execute('SELECT ' + projection + ' FROM ' + table + where + ' ORDER BY line_number',key)) as source:
             return self._decoded_partition(schema,recorder,revision,source)
 
-    def _prepare_replacement(self,request):
+    def _replacement_schema(self, request):
         if type(request) is not RecorderReplacement:raise BackendError('invalid_input')
         schema=self._require(request.register_id,request.recorder)
-        validate_replacement(schema,request,self.database_id);rows=self._encoded(schema,request.rows)
-        intent=['recorder_replace_v1',str(self.database_id),self.generation,self.definitions[schema.identity],
-            str(request.recorder.document_id),str(request.recorder.record_id),request.expected_snapshot,_canonical_rows(rows)]
-        size=len(_json(intent).encode())
-        if size>MAX_BYTES:raise BackendError('unsupported')
-        return schema,rows,size
+        validate_replacement(schema,request,self.database_id)
+        return schema
 
-    def describe(self,request):
-        _,_,size=self._prepare_replacement(request)
-        return size,mutation_identity(request)
+    def replacement_identity(self, request):
+        self._replacement_schema(request)
+        return mutation_identity(request)
 
     def replace(self,request):
-        schema,rows,_=self._prepare_replacement(request)
+        schema=self._replacement_schema(request)
+        rows=self._encoded(schema,request.rows)
         current=self.read(request.register_id,request.recorder)
         if current.snapshot!=request.expected_snapshot:raise BackendError('conflict')
         if current.revision>=2**63-1:raise BackendError('unsupported')

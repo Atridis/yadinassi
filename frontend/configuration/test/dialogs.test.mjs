@@ -136,3 +136,19 @@ test('transport uncertainty locks all business yet leaves retained text and no r
   yes.emit('click');await app.client.tail;assert.equal(seen.length,count+1);assert.equal(app.client.terminal,true);
   assert.equal(owner.mount.client.locked,true);assert.equal(input.value,'  unsent text  ');assert.equal(modal.getAttribute('aria-modal'),'false');
 });
+
+test('a long-lived session accepts new dialogs but rejects previously retired tickets',async()=>{
+ const number=n=>n.toString(16).padStart(32,'0');
+ let dialogs=[];const client=new ApplicationClient(async request=>envelope(request,dialogs));
+ await client.request('application.hello',hello);
+ for(let n=1;n<=257;n++){
+  dialogs=[descriptor({ticket:number(n)})];await client.request('application.snapshot',{});
+  dialogs=[];await client.request('application.snapshot',{});
+ }
+ dialogs=[descriptor({ticket:number(258)})];await client.request('application.snapshot',{});
+ assert.equal(client.dialogs[0].ticket,number(258));
+ await assert.rejects(client.request('application.answerDialog',{...answer,ticket:number(1)}),error=>error.preDispatch===true);
+ assert.equal(client.terminal,false);
+ dialogs=[descriptor({ticket:number(1)})];
+ await assert.rejects(client.request('application.snapshot',{}));assert.equal(client.terminal,true);
+});

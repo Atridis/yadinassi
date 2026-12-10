@@ -32,16 +32,16 @@ def count_eligible(plan):
     return bind(plan)
 
 
-def try_count(plan,view,budget):
+def try_count(plan,view):
     """Return None for an unsupported physical shape; never hide a read error."""
     if type(plan.query) is syntax.Select and plan.query.family == 'information_register':
         from .register_queries import try_count_register
-        return try_count_register(plan,view,budget)
+        return try_count_register(plan,view)
     shape = count_eligible(plan)
     if not shape:return None
     if plan.query.family == 'document':
         from .query_count import try_document
-        return try_document(plan, view, budget, shape)
+        return try_document(plan, view, shape)
     if shape is not True:
         from .query_count import owned_sqlite_query_view
         if not owned_sqlite_query_view(view, plan.catalogs._context): return None
@@ -69,36 +69,25 @@ def try_count(plan,view,budget):
     if result is None:return None
     if type(result) is not CatalogAggregateResult or type(result.count) is not int or result.count<0:
         raise BackendError('integrity')
-    from .queries import BSLQueryResult,_MAX_CELLS,_MAX_RESULT_TEXT
-    # Only exact Ref and DeletionMark input fields are admitted. Preserve
-    # both cell charges when the aggregate and WHERE refer to distinct fields.
-    input_count = result.count
+    from .queries import BSLQueryResult
     if shape is not True and shape.full_input:
         input_count = result.input_count
         if type(input_count) is not int or input_count < result.count:
             raise BackendError('integrity')
-    budget[0] += input_count
-    if shape is not True and shape.deletion_mark is not None and len(plan.fields[0]) == 2:
-        budget[0] += input_count  # Ref and DeletionMark are both bound.
-    if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
-        raise ValueError('Query input resource limit exceeded')
     if shape is True:
-        if _MAX_CELLS<1:raise ValueError('Query result resource limit exceeded')
         rows=((Decimal(result.count),),)
     else:
         from .query_count import project
         row = project(plan, result.count if shape.include else 0)
-        if len(row)>_MAX_CELLS or sum(len(value) for value in row if type(value) is str)>_MAX_RESULT_TEXT:
-            raise ValueError('Query result resource limit exceeded')
         rows=(row,)
     return BSLQueryResult(plan.columns,rows)
 
 
-def try_numeric(plan, view, budget):
+def try_numeric(plan, view):
     """Use the provider's exact numeric results for the closed aggregate shape."""
     from .relational_queries import _BoundAggregate, _BoundField
     from yadinassi.db.catalog.catalog_backend import CatalogNumericAggregateRequest, CatalogNumericAggregateResult
-    from .queries import BSLQueryResult, _MAX_CELLS, _MAX_RESULT_TEXT
+    from .queries import BSLQueryResult
     from yadinassi.types.values import NULL
     from decimal import Context, ROUND_HALF_EVEN, InvalidOperation
     if not aggregate_shape(plan) or not 1 <= len(plan.projections) <= 64:return None
@@ -129,10 +118,6 @@ def try_numeric(plan, view, budget):
     if result is None:return None
     if (type(result) is not CatalogNumericAggregateResult or type(result.count) is not int or result.count<0
             or type(result.values) is not tuple or len(result.values)!=len(operations)):raise BackendError('integrity')
-    budget[0]+=result.count*len(plan.fields[0])
-    if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
-        raise ValueError('Query input resource limit exceeded')
-    if len(operations)>_MAX_CELLS:raise ValueError('Query result resource limit exceeded')
     context=Context(prec=80,rounding=ROUND_HALF_EVEN,Emin=-999999,Emax=999999,traps=[InvalidOperation])
     values=[]
     for expression,(operation,_),raw in zip(plan.projections,operations,result.values):
@@ -314,7 +299,7 @@ def _witnessed_case_projection(plan):
     return (tuple(fields), tuple) if simplified else None
 
 
-def try_ordered_select(plan, view, budget=None):
+def try_ordered_select(plan, view):
     """Select a bounded physical page, then project only proven safe values."""
     from .relational_queries import _BoundField
     q = plan.query
@@ -340,7 +325,7 @@ def try_ordered_select(plan, view, budget=None):
     projection = bounded_projection(plan)
     witnessed = projection is None
     if witnessed:
-        if (q.family != 'catalog' or q.section is not None or q.distinct or budget is None or any(field.column.kind not in ('string','boolean','number','datetime')
+        if (q.family != 'catalog' or q.section is not None or q.distinct or any(field.column.kind not in ('string','boolean','number','datetime')
                                          for field, _ in plan.orders)):
             return None
         projection = _witnessed_case_projection(plan)
@@ -357,19 +342,23 @@ def try_ordered_select(plan, view, budget=None):
                 or raw._operation_id is not None):
             return None
     condition = None if witnessed else _ordered_predicate(plan)
+    if type(condition) is syntax.Predicate:
+        from .query_ordered_predicates import fits_sqlite_predicate
+        if not fits_sqlite_predicate(view, condition):
+            return None
     if q.section is not None:
         if q.family not in ('catalog','document'): return None
         from .query_ordered_parts import try_ordered_parts
-        return try_ordered_parts(plan,view,budget,projection,condition)
+        return try_ordered_parts(plan,view,projection,condition)
     if q.family in ('accumulation_register', 'information_register'):
         from .recorder_queries import RecorderQueryManager
         accumulation = q.family == 'accumulation_register'
         if accumulation or type(plan.managers[0]) is RecorderQueryManager:
             from .query_movement_order import try_ordered_movements
-            return try_ordered_movements(plan, view, budget, 'accumulation' if accumulation else 'recorder', projection, condition)
+            return try_ordered_movements(plan, view, 'accumulation' if accumulation else 'recorder', projection, condition)
     if q.family == 'information_register':
         from .register_queries import try_ordered_register
-        return try_ordered_register(plan,view,budget,projection,condition)
+        return try_ordered_register(plan,view,projection,condition)
     document = q.family == 'document'
     select = getattr(view, 'ordered_document_values' if document else 'ordered_catalog_values', None)
     if select is None: return None
@@ -395,15 +384,18 @@ def try_ordered_select(plan, view, budget=None):
             if predicate is None: return None
             filtered = True
         else:
+            if len(predicates) > 128: return None
             predicate = CatalogPredicate('and', predicates) if predicates else None
         page_type, row_type, key_type = DocumentValuePage, DocumentValueRow, DocumentKey
     else:
+        from .query_ordered_predicates import fits_catalog_scan
         predicate = plan.storage_predicate(condition, 0, allow_or=True, field_pairs=True)
-        if condition is not None and predicate is None: return None
+        if (condition is not None and predicate is None) or not fits_catalog_scan(predicate):
+            return None
         page_type, row_type, key_type = CatalogValuePage, CatalogValueRow, CatalogKey
     if not q.order and not _point_predicate(predicate, ('ref',) if document else ('code','ref')):
         return None
-    from .queries import BSLQueryResult, _logical, _section_value, _MAX_CELLS, _MAX_RESULT_TEXT
+    from .queries import BSLQueryResult, _logical, _section_value
 
     # All used fields are included so the provider validates selected sort and
     # filter values too. Only the requested projection enters the BSL result.
@@ -424,17 +416,11 @@ def try_ordered_select(plan, view, budget=None):
                 or view.catalog_schema(manager._schema.identity) != manager._schema):
             raise BackendError('schema_changed')
     request = CatalogScanRequest(predicate,order,q.limit,string_comparison='casefold_v1')
-    full_cost = None
     if witnessed:
         if len(fields) != len(plan.fields[0]):
             return None
         from yadinassi.db.sqlite.sqlite_case_page import read
-        admitted = read(raw, manager._schema, request, fields,
-                        tuple(column.field for column in projection[0]), tuple(budget[:2]))
-        if admitted is None:
-            return None
-        page, cells, units = admitted
-        full_cost = cells, units
+        page = read(raw, manager._schema, request, fields)
     else:
         page = (select(manager._schema.identity, request, fields, scalar_filter=True) if filtered
                 else select(manager._schema.identity, request, fields))
@@ -447,9 +433,7 @@ def try_ordered_select(plan, view, budget=None):
     ordinals = {field: i for i, field in enumerate(fields)}
     columns, project = projection
     positions = tuple(ordinals[column.field] for column in columns)
-    rows, seen, text_units = [], set(), 0
-    input_text = 0
-    measure_input = budget is not None and full_cost is None
+    rows, seen = [], set()
     for record in page.rows:
         if type(record) is not row_type or type(record.key) is not key_type:
             raise BackendError('integrity')
@@ -468,21 +452,10 @@ def try_ordered_select(plan, view, budget=None):
                     or type(ref.record_id) is not UUID or ref != key):
                 raise BackendError('integrity')
         seen.add(key.record_id)
-        if measure_input:
-            input_text += sum(len(value) for value in record.values if type(value) is str)
         values = (_section_value(manager,column.custom,record.values[index]) if column.custom is not None
                   else _ordered_header_value(manager,column.field,record.values[index]) if document
                   else _logical(manager,column,record.values[index])
                   for column, index in zip(columns,positions))
         row = project(values)
-        text_units += sum(len(value) for value in row if type(value) is str)
         rows.append(row)
-        if len(rows)*len(plan.columns) > _MAX_CELLS or text_units > _MAX_RESULT_TEXT:
-            raise ValueError('Query result resource limit exceeded')
-    if budget is not None:
-        cells, units = (len(rows)*len(fields), input_text) if full_cost is None else full_cost
-        budget[0] += cells
-        budget[1] += units
-        if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-            raise ValueError('Query input resource limit exceeded')
     return BSLQueryResult(plan.columns,tuple(rows))

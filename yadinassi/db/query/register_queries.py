@@ -27,8 +27,8 @@ def register_field(manager, field, source_alias):
     return _Column('', item.identity, item.kind, item.qualifiers, item, reference_identity=identity)
 
 
-def _record_values(manager, record, view, seen, digests, budget):
-    from .queries import _section_value, _MAX_CELLS, _MAX_RESULT_TEXT
+def _record_values(manager, record, view, seen, digests):
+    from .queries import _section_value
     from .relational_queries import _key
     schema = manager._schema
     if (type(record) is not RegisterRecord or type(record.key) is not RegisterKey
@@ -58,14 +58,10 @@ def _record_values(manager, record, view, seen, digests, budget):
     key = tuple(('string', v) if type(v) is str else _key(v) for v in values[:len(schema.key_fields)])
     if key in seen or record.revision.key_digest in digests: raise BackendError('integrity')
     seen.add(key); digests.add(record.revision.key_digest)
-    budget[0] += len(values)
-    budget[1] += sum(len(v) for v in values if type(v) is str)
-    if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-        raise ValueError('Query input resource limit exceeded')
     return dict(zip((f.identity for f in schema.fields), values))
 
 
-def load_register(manager, columns, view, budget, *, source=None, parameters=None, condition=None):
+def load_register(manager, columns, view, *, source=None, parameters=None, condition=None):
     manager._check_view(view)
     rows, seen, digests, cursors = [], set(), set(), set()
     if source is not None and source.section is not None:
@@ -73,7 +69,7 @@ def load_register(manager, columns, view, budget, *, source=None, parameters=Non
         from yadinassi.db.registers.periodic_information_registers import moment
         boundary=moment(parameters[source.period_boundary.name.casefold()])
         # Validate and charge the entire historical source before deriving the
-        # slice, so projection and edge reduction do not bypass query budgets.
+        # slice so projection and edge reduction do not hide invalid rows.
         records=[];continuation=None
         if condition is not None: condition.require_current(manager)
         while True:
@@ -81,7 +77,7 @@ def load_register(manager, columns, view, budget, *, source=None, parameters=Non
             if type(page) is not RegisterPage or type(page.rows) is not tuple or len(page.rows)>1000:
                 raise BackendError('integrity')
             for record in page.rows:
-                values=_record_values(manager,record,view,seen,digests,budget)
+                values=_record_values(manager,record,view,seen,digests)
                 if condition is None or condition.matches(values): records.append(record)
             if page.continuation is None: break
             if not page.rows or type(page.continuation) is not str or len(page.continuation)!=32 or page.continuation in cursors: raise BackendError('integrity')
@@ -102,7 +98,7 @@ def load_register(manager, columns, view, budget, *, source=None, parameters=Non
                     or len(page.continuation) != 32 or page.continuation in cursors))):
             raise BackendError('integrity')
         for record in page.rows:
-            values = _record_values(manager, record, view, seen, digests, budget)
+            values = _record_values(manager, record, view, seen, digests)
             rows.append(tuple(values[column.field] for column in columns))
         if page.continuation is None: return rows
         if not page.rows: raise BackendError('integrity')
@@ -111,11 +107,11 @@ def load_register(manager, columns, view, budget, *, source=None, parameters=Non
 
 
 
-def try_ordered_register(plan, view, budget, projection, condition):
+def try_ordered_register(plan, view, projection, condition):
     """Materialize a bounded native ORDER/TOP page from the exact register port."""
     from yadinassi.db.catalog.catalog_backend import CatalogOrder
     from yadinassi.db.registers.information_registers import BSLInformationRegisterManager
-    from .queries import BSLQueryResult, _MAX_CELLS, _MAX_RESULT_TEXT
+    from .queries import BSLQueryResult
     columns, project = projection
     manager = plan.managers[0]
     provider = getattr(view,'ordered_register_records',None)
@@ -147,19 +143,15 @@ def try_ordered_register(plan, view, budget, projection, condition):
     if (type(page) is not RegisterPage or type(page.rows) is not tuple
             or len(page.rows)>plan.query.limit or page.continuation is not None):
         raise BackendError('integrity')
-    if budget is None: budget = [0,0]
-    rows, seen, digests, text = [], set(), set(), 0
+    rows, seen, digests = [], set(), set()
     for record in page.rows:
-        values = _record_values(manager,record,view,seen,digests,budget)
+        values = _record_values(manager,record,view,seen,digests)
         row = project(values[column.field] for column in columns)
-        text += sum(len(value) for value in row if type(value) is str)
         rows.append(row)
-        if len(rows)*len(plan.columns)>_MAX_CELLS or text>_MAX_RESULT_TEXT:
-            raise ValueError('Query result resource limit exceeded')
     return BSLQueryResult(plan.columns,tuple(rows))
 
 
-def try_count_register(plan,view,budget):
+def try_count_register(plan,view):
     """Only COUNT(*) of a flat independent register on the SQLite query lease."""
     q=plan.query
     if (type(q) is not syntax.Select or q.family!='information_register'
@@ -193,14 +185,6 @@ def try_count_register(plan,view,budget):
     from yadinassi.db.sqlite.sqlite_register_count import count_register
     result=count_register(view._register_reader(),manager._schema)
     if result is None:return None
-    count,text=result
     from decimal import Decimal
-    from .queries import BSLQueryResult, _MAX_CELLS, _MAX_RESULT_TEXT
-    # The residual charges every logical field, even under COUNT(*).
-    budget[0]+=len(manager._schema.fields)*count
-    budget[1]+=text
-    if count and (budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT):
-        raise ValueError('Query input resource limit exceeded')
-    if _MAX_CELLS<1:
-        raise ValueError('Query result resource limit exceeded')
-    return BSLQueryResult(plan.columns,((Decimal(count),),))
+    from .queries import BSLQueryResult
+    return BSLQueryResult(plan.columns,((Decimal(result),),))

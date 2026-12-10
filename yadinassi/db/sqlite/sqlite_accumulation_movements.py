@@ -21,7 +21,7 @@ from yadinassi.db.document.document_backend import DocumentKey
 from . import sqlite_movement_layout as movement
 from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns
 
-MAX_BYTES = 16 * 1024 * 1024
+MAX_SCHEMA_INVENTORY_BYTES = 16 * 1024 * 1024
 MAX_ROW_BYTES = 1024 * 1024
 MAX_SCHEMA_BYTES = 65536
 _PERIOD_FIELD = FieldSchema(UUID(int=1), 'Period', 'datetime', ('DateTime',))
@@ -123,7 +123,7 @@ def _initialize_headers(self, connection, database_id, generation, schemas, *, a
             or len({s.name.casefold() for s in schemas}) != len(schemas)):
         raise BackendError('invalid_input')
     definitions = tuple(_json(item) for item in data)
-    if sum(len(item.encode('utf-8')) for item in definitions) > MAX_BYTES:
+    if sum(len(item.encode('utf-8')) for item in definitions) > MAX_SCHEMA_INVENTORY_BYTES:
         raise BackendError('unsupported')
     self.connection = connection
     self.database_id = database_id
@@ -197,7 +197,6 @@ class AccumulationMovementPort:
 
     def _encoded(self, schema, rows):
         result = []
-        size = 0
         for row in rows:
             flat = [_storage()._encode(movement.canonical_number(value, field), field, self.database_id,
                                        enum_domain=self._enum_domain)
@@ -205,8 +204,7 @@ class AccumulationMovementPort:
             period = _storage()._encode(row.period, _PERIOD_FIELD, self.database_id)[1]
             raw = _json(_grouped(schema, flat))
             row_size = len(raw.encode('utf-8')) + len(period) + len(row.direction.value) + 64
-            size += row_size
-            if row_size > MAX_ROW_BYTES or size > MAX_BYTES:
+            if row_size > MAX_ROW_BYTES:
                 raise BackendError('unsupported')
             physical = encode_typed_columns(flat, schema, enum_domain=self._enum_domain)
             result.append([row.line_number, period, row.active, row.direction.value, raw, physical])
@@ -245,10 +243,8 @@ class AccumulationMovementPort:
             raise BackendError('integrity')
         table, columns = movement.references('accumulation', schema)
         where = ' WHERE register_id=? AND document_id=? AND record_id=?'
-        count = movement.scoped_budget(self.connection, table, (*columns, 'period', 'direction'), where, key,
-                                       max_bytes=MAX_BYTES, max_row_bytes=MAX_ROW_BYTES)
-        if not revision and count:
-            raise BackendError('integrity')
+        movement.check_row_bytes(self.connection, table, (*columns, 'period', 'direction'),
+                                 where, key, max_row_bytes=MAX_ROW_BYTES)
         from contextlib import closing
         projection = ','.join(('line_number','period','active','direction','payload_bytes',*columns))
         with closing(self.connection.execute('SELECT ' + projection + ' FROM ' + table + where
@@ -289,13 +285,8 @@ class AccumulationMovementPort:
         self._require(register_id, DocumentKey(self.database_id, schema.recorder_documents[0], UUID(int=1)), _query_view=_query_view)
         args = (str(register_id),)
         table, columns = movement.references('accumulation', schema)
-        cost = movement.payload_cost((*columns, 'period', 'direction'))
-        if self.connection.execute(
-            'SELECT 1 FROM ' + table + ' WHERE register_id=? '
-            'GROUP BY document_id,record_id HAVING '
-            f'SUM({cost})>? OR MAX({cost})>? LIMIT 1',
-            (*args, MAX_BYTES, MAX_ROW_BYTES)).fetchone():
-            raise BackendError('unsupported')
+        movement.check_row_bytes(self.connection, table, (*columns, 'period', 'direction'),
+                                 ' WHERE register_id=?', args, max_row_bytes=MAX_ROW_BYTES)
         for relation in ('accumulation_register_document', 'accumulation_partition', table):
             if self.connection.execute('PRAGMA foreign_key_check(' + relation + ')').fetchone():
                 raise BackendError('integrity')
@@ -313,7 +304,7 @@ class AccumulationMovementPort:
                     result.append((key,self._decoded_partition(schema,key,revision,raw_rows)))
         return tuple(result)
 
-    def _prepare_replacement(self, request):
+    def _replacement_schema(self, request):
         if type(request) is not AccumulationReplacement:
             raise BackendError('invalid_input')
         schema = self._require(request.register_id, request.recorder)
@@ -321,21 +312,15 @@ class AccumulationMovementPort:
         if self.active_only and any(row.active is not True for row in request.rows):
             raise BackendError('unsupported')
         self._references(request.rows, writing=True)
-        rows = self._encoded(schema, request.rows)
-        intent = ['accumulation_replace_v1', str(self.database_id), self.generation,
-                  self.definitions[schema.identity], str(request.recorder.document_id),
-                  str(request.recorder.record_id), request.expected_snapshot, _canonical_rows(rows)]
-        size = len(_json(intent).encode('utf-8'))
-        if size > MAX_BYTES:
-            raise BackendError('unsupported')
-        return schema, rows, size
+        return schema
 
-    def describe(self, request):
-        _, _, size = self._prepare_replacement(request)
-        return size, mutation_identity(request)
+    def replacement_identity(self, request):
+        self._replacement_schema(request)
+        return mutation_identity(request)
 
     def replace(self, request):
-        schema, rows, _ = self._prepare_replacement(request)
+        schema = self._replacement_schema(request)
+        rows = self._encoded(schema, request.rows)
         current = self.read(request.register_id, request.recorder)
         if current.snapshot != request.expected_snapshot:
             raise BackendError('conflict')

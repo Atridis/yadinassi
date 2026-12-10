@@ -38,7 +38,7 @@ class SingleDigitCoefficientTests(unittest.TestCase):
             self.assertEqual(divide(Decimal('-0'),Decimal(1)).as_tuple(),Decimal(0).as_tuple())
             self.assertFalse(any(ctx.flags.values()))
             for a,b in ((Decimal('1e5000'),Decimal(1)),(Decimal(1),Decimal('1e-5000'))):
-                with self.assertRaisesRegex(ValueError,'предел ресурсов'):divide(a,b)
+                self.assertEqual(Fraction(divide(a,b)), fraction_oracle(a,b))
             with self.assertRaisesRegex(ValueError,'Деление на ноль'):divide(Decimal(1),Decimal('-0'))
 
     def test_decimal_subclasses_keep_validated_decimal_coefficient_extraction(self):

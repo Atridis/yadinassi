@@ -66,15 +66,10 @@ parameters use the existing once-per-package snapshots. Derived results are
 materialized once for that source occurrence; they are not re-executed per
 outer row. No user SQL or physical table names reach SQLite.
 
-Parsing shares the limit of 16 nested subqueries and depth 8 between derived
-and membership sources. Each SELECT retains at most eight sources and 128
-output columns; existing text/token/package/UNION bounds still apply.
-Input and materialized derived cells/text count toward the shared resource
-budget, including columns not projected by the outer query. Row limits do not
-silently truncate source aggregates. JOIN candidate work shares a cumulative
-1,000,000-pair cap across nested plans, UNION arms and package statements;
-intermediate join rows remain limited to 10,000. Equality joins use an index
-and still evaluate residual ON predicates.
+Derived and membership sources share a depth limit of eight nested SELECTs,
+not a quota on the total number of subqueries. There is no fixed SELECT source
+or projection count. Equality joins use an index and still evaluate residual
+ON predicates.
 
 Failure returns no partial result, does not publish temporary tables, and
 closes the owned snapshot. These bounds and casefold string comparisons are

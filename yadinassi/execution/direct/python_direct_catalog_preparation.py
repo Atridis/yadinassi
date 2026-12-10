@@ -80,10 +80,7 @@ class CatalogPreparationBoundary(BoundaryContext):
         if self._transaction_scope is not None:self._transaction_scope.check()
 
     def preparation_step(self):
-        # Per invocation only: prepared validators cache code, never counters.
         self._check()
-        self.vm.remaining-=1
-        if self.vm.remaining<0:raise ValueError('catalog preparation: step budget')
 
     def preparation_value(self,value):
         self._check()
@@ -92,16 +89,10 @@ class CatalogPreparationBoundary(BoundaryContext):
         if type(value) is Decimal and (not value.is_finite()
                 or value.__sizeof__()>256 or abs(value.adjusted())>64):
             raise ValueError('catalog preparation: numeric budget')
-        if type(value) is str:
-            # Per-result guard precedes encoding, then cumulative UTF-8 cost.
-            if len(value)>65536:raise ValueError('catalog preparation: text budget')
-            self.vm.text_budget-=len(value.encode('utf-8'))
-            if self.vm.text_budget<0:raise ValueError('catalog preparation: text budget')
         return value
 
     def checkpoint(self):
-        super().checkpoint()
-        self.preparation_step()
+        self._check()
 
     def _adopt(self,value):
         if self._transaction_scope is not None:self._check()

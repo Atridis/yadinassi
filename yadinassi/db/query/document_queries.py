@@ -47,9 +47,9 @@ def document_field(manager, field, source_alias, section=None):
     return _Column('', item.identity, item.kind, item.qualifiers, item, reference_identity=identity)
 
 
-def _card_values(manager, card, view, seen, budget):
+def _card_values(manager, card, view, seen):
     """Validate the whole logical card, not only projected fields."""
-    from .queries import _section_value, _MAX_CELLS, _MAX_RESULT_TEXT
+    from .queries import _section_value
     schema = manager._schema
     if (type(card) is not DocumentCard or type(card.key) is not DocumentKey
             or any(type(v) is not UUID for v in (card.key.database_id, card.key.document_id, card.key.record_id))
@@ -76,13 +76,6 @@ def _card_values(manager, card, view, seen, budget):
               'date': _date_from_datetime(card.date), 'deletion_mark': card.deletion_mark, 'posted': getattr(card, 'posted', False)}
     values.update((f.identity, _section_value(manager, f, v)) for f, v in zip(schema.fields, card.values))
     sections = {}
-    # Cost accounts for unprojected values too, before buffers can accumulate.
-    def charge(cells):
-        budget[0] += len(cells)
-        budget[1] += sum(len(v) for v in cells if type(v) is str)
-        if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-            raise ValueError('Query input resource limit exceeded')
-    charge(tuple(values.values()))
     definitions = {s.identity: s for s in schema.tabular_sections}
     for item in card.tabular_sections:
         if (type(item) is not TabularSectionRows or type(item.section_id) is not UUID
@@ -97,22 +90,17 @@ def _card_values(manager, card, view, seen, budget):
             row_ids.add(row.identity)
             cells = {f.identity: _section_value(manager, f, v) for f, v in zip(section.fields, row.values)}
             cells.update(ref=values['ref'], line_number=Decimal(number))
-            charge(tuple(cells.values()))
             rows.append(cells)
         sections[item.section_id] = rows
     return values, sections
 
 
-def _load_sqlite_values(manager, section, columns, view, budget, predicate=()):
+def _load_sqlite_values(manager, section, columns, view, predicate=()):
     """Use the owned SQLite port only; arbitrary backends keep full-card checks."""
-    from .queries import _section_value, _MAX_CELLS, _MAX_RESULT_TEXT
+    from .queries import _section_value
     from yadinassi.db.document.document_backend import DocumentValuePage, DocumentValueRow
     schema = manager._schema
-    count, cells, text = view._validate_query_source(schema)
-    budget[0] += cells
-    budget[1] += text
-    if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-        raise ValueError('Query input resource limit exceeded')
+    count = view._validate_query_source(schema)
     continuation = None
     rows, cursors, seen = [], set(), set()
     while True:
@@ -179,10 +167,10 @@ def _owned_projection_view(view):
     return type(view) is DocumentView and view._view._operation_id is None
 
 
-def load_documents(manager, section, columns, view, budget, *, predicate=()):
+def load_documents(manager, section, columns, view, *, predicate=()):
     manager._check_view(view)
     if _owned_projection_view(view):
-        return _load_sqlite_values(manager, section, columns, view, budget, predicate)
+        return _load_sqlite_values(manager, section, columns, view, predicate)
     rows, seen, cursors = [], set(), set()
     continuation = None
     while True:
@@ -193,7 +181,7 @@ def load_documents(manager, section, columns, view, budget, *, predicate=()):
                     or len(page.continuation) != 32 or page.continuation in cursors))):
             raise BackendError('integrity')
         for card in page.rows:
-            values, sections = _card_values(manager, card, view, seen, budget)
+            values, sections = _card_values(manager, card, view, seen)
             selected = (values,) if section is None else sections[section.identity]
             for values in selected:
                 rows.append(tuple(values[column.field] for column in columns))

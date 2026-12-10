@@ -7,8 +7,8 @@ from yadinassi.db.document.document_backend import DocumentKey, DocumentValuePag
 from .query_ordered_predicates import bind_scalar_predicate
 
 
-def try_ordered_parts(plan, view, budget, projection, condition):
-    from .queries import BSLQueryResult, _MAX_CELLS, _MAX_RESULT_TEXT, _section_row, _section_value
+def try_ordered_parts(plan, view, projection, condition):
+    from .queries import BSLQueryResult, _section_row, _section_value
     columns, project = projection
     document = plan.query.family == 'document'
     select = getattr(view,'ordered_document_part' if document else 'ordered_catalog_part',None)
@@ -40,12 +40,10 @@ def try_ordered_parts(plan, view, budget, projection, condition):
             or type(page.rows) is not tuple or len(page.rows)>plan.query.limit or page.continuation is not None):
         raise BackendError('integrity')
     indexes = {field:i for i,field in enumerate(fields)}
-    rows,seen,result_text,input_text = [],set(),0,0
-    input_width = len(fields) if document else len(part.fields)
+    rows,seen = [],set()
     for record in page.rows:
         if not document:
             row = _section_row(manager,part,record,columns,view,seen)
-            input_text += sum(len(value) for value in record.row.values if type(value) is str)
         else:
             if type(record) is not DocumentValueRow or type(record.key) is not DocumentKey:
                 raise BackendError('integrity')
@@ -70,15 +68,6 @@ def try_ordered_parts(plan, view, budget, projection, condition):
                 else: value = _section_value(manager,column.custom,value)
                 decoded.append(value)
             row = tuple(decoded)
-            input_text += sum(len(value) for value in record.values if type(value) is str)
         row = project(row)
         rows.append(row)
-        result_text += sum(len(value) for value in row if type(value) is str)
-        if len(rows)*len(plan.columns)>_MAX_CELLS or result_text>_MAX_RESULT_TEXT:
-            raise ValueError('Query result resource limit exceeded')
-    if budget is not None:
-        budget[0] += len(rows)*input_width
-        budget[1] += input_text
-        if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
-            raise ValueError('Query input resource limit exceeded')
     return BSLQueryResult(plan.columns,tuple(rows))

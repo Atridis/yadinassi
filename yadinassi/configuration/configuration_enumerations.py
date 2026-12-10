@@ -27,7 +27,7 @@ class EnumDefinition:
 def read_enumerations(files, names, used, issues):
     from .configuration_xml import (MD, V8, XR, _envelope_issues,
                                     _fail, _name, _object, _props, _text, _uuid)
-    if len(names) > 128 or len({n.casefold() for n in names}) != len(names):
+    if len({n.casefold() for n in names}) != len(names):
         _fail('enumeration inventory')
 
     def description(props):
@@ -107,7 +107,7 @@ def read_enumerations(files, names, used, issues):
                 _fail('unsupported enumeration property')
             if tag!='{'+MD+'}Synonym' and len(node): _fail('enumeration scalar property')
 
-    result=[];total=0
+    result=[]
     for name in names:
         path='Enums/'+name+'.xml'
         if path not in files: _fail('missing enumeration XML')
@@ -130,10 +130,8 @@ def read_enumerations(files, names, used, issues):
                 validate_object(item, name+'.'+value_name, children=False)
                 synonyms,comment=description(p)
                 values.append(EnumValueDefinition(value_id,value_name,synonyms,comment))
-        if len(values)>512 or len({v.name.casefold() for v in values}) != len(values):
+        if len({v.name.casefold() for v in values}) != len(values):
             _fail('enumeration value inventory')
-        total+=len(values)
-        if total>4096: _fail('enumeration total value inventory')
         synonyms,comment=description(props)
         result.append(EnumDefinition(identity,name,tuple(values),synonyms,comment))
     return tuple(result)

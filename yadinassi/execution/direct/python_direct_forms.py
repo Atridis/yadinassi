@@ -4,7 +4,6 @@ from functools import partial
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
 from yadinassi.execution import safe_mode
 from yadinassi.db import source_transactions, database_transactions
-from yadinassi.forms import form_runtime
 from yadinassi.execution.codegen.direct_boundaries import BoundaryContext, BoundaryViolation
 from .python_direct import _snapshot
 from .python_direct_handlers import prepare_handlers
@@ -79,9 +78,6 @@ class FormBoundary(ConfigurationBoundary):
 
     def checkpoint(self):
         self._check()
-        self.session._steps += 1
-        if self.session._steps > form_runtime.MAX_STEPS:
-            raise form_runtime.FormLimitError('Форма: превышен предел исполнения события')
 
     def external_get(self, name):
         self._check()

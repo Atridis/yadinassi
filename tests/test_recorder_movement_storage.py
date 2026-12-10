@@ -44,7 +44,7 @@ class RecorderStorageTests(unittest.TestCase):
         other=DocumentKey(self.db,self.doc,uuid4())
         self.c.execute('INSERT INTO document_record VALUES(?,?)',(str(self.doc),str(other.record_id)))
         left,right=self.request(),self.request(other)
-        self.assertNotEqual(self.port.describe(left)[1],self.port.describe(right)[1])
+        self.assertNotEqual(self.port.replacement_identity(left),self.port.replacement_identity(right))
         self.port.replace(left);self.port.replace(right)
         self.assertEqual(len(self.port.read(self.reg,other).rows),1)
     def test_missing_recorder_fk_rolls_back_child_journal(self):

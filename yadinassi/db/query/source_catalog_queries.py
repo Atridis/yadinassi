@@ -3,7 +3,7 @@ from dataclasses import fields, is_dataclass, replace
 from decimal import Decimal
 from . import query_parser as syntax
 from .queries import _Column
-from .query_packages import _Table, _check_tables, MAX_CELLS, MAX_TEXT
+from .query_packages import _Table
 from .source_constant_queries import _local_nodes, _private_name
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
 from yadinassi.db.document.source_document_store import SourceDocumentStore
@@ -122,7 +122,7 @@ def read(query, caller, statements, *, batch=False):
     try:
         if owned:store.begin_transaction()
         store._open()
-        record_cache={};section_cache={};cells=0;text=0
+        record_cache={};section_cache={}
         for parameter,(family,definition,section) in catalogs.items():
             rows=[];cache_key=(family,definition.name.casefold())
             if cache_key not in record_cache:
@@ -143,15 +143,11 @@ def read(query, caller, statements, *, batch=False):
                     for field in selected_fields:
                         row.append(entry[field.name.casefold()])
                         if field.name in aliases:row.append(entry[field.name.casefold()])
-                    cells+=len(row);text+=sum(len(v) for v in row if type(v) is str)
-                    if cells>MAX_CELLS or text>MAX_TEXT:
-                        raise ValueError('source query snapshot resource limit')
                     rows.append(tuple(row))
             tables[parameter]=_Table(tables[parameter].columns,tuple(rows))
         if constant_parameter is not None:
             values=store.get_many(tuple(d.name for d in constant_definitions))
             tables[constant_parameter]=_Table(tables[constant_parameter].columns,(tuple(values[d.name.casefold()] for d in constant_definitions),))
-        _check_tables(tables)
         query._source_owner._store(caller)
         if owned:store.rollback_transaction()
     except BaseException:

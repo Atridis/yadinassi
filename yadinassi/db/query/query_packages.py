@@ -14,30 +14,12 @@ from threading import Lock
 
 from yadinassi.types.values import BSLArray, BSLObject, HostFunction
 
-MAX_TABLES = 16
-MAX_CELLS = 100000
-MAX_TEXT = 8000000
 
 
 @dataclass(frozen=True, slots=True)
 class _Table:
     columns: tuple
     rows: tuple
-
-
-def _cost(columns, rows):
-    return len(columns) * len(rows), sum(len(v) for row in rows for v in row if type(v) is str)
-
-
-def _check_tables(tables):
-    if len(tables) > MAX_TABLES:
-        raise ValueError('Temporary table count limit exceeded')
-    cells = text = 0
-    for table in tables.values():
-        c, t = _cost(table.columns, table.rows)
-        cells += c; text += t
-        if cells > MAX_CELLS or text > MAX_TEXT:
-            raise ValueError('Temporary table resource limit exceeded')
 
 
 TEMP_TABLE_MANAGER_NAMES = ('temptablesmanager', 'менеджервременныхтаблиц')
@@ -259,9 +241,6 @@ def execute_package(statements, catalogs, parameters, manager=None, documents=No
                 if shared_snapshot: pin_query_snapshot(view)
             validate_view(bindings, view)
         result = BSLArray()
-        budget = [0, 0]
-        condition_budget = [0, 0]
-        result_cells = result_text = 0
         for statement in statements:
             if type(statement) is syntax.Destroy:
                 key = statement.name.casefold()
@@ -273,24 +252,19 @@ def execute_package(statements, catalogs, parameters, manager=None, documents=No
                     raise ValueError('Temporary table already exists')
                 plan_type = _UnionPlan if type(statement) is syntax.Union else _Plan
                 plan = plan_type(statement, catalogs, parameters, tables, external, documents=documents,
-                                 information_registers=information_registers, enum_scope=_enum_scope, condition_budget=condition_budget)
+                                 information_registers=information_registers, enum_scope=_enum_scope)
                 source_manager = next((m for m in plan.all_managers if m is not None), None)
                 if _source_scope is not None and source_manager is not None:
                     raise ValueError('Source package cannot acquire legacy manager view')
                 if view is None and source_manager is not None:
                     view = (_open_query_read(catalogs._context.backend) if composite else _transaction_query_view(source_manager))
                     if shared_snapshot: pin_query_snapshot(view)
-                output = plan.execute(view=view, budget=budget)
+                output = plan.execute(view=view)
                 if statement.into is not None:
                     tables[statement.into.casefold()] = _Table(output._columns, output._rows)
-                    _check_tables(tables)
                     # Explicit host statement result; not native parity evidence.
                     output = BSLQueryResult((_Column('Count', None, 'number', (38, 0, 'Any'), explicit_alias=True),),
                                             ((Decimal(len(output._rows)),),))
-            cells, text = _cost(output._columns, output._rows)
-            result_cells += cells; result_text += text
-            if result_cells > MAX_CELLS or result_text > MAX_TEXT:
-                raise ValueError('Query package result resource limit exceeded')
             if _enum_scope is not None:
                 from .query_enum_tables import detach_columns
                 output = BSLQueryResult(detach_columns(output._columns), output._rows)

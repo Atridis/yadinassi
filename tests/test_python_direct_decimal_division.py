@@ -73,9 +73,10 @@ class DirectDecimalDivisionTests(unittest.TestCase):
         with self.assertRaises(BSLRuntimeError):
             vm.execute_prepared(plan)
 
-    def test_resource_error_catchable_and_assignment_atomic(self):
+    def test_wide_division_and_real_error_remain_atomic(self):
         vm=self.vm();vm.variables['a']=Decimal('1e5000')
-        vm.execute('Saved=17;Try Saved=A/1;Except Caught=True;EndTry;')
+        self.assertEqual(vm.execute('A/1'),Decimal('1e5000'))
+        vm.execute('Saved=17;Try Saved=A/0;Except Caught=True;EndTry;')
         self.assertIs(vm.variables['caught'],True);self.assertEqual(vm.variables['saved'],Decimal(17))
         for invalid in ('NaN','Infinity','-Infinity'):
             vm.variables['a']=Decimal(invalid)

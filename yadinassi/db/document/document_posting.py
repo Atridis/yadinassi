@@ -16,20 +16,14 @@ from yadinassi.db.database_transactions import execution, current, begin, requir
 from yadinassi.db.sqlite.sqlite_document_posting_state import PostedIntent
 from yadinassi.db.transaction_backend import TransactionRequest
 
-MAX_STEPS = 100000
-
 class _PostingMode(Enum):
     NON_REALTIME = 'non_realtime'
     def __str__(self): raise ValueError('posting mode presentation is outside this profile')
 
 
-class PostingLimitError(BaseException):
-    """Uncatchable host budget, not a native language assertion."""
-
-
 class _PostingInterpreter(Interpreter):
     def __init__(self, document, parent, program):
-        self._document = document; self._steps = 0
+        self._document = document
         super().__init__(parent.output, native_target=parent.native_target,
                          database_context=parent.database_context,
                          family_owner=parent._family_owner)

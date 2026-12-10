@@ -87,7 +87,7 @@ def _mutation_identity(view, request, posting_source):
     if kind in ('recorder_replace','accumulation_replace'):
         if expected is not None:raise BackendError('invalid_input')
         port=_recorder_port(view) if kind=='recorder_replace' else _accumulation_port(view)
-        return port.describe(draft)[1]
+        return port.replacement_identity(draft)
     if kind.startswith('catalog_'):
         draft, _, schema = view._draft(draft)
         view._draft_sections(draft,schema)

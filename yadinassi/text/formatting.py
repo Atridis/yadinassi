@@ -9,7 +9,6 @@ from yadinassi.temporal.dates import BSLDate, _parts as date_parts
 from yadinassi.temporal.date_formatting import date_tokens as _date_tokens, local_date_tokens, render_date_tokens
 from yadinassi.types.values import NULL, to_string
 
-_MAX_DIGITS = 4096
 _MAX_FRACTION = 324
 _ALIASES = {"NFD": "NFD", "ЧДЦ": "NFD", "NDS": "NDS", "ЧРД": "NDS",
             "NG": "NG", "ЧГ": "NG", "NGS": "NGS", "ЧРГ": "NGS",
@@ -211,14 +210,17 @@ def _grouping(value):
     return widths
 
 
-def _decimal_parts(value, places):
+def _check_decimal(value):
     if not value.is_finite():
         _unsupported()
-    sign, digits, exponent = value.as_tuple()
-    # Bound before expanding exponents; these are local allocation budgets.
-    if (len(digits) > _MAX_DIGITS or exponent < -_MAX_FRACTION
-            or len(digits) + max(exponent, 0) > _MAX_DIGITS):
+    parts = value.as_tuple()
+    if parts.exponent < -_MAX_FRACTION:
         raise ValueError("Формат: превышен предел десятичных разрядов Yadinassi")
+    return parts
+
+
+def _decimal_parts(value, places):
+    sign, digits, exponent = _check_decimal(value)
     text = "".join(chr(48 + digit) for digit in digits)
     point = len(text) + exponent
     if point <= 0:
@@ -260,7 +262,7 @@ def format_value(value, specification=""):
     if type(specification) is Decimal:
         # The numeric second-argument witness is a no-directive format. The
         # broader finite-Number behavior is an explicit local scalar policy.
-        _decimal_parts(specification, None)
+        _check_decimal(specification)
         parameters = {}
     elif type(specification) is str:
         parameters = _parameters(specification)
@@ -283,9 +285,10 @@ def format_value(value, specification=""):
         # !todo: native width with no integer slots is unmeasured.
         _unsupported()
     # Validate the source before adjusting its exponent without Decimal context.
-    _decimal_parts(value, None)
+    sign, digits, exponent = _check_decimal(value)
     shift = int(parameters.get("NS", "0"))
-    sign, digits, exponent = value.as_tuple()
+    if width > 0 and not value.is_zero() and value.adjusted() - shift + 1 > width - places:
+        _unsupported()
     scaled = Decimal((sign, digits, exponent - shift))
     negative, integer, fraction = _decimal_parts(scaled, places)
     if width > 0 and len(integer) > width - places:

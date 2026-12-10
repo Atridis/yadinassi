@@ -71,14 +71,9 @@ class DirectFormTests(unittest.TestCase):
         self.assertFalse(session._busy)
         self.assertEqual(session.interpreter.execution_context,'client')
 
-    def test_loop_budget_and_closed_interpreter_reject(self):
-        from yadinassi.forms.form_runtime import FormSession, FormLimitError
+    def test_closed_interpreter_rejects_form_handler(self):
+        from yadinassi.forms.form_runtime import FormSession
         from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
-        source='&AtServer\nProcedure Created(Cancel, StandardProcessing) While True Do EndDo; EndProcedure'
-        session=FormSession(source,bindings={'OnCreateAtServer':'Created'})
-        with patch('yadinassi.forms.form_runtime.MAX_STEPS',5):
-            with self.assertRaises(FormLimitError):session.open()
-        self.assertFalse(session._busy)
         session=FormSession('&AtServer\nProcedure Created(Cancel, StandardProcessing) EndProcedure',bindings={'OnCreateAtServer':'Created'})
         session.interpreter.close()
         with self.assertRaises(BoundaryViolation):session.open()

@@ -79,7 +79,7 @@ def validate_setup(value, configuration, report=None):
         else:
             _keys(nav,'page pages total query previous next')
             if (any(type(nav[k]) is not int for k in ('page','pages','total'))
-                    or not 0 <= nav['total'] <= 8192 or nav['pages'] != max(1,(nav['total']+31)//32)
+                    or nav['total'] < 0 or nav['pages'] != max(1,(nav['total']+31)//32)
                     or not 1 <= nav['page'] <= nav['pages'] or not _text(nav['query'],128)
                     or len(choice['rows']) != min(32,max(0,nav['total']-(nav['page']-1)*32))
                     or (nav['previous'] is None) != (nav['page']==1)

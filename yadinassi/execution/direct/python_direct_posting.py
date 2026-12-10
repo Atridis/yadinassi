@@ -56,16 +56,8 @@ class PostingBoundary(BoundaryContext):
                 or self.document._posting_active is None):
             raise BoundaryViolation('document posting boundary is closed')
     def checkpoint(self):
-        # Generated loop headers replace visitor steps in this backend. Keep
-        # the writer-owned counter shared by all handlers of one activation.
-        from yadinassi.db.document import document_posting as posting
+        # Long local handlers must still observe writer/owner invalidation.
         self._check()
-        steps=self.vm._steps;limit=posting.MAX_STEPS
-        if type(steps) is not int or steps<0 or type(limit) is not int or limit<1:
-            raise BoundaryViolation('posting checkpoint budget changed')
-        self.vm._steps=steps+1
-        if self.vm._steps>limit:
-            raise posting.PostingLimitError('document handler execution budget')
     def _adopt(self,value,receiver=None):
         kind=id(type(value))
         if kind in _OWNED_IDS:

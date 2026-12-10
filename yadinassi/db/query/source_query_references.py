@@ -90,7 +90,7 @@ class SourcePackageScope:
         from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
         from yadinassi.db.document.source_document_store import SourceDocumentStore
         from yadinassi.db.document.source_document_section_store import SourceDocumentSectionStore
-        from .query_packages import _Table, _check_tables
+        from .query_packages import _Table
         from . import query_parser as syntax
         if type(self.ownerapp) is not weakref.ReferenceType:
             raise TypeError('Invalid source package owner')
@@ -107,7 +107,6 @@ class SourcePackageScope:
         tables = dict(self.tables)
         if len(tables)!=len(self.tables) or any(type(k) is not str or type(v) is not _Table for k,v in self.tables):
             raise TypeError('Invalid frozen source tables')
-        _check_tables(tables)
         for node in syntax.walk_nodes(statements):
             if type(node) in (syntax.Select, syntax.Source) and node.derived is None:
                 if node.section is not None or node.period_boundary is not None or not (node.external or node.temporary):
@@ -118,7 +117,7 @@ class SourcePackageScope:
         from . import query_parser as syntax
         from .query_sources import _snapshot
         frozen = self.require_context(statements, catalogs)
-        result, budget = {}, [0,0]
+        result = {}
         for node in syntax.walk_nodes(statements):
             if type(node) not in (syntax.Select, syntax.Source) or not node.external or node.derived is not None:
                 continue
@@ -132,7 +131,5 @@ class SourcePackageScope:
             else:
                 if key not in parameters:
                     raise ValueError('External query parameter is not set')
-                result[key] = _snapshot(parameters[key], budget, catalogs, documents)
-        from .query_packages import _check_tables
-        _check_tables(result)
+                result[key] = _snapshot(parameters[key], catalogs, documents)
         return result

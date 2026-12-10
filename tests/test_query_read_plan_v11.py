@@ -83,7 +83,7 @@ class MigratedDocumentReadTests(unittest.TestCase):
             tx.stage(TransactionRequest('document_create', doc)); tx.commit()
         view = self.backend.begin_query_read(); self.addCleanup(view.close)
         schema = view.document_schema(doc.key.document_id)
-        self.assertEqual(view._validate_query_source(schema)[0], 1)
+        self.assertEqual(view._validate_query_source(schema), 1)
         sql = []; view._connection.set_trace_callback(sql.append)
         with patch.object(view, '_card', side_effect=AssertionError('full-card materialization')):
             page = view.scan_document_values(schema.identity, DocumentScanRequest(), ('number',))

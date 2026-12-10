@@ -43,7 +43,6 @@ class BSLAccumulationRow(BSLRecorderRow):
         self._period = BSLDate(0)
         self._direction = AccumulationDirection.RECEIPT
         self._written = False
-        self._bytes += 64
 
     def get_member(self, name):
         self._check()
@@ -83,9 +82,7 @@ class BSLAccumulationSet(BSLRecorderSet):
     def add(self):
         self._mutable()
         row = BSLAccumulationRow(self)
-        self._budget(row._bytes)
         self._rows.append(row)
-        self._bytes += row._bytes
         return row
 
     def _bsl_value_add(self):

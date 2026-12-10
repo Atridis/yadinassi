@@ -51,7 +51,7 @@ def bind(plan):
             or q.virtual_condition is not None or plan.memberships or plan.hierarchies):
         return None
     # Catalog flat headers have a payload-independent row count; SQLite
-    # document counts can supply a separate whole-source budget witness.
+    # document counts can supply a separate whole-source integrity witness.
     if q.family not in ('catalog','document') or (q.family=='catalog' and q.section is not None):
         return None
     if any(not any(order is item for item in plan.projections) for order, _ in plan.orders):
@@ -86,8 +86,8 @@ def bind(plan):
                 and field.column.field == 'deletion_mark' and field.column.custom is None
                 and type(value) is bool):
             # The residual scanned all headers when its original predicate
-            # could not be sent to storage. Normalizing must keep that input
-            # budget, not charge only the rows surviving the normalized filter.
+            # could not be sent to storage. Its header witness must still cover
+            # the source, not only the rows surviving the normalized filter.
             full_input = (q.family == 'catalog' and predicate is not plan.predicate
                           and plan.storage_predicate(plan.predicate, 0) is None)
             return CountShape(True, value, distinct_ref, full_input)
@@ -125,21 +125,14 @@ def project(plan, count):
     return tuple(plan.value(replace(item), ()) for item in plan.projections)
 
 
-def try_document(plan, view, budget, shape):
+def try_document(plan, view, shape):
     from yadinassi.db.sqlite.sqlite_document_count import count
-    from .queries import BSLQueryResult, _MAX_CELLS, _MAX_RESULT_TEXT
+    from .queries import BSLQueryResult
 
     if not owned_sqlite_query_view(view, plan.catalogs._context): return None
     manager, section = plan.managers[0], plan.sections[0]
     manager._check_view(view)
     proof = count(view, manager._schema, section, deletion_mark=shape.deletion_mark)
     if proof is None: return None
-    _, selected, cells, text = proof
-    budget[0] += cells
-    budget[1] += text
-    if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:
-        raise ValueError('Query input resource limit exceeded')
-    row = project(plan, selected if shape.include else 0)
-    if len(row)>_MAX_CELLS or sum(len(value) for value in row if type(value) is str)>_MAX_RESULT_TEXT:
-        raise ValueError('Query result resource limit exceeded')
+    row = project(plan, proof if shape.include else 0)
     return BSLQueryResult(plan.columns, (row,))

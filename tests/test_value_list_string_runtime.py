@@ -354,7 +354,7 @@ class ValueListStringBoundaryTests(unittest.TestCase):
     def test_failed_value_render_is_not_cached_and_labels_can_recover(self):
         cycle = BSLArray()
         cycle.items.append(cycle)
-        for value in (cycle, BSLValueList(), D("1e1000000000")):
+        for value in (cycle, BSLValueList(), D("1." + "3" * 325)):
             owner = BSLValueList()
             owner.add("prefix")
             item = owner.add(value)

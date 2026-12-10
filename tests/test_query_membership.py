@@ -46,6 +46,20 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (Amount+0,0)'), (('1',),('2',),('3',)))
         self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (&A,30)', [('A', Decimal(10))]), (('1',),('3',)))
 
+    def test_literal_membership_beyond_old_list_and_query_token_caps(self):
+        members = ','.join(map(str, range(1000, 2300))) + ',20'
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN ('+members+')'),
+                         (('2',),))
+
+    def test_more_than_sixteen_independent_membership_subqueries(self):
+        base = 'SELECT Amount FROM Catalog.Products WHERE Amount=20'
+        terms = ' AND '.join(['Amount IN ('+base+')'] * 17)
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE '+terms), (('2',),))
+
+    def test_flat_where_does_not_have_a_comparison_quota(self):
+        terms = ' AND '.join(['Amount>=10'] * 130 + ['Amount=20'])
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE '+terms), (('2',),))
+
     def test_russian_membership_and_negation(self):
         self.assertEqual(self.rows('ВЫБРАТЬ Code ИЗ Справочник.Products ГДЕ НЕ Amount В (10,20)'), (('3',),))
         self.assertEqual(self.rows('ВЫБРАТЬ Code ИЗ Справочник.Products ГДЕ Amount НЕ МЕЖДУ 10 И 20'), (('3',),))
@@ -195,13 +209,6 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (10,20,30) ORDER BY Code'),
                          (('1',),('2',),('3',)))
 
-    def test_resource_budget_shared_across_subqueries(self):
-        import yadinassi.db.query.queries as queries
-        with patch.object(queries,'_MAX_CELLS',5):
-            with self.assertRaisesRegex(ValueError,'resource limit'):
-                self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount FROM Catalog.Products)')
-        self.assertEqual(len(self.rows('SELECT Code FROM Catalog.Products')),3)
-
     def test_bsl_array_parameter_end_to_end(self):
         self.vm.execute('A=New Array;A.Add(10);A.Add(30);Q=New Query("SELECT Code FROM Catalog.Products WHERE Amount IN &List ORDER BY Code");Q.SetParameter("List",A);S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;')
         self.assertEqual(self.output,['1','3'])
@@ -251,7 +258,6 @@ class MembershipTests(unittest.TestCase):
             'SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount INTO T FROM Catalog.Products)',
             'SELECT Code FROM Catalog.Products WHERE Amount NOT=10',
             'SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount FROM Catalog.Products; DESTROY T)',
-            'SELECT Code FROM Catalog.Products WHERE Amount IN ('+','.join(['1']*257)+')',
             'SELECT Code FROM Catalog.Products WHERE '+'NOT '*34+'Amount=1',
         ):
             with self.subTest(text=text),self.assertRaises(ValueError): syntax.parse_query(text)

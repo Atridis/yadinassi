@@ -20,6 +20,9 @@ from yadinassi.db.sqlite.sqlite_accumulation_movements import (
 
 class AccumulationStorageTests(unittest.TestCase):
     def setUp(self):
+        self.setup_storage()
+
+    def setup_storage(self, *attributes):
         self.c = sqlite3.connect(':memory:', isolation_level=None)
         self.addCleanup(self.c.close)
         self.c.execute('PRAGMA foreign_keys=ON')
@@ -29,7 +32,7 @@ class AccumulationStorageTests(unittest.TestCase):
         self.schema = AccumulationRegisterSchema(self.reg, 'Stock', (self.doc,),
             (FieldSchema(uuid4(), 'Item', 'string', (8,)),),
             (FieldSchema(uuid4(), 'Quantity', 'number', (10, 2, 'Any')),),
-            (FieldSchema(uuid4(), 'Verified', 'boolean'),))
+            (FieldSchema(uuid4(), 'Verified', 'boolean'), *attributes))
         from yadinassi.db.sqlite.sqlite_movement_layout import references
         self.table, self.columns = references('accumulation', self.schema)
         for ddl in (*ACCUMULATION_DDL,*accumulation_movement_ddls((self.schema,),None)):
@@ -121,7 +124,7 @@ class AccumulationStorageTests(unittest.TestCase):
         request = self.request()
         self.c.execute('ROLLBACK')
         for action in (lambda: self.port.read(self.reg, self.key),
-                       lambda: self.port.scan(self.reg), lambda: self.port.describe(request),
+                       lambda: self.port.scan(self.reg), lambda: self.port.replacement_identity(request),
                        lambda: self.port.replace(request)):
             with self.subTest(action=action), self.assertRaises(BackendError) as caught:
                 action()
@@ -249,13 +252,25 @@ class AccumulationStorageTests(unittest.TestCase):
         with self.assertRaises(BackendError):
             self.port.scan(self.reg)
 
-    def test_row_and_partition_payload_budgets_apply_before_writes(self):
+    def test_row_size_contract_applies_before_writes(self):
         request = self.request()
-        for constant in ('MAX_ROW_BYTES', 'MAX_BYTES'):
-            with self.subTest(constant=constant), patch('yadinassi.db.sqlite.sqlite_accumulation_movements.' + constant, 1):
-                with self.assertRaises(BackendError):
-                    self.port.replace(request)
+        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_ROW_BYTES', 1):
+            with self.assertRaises(BackendError):
+                self.port.replace(request)
         self.assertEqual(self.port.read(self.reg, self.key).revision, 0)
+
+    def test_large_partition_is_not_limited_by_total_payload_bytes(self):
+        self.setup_storage(FieldSchema(uuid4(), 'Memo', 'string', (4096,)))
+        # Each Cyrillic letter occupies six bytes in the canonical persisted
+        # payload-size witness but every row is small on its own.
+        memo = 'Ж' * 4096
+        rows = tuple(replace(self.row, line_number=i, attributes=(False, memo))
+                     for i in range(1, 701))
+        result = self.port.replace(self.request(rows=rows))
+        self.assertGreater(self.c.execute('SELECT SUM(payload_bytes) FROM ' + self.table).fetchone()[0], 16 * 1024 * 1024)
+        self.assertEqual(self.port.read(self.reg, self.key).rows, rows)
+        key, part = self.port.scan(self.reg)[0]
+        self.assertEqual((key, part.snapshot, part.rows), (self.key, result.snapshot, rows))
 
     def test_rejected_insert_rolls_back_replacement(self):
         original = self.port.replace(self.request())

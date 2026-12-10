@@ -79,9 +79,11 @@ class TypedVirtualGrammarTests(unittest.TestCase):
                 'Unit IN (&Units) OR Unit=&U','R.Unit IN (&Units)'):
             with self.subTest(condition=condition),self.assertRaises(ValueError):self.parse(condition)
 
-    def test_in_uses_existing_comparison_and_depth_budgets(self):
-        for condition in (' AND '.join(['Unit IN (&Units)']*129),'('*18+'Unit IN (&Units)'+')'*18):
-            with self.assertRaises(ValueError):self.parse(condition)
+    def test_many_flat_in_terms_are_distinct_from_nested_terms(self):
+        condition = self.parse(' AND '.join(['Unit IN (&Units)']*129)).virtual_condition
+        self.assertEqual(len(condition.terms), 129)
+        with self.assertRaisesRegex(ValueError,'nesting'):
+            self.parse('('*18+'Unit IN (&Units)'+')'*18)
 
 
 class TypedVirtualRuntimeTests(unittest.TestCase):
@@ -136,10 +138,9 @@ class TypedVirtualRuntimeTests(unittest.TestCase):
                 (array(self.vm.execute('Enums.Units.EmptyRef()')),0)):
             self.assertEqual(self.report('Unit IN (&V)',V=values),((Decimal(expected),),))
 
-    def test_duplicate_members_count_before_dedup(self):
-        self.assertEqual(self.report('Unit IN (&V)',V=array(*([self.u]*256))),((Decimal(5),),))
-        with patch.object(self.context.backend,'begin_query_read',side_effect=AssertionError('no query lease')):
-            with self.assertRaisesRegex(ValueError,'member limit'):self.report('Unit IN (&V)',V=array(*([self.u]*257)))
+    def test_virtual_membership_beyond_old_list_cap(self):
+        self.assertEqual(self.report('Unit IN (&V)',V=array(*([self.u]*299),self.u2)),
+                         ((Decimal(12),),))
 
     def test_list_snapshot_is_once_per_execute_and_shared_by_sources(self):
         from yadinassi.db.query import relational_queries
@@ -194,20 +195,19 @@ class TypedVirtualRuntimeTests(unittest.TestCase):
         for value in (ForeignIterable(),(self.u,),array(array(self.u)),array(self.vm.execute('Enums.Units'))):
             with self.assertRaises((TypeError,ValueError)):self.report('Unit IN (&V)',V=value)
 
-    def test_all_terms_bound_and_limits_remain_closed(self):
+    def test_all_terms_are_bound_even_with_empty_membership(self):
         with patch('yadinassi.db.query.accumulation_queries.load',side_effect=AssertionError('no source scan')):
             with self.assertRaises(ValueError):self.report('Unit IN (&Empty) AND Missing=&U',Empty=array())
             self.assertIsNone(self.context.backend._active)
-        with patch.object(self.context.backend,'begin_query_read',side_effect=AssertionError('no query lease')):
-            with self.assertRaises(ValueError):self.report(' AND '.join(['Unit=&U']*17))
 
-    def test_query_scalar_bounds_not_storage_qualifier_adjustment(self):
-        for value in ('x'*4097,Decimal('NaN'),Decimal('1e99')):
+    def test_many_flat_typed_virtual_conditions(self):
+        self.assertEqual(self.report(' AND '.join(['Unit=&U']*129)), ((Decimal(5),),))
+
+    def test_query_parameters_keep_exact_values_and_numeric_bounds(self):
+        self.assertEqual(self.report('Grade IN (&V)',V=array('A'+'x'*4096)),
+                         ((Decimal(0),),))
+        for value in (Decimal('NaN'),Decimal('1e99')):
             with self.assertRaises(ValueError):self.report('Grade IN (&V)',V=array(value))
-
-    def test_unselected_rows_and_fields_charge_before_filter(self):
-        with patch('yadinassi.db.query.queries._MAX_CELLS',20):
-            with self.assertRaisesRegex(ValueError,'input resource limit'):self.report('Unit=&U')
 
     def test_unselected_raw_edit_is_detected_after_warm_read(self):
         self.report('Unit=&U');key=self.vm.execute('Second')._key
@@ -232,21 +232,6 @@ class TypedVirtualRuntimeTests(unittest.TestCase):
                 q.set_parameter('At',self.at);q.set_parameter('V',array(vm.execute('Catalogs.Products.EmptyRef()')))
                 with patch.object(context.backend,'begin_query_read',side_effect=AssertionError('no query lease')):
                     with self.assertRaises(ValueError):q.execute()
-
-    def test_reused_array_charges_each_term_before_dedup(self):
-        values=array('lot','lot')
-        with patch('yadinassi.db.query.queries._MAX_RESULT_TEXT',10):
-            with self.assertRaisesRegex(ValueError,'binding resource limit'):
-                self.report('Batch IN (&V) AND Batch IN (&V)',V=values)
-        with patch('yadinassi.db.query.queries._MAX_CELLS',3):
-            with self.assertRaisesRegex(ValueError,'binding resource limit'):
-                self.report('Batch IN (&V) AND Batch IN (&V)',V=values)
-
-    def test_binding_budget_is_shared_across_joined_sources(self):
-        text='SELECT A.QuantityBalance AS X,B.QuantityBalance AS Y FROM '+REG+'Balance(&At,Batch IN (&V)) AS A INNER JOIN '+REG+'Balance(&At,Batch IN (&V)) AS B ON A.Unit=B.Unit'
-        with patch('yadinassi.db.query.queries._MAX_RESULT_TEXT',10):
-            with self.assertRaisesRegex(ValueError,'binding resource limit'):
-                self.query(text,V=array('lot','lot')).execute()
 
     def test_empty_scan_revalidates_issuer_after_binding_inside_view(self):
         self.vm.execute('First.Write(DocumentWriteMode.UndoPosting);Second.Write(DocumentWriteMode.UndoPosting);')

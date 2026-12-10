@@ -167,10 +167,6 @@ EndDo;''')
         self.assertFalse(vm.execute('S.Next()'))
         self.assertIsNone(vm.execute('S.GetObject()'))
         manager = vm._documents.get_index('Orders')
-        # The headers fit, but the selected physical part row pushes the page
-        # over the configured bound. No DB-wide scan is needed to prove this.
-        with patch('yadinassi.db.sqlite.sqlite_documents._MAX_TOTAL', 16*147):
-            with self.assertRaisesRegex(BackendError,'unsupported'): manager.select()
         document = manager._schema
         section, = document.tabular_sections
         flag, = section.fields

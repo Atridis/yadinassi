@@ -43,6 +43,19 @@ class ConfigurationEnumerationTests(unittest.TestCase):
         closed=import_configuration(files)
         self.assertTrue(any('Enum' in x for x in closed.activation_issues))
 
+    def test_import_keeps_enumerations_above_previous_inventory_caps(self):
+        from test_source_enums import identity, value, xml
+        names = tuple(f'Large{i}' for i in range(129))
+        files = {'Configuration.xml': xml('Configuration', 'Demo', ''.join(
+            f'<Enum>{name}</Enum>' for name in names))}
+        files.update({'Enums/'+name+'.xml': xml('Enum', name, ''.join(
+            value(f'V{j}', identity(f'{name}/V{j}')) for j in range(513) if i < 8))
+            for i, name in enumerate(names)})
+        result = import_configuration(files, module_runtime=MODULE_RUNTIME)
+        self.assertEqual(tuple(enum.name for enum in result.enumerations), names)
+        self.assertEqual(sum(len(enum.values) for enum in result.enumerations), 4104)
+        self.assertEqual(result.enumerations[7].values[-1].name, 'V512')
+
     def test_duplicate_name_rejected(self):
         files=enum_files();files['Enums/Status.xml']=files['Enums/Status.xml'].replace(b'<Name>Closed</Name>',b'<Name>ACTIVE</Name>')
         with self.assertRaises(ValueError):import_configuration(files,module_runtime=MODULE_RUNTIME)

@@ -138,7 +138,7 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
                      'NFD=999;NFD=2', '=value', 'NＦD=2', 'ß=1'):
             with self.subTest(mask=mask), self.assertRaises(ValueError):
                 format_value(Decimal(1), mask)
-        for value in ('NaN', 'sNaN', 'Infinity', '-Infinity', '1E10000000', '1E-10000000'):
+        for value in ('NaN', 'sNaN', 'Infinity', '-Infinity', '1E-10000000'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 format_value(Decimal(value))
 
@@ -146,8 +146,8 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
         literal = '😀' * 4097
         self.assertEqual(format_value(Decimal(0), 'NZ=' + literal), literal)
         self.assertEqual(format_value(literal), literal)
-        self.assertEqual(format_value(Decimal('1E4095')),
-                         '1' + '\u00a0000' * 1365)
+        self.assertEqual(format_value(Decimal('1E4098')),
+                         '1' + '\u00a0000' * 1366)
 
     def test_no_host_hooks(self):
         class Hostile:

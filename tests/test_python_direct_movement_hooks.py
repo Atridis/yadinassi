@@ -42,13 +42,6 @@ class MovementHookTests(unittest.TestCase):
         with patch.object(native,'BSLAccumulationRow',lambda *args:effects.append('constructor')):
             with self.assertRaises(DENIED):vm.execute('Set.Add();')
         self.assertEqual(effects,[])
-    def test_accounting_tampering_rejected(self):
-        vm=self.prepared()
-        for target in (vm.variables['set'],vm.variables['r']):
-            old=target._bytes;target._bytes=0
-            try:
-                with self.assertRaises(DENIED):vm.execute('Set.Count();')
-            finally:target._bytes=old
     def test_parent_class_and_slot_hooks_rejected(self):
         from yadinassi.db.document.documents import BSLDocumentManager
         from yadinassi.db.document.document_backend import DocumentKey

@@ -4,14 +4,8 @@ from uuid import UUID
 from yadinassi.db.catalog.catalog_backend import (BackendError,CatalogKey,CatalogComparison,CatalogPredicate,
     CatalogOrder,CatalogScanRequest,CatalogValuePage,CatalogValueRow)
 
-MAX_ROWS=8192
-MAX_BYTES=4*1024*1024
 PAGE_SIZE=32
 MAX_NAVIGATIONS=1024
-
-
-class SnapshotLimit(Exception):
-    pass
 
 
 def load_choices(manager, code=''):
@@ -19,7 +13,7 @@ def load_choices(manager, code=''):
         raise ValueError('bounded exact code required')
     predicate=CatalogComparison('deletion_mark','eq',False)
     if code:predicate=CatalogPredicate('and',(predicate,CatalogComparison('code','eq',code)))
-    view=manager._view(); rows=[]; seen=set(); cursors=set(); size=0
+    view=manager._view(); rows=[]; seen=set(); cursors=set()
     try:
         token=None
         while True:
@@ -38,10 +32,10 @@ def load_choices(manager, code=''):
                         or len(record.values[0])>manager._schema.code_length
                         or len(record.values[1])>manager._schema.description_length):
                     raise BackendError('integrity')
-                try:size+=64+sum(len(v.encode('utf-8')) for v in record.values)
+                try:
+                    for value in record.values: value.encode('utf-8')
                 except UnicodeError:raise BackendError('integrity') from None
                 seen.add(record.key);rows.append(record)
-                if len(rows)>MAX_ROWS or size>MAX_BYTES:raise SnapshotLimit()
             token=page.continuation
             if token is None:break
             if (type(token) is not str or len(token)!=32 or any(c not in '0123456789abcdef' for c in token)

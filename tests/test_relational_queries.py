@@ -157,11 +157,6 @@ S=Q.Execute().Select();While S.Next() Do Message(S.Product);Message(S.Category);
         self.assertEqual(result._rows, (('01',Decimal(60)),))
         self.context.backend.begin_read().close()
 
-    def test_input_cell_bound_does_not_truncate(self):
-        with patch('yadinassi.db.query.queries._MAX_CELLS', 2):
-            with self.assertRaisesRegex(ValueError, 'input resource'): self.rows('SELECT TOP 1 SUM(Amount) AS Total FROM Catalog.Products')
-        self.context.backend.begin_read().close()
-
     def test_left_empty_right_and_both_sources_empty(self):
         self.vm.execute('C2=Catalogs.Categories.CreateItem();C2.Code="02";C2.Write();')
         text = ('SELECT COUNT(*) AS N FROM Catalog.Categories AS C LEFT JOIN Catalog.Products AS P '

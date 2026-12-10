@@ -76,11 +76,7 @@ class PickerTests(unittest.TestCase):
         p=self.begin();self.assertEqual(self.execute({'action':'cancel','ticket':p['ticket']}),'cancelled')
         self.assertIsNone(self.choice.changed_control);self.assertTrue(self.server.session.form._data['product'].is_empty())
 
-    def test_overflow_is_empty_explicit_not_truncated(self):
-        with patch('yadinassi.forms.reference_choice_pages.MAX_ROWS',0):p=self.begin()
-        self.assertEqual(p['rows'],[]);self.assertEqual(p['error'],'snapshot_limit');self.assertIsNone(p['navigation'])
-        self.overflow=False;self.execute({'action':'filter','ticket':p['ticket'],'code':'P1'})
-        self.assertEqual(len(self.choice.projection()['rows']),1);self.assertIsNone(self.choice.projection()['error'])
+
 
     def test_filter_invalidates_old_choice_tokens(self):
         p=self.begin();self.execute({'action':'filter','ticket':p['ticket'],'code':'P1'})

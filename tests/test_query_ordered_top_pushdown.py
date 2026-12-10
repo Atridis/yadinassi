@@ -144,18 +144,11 @@ class OrderedTopMainDemoTests(unittest.TestCase):
             self.assertEqual(query.execute()._rows, original)
         self.assertEqual(len(trace), 1, trace)
 
-    def test_same_arms_keep_hidden_corruption_and_separate_budgets(self):
+    def test_same_arms_keep_hidden_corruption(self):
         from yadinassi.db.catalog.catalog_backend import BackendError
 
         manager = self._seed_ascii_case_page()
         one = 'CASE WHEN Code=Code THEN Description ELSE Description END'
-        with patch('yadinassi.db.query.queries._MAX_RESULT_TEXT', 17):
-            with self.assertRaisesRegex(ValueError, 'input resource'):
-                self.bound(f'SELECT TOP 1 {one} AS Caption FROM Catalog.Склады ORDER BY Code').execute()
-        two = 'CASE WHEN Description=Description THEN Description ELSE Description END'
-        with patch('yadinassi.db.query.queries._MAX_RESULT_TEXT', 24):
-            with self.assertRaisesRegex(ValueError, 'result resource'):
-                self.bound(f'SELECT TOP 1 {two} AS A,{two} AS B FROM Catalog.Склады ORDER BY Description').execute()
 
         table = self.context.backend._layout.table_name(manager._schema.identity)
         text = f'SELECT TOP 1 {one} AS Caption FROM Catalog.Склады ORDER BY Code'

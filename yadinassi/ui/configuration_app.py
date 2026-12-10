@@ -1212,7 +1212,7 @@ class ConfigurationController:
         else:
             n=choice['navigation'];_keys(n,'page pages total previous next query')
             if (choice['error'] is not None or any(type(n[k]) is not int for k in ('page','pages','total'))
-                    or not 0<=n['total']<=8192 or n['pages']!=max(1,(n['total']+31)//32)
+                    or n['total']<0 or n['pages']!=max(1,(n['total']+31)//32)
                     or not 1<=n['page']<=n['pages'] or type(n['query']) is not str or len(n['query'])>128
                     or len(choice['rows'])!=min(32,max(0,n['total']-(n['page']-1)*32))):
                 raise ValueError('invalid choice navigation')

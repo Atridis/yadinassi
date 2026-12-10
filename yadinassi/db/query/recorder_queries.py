@@ -49,10 +49,10 @@ def field(manager,expression,alias):
     f=matches[0]
     return _Column('',f.identity,f.kind,f.qualifiers,f)
 
-def load(manager,columns,view,budget):
+def load(manager,columns,view):
     from yadinassi.db.sqlite.sqlite_documents import DocumentView
     from yadinassi.db.sqlite.sqlite_transactions import _recorder_port
-    from .queries import _section_value,_MAX_CELLS,_MAX_RESULT_TEXT
+    from .queries import _section_value
     if type(view) is not DocumentView:raise BackendError('unsupported')
     owner=view._view;owner._require()
     config=owner._backend.posting_configuration
@@ -67,9 +67,6 @@ def load(manager,columns,view,budget):
                 for f,v in zip(manager._schema.fields,row.values)}
             values.update(active=row.active,line_number=Decimal(row.line_number))
             # Validate and charge all source cells, not only projected/residual fields.
-            budget[0]+=len(values)+1
-            budget[1]+=sum(len(v) for v in values.values() if type(v) is str)
-            if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT:raise ValueError('Query input resource limit exceeded')
             if any(c.field=='recorder' for c in columns):
                 values['recorder']=manager._documents_by_id[key.document_id]._ref(key.record_id)
             rows.append(tuple(values[c.field] for c in columns))

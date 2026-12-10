@@ -1,4 +1,4 @@
-"""AST instrumentation used only for budgeted catalog preparation."""
+"""AST instrumentation for owned catalog preparation."""
 import ast as p
 
 from ..direct_python_ast import attr, call, literal, name
@@ -9,8 +9,8 @@ def _step():
 
 
 def expression(value):
-    # A step is charged before evaluating the expression, then the value
-    # budget is checked without repeating the expression.
+    # Check authority before evaluating, then validate the resulting scalar
+    # without evaluating the expression again.
     sequenced = p.Subscript(
         value=p.Tuple(elts=[_step(), value], ctx=p.Load()),
         slice=literal(1), ctx=p.Load(),

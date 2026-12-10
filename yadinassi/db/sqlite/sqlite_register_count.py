@@ -14,7 +14,7 @@ def _scalar_fields(schema, layout):
         # Periodic reads additionally prove that the stored date is normalized
         # to the exact declared period (even without a virtual table).
         return None
-    checks, text = [], []
+    checks = []
     for field, column in zip(schema.fields,layout.keys+layout.values):
         if field.kind=='number':
             if sys.implementation.name!='cpython' or Decimal.__sizeof__ is object.__sizeof__:
@@ -29,20 +29,19 @@ def _scalar_fields(schema, layout):
             length=f'length(CAST({column} AS BLOB))'
             checks.append(f"typeof({column})='text' AND {length}=length({column}) "
                           f"AND {length}<={field.qualifiers[0]} AND {column} NOT GLOB '*[^ -~]*'")
-            text.append(length)
         else:
             return None  # Dates and references have additional logical checks.
-    return ' AND '.join(f'({check})' for check in checks), '+'.join(text) or '0'
+    return ' AND '.join(f'({check})' for check in checks)
 
 
 @_boundary
 def count_register(reader, schema):
-    """Return (rows, input_text), or decline to the strict full-source reader."""
-    from .sqlite_registers import MAX_ROW, MAX_TOTAL
+    """Return the count, or decline to the strict full-source reader."""
+    from .sqlite_registers import MAX_ROW
     layout=reader._layout(schema)
     proof=_scalar_fields(schema,layout)
     if proof is None:return None
-    checks,text=proof
+    checks=proof
     # The strict port bounds the compact tagged JSON key separately from
     # physical row bytes. Printable ASCII quotes/backslashes can double; a
     # Number needs at most precision plus its sign, radix and leading zero.
@@ -57,10 +56,10 @@ def count_register(reader, schema):
     # The row limit is a fixed provider constant. This statement has no user
     # values and no bind parameters, including on SQLite with a zero limit.
     statement=(
-        'SELECT COALESCE(SUM(n),0),COUNT(*),COALESCE(SUM(bytes),0),'
-        'COALESCE(SUM(text_units),0),COALESCE(MAX(invalid),0) FROM ('
-        f'SELECT COUNT(*) AS n,SUM(({layout.bytes})+64) AS bytes,'
-        f'SUM({text}) AS text_units,MAX(CASE WHEN typeof(revision)=\'integer\' '
+        'SELECT COALESCE(SUM(n),0),COUNT(*),'
+        'COALESCE(MAX(invalid),0) FROM ('
+        f'SELECT COUNT(*) AS n,'
+        f'MAX(CASE WHEN typeof(revision)=\'integer\' '
         f'AND revision>=1 AND ({layout.bytes})<={MAX_ROW} AND {checks} THEN 0 ELSE 1 END) AS invalid '
         f'FROM {layout.table} GROUP BY {layout.key_order})')
     connection=reader._connection
@@ -74,10 +73,10 @@ def count_register(reader, schema):
                 or getlimit(sqlite3.SQLITE_LIMIT_COLUMN)<5):
             return None
     result=fetch_one(connection,statement)
-    if (type(result) is not tuple or len(result)!=5
+    if (type(result) is not tuple or len(result)!=3
             or any(type(item) is not int or item<0 for item in result)):
         raise BackendError('integrity')
-    rows,keys,size,units,invalid=result
-    if invalid or keys!=rows or size>MAX_TOTAL:
+    rows,keys,invalid=result
+    if invalid or keys!=rows:
         return None  # Preserve the original decoder's error and precedence.
-    return rows,units
+    return rows

@@ -1,4 +1,4 @@
-"""Bounded PeriodPresentation for measured Russian and English workflows.
+"""PeriodPresentation for measured Russian and English workflows.
 
 The renderer uses calendar arithmetic, not host locale. Unmeasured locales,
 partial tick boundaries and format options fail explicitly.
@@ -19,8 +19,6 @@ def _unsupported():
 def _spec(value):
     if type(value) is not str:
         raise TypeError('ПредставлениеПериода: ожидается строка формата')
-    if len(value) > 4096 or len(value) + sum(ord(c) > 0xffff for c in value) > 4096:
-        raise ValueError('ПредставлениеПериода: превышен предел формата Yadinassi')
     locale, financial = 'ru', False
     seen = set()
     for part in value.split(';'):

@@ -945,7 +945,7 @@ class CatalogEditorApplication:
                              and s.name == 'Номенклатура' for s in self._inventory())),
                      'messages': [{'text': m.text, 'field': m.field} for m in self.list_messages]}}
         return {'capabilities': {'canCreate': writable, 'canEdit': writable, 'canWrite': writable,
-                'referenceEditing': True, 'referenceChoiceLimit': 64, 'referencePickerLimit': 8192, 'lazyReferenceChoice': True, 'referenceRowEditing': True, 'sectionRowLimit': 32, 'actual1CForms': False, 'autoform': True,
+                'referenceEditing': True, 'referenceChoiceLimit': 64, 'lazyReferenceChoice': True, 'referenceRowEditing': True, 'sectionRowLimit': 32, 'actual1CForms': False, 'autoform': True,
                 'standardFormWrite': False, 'remoteService': False,
                 'importedNameValidation': bool(self._active_forms)}, 'state': state}
 

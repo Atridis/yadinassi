@@ -44,8 +44,8 @@ class SliceCondition:
         return all(_key(values[field]) in keys for field, keys in self.terms)
 
 
-def bind_condition(manager, node, parameters, budget):
-    from .queries import _parameter_value, _MAX_CELLS, _MAX_RESULT_TEXT
+def bind_condition(manager, node, parameters):
+    from .queries import _parameter_value
     from .relational_queries import _ParameterList, _key
     terms, references = [], []
 
@@ -80,8 +80,6 @@ def bind_condition(manager, node, parameters, budget):
             if type(value) is not _ParameterList:
                 raise TypeError('Slice IN requires Array or FixedArray')
             values = value.values
-            if len(values) > 256:
-                raise ValueError('Slice condition member limit exceeded')
         else:
             values = (value,)
         keys = []
@@ -91,14 +89,8 @@ def bind_condition(manager, node, parameters, budget):
             if field.kind == 'catalog_ref':
                 _reference(manager, field, value)
                 references.append((field, value))
-            budget[0] += 1
-            budget[1] += len(value) if type(value) is str else 0
-            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-                raise ValueError('Slice condition parameter resource limit exceeded')
             keys.append(_key(value))
         terms.append((field.identity, frozenset(keys)))
-        if len(terms) > 16:
-            raise ValueError('Slice condition term limit exceeded')
 
     if node is not None:
         visit(node)

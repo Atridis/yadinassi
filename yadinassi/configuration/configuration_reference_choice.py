@@ -1,10 +1,9 @@
 """One server-owned reference choice for a declared configuration form.
 
 No browser record UUID, callback, target name or reader is accepted. Scans are
-fresh and bounded; overflow is explicit, not an incomplete result advertised
-as complete. This is host functionality, not native choice-event parity.
+fresh and validated completely before exposing a page. This is host functionality, not native choice-event parity.
 """
-from copy import deepcopy
+from copy import copy, deepcopy
 from secrets import token_hex
 from uuid import UUID
 
@@ -99,13 +98,10 @@ class ConfigurationReferenceChoice:
                 choice=token_hex(16);choices[choice]=binding.storage.key(value,binding.enum_id)
                 rows.append({'choice':choice,'code':declared.name,'description':binding.presentation(value)})
             return rows,choices,None,None,None
-        from yadinassi.forms.reference_choice_pages import load_choices, SnapshotLimit
-        try:
-            pages=load_choices(session._reference_managers[target],code)
-            rows,choices,navigation=pages.project()
-            return rows,choices,None,pages,navigation
-        except SnapshotLimit:
-            return [],{},'snapshot_limit',None,None
+        from yadinassi.forms.reference_choice_pages import load_choices
+        pages=load_choices(session._reference_managers[target],code)
+        rows,choices,navigation=pages.project()
+        return rows,choices,None,pages,navigation
 
     def _prepare_install(self, session, destination, value):
         value=destination['kind'].adjust_value(value)
@@ -171,21 +167,17 @@ class ConfigurationReferenceChoice:
             destination=self._current(session,action['ticket'])
             if type(session.reference_scope.targets[destination['target']]) is FormEnumBinding:
                 raise ValueError('catalog navigation required')
-            from yadinassi.forms.reference_choice_pages import load_choices, SnapshotLimit
-            pages=deepcopy(self._pages)
-            error=None
-            try:
-                if mode=='search':
-                    if pages is None or not pages.full:
-                        pages=load_choices(session._reference_managers[destination['target']])
-                    pages.search(action['query'])
-                else:
-                    if pages is None:raise ValueError('choice snapshot unavailable')
-                    pages.turn(action['cursor'])
-                rows,choices,navigation=pages.project()
-            except SnapshotLimit:
-                rows,choices,navigation,pages,error=[],{},None,None,'snapshot_limit'
-            prospective=dict(self._projection,rows=rows,error=error,navigation=navigation)
+            from yadinassi.forms.reference_choice_pages import load_choices
+            pages=copy(self._pages)  # Immutable snapshot rows are shared.
+            if mode=='search':
+                if pages is None or not pages.full:
+                    pages=load_choices(session._reference_managers[destination['target']])
+                pages.search(action['query'])
+            else:
+                if pages is None:raise ValueError('choice snapshot unavailable')
+                pages.turn(action['cursor'])
+            rows,choices,navigation=pages.project()
+            prospective=dict(self._projection,rows=rows,error=None,navigation=navigation)
             if mode=='search':prospective['code']=''
             encode_line(prospective)
             self._projection,self._choices,self._pages=prospective,choices,pages

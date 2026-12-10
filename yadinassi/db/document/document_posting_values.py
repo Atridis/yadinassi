@@ -34,11 +34,6 @@ class _DocumentWriteModes(BSLObject):
     __getitem__ = get_member
 
 DOCUMENT_WRITE_MODES = _DocumentWriteModes()
-MAX_BUFFER_BYTES = 16 * 1024 * 1024
-
-
-def _value_bytes(value):
-    return len(value.encode('utf-8')) if type(value) is str else 32
 
 
 class BSLRecorderRow(BSLObject):
@@ -49,7 +44,6 @@ class BSLRecorderRow(BSLObject):
         self._active = True
         self._values = {field.name.casefold(): owner._document._manager._field_default(field)
                         for field in owner._schema.fields}
-        self._bytes = 32 + sum(_value_bytes(value) for value in self._values.values())
     def _check(self):
         if not any(row is self for row in self._owner._rows): raise ValueError('detached movement row')
     def get_member(self, name):
@@ -67,10 +61,7 @@ class BSLRecorderRow(BSLObject):
         field = next((f for f in self._owner._schema.fields if f.name.casefold()==key),None)
         if field is None: raise ValueError('movement field is missing or read-only')
         value = self._owner._document._manager._assigned(field,value)
-        delta = _value_bytes(value)-_value_bytes(self._values[key])
-        self._owner._budget(delta)
         self._values[key] = value
-        self._bytes += delta; self._owner._bytes += delta
 
 
 class BSLRecorderSet(BSLObject):
@@ -78,19 +69,17 @@ class BSLRecorderSet(BSLObject):
     def __init__(self, document, schema):
         self._document, self._schema = document, schema
         _DIRECT_MOVEMENT_ORIGINS[self]=('set',ref(document),schema)
-        self._rows = []; self._selected = False; self._bytes = 0
+        self._rows = []; self._selected = False
     def _mutable(self):
         if self._document._pending_write is not None and self._document._posting_active is None:
             raise BackendError('uncertain_commit')
         if not self._document._manager._writable(): raise BackendError('unsupported')
-    def _budget(self, delta=0):
-        if sum(item._bytes for item in self._document._movements._sets.values())+delta > MAX_BUFFER_BYTES: raise BackendError('unsupported')
     def add(self):
         self._mutable()
-        row = BSLRecorderRow(self); self._budget(row._bytes)
-        self._rows.append(row); self._bytes += row._bytes; return row
+        row = BSLRecorderRow(self)
+        self._rows.append(row); return row
     def clear(self):
-        self._mutable(); self._rows = []; self._bytes = 0
+        self._mutable(); self._rows = []
     def count(self): return Decimal(len(self._rows))
     def get(self, index):
         kind = type(index)

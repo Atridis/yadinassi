@@ -143,8 +143,6 @@ def _preflight_parameters(owner, catalogs, parameters):
     namespace = None
     for value in frozen.values():
         members = value.values if type(value) is _ParameterList else (value,)
-        if type(value) is _ParameterList and len(members) > 256:
-            raise ValueError('Enum report parameter member limit exceeded')
         for member in members:
             if type(member) is BSLEnumReference:
                 if namespace is None:
@@ -175,10 +173,9 @@ def _preflight_parameters(owner, catalogs, parameters):
 
 
 def _preflight_virtual_condition(node):
-    """Cheap syntax/work bound only; field/domain checks use fresh metadata."""
+    """Check shape and nesting before the fresh field/domain checks."""
     from . import query_parser as syntax
-    from yadinassi.db.registers.accumulation_movements import MAX_DIMENSIONS
-    pending, count = [(node, 0)], 0
+    pending = [(node, 0)]
     while pending:
         part, depth = pending.pop()
         if depth > 16:
@@ -187,7 +184,3 @@ def _preflight_virtual_condition(node):
             if part.kind != 'and' or type(part.terms) is not tuple or not part.terms:
                 raise ValueError('Virtual dimension conditions support only AND')
             pending.extend((child, depth + 1) for child in part.terms)
-        else:
-            count += 1
-            if count > MAX_DIMENSIONS:
-                raise ValueError('Virtual dimension condition term limit exceeded')

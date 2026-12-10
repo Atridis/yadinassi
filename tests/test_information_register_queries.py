@@ -207,12 +207,6 @@ Message(Q.Execute().Unload()[0].Total);''')
         self.assertEqual(self.rows('SELECT COUNT(*) AS N FROM InformationRegister.Rates'), ((Decimal(5),),))
         self.assertEqual(self.rows('SELECT COUNT(DISTINCT Key) AS N FROM InformationRegister.Rates'), ((Decimal(4),),))
 
-    def test_input_budget_fails_before_top_result(self):
-        self.seed()
-        with patch('yadinassi.db.query.queries._MAX_CELLS', 1), self.assertRaisesRegex(ValueError, 'input resource'):
-            self.rows('SELECT TOP 1 Key FROM InformationRegister.Rates')
-        self.assertIsNone(self.context.backend._active)
-
     def test_more_than_ten_thousand_records_are_scanned_without_truncation(self):
         self.seed()
         with closing(sqlite3.connect(self.path)) as connection, connection:

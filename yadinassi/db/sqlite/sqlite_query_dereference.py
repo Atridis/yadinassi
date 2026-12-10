@@ -370,7 +370,6 @@ def _where(view, source, predicate):
 def project(document_view, source, paths, order, limit, *, predicate=None):
     from .sqlite_catalog import SQLiteCatalogBackend, _View, _close_document_scan
     from .sqlite_documents import DocumentView
-    from yadinassi.db.query.queries import _MAX_CELLS, _MAX_RESULT_TEXT
 
     if type(document_view) is not DocumentView: return None
     view = document_view._view
@@ -440,7 +439,6 @@ def project(document_view, source, paths, order, limit, *, predicate=None):
     view._scan_cursor = None
     cursor = view._connection.execute(sql,bindings_sql)
     rows = []
-    text = 0
     try:
         for raw in cursor:
             proof_count = len(relation.proofs)
@@ -475,12 +473,9 @@ def project(document_view, source, paths, order, limit, *, predicate=None):
                         raise BackendError('integrity')
                     value=_decode_cell(view,cell,raw[start:stop])
                 row.append(value)
-                if type(value) is str: text+=len(value)
             for cell,start,stop in filter_witnesses:
                 _decode_cell(view,cell,raw[start:stop])
             rows.append(tuple(row))
-            if len(rows)*len(paths)>_MAX_CELLS or text>_MAX_RESULT_TEXT:
-                raise BackendError('unsupported')
     finally:
         cursor.close()
     view._require()

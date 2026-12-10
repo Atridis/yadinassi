@@ -63,8 +63,8 @@ def snapshot_parameters(parameters):
     """Freeze admitted list buffers before any package source is opened."""
     from yadinassi.execution.direct.python_direct_plain_array import PlainArray
     from yadinassi.types.values import BSLArray, BSLFixedArray
-    from .queries import _parameter_value, _MAX_CELLS, _MAX_RESULT_TEXT
-    result, cells, text = dict(parameters), 0, 0
+    from .queries import _parameter_value
+    result = dict(parameters)
     for name, value in parameters.items():
         kind = type(value)
         if kind not in (BSLArray, BSLFixedArray, list, PlainArray): continue
@@ -76,12 +76,8 @@ def snapshot_parameters(parameters):
         # Normalize the checked immutable snapshot without mutating the input.
         frozen = (tuple(Decimal(item) if type(item) is int else item for item in items)
                   if unboxed else tuple(items))
-        cells += len(frozen)
         for item in frozen:
             if item is not NULL: _parameter_value(item)
-            text += len(item) if type(item) is str else 0
-        if cells > _MAX_CELLS or text > _MAX_RESULT_TEXT:
-            raise ValueError('Query parameter list resource limit exceeded')
         result[name] = _ParameterList(frozen)
     return result
 
@@ -133,7 +129,7 @@ def _compare(left, right, operator):
 
 
 class _Plan:
-    def __init__(self, query, catalogs, parameters, temporary_tables=None, external_tables=None, *, allow_null=False, documents=None, information_registers=None, enum_scope=None, condition_budget=None):
+    def __init__(self, query, catalogs, parameters, temporary_tables=None, external_tables=None, *, allow_null=False, documents=None, information_registers=None, enum_scope=None):
         # Import here to keep the existing result/cursor API in one module.
         from .queries import _Column, _field
         self.query, self.parameters = query, parameters
@@ -160,9 +156,6 @@ class _Plan:
         self.derived_plans = {}
         self.slice_conditions = {}
         self.managers, self.sections, self.fields = [], [], [[] for _ in self.sources]
-        condition_budget = (enum_scope.condition_budget if enum_scope is not None else
-                            condition_budget if condition_budget is not None else [0, 0])
-        self.condition_budget = condition_budget
         for index, source in enumerate(self.sources):
             if source.derived is not None:
                 from .query_sources import _UnionPlan
@@ -173,7 +166,7 @@ class _Plan:
                 plan_type = _UnionPlan if type(source.derived) is syntax.Union else _Plan
                 self.derived_plans[index] = plan_type(source.derived, catalogs, parameters,
                     self.temporary_tables, self.external_tables, documents=documents,
-                    information_registers=information_registers, enum_scope=enum_scope, condition_budget=condition_budget)
+                    information_registers=information_registers, enum_scope=enum_scope)
                 self.managers.append(None); self.sections.append(None)
                 continue
             if source.temporary or source.external:
@@ -191,7 +184,7 @@ class _Plan:
             elif source.family == 'accumulation_register':
                 from .accumulation_queries import manager as accumulation_manager
                 manager = accumulation_manager(documents, source, self.parameters,
-                    condition_budget=condition_budget, enum_scope=enum_scope)
+                    enum_scope=enum_scope)
             elif source.family == 'information_register':
                 from .recorder_queries import manager as recorder_manager
                 manager = recorder_manager(documents, source.catalog)
@@ -218,7 +211,7 @@ class _Plan:
                     if key not in self.parameters: raise ValueError('Missing period parameter')
                     moment(self.parameters[key])
                     from .register_query_conditions import bind_condition
-                    self.slice_conditions[index] = bind_condition(manager, source.virtual_condition, self.parameters, condition_budget)
+                    self.slice_conditions[index] = bind_condition(manager, source.virtual_condition, self.parameters)
                     self.sections.append(None)
                     continue
                 matches = [item for item in manager._schema.tabular_sections
@@ -521,7 +514,7 @@ class _Plan:
             options = {'allow_null': True} if plan_type is _Plan else {}
             plan = plan_type(node.values, self.catalogs, self.parameters, self.temporary_tables,
                              self.external_tables, documents=self.documents,
-                             information_registers=self.information_registers, condition_budget=self.condition_budget, **options)
+                             information_registers=self.information_registers, **options)
             if len(plan.columns) != 1: raise ValueError('IN subquery requires exactly one column')
             values = ()
             right = plan.columns[0]
@@ -564,7 +557,7 @@ class _Plan:
             options = {'allow_null': True} if plan_type is _Plan else {}
             plan = plan_type(node.values, self.catalogs, self.parameters,
                 documents=self.documents, information_registers=self.information_registers,
-                enum_scope=scope, condition_budget=self.condition_budget, **options)
+                enum_scope=scope, **options)
             if len(plan.columns) != 1:
                 raise ValueError('IN subquery requires exactly one column')
             column = plan.columns[0]
@@ -586,8 +579,6 @@ class _Plan:
                     and value is not NULL):
                 raise TypeError('Enum singleton IN requires an owned enum or NULL parameter')
             values = value.values if type(value) is _ParameterList else (value,)
-            if len(values) > 256:
-                raise ValueError('Direct enum reporting parameter list limit exceeded')
             for item in values:
                 if type(item) is BSLEnumReference:
                     scope.value_descriptor(item)
@@ -605,19 +596,14 @@ class _Plan:
             if left_identity[0] is not right_identity[0] or left_identity[1] != right_identity[1]:
                 raise TypeError('IN references require the same metadata snapshot and target')
 
-    def prepare_memberships(self, view, budget):
+    def prepare_memberships(self, view):
         self._membership_sets = {}
         for member in self.memberships:
             if member.plan is not None:
-                values = tuple(row[0] for row in member.plan.execute(view=view, budget=budget)._rows)
+                values = tuple(row[0] for row in member.plan.execute(view=view)._rows)
             elif member.constant:
                 values = member.values
             else: continue
-            from .queries import _MAX_CELLS, _MAX_RESULT_TEXT
-            budget[0] += len(values)
-            budget[1] += sum(len(v) for v in values if type(v) is str)
-            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-                raise ValueError('Query membership resource limit exceeded')
             self._membership_sets[id(member)] = (frozenset(_key(v) for v in values if v is not NULL),
                                                 any(v is NULL for v in values), bool(values))
 
@@ -850,8 +836,7 @@ class _Plan:
             return not result if node.operator == 'is_not_null' else result
         return _compare(self.value(node.field, row, group), self.value(node.value, row, group), node.operator)
 
-    def prepare_hierarchies(self,view,budget):
-        from .queries import _MAX_CELLS,_MAX_RESULT_TEXT
+    def prepare_hierarchies(self,view):
         from yadinassi.db.catalog.catalog_backend import CatalogScanRequest, CatalogValuePage, CatalogValueRow, CatalogKey
         from uuid import UUID
         self.hierarchy_maps={}
@@ -870,57 +855,51 @@ class _Plan:
                             or ref.database_id!=view.database_id or parent.database_id!=view.database_id
                             or ref.catalog_id!=identity or parent.catalog_id!=identity or ref.record_id in parents): raise BackendError('integrity')
                     parents[ref.record_id]=parent.record_id
-                    budget[0]+=2;budget[1]+=72
-                    if budget[0]>_MAX_CELLS or budget[1]>_MAX_RESULT_TEXT: raise ValueError('Query hierarchy resource limit exceeded')
                 if page.continuation is None: break
                 if type(page.continuation) is not str or page.continuation in tokens or not page.rows: raise BackendError('integrity')
                 tokens.add(page.continuation);continuation=page.continuation
             self.hierarchy_maps[identity]=parents
 
-    def load(self, index, view, budget):
-        from .queries import _logical, _section_row, _section_value, _MAX_CELLS, _MAX_RESULT_TEXT
+    def load(self, index, view):
+        from .queries import _logical, _section_row, _section_value
         manager, section, columns = self.managers[index], self.sections[index], self.fields[index]
         if self.sources[index].derived is not None:
-            output = self.derived_plans[index].execute(view=view, budget=budget)
+            output = self.derived_plans[index].execute(view=view)
             # Charge all materialized columns, not just those referenced outside.
-            budget[0] += len(output._rows) * len(output._columns)
-            budget[1] += sum(len(v) for row in output._rows for v in row if type(v) is str)
-            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-                raise ValueError('Query derived source resource limit exceeded')
             return [tuple(row[column.field] for column in columns) for row in output._rows]
         if self.sources[index].temporary or self.sources[index].external:
             tables = self.external_tables if self.sources[index].external else self.temporary_tables
             table = tables[self.sources[index].catalog.casefold()]
             rows = [tuple(row[column.field] for column in columns) for row in table.rows]
-            budget[0] += len(rows) * len(columns)
-            budget[1] += sum(len(v) for row in rows for v in row if type(v) is str)
-            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-                raise ValueError('Query input resource limit exceeded')
             return rows
         if self.sources[index].family == 'accumulation_register':
             from .accumulation_queries import load as load_accumulation
-            return load_accumulation(manager, columns, view, budget, self.sources[index], self.parameters)
+            return load_accumulation(manager, columns, view, self.sources[index], self.parameters)
         if self.sources[index].family == 'information_register':
             from .recorder_queries import RecorderQueryManager, load as load_recorder
             if type(manager) is RecorderQueryManager:
-                return load_recorder(manager, columns, view, budget)
+                return load_recorder(manager, columns, view)
             from .register_queries import load_register
-            return load_register(manager, columns, view, budget, source=self.sources[index], parameters=self.parameters,
+            return load_register(manager, columns, view, source=self.sources[index], parameters=self.parameters,
                 condition=self.slice_conditions.get(index))
         if self.sources[index].family == 'document':
             from .document_queries import load_documents
-            return load_documents(manager, section, columns, view, budget,
-                predicate=(self.document_storage_predicate(self.source_predicates[index], index) or ())
-                if section is None else ())
+            predicate = (self.document_storage_predicate(self.source_predicates[index], index)
+                         if section is None else None)
+            return load_documents(manager, section, columns, view,
+                                  predicate=predicate if predicate and len(predicate) <= 128 else ())
         metadata = manager._catalogs._metadata
         if ((view.database_id, view.configuration_generation) != (metadata._database_id, metadata._generation)
                 or view.catalog_schema(manager._schema.identity) != manager._schema):
             raise BackendError('schema_changed')
         rows, seen, cursors = [], set(), set()
         continuation = None
+        predicate = (self.storage_predicate(self.source_predicates[index], index)
+                     if section is None else None)
+        from .query_ordered_predicates import fits_catalog_scan
+        if not fits_catalog_scan(predicate):
+            predicate = None
         while True:
-            predicate = (self.storage_predicate(self.source_predicates[index], index)
-                         if section is None else None)
             request = CatalogScanRequest(predicate=predicate, page_size=1000, continuation=continuation, string_comparison='casefold_v1')
             if section is None:
                 page = view.scan_catalog_values(manager._schema.identity, request, tuple(c.field for c in columns))
@@ -947,17 +926,13 @@ class _Plan:
                         values.append(_section_value(manager, column.custom, value) if column.custom is not None else _logical(manager, column, value))
                     row = tuple(values)
                 rows.append(row)
-                budget[0] += len(columns)
-                budget[1] += sum(len(v) for v in row if type(v) is str)
-                if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-                    raise ValueError('Query input resource limit exceeded')
             if page.continuation is None: return rows
             if not page.rows: raise BackendError('integrity')
             continuation = page.continuation; cursors.add(continuation)
 
     def join(self, rows, right, index, condition, kind):
         # Equality across the boundary uses a hash index, with residual ON
-        # predicates checked normally. Other joins have an explicit pair budget.
+        # predicates checked normally. Other joins scan candidate pairs.
         def equality(node):
             if type(node) is syntax.Predicate:
                 if node.kind == 'and':
@@ -999,8 +974,8 @@ class _Plan:
                     result.append((None,) * index + (item,))
         return result
 
-    def execute(self, view=None, budget=None):
-        from .queries import BSLQueryResult, _MAX_CELLS, _MAX_RESULT_TEXT
+    def execute(self, view=None):
+        from .queries import BSLQueryResult
         owner = False
         if view is None:
             manager = next((m for m in self.all_managers if m is not None), None)
@@ -1011,7 +986,6 @@ class _Plan:
                     view = _transaction_query_view(manager)
                 owner = True
         try:
-            if budget is None: budget = [0, 0]
             from contextlib import nullcontext
             from yadinassi.configuration.demos.inventory_enum_runtime import read_snapshot
             owns_witness = self.enum_scope is not None and view is self.enum_scope._view
@@ -1023,19 +997,19 @@ class _Plan:
                      if self.enum_binding is not None and not owns_witness else nullcontext())
             with witness:
                 if self.dereference is not None:
-                    return self.dereference.execute(self, view, budget)
-                self.prepare_memberships(view, budget)
+                    return self.dereference.execute(self, view)
+                self.prepare_memberships(view)
                 if owner and self.hierarchies: pin_query_snapshot(view)
-                self.prepare_hierarchies(view, budget)
+                self.prepare_hierarchies(view)
                 from .query_pushdown import try_count, try_numeric, try_ordered_select
-                pushed = try_ordered_select(self, view, budget)
-                if pushed is None:pushed = try_count(self, view, budget)
-                if pushed is None:pushed = try_numeric(self, view, budget)
+                pushed = try_ordered_select(self, view)
+                if pushed is None:pushed = try_count(self, view)
+                if pushed is None:pushed = try_numeric(self, view)
                 if pushed is not None:return pushed
                 if (owner and not self.hierarchies and len(self.managers) > 1
                         and sum(manager is not None for manager in self.managers) > 1):
                     pin_query_snapshot(view)
-                sources = [self.load(i, view, budget) for i in range(len(self.sources))]
+                sources = [self.load(i, view) for i in range(len(self.sources))]
         finally:
             if owner: view.close()
         rows = [(row,) for row in sources[0]]
@@ -1050,7 +1024,7 @@ class _Plan:
             if not self.groups and not groups: groups[()] = []
             batches = [(items[0] if items else (), items) for items in groups.values()]
         else: batches = [(row, None) for row in rows]
-        projected, unique, text_units = [], set(), 0
+        projected, unique = [], set()
         for row, group in batches:
             if self.test(self.having, row, group) is not True: continue
             values = tuple(self.value(expression, row, group) for expression in self.projections)
@@ -1060,9 +1034,6 @@ class _Plan:
                 unique.add(key)
             order = tuple(self.value(expression, row, group) for expression, _ in self.orders)
             projected.append((values, order))
-            text_units += sum(len(v) for v in values if type(v) is str)
-            if len(projected) * len(self.columns) > _MAX_CELLS or text_units > _MAX_RESULT_TEXT:
-                raise ValueError('Query result resource limit exceeded')
         for i in range(len(self.orders) - 1, -1, -1):
             # NULL sorts before non-NULL in ascending order.
             projected.sort(key=lambda item: (item[1][i] is not NULL, _key(item[1][i])), reverse=self.orders[i][1])

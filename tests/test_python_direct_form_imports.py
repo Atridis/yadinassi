@@ -1,9 +1,9 @@
-"""Hoisted module imports retain live form policy and budget checks."""
+"""Hoisted module imports retain live form policy checks."""
 import dis
 from contextvars import ContextVar
 import unittest
 from unittest.mock import patch
-from yadinassi.forms.form_runtime import FormSession, FormLimitError
+from yadinassi.forms.form_runtime import FormSession
 from yadinassi.execution.direct.python_direct_forms import FormBoundary
 from yadinassi.execution.direct.python_direct_configuration import check_owner
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
@@ -33,13 +33,4 @@ class DirectFormImportTests(unittest.TestCase):
         for module,name in ((safe_mode,'_CURRENT'),(source_transactions,'_current'),(database_transactions,'_execution')):
             with self.subTest(module=module.__name__),patch.object(module,name,ContextVar('denied',default=object())):
                 with self.assertRaisesRegex(BoundaryViolation,'restricted form'):boundary.checkpoint()
-                self.assertEqual(session._steps,0)
         boundary.checkpoint()
-        self.assertEqual(session._steps,1)
-
-    def test_budget_is_read_live_not_frozen_at_module_import(self):
-        session,boundary=self.boundary()
-        boundary.checkpoint()
-        with patch('yadinassi.forms.form_runtime.MAX_STEPS',1):
-            with self.assertRaises(FormLimitError):boundary.checkpoint()
-        self.assertEqual(session._steps,2)

@@ -1,3 +1,4 @@
+from yadinassi.db.query import query_sources
 """UNION / external ValueTable host contract, not measured native 1C parity."""
 from decimal import Decimal, Inexact, Rounded, localcontext
 import unittest
@@ -68,10 +69,6 @@ class QuerySourceGrammarTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError): syntax.parse_query(text)
 
-    def test_union_arm_limit(self):
-        with patch.object(syntax, 'MAX_UNION_ARMS', 2):
-            with self.assertRaisesRegex(ValueError, 'arm limit'):
-                syntax.parse_query(' UNION '.join(['SELECT A FROM &T'] * 3))
 
 
 class QuerySourceTests(unittest.TestCase):
@@ -105,6 +102,26 @@ Message(A[2].IsEmpty());M.Close();''')
         self.assertEqual(result._rows, (('3',), ('3',), ('2',), ('2',), ('1',), ('1',)))
         self.assertEqual(result._columns[0].name, 'Item')
         self.assertEqual(result.unload().columns.items[0].name, 'Item')
+
+    def test_union_with_more_than_sixteen_arms(self):
+        text = ' UNION ALL '.join('SELECT TOP 1 '+str(n)+' AS N FROM Catalog.Products' for n in range(33))
+        self.assertEqual(self.rows(text), tuple((Decimal(n),) for n in range(33)))
+
+    def test_wide_projection_and_join_chain(self):
+        projections = ','.join(f'{n} AS N{n}' for n in range(129))
+        joins = ''.join(f' JOIN Catalog.Products AS P{n} ON P0.Ref=P{n}.Ref' for n in range(1, 9))
+        text = 'SELECT TOP 1 '+projections+' FROM Catalog.Products AS P0'+joins
+        self.assertEqual(self.rows(text), (tuple(map(Decimal, range(129))),))
+
+    def test_wide_simple_catalog_projection(self):
+        projections = ','.join(f'Code AS N{n}' for n in range(129))
+        text = 'SELECT TOP 1 '+projections+' FROM Catalog.Products ORDER BY Code'
+        self.assertEqual(self.rows(text), (('1',)*129,))
+
+    def test_more_than_thirty_two_group_and_order_keys(self):
+        keys = ','.join(['Code', *map(str, range(33))])
+        text = 'SELECT Code,COUNT(*) AS N FROM Catalog.Products GROUP BY '+keys+' ORDER BY '+keys
+        self.assertEqual(self.rows(text), tuple((str(n),Decimal(1)) for n in range(1, 4)))
 
     def test_union_distinct_uses_casefold_numbers_null_and_boolean(self):
         text = ('SELECT "Same" AS Label,1.0 AS N,NULL AS Empty,TRUE AS Flag FROM Catalog.Products '
@@ -191,15 +208,6 @@ Message(A[2].IsEmpty());M.Close();''')
         self.assertEqual(result, ((Decimal(60),), (Decimal(120),)))
         self.assertEqual(len({id(view) for view in views}), 1)
         self.context.backend.begin_read().close()
-
-    def test_union_input_and_output_limits_are_not_hidden_by_top_or_distinct(self):
-        with patch.object(query_runtime, '_MAX_CELLS', 2):
-            with self.assertRaisesRegex(ValueError, 'input resource'):
-                self.rows('SELECT TOP 1 Amount FROM Catalog.Products UNION SELECT TOP 1 Amount FROM Catalog.Products')
-        # Scalar projections expand output text independently of narrow input.
-        with patch('yadinassi.db.query.queries._MAX_RESULT_TEXT', 20):
-            with self.assertRaisesRegex(ValueError, 'UNION result'):
-                self.rows('SELECT "abcd" AS N FROM Catalog.Products UNION SELECT "abcd" AS N FROM Catalog.Products')
 
     def test_union_failure_rolls_back_destroy_create_and_releases_view(self):
         manager = BSLTempTablesManager()
@@ -357,21 +365,7 @@ Message(A[2].IsEmpty());M.Close();''')
             with self.subTest(kind=type(value).__name__), self.assertRaises(ValueError):
                 self.rows('SELECT V FROM &T', [('T',source)])
 
-    def test_external_resource_limits_count_entire_source_before_top(self):
-        source = table([('N',number()),('S',string())], [(Decimal(1),'hello'),(Decimal(2),'world')])
-        for module, limit, value, diagnostic in (
-                (query_runtime, '_MAX_CELLS', 3, 'source cell'),
-                (query_runtime, '_MAX_RESULT_TEXT', 9, 'source text')):
-            with self.subTest(limit=limit), patch.object(module, limit, value):
-                with self.assertRaisesRegex(ValueError, diagnostic):
-                    self.rows('SELECT TOP 1 N FROM &T', [('T',source)])
 
-    def test_external_snapshot_budget_is_shared_across_distinct_parameters(self):
-        a = table([('N',number())], [(Decimal(1),),(Decimal(2),)])
-        b = table([('N',number())], [(Decimal(3),),(Decimal(4),)])
-        with patch('yadinassi.db.query.queries._MAX_CELLS',3):
-            with self.assertRaisesRegex(ValueError, 'source cell'):
-                self.rows('SELECT TOP 1 N FROM &A UNION SELECT TOP 1 N FROM &B', [('A',a),('B',b)])
 
     def test_external_invalid_later_source_leaves_manager_unchanged(self):
         manager = BSLTempTablesManager()

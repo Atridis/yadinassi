@@ -44,7 +44,7 @@ class DocumentCountTests(_Queries,unittest.TestCase):
     seed = fixture.DocumentQueryPortTests.seed
     sql = fixture.DocumentQueryPortTests.sql
 
-    def test_document_query_reads_and_counts_past_ten_thousand(self):
+    def test_document_query_counts_past_the_old_cell_budget(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
         from test_document_configuration_xml import document_files
@@ -59,16 +59,18 @@ class DocumentCountTests(_Queries,unittest.TestCase):
             with (closing(SQLiteDBContext.create(path, imported)) as context,
                   closing(Interpreter(database_context=context)) as vm):
                 vm.execute('D=Documents.Orders.CreateDocument(); D.Date=Date(2026,11,9); D.Write();')
-                seed_document_headers(path, imported.documents[0], 10001)
+                seed_document_headers(path, imported.documents[0], 34000)
                 def query(text):
                     return vm.execute('Q=New Query("'+text+'"); Q.Execute()')._rows
                 text = 'Number FROM Document.Orders ORDER BY Number'
                 expected = query('SELECT '+text)
-                self.assertEqual(len(expected), 10001)
-                self.assertEqual(expected[-1], ('000010001',))
+                self.assertEqual(len(expected), 34000)
+                self.assertEqual(expected[-1], ('000034000',))
                 self.assertEqual(query('SELECT COUNT(*) AS N FROM Document.Orders'),
-                                 ((Decimal(10001),),))
-                self.assertEqual(query('SELECT TOP 10001 '+text), expected)
+                                 ((Decimal(34000),),))
+                self.assertEqual(query('SELECT TOP 34000 '+text), expected)
+                self.assertEqual(query('SELECT COUNT(*) AS N FROM Document.Orders WHERE 1=0'),
+                                 ((Decimal(0),),))
 
     def test_configured_document_and_parts_count_variants_and_empty(self):
         for count in (0, 4):
@@ -104,21 +106,6 @@ class DocumentCountTests(_Queries,unittest.TestCase):
                    side_effect=AssertionError('header proof admitted for parts')):
             actual = self.query('SELECT COUNT(DISTINCT Ref) FROM Document.Orders.Lines')._rows
         self.assertEqual(actual, ((Decimal(5),),))
-        with patch.object(queries, '_MAX_CELLS', 1), self.assertRaisesRegex(BSLRuntimeError, 'input resource'):
-            self.query('SELECT COUNT(*) FROM Document.Orders WHERE DeletionMark=TRUE')
-
-    def test_hidden_values_and_parts_remain_counted_toward_limits(self):
-        self.seed(3)
-        # Whole cards contain more cells than either this header or empty
-        # result projects. Three 9-character Numbers are also charged.
-        text = 'SELECT COUNT(*) FROM Document.Orders WHERE 1=0'
-        for name,limit in (('_MAX_CELLS',4),('_MAX_RESULT_TEXT',26)):
-            with self.subTest(limit=name),patch.object(queries,name,limit):
-                with patch.object(relational_queries._Plan,'load',side_effect=AssertionError('full load')):
-                    with self.assertRaisesRegex(BSLRuntimeError,'Query input resource limit exceeded'):
-                        self.query(text)
-        with patch.object(sqlite_documents,'_MAX_TOTAL',128):
-            with self.assertRaisesRegex(BSLRuntimeError,'unsupported'): self.query(text)
 
     def test_damaged_hidden_values_fail_even_in_false_count(self):
         self.seed(3)
@@ -162,11 +149,6 @@ class DocumentCountTests(_Queries,unittest.TestCase):
                                    'WHERE D.DeletionMark=FALSE AND 1=1', ((Decimal(1),),))
         self.compare_one_statement('SELECT COUNT(Ref) FROM Document.Orders.Lines '
                                    'WHERE NULL IS NULL', ((Decimal(1),),))
-        # The logical text budget counts characters (not UTF-8 bytes or
-        # qualifier code units), even when all of the text is hidden.
-        with patch.object(queries, '_MAX_RESULT_TEXT', len('Склад😀Ю😀')-1), self.assertRaisesRegex(
-                BSLRuntimeError, 'input resource'):
-            self.query('SELECT COUNT(*) FROM Document.Orders')
 
     def test_unicode_and_embedded_nul_use_the_existing_decoder(self):
         obj = self.object()

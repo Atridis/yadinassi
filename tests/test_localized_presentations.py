@@ -78,6 +78,13 @@ class LocalizedPresentationTests(unittest.TestCase):
             def __str__(self): raise AssertionError('host callback must not execute')
         with self.assertRaises(TypeError): number_in_words(Hostile())
 
+    def test_period_format_ignores_padding_without_a_length_cap(self):
+        start, end = date('20270401000000'), date('20270630235959')
+        self.assertEqual(period_presentation(start, end, ' ' * 5000 + 'L=ru'),
+                         period_presentation(start, end, 'L=ru'))
+        with self.assertRaises(ValueError):
+            period_presentation(start, end, ' ' * 5000 + 'Unknown=yes')
+
     def test_period_calendar_classification(self):
         self.assertEqual(period_presentation(date('20270401000000'), date('20270630235959')), '2 квартал 2027 г.')
         self.assertEqual(period_presentation(date('20270101000000'), date('20270630235959'), 'ФП=Истина'), '1 полугодие 2027 г.')

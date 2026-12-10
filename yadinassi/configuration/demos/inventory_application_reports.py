@@ -27,8 +27,6 @@ from yadinassi.db.document.document_backend import DocumentKey
 MAX_LABEL_LENGTH = 1152
 UNAVAILABLE = '[Unavailable record]'
 MAX_CHOICES = 32
-MAX_CHOICE_SNAPSHOT_ROWS = 8192
-MAX_CHOICE_SNAPSHOT_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +52,7 @@ class InventoryReportChoices:
 
 @dataclass(frozen=True, slots=True)
 class InventoryReportChoiceSnapshot(InventoryReportChoices):
-    """Полный bounded snapshot; error snapshot_limit никогда не содержит partial rows."""
+    """Полный проверенный снимок из одной SQLite lease."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -496,7 +494,7 @@ class InventoryReports:
                     raise BackendError('schema_changed')
             verify()
             rows, seen, cursors = [], set(), set()
-            size, cursor, error = 0, None, None
+            cursor = None
             while True:
                 request = CatalogScanRequest(predicate=predicate, order=(CatalogOrder('code'),),
                                              page_size=256, continuation=cursor)
@@ -516,17 +514,10 @@ class InventoryReports:
                     for value, bound in ((item_code,schema.code_length),(description,schema.description_length)):
                         if '\x00' in value or len(value.encode('utf-16-le'))//2 > bound:
                             raise BackendError('integrity')
-                        size += len(value.encode('utf-8'))
                     if code and item_code != code:
                         raise BackendError('integrity')
-                    size += 64
-                    if len(rows) >= MAX_CHOICE_SNAPSHOT_ROWS or size > MAX_CHOICE_SNAPSHOT_BYTES:
-                        rows, error = [], 'snapshot_limit'
-                        break
                     seen.add(row.key)
                     rows.append(InventoryReportChoice(row.key,item_code,description))
-                if error is not None:
-                    break
                 cursor = page.continuation
                 if cursor is None:
                     break
@@ -537,7 +528,7 @@ class InventoryReports:
             verify()
             self._admit()
             result = InventoryReportChoiceSnapshot(*self._binding,self._configuration.source_digest,grant.name,
-                field.dimension,field.dimension_id,field.catalog_id,code,tuple(rows),error)
+                field.dimension,field.dimension_id,field.catalog_id,code,tuple(rows),None)
         except BackendError:
             raise
         except sqlite3.Error:

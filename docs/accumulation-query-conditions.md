@@ -21,8 +21,8 @@ Day/Month subset. The fourth combined-table slot is the empty, default completio
 method, not a new completion-mode grant. Blank trailing optional slots are accepted.
 Russian virtual names, AND and periodicities are supported. Conditions contain
 only unqualified declared CatalogRef dimensions, equality to named parameters,
-parentheses and AND. At most 16 terms are admitted within the existing overall
-query predicate budget. OR, IN, scalar/resource conditions, outer-alias references,
+parentheses and AND. Flat AND terms have no fixed count; recursive nesting
+remains bounded. OR, IN, scalar/resource conditions, outer-alias references,
 expressions, explicit completion modes and omitted date boundaries remain closed.
 
 Parameters must be exact references issued by the current interpreter's catalog

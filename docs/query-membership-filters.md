@@ -59,14 +59,10 @@ not once per outer row. Membership sets are released with the plan; results do
 not retain live cursors. Failed package evaluation does not publish temporary
 tables, and owned views still close on failure.
 
-Bounds are host resource limits: 256 expressions in a literal IN list, 10,000
-values in a parameter array, 16 nested SELECT occurrences per package, nesting
-depth 8 for subqueries, and the existing 32 predicate levels/128 comparisons.
-Input cells, text and materialized membership values share the package's
-100,000-cell/8,000,000-character budget. Membership probes/comparisons share a
-1,000,000-work-unit budget. Constant lists, frozen parameters and inner results
-use typed hash membership; row-dependent lists use bounded comparisons.
-Exceeding a bound raises an error rather than returning partial results.
+There is no fixed literal-list length or total subquery-count quota. Nested
+subqueries still share depth 8 with derived sources, and predicates retain
+their nesting guard. Constant lists, frozen parameters and inner results use
+typed hash membership; row-dependent lists compare terms in order.
 
 ## Example
 

@@ -173,6 +173,8 @@ const pagedChoice=()=>choice({navigation:navigation(),rows:Array.from({length:32
 test('reference navigation rejects incomplete or forged totals and keeps overflow explicit',()=>{
  const request={id:1,method:'application.hello',params:{}};
  validateApplicationReply(response(request,snapshot({choice:pagedChoice()})),request,null);
+ const last=pagedChoice();last.navigation={...last.navigation,total:8193,page:257,pages:257,previous:'reference-page-'+'a'.repeat(32),next:null};last.rows=last.rows.slice(0,1);
+ validateApplicationReply(response(request,snapshot({choice:last})),request,null);
  for(const patch of [{total:32},{page:0},{pages:3},{previous:'reference-page-'+('b'.repeat(32))},{next:'bad'},{query:'x'.repeat(129)}]){
   const c=pagedChoice();c.navigation={...c.navigation,...patch};assert.throws(()=>validateApplicationReply(response(request,snapshot({choice:c})),request,null));
  }

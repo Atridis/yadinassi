@@ -121,15 +121,6 @@ class PeriodStatementRuntimeTests(unittest.TestCase):
         self.assertEqual(self.report(vm,'COUNT(*) AS N',periodicity='Day')._rows,
                          ((Decimal(2),),))
 
-    def test_period_cells_are_charged_before_materialization(self):
-        vm, _ = self.make()
-        self.seed(vm,[('A',1,7,7,False,-1)])
-        # One input row costs ten cells; the first generated boundary carries
-        # all dimensions and resource totals even with COUNT(*) projection.
-        with patch('yadinassi.db.query.queries._MAX_CELLS',11):
-            with self.assertRaisesRegex(ValueError,'period result resource limit'):
-                self.report(vm,'COUNT(*) AS N',periodicity='Day')
-
     def test_missing_or_invalid_period_parameters_fail_before_lease(self):
         vm, context = self.make()
         vm.execute('Documents.OwnedAccumulationDoc;')

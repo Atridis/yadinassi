@@ -40,8 +40,6 @@ def source_enum_definitions(source):
     if type(source) is not ConfigurationSource:
         raise TypeError('admitted ConfigurationSource required')
     names = tuple(item.get_member('Name') for item in SourceMetadataRoot(source).get_member('Enums'))
-    if len(names) > 1024:
-        raise ValueError('source enumeration count bound')
     files = {item.path: item.content for item in source.files}
     candidates, unsupported = [], {}
     identities = Counter(item.identity for item in source.metadata)
@@ -69,7 +67,7 @@ def source_enum_definitions(source):
                     value_id = _uuid(item.get('uuid'))
                     synonyms, comment = _description(p)
                     values.append(EnumValueDefinition(value_id, _name(_text(p, 'Name')), synonyms, comment))
-                if len(values) > 512 or len({v.name.casefold() for v in values}) != len(values):
+                if len({v.name.casefold() for v in values}) != len(values):
                     raise ValueError('enumeration value inventory')
             synonyms, comment = _description(props)
             definition = EnumDefinition(identity, name, tuple(values), synonyms, comment)

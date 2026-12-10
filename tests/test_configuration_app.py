@@ -91,26 +91,22 @@ class ConfigurationApplicationTests(unittest.TestCase):
             self.assertIsNone(self.event(app, sid, control='IncrementButton')['form']['result']['error'])
         self.assertEqual(str(app.sessions[sid][0].session.form._data['count']), '4')
 
-    def test_same_server_nocontext_keeps_the_event_budget_without_a_wire_call(self):
+    def test_same_server_nocontext_helper_stays_off_wire_in_long_handler(self):
         files = sources('counter')
         module = 'CommonForms/Counter/Ext/Form/Module.bsl'
         files[module] = files[module].replace(b'Count = AddOne(Count);',
             b'Tmp = AddOne(Count); Count = AddOne(Tmp);').replace(b'Return Value + 1;',
-            b'For I=1 To 4 Do Value=Value+1; EndDo; Return Value;')
+            b'For I=1 To 50001 Do Value=Value+1; EndDo; Return Value;')
         broker, app = self.setup_app(files=files)
         sid = self.open(app, 'CommonForm.Counter')['session']
         server, detached_wire, _ = broker.sessions[sid]
         with mock.patch.object(detached_wire, 'exchange',
                                side_effect=AssertionError('same-side helper entered the wire')) as exchange:
-            with mock.patch('yadinassi.forms.form_runtime.MAX_STEPS', 9):
-                failed = self.event(app, sid, control='IncrementButton')['form']['result']
-            self.assertEqual(failed['error'], 'event_failed')
-            self.assertEqual(server.session.form._data['count'], 0)
-            self.assertEqual(server.session.interpreter._context_stack, ['client'])
-            self.assertEqual(server.session.interpreter._module_context_stack, [True])
             accepted = self.event(app, sid, control='IncrementButton')['form']['result']
             self.assertIsNone(accepted['error'])
-            self.assertEqual(server.session.form._data['count'], 8)
+            self.assertEqual(server.session.form._data['count'], 100002)
+            self.assertEqual(server.session.interpreter._context_stack, ['client'])
+            self.assertEqual(server.session.interpreter._module_context_stack, [True])
             exchange.assert_not_called()
 
     def test_same_server_nocontext_cannot_access_form_state_service_or_handle(self):

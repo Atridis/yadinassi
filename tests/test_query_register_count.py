@@ -104,16 +104,6 @@ class RegisterCountTests(unittest.TestCase):
             self.assertEqual(self.query(COUNT+' WHERE Enabled=TRUE').execute()._rows, ((Decimal(1),),))
         self.assertEqual(residual.call_count,2)
 
-    def test_count_preserves_field_and_text_input_limits(self):
-        self.seed()
-        for name, bound in (('_MAX_CELLS', 5), ('_MAX_RESULT_TEXT', 7)):
-            with self.subTest(budget=name):
-                with patch('yadinassi.db.query.queries.'+name,bound):
-                    with self.assertRaisesRegex(ValueError,'Query input resource limit exceeded'):
-                        self.query().execute()
-        with self.assertRaisesRegex(ValueError,'TOP outside supported bounds'):
-            self.query(COUNT.replace('SELECT','SELECT TOP 0')).execute()
-
     def test_compact_escaped_dimension_key_keeps_its_separate_budget(self):
         layout = RegisterLayout(self.schema)
         key = '"\\' * 10

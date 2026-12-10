@@ -253,7 +253,7 @@ _DIRECT_TYPE_PRESENTATIONS = _direct_type_presentations()
 
 
 def _presented_number(value: Decimal) -> Decimal:
-    """Bounded empirical presentation; never alter the stored numeric value."""
+    """Empirical presentation; never alter the stored numeric value."""
     if not value.is_finite():
         raise ValueError("Представление числа: ожидается конечное число")
     sign, digits, exponent = value.as_tuple()
@@ -262,10 +262,6 @@ def _presented_number(value: Decimal) -> Decimal:
         end -= 1
         exponent += 1
     digits = digits[:end]
-    # Guard expanded text before format(..., 'f') can allocate it. This is a
-    # Yadinassi resource budget, not an inferred maximum of native numbers.
-    if max(len(digits) + max(exponent, 0), -exponent) > 4096:
-        raise ValueError("Представление числа: превышен предел ресурсов Yadinassi (4096 десятичных разрядов)")
     if exponent >= -324:
         return Decimal((sign, digits, exponent))
     # The owner's corrected twenty-step experiment only establishes this
@@ -295,7 +291,8 @@ def to_string(value: object) -> str:
         return "Да" if value else "Нет"
     if kind is int:
         # A machine-sized whole number needs grouping, not Decimal
-        # normalization. Keep large integers on the existing bounded path.
+        # normalization. Format large integers through exact Decimal, which
+        # does not have Python’s int-to-string digit limit.
         if value.bit_length() <= 64:
             return format(value, ",d").replace(",", "\u00a0")
         value = Decimal(value)
@@ -364,15 +361,12 @@ def require_number(value: object) -> Decimal:
     return value
 
 
-_DIVISION_MAX_DIGITS = 4096
-
-
 def divide(left: Decimal, right: Decimal) -> Decimal:
     """Empirical nine-digit-block model, verified by native numbers.bsl v2.
 
     This does not use the process Decimal context or infer a native maximum.
     Exact-half ties round away from zero, measured in PR83 at scales 18/27/36.
-    Other bounded scales remain model extrapolations, not new native evidence.
+    Other scales remain model extrapolations, not new native evidence.
     """
     if not left.is_finite() or not right.is_finite():
         raise ValueError("Деление: ожидаются конечные числа")
@@ -394,18 +388,14 @@ def divide(left: Decimal, right: Decimal) -> Decimal:
     fractional_digits = max(0, -left_exponent)
     scale = 27 + 9 * ((fractional_digits + 8) // 9) + 9 * (right.adjusted() // 9)
     shift = left_exponent - right_exponent + scale
-    # Check metadata before constructing coefficients or allocating powers.
-    # These are explicit Yadinassi work limits, not a platform precision cap.
+    # If the denominator has at least two more decimal digits after
+    # scaling, the quotient rounds to zero regardless of either coefficient.
+    # Avoid constructing a huge power when no coefficient digit is needed.
     left_size, right_size = len(left_digits), len(right_digits)
-    sizes = (left_size + max(shift, 0),
-             right_size + max(-shift, 0),
-             abs(left_exponent), abs(right_exponent), abs(scale),
-             max(1, left.adjusted() - right.adjusted() + 1) + max(scale, 0))
-    if max(sizes) > _DIVISION_MAX_DIGITS:
-        raise ValueError("Деление: превышен предел ресурсов Yadinassi (4096 десятичных разрядов)")
+    if (shift < 0 and right_size - shift >= left_size + 2
+            and type(left) is Decimal and type(right) is Decimal):
+        return Decimal((left_sign ^ right_sign, (0,), -scale))
     # A normalized one-digit coefficient is already an exact Python int.
-    # Keep this after all work-limit checks; no operand normalization/cache
-    # or precision/rounding rule changes are involved.
     numerator = (left_digits[0] if left_size == 1 and type(left) is Decimal else
                  Decimal((0, left_digits, 0)).as_integer_ratio()[0])
     denominator = (right_digits[0] if right_size == 1 and type(right) is Decimal else

@@ -16,7 +16,6 @@ from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.configuration.configuration_accumulation import import_accumulation_configuration, PROFILE
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.db.database_transactions import begin, current, execution
-from yadinassi.db.document.document_posting import PostingLimitError
 from yadinassi.db.document.document_posting_values import DocumentWriteMode
 from yadinassi.db.transaction_backend import TransactionRequest
 from test_configuration_accumulation import source, MODULE, DOC
@@ -421,18 +420,12 @@ EndProcedure''')
             with self.subTest(command=command), self.assertRaises(BSLRuntimeError):
                 self.vm.execute(command)
 
-    def test_buffer_bytes_are_checked_before_growth(self):
-        self.new(row=False)
-        with patch('yadinassi.db.document.document_posting_values.MAX_BUFFER_BYTES', 1):
-            with self.assertRaises(BSLRuntimeError): self.vm.execute('S.Add();')
-        self.assertEqual(self.vm.execute('S.Count()'), Decimal(0))
-
-    def test_handler_budget_is_uncatchable_and_atomic(self):
-        self.make('Procedure Posting(Cancel,Mode) RegisterRecords.Rows.Write();'
-                  'Try While True Do EndDo;Except EndTry;EndProcedure')
+    def test_handler_failure_after_explicit_write_is_atomic(self):
+        self.make('Procedure Posting(Cancel,Mode) RegisterRecords.Rows.Write(); '
+                  'I=0; While I<100001 Do I=I+1; EndDo; Raise "fixture failure"; EndProcedure')
         obj = self.new()
-        with patch('yadinassi.db.document.document_posting.MAX_STEPS', 50):
-            with self.assertRaises(PostingLimitError): self.post()
+        with self.assertRaisesRegex(BSLRuntimeError, 'fixture failure'):
+            self.post()
         self.assertTrue(obj.is_new())
         self.assertEqual(self.rows(obj), ())
 

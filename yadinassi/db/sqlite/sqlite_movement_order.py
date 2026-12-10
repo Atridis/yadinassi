@@ -24,12 +24,12 @@ def ordered_movements(view, family, schema, predicate, order, limit):
     backend = owner._backend
     accumulation = family == 'accumulation'
     if accumulation:
-        from .sqlite_accumulation_movements import MAX_BYTES, decode_movement_row
+        from .sqlite_accumulation_movements import decode_movement_row
         admitted = backend._accumulation_schemas
         cells = ('line_number', 'period', 'active', 'direction', 'payload_bytes')
         enum_domain = backend._enum_domain
     elif family == 'recorder':
-        from .sqlite_recorder_movements import MAX_BYTES, decode_movement_row
+        from .sqlite_recorder_movements import decode_movement_row
         admitted = backend._recorder_schemas
         cells = ('line_number', 'active', 'payload_bytes')
     else:
@@ -69,8 +69,7 @@ def ordered_movements(view, family, schema, predicate, order, limit):
               f'LEFT JOIN {family}_register_document AS r ON r.register_id=m.register_id AND r.document_id=m.document_id')
     values = ','.join('m.' + column for column in (*cells, *columns))
     live_targets = (' AND '.join(targets)) if targets else '1'
-    result, byte_count = [], 0
-    size_index = len(cells) - 1
+    result = []
     order_sql = ','.join(terms)
     sql = (f'WITH chosen AS (SELECT m.* FROM {table} AS m '
            f'WHERE m.register_id=? AND ({where}) ORDER BY {order_sql} LIMIT ?) '
@@ -89,10 +88,6 @@ def ordered_movements(view, family, schema, predicate, order, limit):
                     raise BackendError('unsupported')
             else:
                 row = decode_movement_row(schema, view.database_id, raw)
-            # This count has been verified against the decoded canonical row.
-            byte_count += raw[size_index]
-            if byte_count > MAX_BYTES:
-                raise BackendError('unsupported')
             result.append((recorder, row))
     owner._require()
     if backend._active is not owner:

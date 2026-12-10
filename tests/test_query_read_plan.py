@@ -111,13 +111,6 @@ class DocumentProjectionTests(DocumentReadPlanTests):
         self.assertEqual(len(page.rows), 3)
         self.assertTrue(all(type(r.values[0]) is str for r in page.rows))
 
-    def test_projection_validation_costs_include_hidden_lines(self):
-        self.seed(3); view = self.view()
-        count, cells, text = view._validate_query_source(self.schema)
-        self.assertEqual(count, 3)
-        self.assertGreater(cells, count * 5)
-        self.assertGreaterEqual(text, count * 9)
-
     def test_hidden_corruption_prevents_first_projected_page(self):
         self.seed(3)
         from sqlite_document_physical_fixture import corrupt_part_order

@@ -1,4 +1,4 @@
-"""Regressions for Yadinassi's bounded empirical decimal-division model.
+"""Regressions for Yadinassi's empirical decimal-division model.
 
 Only NativeDivisionValueTests uses the owner's saved native observations. The
 remaining cases validate the explicitly chosen model and its safety boundaries;
@@ -14,8 +14,6 @@ from fractions import Fraction
 from pathlib import Path
 import random
 import re
-import subprocess
-import sys
 import unittest
 
 from yadinassi import Interpreter
@@ -24,7 +22,6 @@ from yadinassi.types.values import divide, number, to_string
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RESOURCE_MESSAGE = r"(?i)предел ресурсов Yadinassi"
 
 
 def fraction_scale(value):
@@ -340,69 +337,24 @@ class DivisionRuntimeRegressionTests(unittest.TestCase):
                 with self.assertRaisesRegex(BSLRuntimeError, 'Ожидается число'):
                     self.vm.execute(expression)
 
-    def test_resource_failures_are_catchable_and_keep_previous_value(self):
+    def test_division_past_old_digit_limit_is_exact_and_context_independent(self):
         for left, right in [('9' * 4097, '3'), ('1e-4096', '3'),
                             ('1', '1e4096'), ('1e4050', '1e-100')]:
             with self.subTest(left_length=len(left), right=right):
-                self.vm.variables.update(left=Decimal(left), right=Decimal(right), value=Decimal(17))
-                self.vm.execute('''
-                    Try value = left / right;
-                    Except description = ErrorDescription(); EndTry;
-                    after = 1 / 2;
-                ''', 'resources.bsl')
-                self.assertRegex(self.vm.variables['description'], RESOURCE_MESSAGE)
-                self.assertIn('resources.bsl:2:', self.vm.variables['description'])
-                self.assertEqual(self.vm.variables['value'], Decimal(17))
-                self.assertEqual(self.vm.variables['after'], Decimal('0.5'))
-                self.assertEqual(self.vm.execute('ErrorDescription()'), '')
+                left, right = Decimal(left), Decimal(right)
+                self.vm.variables.update(left=left, right=right)
+                with localcontext() as context:
+                    context.prec = 1
+                    for trap in context.traps:
+                        context.traps[trap] = True
+                    actual = self.vm.execute('left / right')
+                self.assertEqual(Fraction(actual), fraction_oracle(left, right))
+                self.assertEqual(actual.as_tuple().exponent, -model_scale(left, right))
 
-    def test_extreme_exponents_fail_promptly_without_constructing_huge_powers(self):
-        # A process timeout makes a broken guard fail safely rather than stall
-        # the test runner allocating 10**1000000000 or formatting such a value.
-        program = '''
-from decimal import Decimal, localcontext
-from yadinassi import Interpreter
-from yadinassi.types.errors import BSLRuntimeError
-from yadinassi.types.values import divide, to_string
-pairs = [('1e1000000000', '3'), ('1e-1000000000', '3'),
-         ('1', '3e1000000000'), ('1', '3e-1000000000'),
-         ('1e1000000000', '1e1000000000')]
-with localcontext() as context:
-    context.prec = 1
-    for signal in context.traps:
-        context.traps[signal] = True
-    for left, right in pairs:
-        left, right = Decimal(left), Decimal(right)
-        try:
-            divide(left, right)
-        except (ArithmeticError, ValueError) as error:
-            assert 'предел ресурсов Yadinassi' in str(error), str(error)
-        else:
-            raise AssertionError('extreme exponent was accepted')
-        vm = Interpreter()
-        vm.variables.update(left=left, right=right)
-        try:
-            vm.execute('left / right', 'extreme.bsl')
-        except BSLRuntimeError as error:
-            assert 'предел ресурсов Yadinassi' in error.message, error.message
-        else:
-            raise AssertionError('runtime extreme exponent was accepted')
-    for text in ('1e1000000000', '1e-1000000000', '-1e-1000000000'):
-        try:
-            to_string(Decimal(text))
-        except (ArithmeticError, ValueError) as error:
-            assert 'предел ресурсов Yadinassi' in str(error), str(error)
-        else:
-            raise AssertionError('extreme presentation was accepted')
-    assert to_string(Decimal('0e1000000000')) == '0'
-    assert to_string(Decimal('-0e-1000000000')) == '0'
-print('guarded')
-'''
-        completed = subprocess.run([sys.executable, '-c', program], cwd=ROOT,
-                                   capture_output=True, text=True, timeout=5)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout, 'guarded\n')
-        self.assertEqual(completed.stderr, '')
+    def test_tiny_presentation_does_not_expand_the_exponent(self):
+        self.assertEqual(to_string(Decimal('1e-1000000000')), '0')
+        self.assertEqual(to_string(Decimal('-1e-1000000000')), '0')
+        self.assertEqual(to_string(Decimal('0e1000000000')), '0')
 
 
 class BoundedDivisionPresentationTests(unittest.TestCase):

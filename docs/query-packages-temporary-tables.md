@@ -94,12 +94,9 @@ invalidate an already returned result.
 
 ## Bounds and deferred features
 
-A package admits at most 32 statements and a manager at most 16 tables. Each
-temporary table admits at most 10,000 rows. Manager and package output budgets
-are 100,000 scalar cells and 8,000,000 string characters. Existing per-query
-projection, source, join-work and expression-depth limits continue to apply.
-Resource overflow fails explicitly; materialization must not silently turn a
-partial scan into a successful intermediate table.
+Packages and temporary table managers do not impose fixed statement or table count quotas. Query expression-depth rules
+continue to apply. Materialization must not turn a partial scan into a successful
+intermediate table.
 
 The [UNION and external source extension](query-unions-external-sources.md) adds
 combined report sets and typed scalar ValueTable inputs. Arbitrary subqueries,
@@ -109,4 +106,4 @@ of package command results and lifetime details remains future calibration.
 
 `tests/test_query_packages.py` covers multi-stage catalog/section reports, typed
 Unload, reference joins over empty tables, manager isolation, failure rollback,
-one-view snapshots, no-backend temporary-only execution and resource limits.
+one-view snapshots, no-backend temporary-only execution and large results.

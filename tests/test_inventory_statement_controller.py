@@ -3,20 +3,20 @@ from dataclasses import replace
 from copy import deepcopy
 from unittest.mock import patch
 import unittest
-from test_configuration_inventory_app import InventoryApplicationTests as _Setup
+import test_configuration_inventory_app as _setup_module
 from yadinassi.ui.local_app import LocalTransportError
 from yadinassi.ui import report_pages
 from yadinassi.ui.report_protocol import validate_projection, validate_setup
 
 
 class StatementControllerTests(unittest.TestCase):
-    setUp = _Setup.setUp
-    rpc = _Setup.rpc
-    open = _Setup.open
-    event = _Setup.event
-    choose = _Setup.choose
-    prepare = _Setup.prepare
-    cards = _Setup.cards
+    setUp = _setup_module.InventoryApplicationTests.setUp
+    rpc = _setup_module.InventoryApplicationTests.rpc
+    open = _setup_module.InventoryApplicationTests.open
+    event = _setup_module.InventoryApplicationTests.event
+    choose = _setup_module.InventoryApplicationTests.choose
+    prepare = _setup_module.InventoryApplicationTests.prepare
+    cards = _setup_module.InventoryApplicationTests.cards
 
     def setup_report(self):
         return self.rpc('reportSetup', report='StockStatement', action='open')['state']['reportSetup']
@@ -237,15 +237,3 @@ class StatementControllerTests(unittest.TestCase):
         for mutate in (lambda n:n.update(total=8193),lambda n:n.update(page=True),lambda n:n.update(next='bad')):
             bad=deepcopy(state);mutate(bad['choice']['navigation'])
             with self.assertRaises(ValueError):validate_setup(bad,self.broker.posting_configuration)
-
-    def test_choice_snapshot_limit_has_no_fabricated_partial_page(self):
-        import yadinassi.configuration.demos.inventory_application_reports as reports
-        self.prepare();self.setup_report()
-        with patch.object(reports,'MAX_CHOICE_SNAPSHOT_ROWS',0):
-            state=self.action('begin',filter='Product')
-        self.assertEqual(state['choice']['error'],'snapshot_limit')
-        self.assertEqual(state['choice']['rows'],[])
-        self.assertIsNone(state['choice']['navigation'])
-
-
-del _Setup

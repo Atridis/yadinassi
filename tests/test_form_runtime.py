@@ -2,7 +2,7 @@
 import unittest
 from decimal import Decimal
 from unittest.mock import patch
-from yadinassi.forms.form_runtime import FormSession, FormLimitError
+from yadinassi.forms.form_runtime import FormSession
 from yadinassi.forms.form_model import BSLFormAttribute
 from yadinassi.types.type_descriptions import BSLTypeDescription
 
@@ -125,12 +125,13 @@ class FormRuntimeTests(unittest.TestCase):
     def test_no_global_initialization_or_async(self):
         with self.assertRaises(ValueError):make(SOURCE+'\nMessage("not run");')
 
-    def test_execution_budget(self):
-        session=make(SOURCE.replace('ThisObject.Dynamic = ThisObject.Dynamic + ":open";', 'While True Do EndDo;'))
-        with patch('yadinassi.forms.form_runtime.MAX_STEPS',100):
-            with self.assertRaises(FormLimitError):session.open()
+    def test_form_handler_can_run_more_than_one_hundred_thousand_steps(self):
+        source=SOURCE.replace('ThisObject.Dynamic = ThisObject.Dynamic + ":open";',
+            'I=0; While I<100001 Do I=I+1; EndDo; If I=100001 Then ThisObject.Dynamic="completed"; EndIf;')
+        session=make(source);result=session.open()
+        self.assertEqual(dict(result.attributes)['Dynamic'],'completed')
         self.assertFalse(session._busy)
-        self.assertTrue(session.closed)
+        self.assertFalse(session.closed)
 
     def test_exception_retains_state_and_advances_revision(self):
         source=SOURCE.replace('ThisObject.Dynamic = "command";', 'ThisObject.Dynamic = "changed-before-error"; Raise "stop";')

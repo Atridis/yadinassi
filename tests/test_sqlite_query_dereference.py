@@ -245,17 +245,3 @@ Captured=Q.Execute();RollbackTransaction();
         self.assertEqual(self.vm.variables['captured']._rows,(('Warehouse',),))
         self.assertEqual(self.vm.execute('Q.Execute()')._rows,())
         self.assertIsNone(self.backend._active)
-
-    def test_distinct_does_not_charge_only_unique_rows_to_input_budget(self):
-        from unittest.mock import patch
-        from yadinassi import BSLRuntimeError
-        self.vm.execute('''W=Catalogs.Склады.CreateItem();W.Description="Same";W.Write();
-For I=1 To 2 Do
- D=Documents.Receipt.CreateDocument();D.Number=String(I);D.Date=Date(2024,1,1);D.Warehouse=W.Ref;D.Write();
-EndDo;''')
-        self.vm.variables['sql'] = ('SELECT DISTINCT D.Warehouse.Description AS Caption '
-                                    'FROM Document.Receipt AS D')
-        with patch('yadinassi.db.query.queries._MAX_CELLS',1):
-            with self.assertRaises(BSLRuntimeError):
-                self.vm.execute('Q=New Query(Sql);Q.Execute()')
-        self.assertIsNone(self.backend._active)

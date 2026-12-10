@@ -22,9 +22,7 @@ The capability covers exact native recorder/accumulation families and the
 canonical accumulation record-type namespace in an accumulation posting profile.
 It does not grant generic database receiver access or foreign host callbacks.
 
-Generated posting handlers now use writer-owned loop-header checkpoints. The
-counter is shared across handler events in the same activation; exceeding
-`MAX_STEPS` raises the native uncatchable `PostingLimitError` and the existing
-writer rolls the operation back. This is a generated-loop budget, not exact
-legacy AST-step counting or full recursion-depth parity. It does not grant
+Generated posting handlers check writer ownership and activation at loop
+headers, without a fixed cap on the number of iterations. A loss of authority
+aborts the operation and the writer rolls it back. This does not grant
 transaction-control services to ordinary direct execution.

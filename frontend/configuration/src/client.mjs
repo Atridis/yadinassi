@@ -35,7 +35,7 @@ function referenceNavigation(choice) {
   const n=choice.navigation;
   if(n===null)return choice.error==='snapshot_limit'&&choice.rows.length===0;
   if(!keys(n,['page','pages','total','previous','next','query'])||choice.error!==null||
-      !Number.isSafeInteger(n.total)||n.total<0||n.total>8192||!integer(n.page)||!integer(n.pages)||
+      !Number.isSafeInteger(n.total)||n.total<0||!integer(n.page)||!integer(n.pages)||
       n.pages!==Math.max(1,Math.ceil(n.total/32))||n.page>n.pages||!text(n.query,128)||
       choice.rows.length!==Math.min(32,Math.max(0,n.total-(n.page-1)*32)))return false;
   for(const [key,absent] of [['previous',n.page===1],['next',n.page===n.pages]]){
@@ -294,7 +294,6 @@ export class ApplicationClient {
           if (this.retiredDialogs.has(dialog.ticket) || previous && ['owner','kind','title','text','choices'].some(key => JSON.stringify(previous[key]) !== JSON.stringify(dialog[key]))) throw new FormError('transport');
         }
         for (const dialog of this.dialogs) if (!nextDialogs.some(d => d.ticket === dialog.ticket)) this.retiredDialogs.add(dialog.ticket);
-        if (this.retiredDialogs.size > 256) throw new FormError('transport');
         const inputNegotiated = Object.hasOwn(result,'inputCapability');
         if (method === 'application.hello' && inputNegotiated !== (params?.inputCapability === INPUT_CAPABILITY) ||
             this.inputCapability !== null && this.inputCapability !== inputNegotiated) throw new FormError('transport');
@@ -304,7 +303,6 @@ export class ApplicationClient {
           if (this.retiredInputs.has(input.ticket) || previous && JSON.stringify(previous) !== JSON.stringify(input)) throw new FormError('transport');
         }
         for (const input of this.inputs) if (!nextInputs.some(value => value.ticket === input.ticket)) this.retiredInputs.add(input.ticket);
-        if (this.retiredInputs.size > 256) throw new FormError('transport');
         const owned = Object.hasOwn(result,'updates');
         if (this.ownedResults !== null && this.ownedResults !== owned) throw new FormError('transport');
         if (result.state.catalog) {

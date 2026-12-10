@@ -55,9 +55,9 @@ _ROWS=(recorder.BSLRecorderRow,accumulation.BSLAccumulationRow)
 _TYPES=_COLLECTIONS+_SETS+_ROWS
 _FIELD_NAMES={
     **{cls:frozenset(('_document','_sets')) for cls in _COLLECTIONS},
-    **{cls:frozenset(('_document','_schema','_rows','_selected','_bytes')) for cls in _SETS},
-    recorder.BSLRecorderRow:frozenset(('_owner','_active','_values','_bytes')),
-    accumulation.BSLAccumulationRow:frozenset(('_owner','_active','_values','_bytes','_period','_direction','_written')),
+    **{cls:frozenset(('_document','_schema','_rows','_selected')) for cls in _SETS},
+    recorder.BSLRecorderRow:frozenset(('_owner','_active','_values')),
+    accumulation.BSLAccumulationRow:frozenset(('_owner','_active','_values','_period','_direction','_written')),
 }
 _METHODS=tuple(dict.fromkeys(getattr(cls,name) for cls in _SETS for name in ('add','clear','count','get','write')))
 _HOST_ABI=_DIRECT_COLLECTION_CLASS_ABI[-1]
@@ -195,37 +195,28 @@ def check(boundary,value):
             raise BoundaryViolation('movement recorder identity changed')
     expected=tuple(s for s in schemas if any(key.document_id.int==identity.int for identity in s.recorder_documents))
     if len(sets)!=len(expected):raise BoundaryViolation('movement register inventory changed')
-    bytes_total=0
     for current_schema in expected:
         item=sets.get(current_schema.name.casefold())
         if type(item) is not set_type:raise BoundaryViolation('movement set family changed')
         _fields(item);original,original_schema=_origin(item,'set')
         if (original is not document or original_schema is not current_schema or item._document is not document
-                or item._schema is not current_schema or type(item._rows) is not list or type(item._bytes) is not int or item._bytes<0):
+                or item._schema is not current_schema or type(item._rows) is not list):
             raise BoundaryViolation('movement set ownership changed')
         schema_fields=current_schema.fields
         if type(schema_fields) is not tuple or any(type(field) is not FieldSchema or type(field.name) is not str for field in schema_fields):
             raise BoundaryViolation('movement field schema changed')
         names=frozenset(field.name.casefold() for field in schema_fields)
-        seen=set();set_bytes=0
+        seen=set()
         for row in item._rows:
             if type(row) is not row_type:raise BoundaryViolation('movement row family changed')
             _fields(row)
             if id(row) in seen or row._owner is not item or _origin(row,'row')[0] is not item:
                 raise BoundaryViolation('movement row ownership changed')
             seen.add(id(row))
-            if type(row._bytes) is not int or row._bytes<0:raise BoundaryViolation('movement row accounting changed')
             values=_mapping(row._values)
             if values.keys()!=names or type(row._active) is not bool:raise BoundaryViolation('movement row fields changed')
             if any(not any(type(v) is cls for cls in (str,bool,Decimal,BSLDate,BSLCatalogReference,BSLDocumentReference,BSLEnumReference,type(None))) for v in values.values()):
                 raise BoundaryViolation('movement row value family changed')
-            expected_bytes=32+(64 if row_type is accumulation.BSLAccumulationRow else 0)
-            expected_bytes+=sum(len(v.encode('utf-8')) if type(v) is str else 32 for v in values.values())
-            if row._bytes!=expected_bytes:raise BoundaryViolation('movement row accounting changed')
-            set_bytes+=expected_bytes
-        if item._bytes!=set_bytes:raise BoundaryViolation('movement set accounting changed')
-        bytes_total+=set_bytes
-        if bytes_total>recorder.MAX_BUFFER_BYTES:raise BoundaryViolation('movement byte limit exceeded')
     if group is None:
         if value is not collection:raise BoundaryViolation('movement collection was replaced')
     else:

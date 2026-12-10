@@ -154,11 +154,6 @@ class CatalogObjectPreparationTests(unittest.TestCase):
         self.vm.execute('Карточка.Склады.Очистить();')
         with self.assertRaises(BSLError): self.vm.execute('Вторая.LineNumber')
 
-    def test_bounded_text_expansion(self):
-        body = 'x="' + 'x'*1024 + '";' + 'x=x+x;'*8
-        with self.assertRaises((ValueError, BSLError)):
-            self.prepare('Процедура ПередЗаписью(Отказ) '+body+' КонецПроцедуры')
-
     def test_message_limit_cannot_be_reported_as_success(self):
         body = 'm=Новый СообщениеПользователю; m.Текст="error";' + 'm.Сообщить();'*129
         with self.assertRaises((ValueError, BSLError)):

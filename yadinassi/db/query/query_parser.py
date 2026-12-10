@@ -1,15 +1,13 @@
 """Closed application SELECT grammar; this AST is never database SQL.
 
-Field projections, bounded joins, grouping, aggregates and ordering are admitted. Bounds are implementation limits, not native platform limits.
-Nested membership SELECTs are bounded and uncorrelated.
+Field projections, joins, grouping, aggregates and ordering are admitted.
+Nested membership SELECTs have bounded depth and are uncorrelated.
 """
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import lru_cache
 import re
 
-MAX_TEXT = 65536
-MAX_TOKENS = 2048
 MAX_PREDICATE_DEPTH = 32
 
 
@@ -181,8 +179,8 @@ def identifier(value):
 def _lex(text):
     if type(text) is not str:
         raise TypeError('Query text requires String')
-    if not text or len(text) > MAX_TEXT:
-        raise ValueError('Query text outside supported bounds')
+    if not text:
+        raise ValueError('Query text is empty')
     result = []
     pos = 0
     while pos < len(text):
@@ -192,8 +190,6 @@ def _lex(text):
         raw = match.group(); pos = match.end()
         if raw.isspace():
             continue
-        if len(raw) > 4096:
-            raise ValueError('Query token outside supported bounds')
         if raw.startswith('"'):
             token = ('string', raw[1:-1].replace('""', '"'))
         elif raw[0].isascii() and raw[0].isdigit():
@@ -205,8 +201,6 @@ def _lex(text):
         else:
             token = (raw, raw)
         result.append(token)
-        if len(result) > MAX_TOKENS:
-            raise ValueError('Query token budget exceeded')
     return result + [('end', '')]
 
 
@@ -214,10 +208,8 @@ class _Parser:
     def __init__(self, text):
         self.tokens = _lex(text)
         self.position = 0
-        self.comparisons = 0
         self.expression_depth = 0
         self.subquery_depth = 0
-        self.subquery_count = 0
         self.expression_heights = {}
 
     def peek(self):
@@ -316,8 +308,8 @@ class _Parser:
 
     def source(self):
         if self.accept('('):
-            self.subquery_depth += 1; self.subquery_count += 1
-            if self.subquery_depth > 8 or self.subquery_count > 16:
+            self.subquery_depth += 1
+            if self.subquery_depth > 8:
                 raise ValueError('Query subquery budget exceeded')
             try: derived = self.statement()
             finally: self.subquery_depth -= 1
@@ -408,9 +400,6 @@ class _Parser:
                 else:
                     self.take('='); self.take('&')
                     terms.append(Comparison(field, 'eq', Parameter(self.take('name'))))
-                self.comparisons += 1
-                if self.comparisons > 128:
-                    raise ValueError('Query predicate budget exceeded')
             if not self.accept('and'):
                 break
         return terms[0] if len(terms) == 1 else Predicate('and', tuple(terms))
@@ -474,8 +463,6 @@ class _Parser:
         negate = self.accept('not')
         if self.peek() in ('in', 'between'):
             operator = self.peek(); self.position += 1
-            self.comparisons += 1
-            if self.comparisons > 128: raise ValueError('Query predicate budget exceeded')
             if operator == 'between':
                 lower = self.expression(); self.take('and'); upper = self.expression()
                 result = Predicate('and', (Comparison(field, 'ge', lower), Comparison(field, 'le', upper)))
@@ -489,8 +476,8 @@ class _Parser:
                 else:
                     self.take('(')
                     if self.peek() == 'select':
-                        self.subquery_depth += 1; self.subquery_count += 1
-                        if self.subquery_depth > 8 or self.subquery_count > 16:
+                        self.subquery_depth += 1
+                        if self.subquery_depth > 8:
                             raise ValueError('Query subquery budget exceeded')
                         try: values = self.statement()
                         finally: self.subquery_depth -= 1
@@ -499,7 +486,6 @@ class _Parser:
                         items = [self.expression()]
                         while self.accept(','):
                             items.append(self.expression())
-                            if len(items) > 256: raise ValueError('Query IN list limit exceeded')
                         values = tuple(items)
                     self.take(')')
                 result = Membership(field, values)
@@ -510,9 +496,6 @@ class _Parser:
             raise ValueError('Unsupported query comparison')
         operator = operators[self.peek()]
         self.position += 1
-        self.comparisons += 1
-        if self.comparisons > 128:
-            raise ValueError('Query predicate budget exceeded')
         return Comparison(field, operator, self.expression())
 
     def parse(self, *, complete=True):
@@ -535,8 +518,6 @@ class _Parser:
             elif type(field) is Field: alias = field.parts[-1]
             else: raise ValueError('Computed query projection requires AS alias')
             projections.append(Projection(field, alias, explicit))
-            if len(projections) > 128:
-                raise ValueError('Query projection budget exceeded')
             if not self.accept(','):
                 break
         if len({p.alias.casefold() for p in projections}) != len(projections):
@@ -553,7 +534,6 @@ class _Parser:
             other = self.source()
             if not self.accept('on'): self.take('by')
             joins.append(Join(other, kind, self.condition()))
-            if len(joins) > 7: raise ValueError('Query source budget exceeded')
         aliases = [source.alias.casefold()] + [j.source.alias.casefold() for j in joins]
         if len(set(aliases)) != len(aliases): raise ValueError('Duplicate query source alias')
         predicate = self.condition() if self.accept('where') else None
@@ -562,7 +542,6 @@ class _Parser:
             self.take('by')
             while True:
                 groups.append(self.expression(aggregates=False))
-                if len(groups) > 32: raise ValueError('Query grouping budget exceeded')
                 if not self.accept(','): break
         having = self.condition() if self.accept('having') else None
         order = []
@@ -574,8 +553,6 @@ class _Parser:
                 if not descending:
                     self.accept('asc')
                 order.append(Order(field, descending))
-                if len(order) > 32:
-                    raise ValueError('Query order budget exceeded')
                 if not self.accept(','):
                     break
         if complete: self.take('end')
@@ -595,8 +572,6 @@ class _Parser:
             if arm.into is not None:
                 raise ValueError('UNION INTO belongs only to the first SELECT')
             arms.append(arm)
-            if len(arms) > MAX_UNION_ARMS:
-                raise ValueError('Query UNION arm limit exceeded')
         order = arms[-1].order
         arms[-1] = replace(arms[-1], order=())
         arms[0] = replace(arms[0], into=None)
@@ -610,12 +585,8 @@ def parse_query(text):
     return result
 
 
-MAX_STATEMENTS = 32
-MAX_UNION_ARMS = 16
-
-
 def parse_package(text):
-    """Parse a complete bounded package, with one optional trailing semicolon."""
+    """Parse a complete package, with one optional trailing semicolon."""
     parser = _Parser(text)
     statements = []
     while True:
@@ -624,28 +595,19 @@ def parse_package(text):
         else:
             statement = parser.statement()
         statements.append(statement)
-        if len(statements) > MAX_STATEMENTS:
-            raise ValueError('Query package statement limit exceeded')
         if not parser.accept(';') or parser.peek() == 'end':
             break
     parser.take('end')
     return tuple(statements)
 
 
-
 @lru_cache(maxsize=128)
-def _prepared_package(text, limits):
+def execution_package(text):
+    """Parse lazily at Execute and share successful syntax by exact text."""
     # Only immutable grammar nodes are shared, never bound metadata, parameter
     # values, temp tables, execution budgets, or query results.
     return parse_package(text)
 
-
-def execution_package(text):
-    """Parse lazily at Execute and share successful syntax by exact text."""
-    # The limits are used by _Parser. A different policy must not reuse a
-    # successful parse from a less restrictive policy.
-    return _prepared_package(text, (MAX_TEXT, MAX_TOKENS, MAX_PREDICATE_DEPTH,
-                                    MAX_STATEMENTS, MAX_UNION_ARMS))
 
 def walk_nodes(value):
     """Walk only closed grammar nodes, including nested membership sources."""

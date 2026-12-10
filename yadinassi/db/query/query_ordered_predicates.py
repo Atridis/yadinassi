@@ -6,6 +6,57 @@ from yadinassi.db.catalog.catalog_backend import CatalogComparison, CatalogField
 from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND, _parts
 
 
+def fits_catalog_scan(predicate):
+    """Eligibility for the provider's predicate port, not a query-language quota."""
+    if type(predicate) is not CatalogPredicate:
+        return True
+    pending = [(predicate, 0)]
+    count = 0
+    while pending:
+        node, depth = pending.pop()
+        count += 1
+        if count > 64 or depth > 8:
+            return False
+        if type(node) is CatalogPredicate:
+            if count + len(pending) + len(node.terms) > 64:
+                return False
+            pending.extend((term, depth + 1) for term in node.terms)
+    return True
+
+
+def fits_sqlite_predicate(view, condition):
+    """Decline a physical ORDER/TOP plan that cannot fit SQLite's limits."""
+    if type(condition) is not syntax.Predicate:
+        return True
+    import sqlite3
+    from yadinassi.db.sqlite.sqlite_catalog import _View
+    from yadinassi.db.sqlite.sqlite_documents import DocumentView
+    if type(view) not in (_View, DocumentView):
+        return True
+    getlimit = getattr(view._connection, 'getlimit', None)
+    if getlimit is None:
+        # SQLite builds used by Python before getlimit() expose neither limit.
+        # Keep the conservative envelope already used by the query provider.
+        max_depth, max_variables = 128, 128
+    else:
+        max_depth = getlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH)
+        max_variables = getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    leaves = 0
+
+    def depth(node):
+        nonlocal leaves
+        if type(node) is not syntax.Predicate:
+            leaves += 1
+            # A leaf can contain a collation, COALESCE, and a comparison.
+            return 8
+        # SQLite compiles a flat AND/OR sequence into a left-deep tree.
+        return len(node.terms) - 1 + max(map(depth, node.terms))
+
+    # Also reserve depth for storage-added WHERE clauses, variables for the
+    # source identity and LIMIT. This chooses a plan; it never rejects BSL.
+    return depth(condition) + 16 <= max_depth and leaves + 2 <= max_variables
+
+
 def total_number(plan, value):
     # The residual evaluator range-checks literals only when reached. Decline
     # here without either moving that error earlier or letting SQL hide it.

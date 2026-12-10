@@ -118,9 +118,6 @@ class CountPushdownTests(unittest.TestCase):
                          ((Decimal(3),),))
         with self.assertRaisesRegex(BackendError,'integrity'):
             self.query('SELECT Amount FROM Catalog.Products')
-    def test_cell_bound_preserved(self):
-        with patch.object(queries,'_MAX_CELLS',2),self.assertRaises(ValueError):self.query()
-
     def test_catalog_query_reads_and_counts_past_ten_thousand(self):
         table = self.table()
         self.sql(f"""WITH RECURSIVE n(i) AS (VALUES(4) UNION ALL SELECT i+1 FROM n WHERE i<10001)
@@ -258,10 +255,7 @@ class CountPushdownTests(unittest.TestCase):
                 self.assertEqual(len(trace), 1, trace)
                 self.assertIn('COUNT(CASE WHEN deletion_mark=', trace[0])
         text = 'SELECT COUNT(*) FROM Catalog.Products WHERE DeletionMark=TRUE'
-        with patch.object(queries, '_MAX_CELLS', 1):
-            self.assertEqual(self.query(text)._rows, ((Decimal(1),),))
-        with patch.object(queries, '_MAX_CELLS', 1), self.assertRaisesRegex(ValueError, 'input resource'):
-            self.query('SELECT COUNT(*) FROM Catalog.Products WHERE DeletionMark=FALSE')
+        self.assertEqual(self.query(text)._rows, ((Decimal(1),),))
 
     def test_shared_catalog_witness_qualifies_projected_text_units(self):
         from yadinassi.db.sqlite.sqlite_document_count import catalog_header_witness
@@ -300,23 +294,6 @@ class CountPushdownTests(unittest.TestCase):
             self.query('SELECT COUNT(*) FROM Catalog.Products WHERE DeletionMark=FALSE AND 1/0=1')
         self.assertEqual(self.query('SELECT COUNT(*) FROM Catalog.Products WHERE '
                                     'DeletionMark=FALSE AND NULL=NULL')._rows, ((Decimal(0),),))
-
-    def test_neutral_filter_keeps_original_full_input_charge(self):
-        table = self.table()
-        self.sql('UPDATE '+table+' SET deletion_mark=1 WHERE code=?', ('1',))
-        prefix = 'SELECT COUNT(*) FROM Catalog.Products WHERE '
-        with patch.object(queries, '_MAX_CELLS', 1):
-            self.assertEqual(self.query(prefix+'DeletionMark=TRUE')._rows, ((Decimal(1),),))
-            self.assertEqual(self.query(prefix+'DeletionMark=TRUE AND DeletionMark=TRUE')._rows,
-                             ((Decimal(1),),))
-            for predicate in ('DeletionMark=TRUE AND 1=1', 'DeletionMark=TRUE OR 1=0'):
-                with self.subTest(predicate=predicate):
-                    for native in (False, True):
-                        from contextlib import nullcontext
-                        oracle = (nullcontext() if native else
-                                  patch.object(query_pushdown, 'count_eligible', return_value=False))
-                        with oracle, self.assertRaisesRegex(ValueError, 'input resource'):
-                            self.query(prefix+predicate)
 
     def test_unicode_witness_accounts_characters_and_declines_invalid_utf8(self):
         from yadinassi.db.sqlite.sqlite_document_count import catalog_header_witness
@@ -422,10 +399,6 @@ class CountPushdownTests(unittest.TestCase):
                     with self.assertRaisesRegex(BackendError, 'integrity'):
                         self.query('SELECT ' + expression)
 
-    def test_constant_empty_filter_preserves_input_budget(self):
-        with patch.object(queries, '_MAX_CELLS', 2), self.assertRaisesRegex(ValueError, 'input resource'):
-            self.query('SELECT COUNT(*) AS N FROM Catalog.Products WHERE 1=0')
-
     @unittest.skipUnless(hasattr(sqlite3.Connection, 'setlimit'), 'requires live SQLite limits')
     def test_normalized_count_declines_before_preparing_under_lower_limits(self):
         text = 'SELECT COUNT(Ref) AS N FROM Catalog.Products'
@@ -528,7 +501,7 @@ class CountPushdownTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'TOP outside supported bounds'):
                     self.query('SELECT TOP 0 COUNT(*) AS N FROM Catalog.Products')
     def test_invalid_provider_results_and_operation_fail_closed(self):
-        for value in (-1,'3',True,10**30):
+        for value in (-1,'3',True):
             with patch.object(_View,'aggregate_catalog',return_value=CatalogAggregateResult(value)):
                 with self.assertRaises((BackendError,ValueError)):self.query()
         with closing(self.context.backend.begin_read()) as view:

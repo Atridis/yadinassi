@@ -72,7 +72,6 @@ class NumericAggregateTests(unittest.TestCase):
                      'SELECT SUM(Amount+1) AS S FROM Catalog.Products'):
             with self.subTest(text=text),patch.object(_View,'aggregate_catalog',side_effect=AssertionError('unexpected physical plan')):self.query(text)
     def test_budget_and_provider_shape_checks(self):
-        with patch.object(queries,'_MAX_CELLS',2),self.assertRaises(ValueError):self.query()
         for result in (CatalogNumericAggregateResult(True,(1,2,3)),CatalogNumericAggregateResult(3,(None,2,3)),CatalogNumericAggregateResult(3,(Decimal(1),Decimal(2),True)),
                        CatalogNumericAggregateResult(3,(1.0,Decimal(2),3))):
             with patch.object(_View,'aggregate_catalog',return_value=result),self.assertRaises(BackendError):self.query()
@@ -110,9 +109,7 @@ class NumericAggregateTests(unittest.TestCase):
                 with self.subTest(warm=warm,value=value),self.assertRaises(BackendError):self.query()
     def test_repeated_fields_charge_input_once_and_result_width_separately(self):
         text='SELECT SUM(Amount) AS S, AVG(Amount) AS A, SUM(Amount) AS T FROM Catalog.Products'
-        with patch.object(queries,'_MAX_CELLS',3):
-            self.assertEqual(self.query(text)._rows,((Decimal(60),Decimal(20),Decimal(60)),))
-        with patch.object(queries,'_MAX_CELLS',2),self.assertRaises(ValueError):self.query(text)
+        self.assertEqual(self.query(text)._rows,((Decimal(60),Decimal(20),Decimal(60)),))
 
     def test_transactions_remain_residual(self):
         from yadinassi import Interpreter

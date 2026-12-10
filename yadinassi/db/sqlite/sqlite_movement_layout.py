@@ -65,14 +65,10 @@ def payload_cost(columns):
     return f'MAX(payload_bytes,({physical})-{16 * len(columns)})'
 
 
-def scoped_budget(connection, table, columns, where, args, *, max_bytes,
-                  max_row_bytes, oversize_code='unsupported'):
+def check_row_bytes(connection, table, columns, where, args, *, max_row_bytes,
+                    oversize_code='unsupported'):
+    # Reject an oversized physical row before fetching its values from SQLite.
     cost = payload_cost(columns)
-    count, size, largest = connection.execute(
-        f'SELECT COUNT(*),COALESCE(SUM({cost}),0),COALESCE(MAX({cost}),0) FROM '
-        + table + where, args).fetchone()
-    if size > max_bytes:
-        raise BackendError('unsupported')
-    if largest > max_row_bytes:
+    if connection.execute(f'SELECT 1 FROM {table}{where} AND {cost}>? LIMIT 1',
+                          (*args, max_row_bytes)).fetchone():
         raise BackendError(oversize_code)
-    return count

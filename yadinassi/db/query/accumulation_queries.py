@@ -65,7 +65,7 @@ class AccumulationQueryManager:
         return self._documents_by_id[self._schema.recorder_documents[0]]._logical(field, value)
 
 
-def manager(documents, source, parameters, *, condition_budget=None, enum_scope=None):
+def manager(documents, source, parameters, *, enum_scope=None):
     from yadinassi.configuration.configuration_accumulation import AccumulationConfiguration
     from yadinassi.configuration.configuration_accumulation_references import InventoryConfiguration
     from yadinassi.configuration.configuration_inventory_application import InventoryApplicationConfiguration
@@ -96,7 +96,7 @@ def manager(documents, source, parameters, *, condition_budget=None, enum_scope=
             enum_scope.prepare_family('catalog')
     result = AccumulationQueryManager(documents, schema)
     result.condition = bind_condition(result, source, parameters,
-        typed=type(config) in (InventoryEnumConfiguration, InventoryEnumApplicationConfiguration, MainDemoConfiguration), budget=condition_budget)
+        typed=type(config) in (InventoryEnumConfiguration, InventoryEnumApplicationConfiguration, MainDemoConfiguration))
     return result
 
 
@@ -162,10 +162,10 @@ def _dimension_key(value):
     return _key(value)
 
 
-def load(manager, columns, view, budget, source, parameters):
+def load(manager, columns, view, source, parameters):
     from yadinassi.db.sqlite.sqlite_documents import DocumentView
     from yadinassi.db.sqlite.sqlite_transactions import _accumulation_port
-    from .queries import _section_value, _MAX_CELLS, _MAX_RESULT_TEXT
+    from .queries import _section_value
     from .query_sources import _check_number
     if type(view) is not DocumentView:
         raise BackendError('unsupported')
@@ -203,11 +203,7 @@ def load(manager, columns, view, budget, source, parameters):
             values = {f.identity: _section_value(manager, f, value)
                 for f, value in zip(schema.fields, row.dimensions + row.resources + row.attributes)}
             # Charge every source cell, even a row excluded by the period bound
-            # or a field absent from projection. Reduction cannot bypass budgets.
-            budget[0] += len(values) + 5
-            budget[1] += sum(len(value) for value in values.values() if type(value) is str)
-            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-                raise ValueError('Query input resource limit exceeded')
+            # or a field absent from projection.
             if source.section is None:
                 period = row.period
                 values.update(period=_from_parts((period.year, period.month, period.day,
@@ -247,13 +243,9 @@ def load(manager, columns, view, budget, source, parameters):
                     values[(resource.identity, name)] = value
             # Sparse boundary rows can outnumber movements. Charge before
             # materialization, irrespective of projection, WHERE or TOP.
-            budget[0] += len(values)
-            budget[1] += sum(len(value) for value in values.values() if type(value) is str)
-            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-                raise ValueError('Query period result resource limit exceeded')
             rows.append(tuple(values[column.field] for column in columns))
         if not rows and scalar_balance:
-            rows.append(_zero_balance_row(schema, columns, source, budget,
+            rows.append(_zero_balance_row(schema, columns, source,
                 enum_domain=owner._backend._enum_domain))
         return rows
     for dims, vectors, weights in groups.values():
@@ -276,18 +268,17 @@ def load(manager, columns, view, budget, source, parameters):
                 values[(resource.identity, name)] = value
         rows.append(tuple(values[column.field] for column in columns))
     if not rows and scalar_balance:
-        rows.append(_zero_balance_row(schema, columns, source, budget,
+        rows.append(_zero_balance_row(schema, columns, source,
             enum_domain=owner._backend._enum_domain))
     return rows
 
 
-def _zero_balance_row(schema, columns, source, budget, *, enum_domain=None):
+def _zero_balance_row(schema, columns, source, *, enum_domain=None):
     """Native filter12 case9: dimensionless Balance/B&T has a zero aggregate.
 
     Called only after the full physical/logical scan and charge succeeded. It
     does not invent a reference, period bucket, or a Turnovers occurrence.
     """
-    from .queries import _MAX_CELLS
     from .query_sources import _check_number
     vector = _sum_resource_vectors(schema, (), (), enum_domain=enum_domain)
     suffixes = (('balance',) if source.section == 'balance' else
@@ -297,7 +288,4 @@ def _zero_balance_row(schema, columns, source, budget, *, enum_domain=None):
         _check_number(value, (38, resource.qualifiers[1], 'Any'))
         for suffix in suffixes:
             values[(resource.identity, suffix)] = value
-    budget[0] += len(values)
-    if budget[0] > _MAX_CELLS:
-        raise ValueError('Query result resource limit exceeded')
     return tuple(values[column.field] for column in columns)

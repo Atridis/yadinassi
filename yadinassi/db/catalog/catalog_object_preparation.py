@@ -13,8 +13,6 @@ from yadinassi.runtime import Interpreter
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
 
-_MAX_SOURCE = 16384
-_MAX_STEPS = 16384
 _SELF = frozenset(('thisobject', 'этотобъект'))
 _ALIASES = frozenset(('code', 'код', 'description', 'наименование',
                       'ref', 'ссылка', 'deletionmark', 'пометкаудаления'))
@@ -52,8 +50,6 @@ class _ObjectInterpreter(Interpreter):
             'сокрлп', 'стрдлина', 'значениезаполнено', 'строка', 'формат')}
         self.types = {name: self.types[name] for name in (
             'соответствие', 'сообщениепользователю')}
-        self.remaining = _MAX_STEPS
-        self.text_budget = 1048576
 
     def _object_name(self, name):
         return (self._has_module_context and name in self.object_names
@@ -80,16 +76,16 @@ def validate_catalog_object_source(source, schema):
 
 
 def _admit_catalog_object_source(source, schema):
-    """Pure conservative admission for the existing bounded preparation VM.
+    """Pure conservative admission for the owned preparation handler.
 
     Every branch is inspected; validation never runs a handler or writes data.
     Runtime receiver/type and writer validation remain authoritative at each Write.
-    Direct preparation has its own opt-in scalar/work budget profile; counters
-    are per invocation and are not authority cached in this admitted source.
+    Direct preparation validates the scalar numeric profile separately. Source
+    admission is not a substitute for the runtime authority checks.
     """
     from dataclasses import fields
-    if type(source) is not str or len(source.encode('utf-8')) > _MAX_SOURCE:
-        raise ValueError('catalog preparation: source limit')
+    if type(source) is not str:
+        raise TypeError('catalog preparation: source requires String')
     program = parse(source)
     if not program or any(type(n) is not ast.Routine or n.is_async or n.is_dual
             or n.execution_context != 'client' or not n.module_context for n in program):
@@ -146,8 +142,8 @@ def _prepare_catalog_object(source, receiver, *, cancel=False, write_view=None, 
         raise TypeError('catalog preparation: exact object and Boolean required')
     if receiver._pending_write is not None:
         raise BackendError('uncertain_commit')
-    if type(source) is not str or len(source.encode('utf-8')) > _MAX_SOURCE:
-        raise ValueError('catalog preparation: source limit')
+    if type(source) is not str:
+        raise TypeError('catalog preparation: source requires String')
     if _transaction_scope is not None:_transaction_scope.check()
     from yadinassi.execution.direct.python_direct_catalog_preparation import prepared_validator
     prepared=prepared_validator(receiver._manager,source,prepared=prepared)
@@ -185,6 +181,6 @@ def write_prepared_catalog_object(source, receiver, *, cancel=False):
     """
     if type(receiver) is not BSLCatalogObject or type(cancel) is not bool:
         raise TypeError('catalog preparation: exact object and Boolean required')
-    if type(source) is not str or len(source.encode('utf-8')) > _MAX_SOURCE:
-        raise ValueError('catalog preparation: source limit')
+    if type(source) is not str:
+        raise TypeError('catalog preparation: source requires String')
     return receiver._write(preparation=(source, cancel))

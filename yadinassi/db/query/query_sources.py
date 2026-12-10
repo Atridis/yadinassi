@@ -100,8 +100,9 @@ def _external_value(value, column, nullable):
     return value
 
 
-def _snapshot(value, budget, catalogs=None, documents=None):
-    from .queries import _MAX_CELLS, _MAX_RESULT_TEXT
+
+
+def _snapshot(value, catalogs=None, documents=None):
     from .query_packages import _Table
     if type(value) is not BSLValueTable:
         raise TypeError('External query source requires ValueTable')
@@ -125,8 +126,6 @@ def _snapshot(value, budget, catalogs=None, documents=None):
             == len(schema._metadata) == len(schema._defaults) == len(offsets)):
         raise TypeError('Malformed external query table schema')
     schema.validate()
-    budget[0] += len(original) * len(storage.rows)
-    if budget[0] > _MAX_CELLS: raise ValueError('External query source cell limit exceeded')
     columns, nullables, names = [], [], set()
     for offset, column in enumerate(original):
         if (type(column) is not BSLValueTableColumn or column.table is not value
@@ -150,8 +149,6 @@ def _snapshot(value, budget, catalogs=None, documents=None):
         values = []
         for raw, column, nullable in zip(list.__iter__(row), columns, nullables):
             cell = _external_value(raw, column, nullable)
-            budget[1] += len(cell) if type(cell) is str else 0
-            if budget[1] > _MAX_RESULT_TEXT: raise ValueError('External query source text limit exceeded')
             values.append(cell)
         rows.append(tuple(values))
     return _Table(tuple(columns), tuple(rows))
@@ -169,12 +166,14 @@ def snapshot_sources(statements, parameters, catalogs=None, documents=None):
     return _snapshot_named_sources(names, parameters, catalogs, documents)
 
 
+
+
 def _snapshot_named_sources(names, parameters, catalogs, documents):
-    result, budget = {}, [0, 0]
+    result = {}
     for key in names:
         if key not in parameters:
             raise ValueError('External query parameter is not set')
-        result[key] = _snapshot(parameters[key], budget, catalogs, documents)
+        result[key] = _snapshot(parameters[key], catalogs, documents)
     return result
 
 
@@ -212,12 +211,11 @@ def _union_column(columns, enum_scope=None):
 
 
 class _UnionPlan:
-    def __init__(self, query, catalogs, parameters, temporary_tables=None, external_tables=None, *, documents=None, information_registers=None, enum_scope=None, condition_budget=None):
+    def __init__(self, query, catalogs, parameters, temporary_tables=None, external_tables=None, *, documents=None, information_registers=None, enum_scope=None):
         from .relational_queries import _Plan
         self.query = query
-        if condition_budget is None: condition_budget = [0, 0]
         self.arms = tuple(_Plan(arm, catalogs, parameters, temporary_tables, external_tables, allow_null=True, documents=documents,
-                                 information_registers=information_registers, enum_scope=enum_scope, condition_budget=condition_budget)
+                                 information_registers=information_registers, enum_scope=enum_scope)
                           for arm in query.arms)
         width = len(self.arms[0].columns)
         if any(len(arm.columns) != width for arm in self.arms):
@@ -237,17 +235,12 @@ class _UnionPlan:
                 raise ValueError('Enum UNION ordering is outside this profile')
             self.orders.append((index, order.descending))
 
-    def execute(self, view=None, budget=None):
-        from .queries import BSLQueryResult, _MAX_CELLS, _MAX_RESULT_TEXT
+    def execute(self, view=None):
+        from .queries import BSLQueryResult
         from .relational_queries import _key
-        if budget is None: budget = [0, 0]
-        rows, cells, text = [], 0, 0
+        rows = []
         for index, arm in enumerate(self.arms):
-            output = arm.execute(view=view, budget=budget)
-            cells += len(output._rows) * len(self.columns)
-            text += sum(len(v) for row in output._rows for v in row if type(v) is str)
-            if cells > _MAX_CELLS or text > _MAX_RESULT_TEXT:
-                raise ValueError('UNION result resource limit exceeded')
+            output = arm.execute(view=view)
             distinct = index > 0 and not self.query.all[index - 1]
             unique = {}
             if distinct:

@@ -14,9 +14,6 @@ from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.configuration.configuration_enumerations import EnumDefinition, EnumValueDefinition
 
 
-MAX_ENUMS = 128
-MAX_ENUM_VALUES = 512
-MAX_TOTAL_VALUES = 4096
 _TAG = 'enum_ref_v1'
 _EMPTY = UUID(int=0)
 
@@ -49,7 +46,7 @@ class EnumKey:
 
 @dataclass(frozen=True, slots=True, init=False)
 class EnumValueDomain:
-    """Bounded declared identities, not a source grant or a live row proof.
+    """Declared identities, not a source grant or a live row proof.
 
     Names, presentations and generated InternalInfo type/value GUIDs have no
     role in this codec. The canonical source importer owns their validation.
@@ -60,9 +57,9 @@ class EnumValueDomain:
 
     def __init__(self, database_id, definitions):
         _uuid(database_id)
-        if type(definitions) is not tuple or len(definitions) > MAX_ENUMS:
+        if type(definitions) is not tuple:
             raise BackendError('invalid_input')
-        identities, declarations, total = set(), [], 0
+        identities, declarations = set(), []
         for definition in definitions:
             if type(definition) is not EnumDefinition:
                 raise BackendError('invalid_input')
@@ -74,10 +71,7 @@ class EnumValueDomain:
             if identity in identities:
                 raise BackendError('invalid_input')
             identities.add(identity)
-            if type(values) is not tuple or len(values) > MAX_ENUM_VALUES:
-                raise BackendError('invalid_input')
-            total += len(values)
-            if total > MAX_TOTAL_VALUES:
+            if type(values) is not tuple:
                 raise BackendError('invalid_input')
             declared = []
             for value in values:

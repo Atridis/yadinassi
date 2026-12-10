@@ -228,7 +228,7 @@ class QueryParsingReuseTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in parse.call_args_list], [first, second])
         self.assertEqual(tuple(vm.variables[k] for k in ('a', 'b', 'c')), (1, 2, 12))
 
-    def test_query_syntax_is_lazy_catchable_and_respects_current_parser_limits(self):
+    def test_query_syntax_is_lazy_and_catchable(self):
         from yadinassi.db.query import query_parser as syntax
 
         vm = self.vm
@@ -246,7 +246,10 @@ class QueryParsingReuseTests(unittest.TestCase):
             ''')
             self.assertEqual(parse.call_count, 1)
         self.assertIs(vm.variables['caught'], True)
-        vm.execute('Q = New Query("SELECT TOP 2 17 AS Result FROM Catalog.Categories"); Q.Execute();')
-        from yadinassi.types.errors import BSLRuntimeError
-        with patch.object(syntax, 'MAX_TOKENS', 1), self.assertRaisesRegex(BSLRuntimeError, 'Query token budget exceeded'):
-            vm.execute('Q.Execute();')
+
+    def test_large_query_text_literal_and_parameter_through_bsl(self):
+        literal, parameter = 'Ж' * 5000, 'я' * 5000
+        query_text = ' ' * 70000 + 'SELECT TOP 1 "' + literal + '" AS L,&P AS P FROM Catalog.Products'
+        result = self.vm.execute('Q=New Query; Q.Text="' + query_text.replace('"', '""') +
+            '"; Q.SetParameter("P","' + parameter + '"); Q.Execute()')
+        self.assertEqual(result._rows, ((literal, parameter),))

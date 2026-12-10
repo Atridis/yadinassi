@@ -33,8 +33,6 @@ QUERY_CONSTRUCTOR_NAMES = ('query', 'запрос')
 QUERY_CONSTRUCTOR_SERVICES = tuple('new:' + name for name in QUERY_CONSTRUCTOR_NAMES)
 
 _MAX_PARAMETERS = 128
-_MAX_CELLS = 100000
-_MAX_RESULT_TEXT = 8000000
 _STANDARD = {'ref':'ref', 'ссылка':'ref', 'code':'code', 'код':'code',
              'description':'description', 'наименование':'description',
              'parent':'parent','родитель':'parent','isfolder':'is_folder','этогруппа':'is_folder',
@@ -81,9 +79,8 @@ def _field(manager, field, source_alias, section=None):
 def _parameter_value(value):
     kind = type(value)
     if kind is str:
-        if len(value) > 4096:
-            raise ValueError('Query parameter string limit exceeded')
-    elif kind is Decimal:
+        return value
+    if kind is Decimal:
         if sys.implementation.name != 'cpython' or Decimal.__sizeof__ is object.__sizeof__:
             raise ValueError('Query numeric implementation is unsupported')
         if (not value.is_finite() or value.__sizeof__() > 2048
@@ -241,9 +238,6 @@ class BSLQuery(BSLObject):
             return super().set_member(name, value)
         if type(value) is not str:
             raise TypeError('Query.Text requires String')
-        from . import query_parser as syntax
-        if len(value) > syntax.MAX_TEXT:
-            raise ValueError('Query text limit exceeded')
         self._text = value
 
     def get_method(self, name):
@@ -383,12 +377,17 @@ class BSLQuery(BSLObject):
         manager, section = plan.managers[0], plan.sections[0]
         columns = plan.columns
         predicate = plan.storage_predicate(plan.predicate, 0, allow_or=True)
-        if plan.predicate is not None and predicate is None:
+        from .query_ordered_predicates import fits_catalog_scan
+        if ((plan.predicate is not None and predicate is None) or not fits_catalog_scan(predicate)
+                or len(columns) > 128):
             return plan.execute()
-        order = tuple(CatalogOrder(expression.column.field, descending)
-                      for expression, descending in plan.orders)
+        ordered = {}
+        for expression, descending in plan.orders:
+            ordered.setdefault(expression.column.field, descending)
+        if len(ordered) > 16:
+            return plan.execute()
+        order = tuple(CatalogOrder(field, descending) for field, descending in ordered.items())
         rows = []
-        text_units = 0
         continuation = None
         seen = set()
         seen_continuations = set()
@@ -439,10 +438,7 @@ class BSLQuery(BSLObject):
                         row = tuple(_logical(manager, column, value) for column,value in zip(columns,projected.values))
                     if query.limit is not None and len(rows) >= query.limit:
                         continue
-                    text_units += sum(len(value) for value in row if type(value) is str)
                     rows.append(row)
-                    if len(rows) * len(columns) > _MAX_CELLS or text_units > _MAX_RESULT_TEXT:
-                        raise ValueError('Query result resource limit exceeded')
                 if page.continuation is None:
                     break
                 if not records:

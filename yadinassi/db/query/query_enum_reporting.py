@@ -50,7 +50,7 @@ class _EnumReportScope:
     registry and no durable generation proof is exported with result rows.
     """
     __slots__ = ('catalogs', '_binding', '_descriptors', '_retired',
-                 'condition_budget', '_owner', '_view', '_families')
+                 '_owner', '_view', '_families')
 
     def __init__(self, catalogs, *, owner=None, view=None):
         self.catalogs, self._binding = catalogs, None
@@ -58,7 +58,6 @@ class _EnumReportScope:
         self._families = set()
         self._descriptors = {}
         self._retired = False
-        self.condition_budget = [0, 0]
 
     @property
     def binding(self):
@@ -142,9 +141,6 @@ class _EnumReportScope:
         self.require_current()
         if type(frozen) is not dict or any(type(v) in (BSLArray, BSLFixedArray, list) for v in frozen.values()):
             raise TypeError('Enum validation requires already frozen parameters')
-        for value in frozen.values():
-            if type(value) is _ParameterList and len(value.values) > 256:
-                raise ValueError('Direct enum reporting parameter member limit exceeded')
         # Check every member before source scans or membership key creation,
         # including unused/mixed members and queries whose physical scan is empty.
         for value in frozen.values():
@@ -180,7 +176,7 @@ class _EnumReportScope:
             with read_snapshot(self.catalogs._metadata._root, view):
                 # Covers zero rows and scalar-only projections after binding.
                 self.require_current()
-                result = plan.execute(view=view, budget=[0, 0])
+                result = plan.execute(view=view)
                 self.require_current()
                 return result
         finally:

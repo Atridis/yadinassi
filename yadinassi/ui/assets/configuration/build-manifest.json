@@ -12,13 +12,13 @@
     "../form/src/attachment.mjs": "b702e5a14c093557aeb7e410242a07bc482ffcd396c0303f0bb6d9ec74b2d62f",
     "../form/src/view.mjs": "1d7b69297d2342e1f971a8639350a4dbf6fc24dd3ae7599a1f8a91220888ffb2",
     "../form/src/app.mjs": "e6f3366ccb0b6700acf18d35300e3bc1d73ce21764067ee360cf1e25a025ae96",
-    "src/reports.mjs": "9010aa4e7ec15f379a0e9aa356cc9120e5125012571ca7a92fc49420ba28bbc6",
+    "src/reports.mjs": "0d08fb0a9fc7e1a386e4960eefb4675fbaa490f489538089bd07cac9aee9d5b1",
     "src/inputs.mjs": "148477775055311dd8176ad4a28d5a38acd56fa4d9bac0230328111f8bad8086",
-    "src/client.mjs": "bf11e32183f51029ff74fa6561a9d9a04e66a461df81ac6dee8bc1ebe1f7b2be",
+    "src/client.mjs": "df463f2f21ae5ff50915c820ebde5640debc1f08cba9f004877e0589bf649308",
     "src/app.mjs": "c52dfa8d3584c00652ab30b1e334d7fc9b9e6f3a4c5924e61a4e4fab4eee5d12"
   },
   "outputs": {
-    "app.js": "3ea4a7a932a518cfe252bc5aacdc42f5ecf5758921ac27009d8aa210318924a5",
+    "app.js": "b60e3f600d0e468902f946ab34baa65ef090f685b7fb8ee45d3b0af4d7e832e1",
     "index.html": "80e9bb6ea04266d416de30ed9c141ebe1a2576b5f39e0a4bcb5935593f07c79d",
     "style.css": "867369e89d0e736db8175a1f2e5886150bf9bd18c772aa2467e14c9497397aaa",
     "LICENSE.txt": "ce58bd0d0fa6049dfd30d2f19efb484f6ab769e40affc7e31291c534a2fafce2"

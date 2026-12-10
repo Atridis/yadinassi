@@ -15,7 +15,6 @@ from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.db.database_transactions import current, execution, begin, rollback
 from yadinassi.configuration.configuration_posting import import_posting_configuration, PROFILE
-from yadinassi.db.document.document_posting import PostingLimitError
 from yadinassi.db.document.document_posting_values import DocumentWriteMode
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from test_configuration_posting import wrap
@@ -41,10 +40,14 @@ class PostingRuntimeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self._counter = 0
         self.make()
-    def make(self,module=None, *, allow_extensions=True):
+    def make(self,module=None, *, allow_extensions=True, extra_register_fields=b''):
         self._counter += 1
         self.path = Path(self.temp.name)/('posting%d.sqlite'%self._counter)
-        self.config = import_posting_configuration(posting_source(module),posting_runtime=PROFILE)
+        files = posting_source(module)
+        register = 'InformationRegisters/OwnedPostingRows.xml'
+        if extra_register_fields:
+            files[register] = files[register].replace(b'</ChildObjects>', extra_register_fields + b'</ChildObjects>')
+        self.config = import_posting_configuration(files,posting_runtime=PROFILE)
         self.context = SQLiteDBContext.create_posting(self.path,self.config)
         self.addCleanup(self.context.close)
         self.backend = self.context.backend
@@ -270,12 +273,15 @@ EndProcedure''')
         with self.assertRaises(BSLRuntimeError):self.post()
         self.assertTrue(obj.is_new());self.assertEqual(self.rows(obj),())
 
-    def test_budget_failure_cannot_be_caught_and_leaves_no_rows(self):
-        self.make('Procedure Posting(Cancel,Mode) Try While True Do EndDo; Except EndTry; EndProcedure')
+    def test_finite_long_handler_completes_and_can_commit(self):
+        self.make('Procedure Posting(Cancel,Mode) I=0; '
+                  'While I<100001 Do I=I+1; EndDo; '
+                  'S=RegisterRecords.OwnedPostingRows; R=S.Add(); R.Key=I; S.Write(); EndProcedure',
+                  allow_extensions=False)
         obj=self.new(3)
-        with patch('yadinassi.db.document.document_posting.MAX_STEPS',50):
-            with self.assertRaises(PostingLimitError):self.post()
-        self.assertTrue(obj.is_new());self.assertEqual(self.rows(obj),())
+        self.post()
+        self.assertFalse(obj.is_new())
+        self.assertEqual(self.rows(obj)[0].values[0],Decimal(100001))
         self.vm.execute('BeginTransaction();RollbackTransaction();')
 
     def test_reopen_reads_posted_in_document_snapshot(self):
@@ -318,11 +324,41 @@ EndProcedure''')
         self.assertEqual(rows[-1].line_number, 10001)
         self.assertEqual(sum(row.values[1] for row in rows), Decimal(20002))
 
-    def test_movement_bytes_are_bounded_before_buffer_growth(self):
-        self.new(3)
-        with patch('yadinassi.db.document.document_posting_values.MAX_BUFFER_BYTES',1):
-            with self.assertRaises(BSLRuntimeError):self.vm.execute('O.RegisterRecords.OwnedPostingRows.Add();')
-        self.assertEqual(self.vm.execute('O.RegisterRecords.OwnedPostingRows.Count()'),Decimal(0))
+    def test_document_posts_and_reads_more_than_sixteen_mib_of_movements(self):
+        from uuid import uuid4
+        fields = ('Memo1', 'Memo2', 'Memo3', 'Memo4')
+        payload = 'Ж' * 4096
+        declarations = ''.join(
+            f'<Attribute uuid="{uuid4()}"><Properties><Name>{name}</Name><Type>'
+            '<v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>4096</v8:Length>'
+            '<v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type></Properties></Attribute>'
+            for name in fields).encode()
+        self.make(
+            'Procedure Posting(Cancel,Mode) S=RegisterRecords.OwnedPostingRows; '
+            f'P="{payload}"; For I=1 To 513 Do R=S.Add(); R.Key=I; '
+            + ''.join(f'R.{name}=P; ' for name in fields)
+            + 'EndDo; S.Write(); EndProcedure',
+            extra_register_fields=declarations, allow_extensions=False)
+        obj = self.new(3)
+        self.post()
+        rows = self.rows(obj)
+        self.assertEqual(len(rows), 513)
+        self.assertEqual(rows[-1].values[-4:], (payload,) * 4)
+        self.assertGreater(sum(len(row.values[-1].encode()) * 4 for row in rows),
+                           16 * 1024 * 1024)
+        from yadinassi.db.sqlite.sqlite_transactions import _recorder_port
+        view = self.backend.begin_read()
+        try:
+            scanned = _recorder_port(view).scan(self.config.registers[0].identity)
+        finally:
+            view.close()
+        self.assertEqual(scanned[0][1].rows, rows)
+        with patch('yadinassi.db.query.relational_queries._Plan.load',
+                   side_effect=AssertionError('unexpected full scan')):
+            ordered = self.vm.execute(
+                'Q=New Query("SELECT TOP 480 Key FROM InformationRegister.OwnedPostingRows '
+                'ORDER BY Key DESC");Q.Execute()')._rows
+        self.assertEqual(ordered, tuple((Decimal(i),) for i in range(513, 33, -1)))
 
     def test_cleared_movement_row_is_detached(self):
         self.new(3)

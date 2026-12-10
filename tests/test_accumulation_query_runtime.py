@@ -375,13 +375,6 @@ class AccumulationQueryRuntimeTests(unittest.TestCase):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                 syntax.parse_package('SELECT Item FROM ' + REG + suffix)
 
-    def test_input_budgets_charge_excluded_and_unprojected_values(self):
-        vm, _ = self.make()
-        self.seed(vm, [('A', 1, 5, 2, False, 0)])
-        with patch('yadinassi.db.query.queries._MAX_CELLS', 1):
-            with self.assertRaisesRegex(ValueError, 'input resource limit'):
-                self.query(vm, 'SELECT COUNT(*) AS N FROM ' + REG + '.Balance(&At)', At=DATE)
-
     def test_unknown_register_and_wrong_database_profile_rejected(self):
         vm, _ = self.make()
         with self.assertRaises(ValueError): self.query(vm, 'SELECT Period FROM AccumulationRegister.Unknown')

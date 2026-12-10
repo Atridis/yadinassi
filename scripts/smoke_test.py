@@ -292,14 +292,10 @@ DIVISION_EXAMPLES = [
     ('stored', '0,142857142857142857142857143'),
     ('stored / 3', '0,047619047619047619047619047666666666666666666666666667'),
 ]
-DIVISION_LIMIT = 'Деление: превышен предел ресурсов Yadinassi (4096 десятичных разрядов)'
 DIVISION_FAILURES = [
     ('1 / 0', 'Деление на ноль'),
     ('1 / -0.000', 'Деление на ноль'),
-    ('Number("1e1000000") / 3', DIVISION_LIMIT),
-    ('Number("1e-1000000") / 3', DIVISION_LIMIT),
-    ('1 / Number("1e1000000")', DIVISION_LIMIT),
-    ('1 / Number("1e-1000000")', DIVISION_LIMIT),
+    ('1 / False', 'Ожидается число'),
 ]
 DIVISION_PROGRAM = 'stored = 1 / 7;\n'
 DIVISION_OUTPUT = ''
@@ -339,14 +335,16 @@ PRESENTATION_FAILURES = (
      'пока не поддерживается в Yadinassi'),
     ('Number("1.' + '3' * 325 + '")', 'Представление числа: более 324 дробных позиций '
      'при модуле не меньше 1 пока не поддерживается в Yadinassi'),
-    ('Number("1e4096")', 'Представление числа: превышен предел ресурсов Yadinassi '
-     '(4096 десятичных разрядов)'),
 )
 for _expression, _message in PRESENTATION_FAILURES:
     DIVISION_PROGRAM += (f'Try\ntext = String({_expression});\nExcept\n'
                          f'Message(Find(ErrorDescription(), "{_message}") > 0);\n'
                          'EndTry;\nMessage(text = "saved");\n')
     DIVISION_OUTPUT += 'Да\nДа\n'
+
+DIVISION_PROGRAM += ('Message(Number("1e4096") / 1 = Number("1e4096"));\n'
+                     'Message(StrLen(String(Number("1e4096"))) = 5462);\n')
+DIVISION_OUTPUT += 'Да\nДа\n'
 
 
 def check_division(executable: str, *, directory: Path, env: dict) -> None:

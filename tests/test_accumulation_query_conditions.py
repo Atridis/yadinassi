@@ -74,9 +74,9 @@ class DimensionConditionGrammarTests(unittest.TestCase):
             with self.subTest(table=table,args=args), self.assertRaises(ValueError):
                 self.parse(table,args)
 
-    def test_virtual_predicates_share_existing_query_comparison_budget(self):
-        with self.assertRaisesRegex(ValueError,'predicate budget'):
-            self.parse('Balance','&A,'+' AND '.join(['Product=&P']*129))
+    def test_flat_virtual_predicates_do_not_count_as_nesting(self):
+        condition = self.parse('Balance','&A,'+' AND '.join(['Product=&P']*129)).virtual_condition
+        self.assertEqual(len(condition.terms), 129)
 
     def test_virtual_nesting_is_bounded(self):
         with self.assertRaisesRegex(ValueError,'nesting'):
@@ -205,10 +205,10 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
                 with patch.object(self.context.backend,'begin_query_read',side_effect=AssertionError('must not read')):
                     with self.assertRaises(TypeError):self.report(P=value)
 
-    def test_predicate_term_count_is_not_unbounded(self):
-        with patch.object(self.context.backend,'begin_query_read',side_effect=AssertionError('must not read')):
-            with self.assertRaisesRegex(ValueError,'term limit'):
-                self.report(condition=' AND '.join(['Product=&P']*17))
+    def test_many_flat_reference_conditions(self):
+        self.seed()
+        condition = ' AND '.join(['Product=&P']*129 + ['Warehouse=&W'])
+        self.assertEqual(self.report(condition=condition)._rows, ((Decimal(12),),))
 
     def test_residual_where_grouping_and_joins_stay_after_source_scope(self):
         self.seed()
@@ -246,8 +246,6 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
         for mode in ('Day','Month'):
             for table in ('Turnovers','BalanceAndTurnovers'):
                 self.assertEqual(self.report(table,mode=mode)._rows,())
-        with patch('yadinassi.db.query.queries._MAX_CELLS',1):
-            with self.assertRaisesRegex(ValueError,'result resource limit'):self.report()
 
     def test_derived_and_package_condition_use_single_view(self):
         self.seed()
@@ -259,11 +257,6 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
                 self.assertEqual(self.query(text)._rows,((Decimal(12),),))
             self.assertEqual(begin.call_count,1)
             self.assertIsNone(self.context.backend._active)
-
-    def test_all_rows_charge_input_budget_before_condition(self):
-        self.seed()
-        with patch('yadinassi.db.query.queries._MAX_CELLS',49):
-            with self.assertRaisesRegex(ValueError,'input resource limit'):self.report()
 
     def test_explicit_condition_avoids_unrequested_generated_groups_but_where_does_not(self):
         self.vm.execute('A=Move("A",P,W,Date(2023,12,31),5);'

@@ -69,6 +69,12 @@ Q.SetParameter("Since",Date(2026,11,1));Q.SetParameter("Active",True);
 S=Q.Execute().Select();While S.Next() Do Message(S.Number);Message(S.Amount);Message(S.Posted);Message(S.Deleted);EndDo;''')
         self.assertEqual(self.output, ['000000003','30','Нет','Нет','000000001','10','Нет','Нет'])
 
+    def test_top_document_query_beyond_sqlite_condition_depth(self):
+        self.seed()
+        terms = ' AND '.join(['Amount>=10'] * 1100 + ['Amount<30'])
+        text = 'SELECT TOP 1 Number FROM Document.Orders WHERE '+terms+' ORDER BY Number DESC'
+        self.assertEqual(self.rows(text), (('000000002',),))
+
     def test_russian_source_and_standard_aliases(self):
         self.seed()
         self.vm.execute('''З=Новый Запрос("ВЫБРАТЬ Номер КАК Н, Дата КАК Д, ПометкаУдаления КАК У, Проведён КАК П, Проведен КАК П2 ИЗ Документ.Orders ГДЕ Номер = &Номер");
@@ -337,12 +343,6 @@ Message(Q.Execute().Unload()[0].Total);''')
             return replace(page, rows=(replace(card, tabular_sections=(replace(section, rows=(bad,) + section.rows[1:]),)),))
         with patch('yadinassi.db.query.document_queries._owned_projection_view', return_value=False), patch.object(DocumentView, 'scan_documents', corrupt_section), self.assertRaises(BackendError):
             self.rows('SELECT Number FROM Document.Orders')
-        self.assertIsNone(self.context.backend._active)
-
-    def test_document_input_budget_fails_instead_of_returning_top_partial(self):
-        self.seed()
-        with patch('yadinassi.db.query.queries._MAX_CELLS', 4), self.assertRaisesRegex(ValueError, 'input resource'):
-            self.rows('SELECT TOP 1 Number FROM Document.Orders')
         self.assertIsNone(self.context.backend._active)
 
     def test_duplicate_document_records_and_invalid_page_refused(self):

@@ -5,7 +5,7 @@ import unittest
 from decimal import Decimal
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from yadinassi.db.query.query_parser import parse_query, Parameter, Predicate, MAX_TEXT
+from yadinassi.db.query.query_parser import parse_query, Parameter, Predicate
 
 
 class QueryParserTests(unittest.TestCase):
@@ -100,12 +100,11 @@ class QueryParserTests(unittest.TestCase):
     def test_large_explicit_top_is_not_capped(self):
         self.assertEqual(parse_query('SELECT TOP 10001 Code FROM Catalog.Products').limit, 10001)
 
-    def test_resource_bounds_and_host_types(self):
+    def test_recursive_depth_and_number_precision_and_host_types(self):
         with self.assertRaises(TypeError): parse_query(object())
-        for text in (' ' * (MAX_TEXT+1),
+        for text in (' ' * 70000,
                      'SELECT Code FROM Catalog.Products WHERE Amount = '+'1'*10000,
-                     'SELECT Code FROM Catalog.Products WHERE '+'('*34+'Code="x"'+')'*34,
-                     'SELECT Code FROM Catalog.Products WHERE Code="'+'x'*5000+'"'):
+                     'SELECT Code FROM Catalog.Products WHERE '+'('*34+'Code="x"'+')'*34):
             with self.assertRaises(ValueError): parse_query(text)
 
 

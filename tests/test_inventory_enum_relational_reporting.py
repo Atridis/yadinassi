@@ -205,11 +205,14 @@ class EnumRelationalGuardTests(unittest.TestCase):
                         self.query('SELECT Unit FROM Catalog.Products WHERE Code="absent"',Unused=array(value))
                     opened.assert_not_called()
 
-    def test_oversized_unused_array_refused_before_member_ownership_loop(self):
-        scope=_EnumReportScope(self.catalogs)
-        with patch.object(EnumStorageBinding,'owned_key',side_effect=AssertionError('ownership loop')):
-            with self.assertRaisesRegex(ValueError,'member limit'):
-                scope.snapshot_parameters({'unused':array(*([self.piece]*257))})
+    def test_enum_membership_beyond_old_list_cap_checks_every_member(self):
+        text='SELECT Code FROM Catalog.Products WHERE Unit IN (&V) ORDER BY Code'
+        values = [self.piece]*299
+        self.assertEqual(self.query(text,V=array(*values,self.pack))._rows, (('K',),('P',)))
+        with patch.object(self.context.backend,'begin_query_read') as opened:
+            with self.assertRaises(BackendError):
+                self.query(text,V=array(*values,replace(self.pack)))
+            opened.assert_not_called()
 
     def test_catalog_parameter_callbacks_and_nested_foreign_ownership_checked(self):
         owned=self.vm.execute('P.Ref');touched=[]
@@ -277,12 +280,6 @@ class EnumRelationalGuardTests(unittest.TestCase):
             with self.assertRaises(BackendError):scope.require_current()
         finally:
             for view in opened:view.close()
-
-    def test_reused_membership_charges_before_dedup(self):
-        text='SELECT Unit FROM Catalog.Products WHERE Unit IN (&V) OR Unit IN (&V)'
-        with patch('yadinassi.db.query.queries._MAX_CELLS',3):
-            with self.assertRaisesRegex(ValueError,'membership resource'):
-                self.query(text,V=array(self.piece,self.piece))
 
     def test_compound_enum_ordering_and_unbound_inputs_remain_closed(self):
         for text in ('SELECT Unit FROM Catalog.Products UNION SELECT Unit FROM Catalog.Products ORDER BY Unit',

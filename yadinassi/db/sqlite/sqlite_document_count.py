@@ -1,7 +1,7 @@
 """One statement proves and counts physical document query rows.
 
 A successful witness implies the existing full-source decoder would accept
-even hidden values, and returns its exact global cell/text cost. Failed proofs
+even hidden values. Failed proofs
 decline to the original reader, which owns error ordering and Unicode admission.
 """
 import sqlite3
@@ -113,7 +113,7 @@ def _fits(connection, sql, schema, bind_count):
 
 @_boundary
 def count(view, schema, section, *, deletion_mark=None):
-    from .sqlite_documents import _MAX_ROW, _MAX_TOTAL
+    from .sqlite_documents import _MAX_ROW
 
     if deletion_mark is not None and (type(deletion_mark) is not bool or section is not None):
         return None
@@ -121,7 +121,7 @@ def count(view, schema, section, *, deletion_mark=None):
     witness = _Witness(raw._backend,schema.identity)
     fields = witness.fields('a.',schema.fields)
     if fields is None: return None
-    tests, text, size = fields
+    tests, _, size = fields
     tests.extend((_uuid('r.record_id'),"typeof(r.revision)='integer' AND r.revision>0",
                   text_check('r.number',min(36,schema.number_length),nonempty=True),
                   _date('r.date'),_boolean('r.deletion_mark'),f'({size})<={_MAX_ROW}'))
@@ -137,49 +137,44 @@ def count(view, schema, section, *, deletion_mark=None):
                      "p.document_revision BETWEEN 1 AND r.revision AND "+_boolean('p.posted')+')')
     selected = (str(int(section is None)) if deletion_mark is None else
                 f'CASE WHEN r.deletion_mark={int(deletion_mark)} THEN 1 ELSE 0 END')
-    header = (f'SELECT r.record_id,1,{selected} AS selected,0,{5+len(schema.fields)} AS cells,'
-              f'length(r.number)+({text}) AS units,128+length(CAST(r.number AS BLOB))+({size}) AS bytes,'
+    header = (f'SELECT r.record_id,1,{selected} AS selected,'
               f'{_valid(tests)} AS valid FROM document_record AS r{joins} WHERE r.document_id=:doc')
     parts = []
     for part in schema.tabular_sections:
         fields = witness.fields('s.',part.fields)
         if fields is None: return None
-        tests,text,size = fields
+        tests,_,size = fields
         tests.extend(('s.document_id=:doc',_uuid('s.row_id'),
                       "typeof(s.row_number)='integer' AND s.row_number>0",f'52+({size})<={_MAX_ROW}'))
         table = quote_identifier(section_table(schema,part))
         selected = 'COUNT(*)' if section is not None and section.identity==part.identity else '0'
-        parts.append(f'SELECT s.record_id,0,{selected},COUNT(*),COUNT(*)*{2+len(part.fields)},'
-                     f'COALESCE(SUM({text}),0),SUM(52+({size})),'
+        parts.append(f'SELECT s.record_id,0,{selected},'
                      f'MIN({_valid(tests)}) AND MAX(s.row_number)=COUNT(*) '
                      f'FROM {table} AS s GROUP BY s.record_id')
     if parts:
-        # Every group must have its owner header; track the legacy combined
-        # per-owner 1,000-line quota across all declared sections.
-        sql = ('WITH data(owner,headers,selected,lines,cells,units,bytes,valid) AS ('
+        # Every section owner must have its document header.
+        sql = ('WITH data(owner,headers,selected,valid) AS ('
                + ' UNION ALL '.join((header,*parts))
                + '), owners AS (SELECT SUM(headers) AS headers,SUM(selected) AS selected,'
-                 'SUM(cells) AS cells,SUM(units) AS units,SUM(bytes) AS bytes,'
-                 'MIN(valid) AND SUM(headers)=1 AND SUM(lines)<=1000 AS valid '
+                 'MIN(valid) AND SUM(headers)=1 AS valid '
                  'FROM data GROUP BY owner) '
                  'SELECT COALESCE(SUM(headers),0),COALESCE(SUM(selected),0),'
-                 'COALESCE(SUM(cells),0),COALESCE(SUM(units),0),COALESCE(SUM(bytes),0),'
                  'COALESCE(MIN(valid),1),'+(attribute_count or 'COALESCE(SUM(headers),0)')+' FROM owners')
     else:
         selected = 'COUNT(*)' if deletion_mark is None else 'COALESCE(SUM(selected),0)'
-        sql = (f'SELECT COUNT(*),{selected},COALESCE(SUM(cells),0),COALESCE(SUM(units),0),'
-               'COALESCE(SUM(bytes),0),COALESCE(MIN(valid),1),'+(attribute_count or 'COUNT(*)')+
+        sql = (f'SELECT COUNT(*),{selected},'
+               'COALESCE(MIN(valid),1),'+(attribute_count or 'COUNT(*)')+
                ' FROM ('+header+')')
     # Optional plans must fit the current connection before preparation.
     if not _fits(view._connection,sql,schema,len(witness.bindings)): return None
     row = fetch_one(view._connection,sql,witness.bindings)
-    if (type(row) is not tuple or len(row)!=7 or
+    if (type(row) is not tuple or len(row)!=4 or
             any(type(item) is not int or item<0 for item in row)):
         return None
-    count, selected, cells, text, size, valid, attrs = row
-    if valid!=1 or attrs!=count or size>_MAX_TOTAL:
+    count, selected, valid, attrs = row
+    if valid!=1 or attrs!=count:
         return None
-    return count,selected,cells,text
+    return selected
 
 
 def catalog_header_witness(view, schema, *, alias='', text_fields=()):

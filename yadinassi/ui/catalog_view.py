@@ -83,8 +83,6 @@ class CatalogView:
                          for card in self.cards[offset:offset + limit]]}
 
 
-MAX_SUMMARY_ROWS = 8192
-MAX_SUMMARY_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,7 +299,7 @@ class CatalogRepository:
                 raise UIError('metadata_unavailable')
             fields = temporary._summary_fields(schema)
             cards, seen, cursors = [], set(), set()
-            size, cursor = 0, None
+            cursor = None
             while True:
                 page = scan(schema.identity, CatalogScanRequest(
                     order=(CatalogOrder('code'),), page_size=256, continuation=cursor),
@@ -322,10 +320,6 @@ class CatalogRepository:
                     for value, bound in ((code, schema.code_length), (description, schema.description_length)):
                         if '\x00' in value or len(value.encode('utf-16-le')) // 2 > bound:
                             raise UIError('unsupported_value')
-                        size += len(value.encode('utf-8'))
-                    size += 64
-                    if len(cards) >= MAX_SUMMARY_ROWS or size > MAX_SUMMARY_BYTES:
-                        raise UIError('message_limit')
                     seen.add(record)
                     cards.append(CatalogCardSnapshot(CatalogRef(identity, record), info.name, fields, row.values))
                 cursor = page.continuation

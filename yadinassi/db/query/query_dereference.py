@@ -233,8 +233,8 @@ class Dereference:
             if actual != expected:
                 raise BackendError('schema_changed')
 
-    def execute(self, plan, view, budget):
-        from .queries import BSLQueryResult, _MAX_CELLS, _MAX_RESULT_TEXT
+    def execute(self, plan, view):
+        from .queries import BSLQueryResult
         from .relational_queries import _key
         from yadinassi.db.sqlite.sqlite_documents import DocumentView
         from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
@@ -266,22 +266,15 @@ class Dereference:
             raise ValueError('Query dereference is unsupported for this source')
         if type(result) is not tuple or (limit is not None and len(result) > limit):
             raise BackendError('integrity')
-        rows, text = [], 0
+        rows = []
         for raw in result:
             if type(raw) is not tuple or len(raw) != len(self.paths):
                 raise BackendError('integrity')
             values = tuple(convert(value, view.database_id) for convert, value in zip(self.converters, raw))
-            budget[0] += len(values)
-            budget[1] += sum(len(value) for value in values if type(value) is str)
-            if budget[0] > _MAX_CELLS or budget[1] > _MAX_RESULT_TEXT:
-                raise ValueError('Query dereference resource limit exceeded')
             row = tuple(values[i] for i in self.projection)
             if unique is not None:
                 key = tuple(_key(value) for value in row)
                 if key in unique: continue
                 unique.add(key)
-            text += sum(len(value) for value in row if type(value) is str)
             rows.append(row)
-            if len(rows)*len(self.projection) > _MAX_CELLS or text > _MAX_RESULT_TEXT:
-                raise ValueError('Query dereference resource limit exceeded')
         return BSLQueryResult(plan.columns, tuple(rows[:count]))

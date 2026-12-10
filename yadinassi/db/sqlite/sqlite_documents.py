@@ -167,10 +167,9 @@ class DocumentView:
         if self._view._cache_validation_allowed() and cache_key in self._view._validated_sources:
             return self._view._validated_sources[cache_key][0]
         args = (str(schema.identity),)
-        # The count/byte total already visits every header. Check the same
-        # storage invariants in that pass rather than scanning headers twice.
-        count, size, invalid = self._connection.execute(
-            "SELECT COUNT(*),COALESCE(SUM(length(CAST(number AS BLOB))+128),0),"
+        # Validate header storage invariants in the count pass.
+        count, invalid = self._connection.execute(
+            "SELECT COUNT(*),"
             "COALESCE(MAX(CASE WHEN typeof(record_id)!='text' OR length(CAST(record_id AS BLOB))!=36 "
             "OR typeof(revision)!='integer' OR revision<1 OR typeof(number)!='text' "
             "OR length(CAST(number AS BLOB))>36 OR typeof(date)!='text' OR length(date)!=14 "
@@ -182,12 +181,9 @@ class DocumentView:
         for table, fields, overhead in tables:
             units = [str(overhead)] + ['COALESCE(length(CAST('+quote_identifier(attribute_column(f))+' AS BLOB)),0)' for f in fields]
             row_size = '+'.join(units)
-            used, largest = self._connection.execute(
-                'SELECT COALESCE(SUM('+row_size+'),0),COALESCE(MAX('+row_size+'),0) FROM '+quote_identifier(table)).fetchone()
+            largest, = self._connection.execute(
+                'SELECT COALESCE(MAX('+row_size+'),0) FROM '+quote_identifier(table)).fetchone()
             if largest > _MAX_ROW: raise BackendError('integrity')
-            size += used
-            if size > _MAX_TOTAL: raise BackendError('unsupported')
-        if size > _MAX_TOTAL: raise BackendError('unsupported')
         if self._view._cache_validation_allowed():
             self._view._validated_sources[cache_key] = (count,)
         return count
@@ -374,13 +370,13 @@ class DocumentView:
     def _projected_attributes(schema, fields):
         return tuple(field for field in schema.fields if field.identity in fields)
 
-    def _part_rows(self, schema, rows, sections, *, page_budget=None):
+    def _part_rows(self, schema, rows, sections, *, bounded=False):
         owners = tuple(dict.fromkeys(row[0] for row in rows))
         contents = {owner:[] for owner in owners}
         for section in sections:
             table = quote_identifier(section_table(schema,section))
             projected = ['record_id','row_id','row_number']
-            if page_budget is not None:
+            if bounded:
                 columns = tuple(quote_identifier(attribute_column(f)) for f in section.fields)
                 projected[1] = bounded_value_sql('row_id',36)
                 projected.extend(bounded_attribute_sql(column,f) for column,f in zip(columns,section.fields))
@@ -398,11 +394,9 @@ class DocumentView:
                     for owner, raw_id, position, *fields in cur:
                         target = result.get(owner)
                         if target is None: raise BackendError('integrity')
-                        if page_budget is not None:
+                        if bounded:
                             size = fields.pop()
                             if size>_MAX_ROW: raise BackendError('integrity')
-                            page_budget[0] += size
-                            if page_budget[0]>_MAX_TOTAL: raise BackendError('unsupported')
                         target.append((raw_id,position,fields))
                 finally:
                     cur.close()
@@ -420,8 +414,8 @@ class DocumentView:
             sections.append([str(section.identity),selected])
         return sections
 
-    def _full_rows(self, schema, rows, *, page_budget=None):
-        parts = self._part_rows(schema,rows,schema.tabular_sections,page_budget=page_budget)
+    def _full_rows(self, schema, rows, *, bounded=False):
+        parts = self._part_rows(schema,rows,schema.tabular_sections,bounded=bounded)
         result = []
         for row in rows:
             try:
@@ -574,13 +568,8 @@ class DocumentView:
         return self._bounded_cards(schema,rows), continuation
 
     def _bounded_cards(self, schema, rows):
-        used = 0
-        for row in rows:
-            if row[-1]>_MAX_ROW: raise BackendError('integrity')
-            # Number is bounded by the SQL projection above.
-            used += row[-1]+128+(len(row[2].encode('utf-8')) if type(row[2]) is str else 0)
-        if used>_MAX_TOTAL: raise BackendError('unsupported')
-        rows = self._full_rows(schema,tuple(row[:-1] for row in rows),page_budget=[used])
+        if any(row[-1] > _MAX_ROW for row in rows): raise BackendError('integrity')
+        rows = self._full_rows(schema, tuple(row[:-1] for row in rows), bounded=True)
         presence = self._record_presence(schema, rows)
         return tuple(self._card(schema,row,presence=presence) for row in rows)
 
@@ -597,13 +586,13 @@ class DocumentView:
         return tuple(self._card(schema,row,presence=presence) for row in rows)
 
     def _validate_query_source(self, schema, *, selection=None):
-        """Validate all logical data once; retain only bounded aggregate costs."""
+        """Validate all logical data once and retain the row count."""
         self._view._require()
         key = ('document-full', schema.identity, schema)
         if self._view._cache_validation_allowed() and key in self._view._validated_sources:
             return self._view._validated_sources[key]
         self._preflight(schema)
-        count = cells = text = selected = 0
+        count = selected = 0
         validation = self._connection.execute(
             self._record_sql(schema,order=selection is not None), (str(schema.identity),))
         try:
@@ -623,18 +612,11 @@ class DocumentView:
                     # published for a truncated or failed validation.
                     if selected > selection.limit: raise BackendError('unsupported')
                 count += 1
-                cells += 5 + len(decoded[5])
-                text += len(decoded[2]) + sum(len(v) for v in decoded[5] if type(v) is str)
-                for section in decoded[6]:
-                    for line in section.rows:
-                        cells += 2 + len(line.values)
-                        text += sum(len(v) for v in line.values if type(v) is str)
         finally:
             validation.close()
-        result = (count, cells, text)
         if self._view._cache_validation_allowed():
-            self._view._validated_sources[key] = result
-        return result
+            self._view._validated_sources[key] = count
+        return count
 
     def _document_where(self, schema, predicate):
         from yadinassi.db.catalog.catalog_backend import CatalogComparison
@@ -711,14 +693,11 @@ class DocumentView:
             definitions.update((field.identity, field) for field in attributes
                                if field.kind in ('string','number','boolean','datetime'))
             pairs = {field:(definition, fields_sql[field]) for field,definition in definitions.items()}
-            from yadinassi.db.query.query_parser import MAX_PREDICATE_DEPTH, MAX_TOKENS
-            remaining = MAX_TOKENS
+            from yadinassi.db.query.query_parser import MAX_PREDICATE_DEPTH
             def lower(term, depth=0):
                 # Each parsed parenthesized level can contribute AND and OR.
                 # Raw read-view requests don't necessarily originate there.
-                nonlocal remaining
-                remaining -= 1
-                if remaining < 0 or depth > 2*(MAX_PREDICATE_DEPTH+1):
+                if depth > 2*(MAX_PREDICATE_DEPTH+1):
                     raise BackendError('unsupported')
                 if type(term) is CatalogPredicate:
                     return compound_where(term,lambda child:lower(child,depth+1))

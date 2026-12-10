@@ -110,42 +110,22 @@ class PeriodicQueryConditions(unittest.TestCase):
     def test_mixed_array_rejected_before_scan(self):
         with self.assertRaises(TypeError):self.filtered('Item IN (&Items)',Items=array(['A',Decimal(1)])).execute()
 
-    def test_member_limit_before_deduplication(self):
-        self.filtered('Item IN (&Items)',Items=array(['A']*256)).execute()
-        with self.assertRaises(ValueError):self.filtered('Item IN (&Items)',Items=array(['A']*257)).execute()
+    def test_slice_membership_beyond_old_list_cap(self):
+        self.seed()
+        values = array(['Z']*299+['A'])
+        self.assertEqual(self.filtered('Item IN (&Items)',Items=values).execute()._rows,
+                         (('A',Decimal(20)),))
 
-    def test_term_limit(self):
-        self.filtered(' AND '.join(['Item=&Item']*16),Item='A').execute()
-        with self.assertRaises(ValueError):self.filtered(' AND '.join(['Item=&Item']*17),Item='A').execute()
-
-    def test_per_binding_parameter_budget(self):
-        source=syntax.parse_query('SELECT Item FROM InformationRegister.Prices.SliceLast(&At,Item=&Item)')
-        from yadinassi.db.query.queries import _MAX_CELLS
-        with self.assertRaises(ValueError):bind_condition(self.manager,source.virtual_condition,{'item':'A'},[_MAX_CELLS,0])
-
-    def test_condition_budget_shared_across_union_and_derived_arms(self):
-        arm='SELECT Item FROM InformationRegister.Prices.SliceLast(&At,Item IN (&Items))'
-        for text in (arm+' UNION ALL '+arm,
-                     'SELECT T.Item FROM ('+arm+' UNION ALL '+arm+') AS T'):
-            q=self.query(text,literal_date('20240102'));q.set_parameter('Items',array(['A','B']))
-            with self.subTest(text=text),patch('yadinassi.db.query.queries._MAX_CELLS',3),self.assertRaises(ValueError):q.execute()
-
-    def test_condition_budget_shared_across_package_and_preserves_manager(self):
-        manager=BSLTempTablesManager()
-        q=self.query('SELECT Item INTO T FROM InformationRegister.Prices.SliceLast(&At,Item IN (&Items)); SELECT Item FROM InformationRegister.Prices.SliceFirst(&At,Item IN (&Items))',literal_date('20240102'))
-        q.set_member('TempTablesManager',manager);q.set_parameter('Items',array(['A','B']))
-        with patch('yadinassi.db.query.queries._MAX_CELLS',3),self.assertRaises(ValueError):q.execute()
-        self.assertEqual(manager._tables,{})
+    def test_many_flat_slice_conditions(self):
+        self.seed()
+        condition = ' AND '.join(['Item=&Item']*129 + ['Enabled=&Flag'])
+        self.assertEqual(self.filtered(condition,Item='A',Flag=True).execute()._rows,
+                         (('A',Decimal(10)),))
 
     def test_unsupported_syntax_remains_closed(self):
         for condition in ('Item="A"','Item<> &Item','Item=&Item OR Region=&Item','Item IN &Items','Item IN (SELECT Item FROM X)','P.Item=&Item'):
             with self.subTest(condition=condition),self.assertRaises((ValueError,TypeError)):
                 self.filtered(condition,Item='A',Items=array(['A'])).execute()
-
-    def test_filtered_rows_still_charge_input_budget(self):
-        self.seed()
-        with patch('yadinassi.db.query.queries._MAX_CELLS',5),self.assertRaises(ValueError):
-            self.filtered('Item=&Item',Item='absent').execute()
 
 
 
@@ -194,7 +174,7 @@ class PeriodicReferenceConditions(unittest.TestCase):
         from yadinassi.db.query.relational_queries import snapshot_parameters
         source=syntax.parse_query('SELECT Amount FROM InformationRegister.Rates.SliceLast(&At,Category IN (&Refs))')
         manager=self.vm._information_registers.get_index('Rates')
-        condition=bind_condition(manager,source.virtual_condition,snapshot_parameters({'refs':array([self.ref])}),[0,0])
+        condition=bind_condition(manager,source.virtual_condition,snapshot_parameters({'refs':array([self.ref])}))
         issuer=self.vm._catalogs.get_index('Categories')
         with patch.object(issuer,'_value_type',replace(issuer._value_type)),self.assertRaises(TypeError):
             condition.require_current(manager)

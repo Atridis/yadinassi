@@ -310,8 +310,6 @@ class DerivedQueryTests(unittest.TestCase):
     def test_derived_resource_budget_includes_unprojected_columns(self):
         import yadinassi.db.query.queries as queries
         text='SELECT D.N FROM (SELECT Amount AS N,Text AS Large FROM Catalog.Products) AS D'
-        with patch.object(queries,'_MAX_CELLS',7):
-            with self.assertRaisesRegex(ValueError,'resource limit'): self.rows(text)
         self.assertEqual(len(self.rows(text)),3)
 
     def test_multiple_joins_across_derived_plans(self):
