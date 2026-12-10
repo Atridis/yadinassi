@@ -396,11 +396,15 @@ class OwnedFormHostTests(HostFixture, unittest.TestCase):
             foreign.sessions[second][0].session.interpreter.callback_target(app.owned_results[child].callback)
 
     def test_idle_form_callback_cannot_bypass_event_gate(self):
-        _, app, _, owner, child=self.pair(); vm=app.sessions[owner][0].session.interpreter
-        routine=vm.routines['completed']
-        with self.assertRaisesRegex(ValueError,'trusted event'):
-            vm._scheduler.run_inline(vm.dispatch_callback(app.owned_results[child].callback,'idle',routine.token))
-        self.assertEqual(self.extra(app,owner).get('Calls'),0)
+        _, app, _, owner, child = self.pair()
+        # Only UI events are accepted from the client, not an exported callback name.
+        with self.assertRaisesRegex(ValueError, 'invalid form event'):
+            self.event(app, child, event='Completed')
+        self.assertEqual(self.event(app, owner, event='Completed')['error'], 'owned_child_open')
+        self.assertEqual(self.extra(app, owner).get('Calls'), 0)
+        # A real child result still reaches the owner exactly once.
+        self.assertIsNone(self.event(app, child, 'AcceptButton')['error'])
+        self.assertEqual(self.extra(app, owner).get('Calls'), 1)
 
     def test_nested_owner_chain_closes_leaf_then_parent_once(self):
         files=sources(accept='If Callback=Undefined Then Callback=New CallbackDescription("ChildDone",ThisObject); '+OPEN+' Else Close("done"); EndIf;',

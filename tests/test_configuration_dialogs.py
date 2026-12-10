@@ -9,6 +9,7 @@ from test_configuration_form_results import HostFixture
 from configuration_form_results_fixture import OWNER_MODULE, OPEN
 from configuration_dialog_fixture import sources, QUESTION, WARNING
 from yadinassi import Interpreter, BSLError
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.configuration.configuration_application_profile import import_application_configuration
 from yadinassi.configuration.configuration_forms import load_configuration_forms
 from yadinassi.forms.form_dialogs import DIALOG_CAPABILITY, DialogReturnCode, QuestionDialogMode
@@ -161,8 +162,17 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
                 self.assertIsNone(self.answer(app,owner,d,'dismiss' if warning else 'yes')['error'])
 
     def test_nonexistent_english_aliases_are_not_invented(self):
-        for showing in (QUESTION.replace('ShowQueryBox','ShowQuestion'),WARNING.replace('ShowMessageBox','ShowWarning')):
-            with self.subTest(showing=showing): self.refused(sources(showing=showing))
+        for source, supported, unknown in (
+            (QUESTION, 'ShowQueryBox', 'ShowQuestion'),
+            (WARNING, 'ShowMessageBox', 'ShowWarning'),
+        ):
+            with self.subTest(alias=unknown):
+                _, app, _ = self.host(sources(showing=source.replace(supported, unknown)))
+                owner = self.open(app)
+                with self.assertRaisesRegex(BoundaryViolation, f'unsupported configuration service: {unknown}$'):
+                    self.event(app, owner)
+                self.assertFalse(app.owner_dialogs)
+                self.assertFalse(app.dialogs)
 
     def test_explicit_unsupported_timeout_default_and_extra_slots_fail(self):
         bad=['ShowQueryBox(Callback,"x",QuestionDialogMode.OK,1,Undefined,"t");',
@@ -347,10 +357,15 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
         self.assertFalse(app.owner_dialogs); self.assertFalse(app.dialogs); self.assertTrue(app.uncertain)
 
     def test_source_dialog_common_module_delegation_preserves_owner(self):
-        files=sources(showing='Tools.Ask(Callback);')
-        files['CommonModules/Tools/Ext/Module.bsl']+=b'\nProcedure Ask(Val Completion) Export ShowQueryBox(Completion,"via common",QuestionDialogMode.YesNo); EndProcedure'
-        _,app,_,owner,d=self.pending(files)
-        self.assertEqual(d['text'],'via common'); self.assertIsNone(self.answer(app,owner,d)['error'])
+        for mode in ('QuestionDialogMode.YesNo', 'РежимДиалогаВопрос.ДаНет'):
+            with self.subTest(mode=mode):
+                files=sources(showing='Tools.Ask(Callback);')
+                files['CommonModules/Tools/Ext/Module.bsl']+=(
+                    f'\nProcedure Ask(Val Completion) Export '
+                    f'ShowQueryBox(Completion,"via common",{mode}); EndProcedure').encode('utf-8')
+                _,app,_,owner,d=self.pending(files)
+                self.assertEqual(d['text'],'via common')
+                self.assertIsNone(self.answer(app,owner,d)['error'])
 
     def test_server_activation_cannot_invoke_client_dialog_service(self):
         files=sources(showing='ServerAsk();')

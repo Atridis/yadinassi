@@ -21,7 +21,7 @@ from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from .direct_errors import handled_error, parsed_source_lines, reraise_handled
 from .direct_structure import _DirectStructure, new_structure
 from . import direct_slot_adapters as slots
-from yadinassi.execution.direct.python_direct_names import CHARS_ALIASES, DIRECT_FIELD_NAMES, NAMES as SYSTEM_NAMES
+from yadinassi.execution.direct.python_direct_names import CHARS_ALIASES, DIALOG_ENUM_ALIASES, DIRECT_FIELD_NAMES, NAMES as SYSTEM_NAMES
 from yadinassi.types.errors import BSLRuntimeError
 from .direct_live_state import UNSET, missing, source_reference, host_reference as live_host_reference, _ForwardReference
 from .direct_boundaries import BoundaryViolation, _MISSING as _SERVICE_MISSING
@@ -352,11 +352,13 @@ class Emit:
                 captured = direct_call_rules.lower_notification_reference(self, key)
                 if captured is not None:
                     return captured
-                if key in SYSTEM_NAMES and not self.owned:
+                # Dialog enums are immutable data, not permission to show a dialog.
+                configured_dialog_enum = self.configuration_dispatch and key in DIALOG_ENUM_ALIASES
+                if key in SYSTEM_NAMES and (not self.owned or configured_dialog_enum):
                     if key in CHARS_ALIASES:
                         return call(attr(name('_C'),'character_namespace'),literal(key))
                     node = self.opaque(SYSTEM_NAMES[key])
-                    if self.plain_static_names and key in DIRECT_FIELD_NAMES:
+                    if configured_dialog_enum or (self.plain_static_names and key in DIRECT_FIELD_NAMES):
                         node.bsl_direct_field_namespace = True
                     return node
             return self.var(x.name)

@@ -36,6 +36,9 @@ VALUE_LIST_CHOICE_ALIASES = ("showchooseitem", "показатьвыборэле
 CHARS_ALIASES = ("chars", "символы")
 XML_CLEANUP_ALIASES = ("xmlstringprocessing", "обработкастрокиxml")
 
+DIALOG_ENUM_ALIASES = frozenset(("questiondialogmode", "режимдиалогавопрос",
+                                "dialogreturncode", "кодвозвратадиалога"))
+
 NAMES = MappingProxyType({
     alias: value
     for aliases, value in (
