@@ -105,7 +105,8 @@ class MoveObserverTests(unittest.TestCase):
             with self.subTest(index=index):
                 s = self.state(); mutate(s)
                 boundary = {7: 'ValueTree provenance changed',
-                            8: 'foreign ValueTree row',
+                            8: 'foreign or detached ValueTree row',
+                            12: 'foreign or detached ValueTree row',
                             13: 'ValueTree provenance changed'}
                 expected = (self.assertRaisesRegex(BoundaryViolation, boundary[index])
                             if index in boundary else self.assertRaises(BSLError))

@@ -20,12 +20,15 @@ from test_native_tree_profile_host import synthetic_producer_reader
 from test_native_1c_smoke import bootstrap_report
 from test_native_tree_columns_delete_contract import maximum_output as maximum_observation_output
 
-from test_native_tree_columns_delete_measurement import emit, model
+from test_native_tree_columns_delete_measurement import emit
 
 @lru_cache(maxsize=3)
 def maximum_output(status="S"):
-    if status=="S":return emit()
-    with model('missing' if status=='M' else 'noop'):return emit()
+    if status == 'S':
+        return emit()
+    # The host gate consumes encoded records, not monkeypatched ValueTrees.
+    # A success header with identical snapshots is a syntactically valid no-op.
+    return maximum_observation_output('M' if status == 'M' else 'S')
 
 
 host, tree, full, smoke = budget.host, budget.tree, budget.suite, budget.smoke
