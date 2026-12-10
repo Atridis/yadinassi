@@ -64,7 +64,6 @@ class ReferenceOrdersSession(OrdersWorkbenchSession):
     def __init__(self, context, *, initial_record=None):
         super().__init__(context, initial_record=initial_record)
         self.generation = self.choice_serial = 0
-        self.choice_limit = 256
         self.active_choice = None
         self.choice_result = _UNSET
         self.apply_uncertain = False
@@ -228,9 +227,6 @@ class ReferenceOrdersSession(OrdersWorkbenchSession):
 
     def _start_choice(self, session, target, row=None):
         if self._blocked(session) or self.object is None:
-            return
-        if self.choice_serial >= self.choice_limit:
-            self._status(session, 'Selection limit reached; save or discard and reopen the order')
             return
         if row is not None:
             session.form._tables['lines']._lookup_id(row)

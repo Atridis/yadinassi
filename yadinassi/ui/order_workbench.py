@@ -10,12 +10,13 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.db.catalog.catalog_backend import (BackendError, CatalogComparison, CatalogScanRequest,
     CatalogOrder, CatalogValuePage, CatalogValueRow, CatalogKey, TabularRow)
 from yadinassi.db.catalog.catalog_object_preparation import CatalogWriteRefused
 from yadinassi.db.catalog.catalog_sections import BSLCatalogSection
 from yadinassi.forms.form_runtime import FormServerBinding
-from yadinassi.forms.form_tables import validate_table_data, MAX_TABLE_ROWS, MAX_TABLE_ALLOCATED
+from yadinassi.forms.form_tables import validate_table_data
 from yadinassi.execution.invocation import _encode_scalar
 from .protocol import encode_line, encode_value
 
@@ -102,7 +103,7 @@ class OrdersWorkbenchSession:
 
     @staticmethod
     def _rows(table, values):
-        if len(values) > MAX_TABLE_ROWS or table._allocated + len(values) > MAX_TABLE_ALLOCATED:
+        if table._allocated + len(values) > MAX_WIRE_ROW_ID:
             raise ValueError('complete record exceeds form row limit')
         return tuple((table._allocated + index + 1, row) for index, row in enumerate(values))
 

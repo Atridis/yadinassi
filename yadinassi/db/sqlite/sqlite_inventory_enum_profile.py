@@ -37,8 +37,6 @@ def _preflight_config(config):
     domain=EnumValueDomain(config.identity,config.enumerations)
     # Refuse deterministic storage-shape/budget failures before file allocation.
     from .sqlite_documents import schema_data as document_data,parse_schema,_MAX_TOTAL
-    if len(config.files)>2048 or sum(len(raw) for _,raw in config.files)>8*1024*1024:
-        raise BackendError('unsupported')
     if not config.catalogs or len(config.catalogs)+len(config.documents)+len(config.registers)>512:
         raise BackendError('unsupported')
     s=_storage()
@@ -62,12 +60,9 @@ def _preflight_config(config):
     # Only compile; stored code is never executed by create/open. The canonical
     # source grant is not permission to run module initializers or async code.
     from yadinassi.db.document.document_posting_program import compile_handlers
-    from yadinassi.configuration.configuration_modules import MAX_ROUTINES
     from yadinassi.types.errors import BSLError
     try:
-        programs,_=compile_handlers(config)
-        if sum(len(program) for program in programs.values())>MAX_ROUTINES:
-            raise BackendError('unsupported')
+        compile_handlers(config)
     except (ValueError,TypeError,BSLError):
         raise BackendError('unsupported') from None
 
@@ -116,22 +111,16 @@ def read_source(connection, *, _prepared=None, _with_layout=False, _expected_ver
         raise BackendError('integrity')
     if connection.execute('SELECT 1 FROM migration_marker LIMIT 1').fetchone():
         raise BackendError('integrity')
-    # Check both limits before fetching any payload. The total/count budget
-    # takes precedence over an invalid individual row, as before.
-    count,size,invalid=connection.execute('''
-        SELECT COUNT(*), COALESCE(SUM(length(content)),0),
-               MAX(CASE WHEN typeof(path)!='text' OR length(path)>256
-                             OR typeof(content)!='blob' OR length(content)>1048576
-                             OR typeof(sha256)!='text' OR length(sha256)!=64
-                        THEN 1 ELSE 0 END)
-        FROM configuration_file
-        ''').fetchone()
-    if not 1<=count<=2048 or size>8*1024*1024:raise BackendError('unsupported')
-    if invalid:raise BackendError('integrity')
+    if connection.execute("""SELECT 1 FROM configuration_file
+        WHERE typeof(path)!='text' OR length(path)>256 OR typeof(content)!='blob'
+           OR typeof(sha256)!='text' OR length(sha256)!=64 LIMIT 1""").fetchone():
+        raise BackendError('integrity')
     files={};entries=[]
     for path,kind,raw,digest in connection.execute('SELECT path,kind,content,sha256 FROM configuration_file'):
         if kind!=('module' if path.endswith('.bsl') else 'xml') or hashlib.sha256(raw).hexdigest()!=digest:raise BackendError('integrity')
         files[path]=raw;entries.append((path,kind,len(raw),digest))
+    if not files:
+        raise BackendError('integrity')
     marker=connection.execute('SELECT singleton,profile,source_digest FROM inventory_profile LIMIT 2').fetchall()
     from yadinassi.configuration.configuration_inventory_enum_application import (
         PROFILE as UI_PROFILE, InventoryEnumApplicationConfiguration, import_inventory_application)

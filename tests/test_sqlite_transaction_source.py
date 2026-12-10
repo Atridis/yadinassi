@@ -75,13 +75,12 @@ class TransactionSourceTests(unittest.TestCase):
             db.execute('CREATE TABLE configuration_file(path,kind,content,sha256)')
             payload_sql = 'SELECT path,kind,content,sha256 FROM configuration_file'
             for label, rows, reason in (
-                ('empty', (), 'unsupported'),
                 ('path type', ((b'x', 'xml', b'', '0'*64),), 'integrity'),
                 ('path length', (('x'*257, 'xml', b'', '0'*64),), 'integrity'),
                 ('content type', (('x', 'xml', 'not a blob', '0'*64),), 'integrity'),
                 ('digest type', (('x', 'xml', b'', b'0'*64),), 'integrity'),
                 ('digest length', (('x', 'xml', b'', '0'*63),), 'integrity'),
-                ('row count before shape', (('x', 'xml', b'', '0'),)*2049, 'unsupported'),
+                ('invalid digest in large inventory', (('x', 'xml', b'', '0'),)*2049, 'integrity'),
             ):
                 with self.subTest(label=label):
                     db.set_trace_callback(None)
@@ -92,17 +91,18 @@ class TransactionSourceTests(unittest.TestCase):
                     with self.assertRaisesRegex(BackendError, f'^{reason}$'):
                         profile.read_source(db)
                     self.assertNotIn(payload_sql, trace)
-            for count, reason in ((1, 'integrity'), (8, 'unsupported')):
-                with self.subTest(oversize_blob_rows=count):
-                    db.set_trace_callback(None)
-                    db.execute('DELETE FROM configuration_file')
-                    db.executemany("INSERT INTO configuration_file VALUES('x','xml',zeroblob(1048577),?)",
-                                   [('0'*64,)]*count)
-                    trace = []
-                    db.set_trace_callback(trace.append)
-                    with self.assertRaisesRegex(BackendError, f'^{reason}$'):
-                        profile.read_source(db)
-                    self.assertNotIn(payload_sql, trace)
+            db.set_trace_callback(None)
+            db.execute('DELETE FROM configuration_file')
+            with self.assertRaisesRegex(BackendError, '^integrity$'):
+                profile.read_source(db)
+            db.execute("INSERT INTO configuration_file VALUES('x.xml','xml',zeroblob(1048577),?)",
+                       ('0' * 64,))
+            trace = []
+            db.set_trace_callback(trace.append)
+            with self.assertRaisesRegex(BackendError, '^integrity$'):
+                profile.read_source(db)
+            # A large BLOB is fetched and compared by digest like any other file.
+            self.assertIn(payload_sql, trace)
 
     def test_register_schema_validation_is_not_skipped(self):
         self.mutate('DELETE FROM accumulation_register_schema')

@@ -41,6 +41,13 @@ def package(body='', extra=None):
 
 
 class SourceStorageValueTests(unittest.TestCase):
+    def test_compressed_expansion_limit_applies_at_database_codec_only(self):
+        text = 'a' * 3_000_001
+        local = BSLValueStorage(text, BSLDeflation())
+        self.assertEqual(local.get(), text)
+        with self.assertRaisesRegex(ValueError, 'compressed snapshot payload'):
+            encode_storage(local)
+
     def setUp(self):
         directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
         self.path=Path(directory.name)/'scratch.sqlite'

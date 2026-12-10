@@ -51,7 +51,7 @@ def _digest(operation, database, generation, profile, source_hash, target, table
 
 
 def prepare(path, target, *, maintenance=False, operation_id=None):
-    """Bounded dry run against one pinned, fully admitted source snapshot."""
+    """Dry run against one pinned, fully admitted source snapshot."""
     from .sqlite_catalog import SQLiteCatalogBackend
     from yadinassi.configuration.configuration_evolution import canonical
     if maintenance is not True: raise BackendError('invalid_input')
@@ -66,10 +66,7 @@ def prepare(path, target, *, maintenance=False, operation_id=None):
         view = backend.begin_read()
         try:
             db = view._connection
-            count, total = db.execute("SELECT COUNT(*),COALESCE(SUM(length(content)),0) FROM configuration_file").fetchone()
-            if not 1 <= count <= 4096 or total > 8*1024*1024:
-                raise BackendError('unsupported')
-            if db.execute("SELECT 1 FROM configuration_file WHERE typeof(content)!='blob' OR length(content)>1048576 OR typeof(path)!='text' OR length(path)>256 LIMIT 1").fetchone():
+            if db.execute("SELECT 1 FROM configuration_file WHERE typeof(content)!='blob' OR typeof(path)!='text' OR length(path)>256 LIMIT 1").fetchone():
                 raise BackendError('integrity')
             files = {}
             for p, content, digest in db.execute('SELECT path,content,sha256 FROM configuration_file ORDER BY path'):
@@ -267,17 +264,16 @@ def dump_plan(plan):
            'added_catalogs':[str(x) for x in plan.added_catalogs],
            'appended_fields':[[str(c),[str(f) for f in fields]] for c,fields in plan.appended_fields]}
     raw=json.dumps(value,ensure_ascii=True,separators=(',',':'))
-    if len(raw)>48*1024*1024:raise BackendError('unsupported')
     if load_plan(raw)!=plan:raise BackendError('invalid_input')
     return raw
 
 
 def load_plan(raw):
-    """Strict, bounded source reimport; never deserialize executable objects."""
+    """Strict source reimport; never deserialize executable objects."""
     import json
     from .sqlite_configuration_history import decode_files
     from .sqlite_transaction_profile import BASE_VERSIONS
-    if type(raw) is not str or len(raw)>48*1024*1024:raise BackendError('invalid_input')
+    if type(raw) is not str:raise BackendError('invalid_input')
     def pairs(items):
         result={}
         for key,value in items:

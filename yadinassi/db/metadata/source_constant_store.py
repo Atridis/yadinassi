@@ -324,7 +324,7 @@ class SourceConstantStore:
         replace both content and its digest. Reopen separately validates all
         constant values before any startup is allowed.
         """
-        from yadinassi.configuration.configuration_source import import_source, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES
+        from yadinassi.configuration.configuration_source import import_source
         raw = os.fspath(path)
         if type(raw) is not str or not raw or raw.startswith(('file:', '//', '\\\\')) or '\x00' in raw:
             raise ValueError('invalid source constants destination')
@@ -347,13 +347,11 @@ class SourceConstantStore:
             binding = connection.execute('SELECT profile,source_sha256,configuration_uuid FROM source_binding LIMIT 2').fetchall()
             if len(binding) != 1 or binding[0][0] != cls.PROFILE:
                 raise ValueError('source constants binding integrity')
-            # Check SQL storage types and lengths before materializing BLOBs.
-            sizes = connection.execute("SELECT length(content),typeof(content),typeof(path),length(path),length(CAST(path AS BLOB)) FROM source_file LIMIT ?", (MAX_FILES + 1,)).fetchall()
-            if (not 1 <= len(sizes) <= MAX_FILES
-                    or any(kind != 'blob' or path_kind != 'text' or not 1 <= path_size <= 1024 or path_bytes > 4096 or size > MAX_FILE_BYTES
-                           for size, kind, path_kind, path_size, path_bytes in sizes)
-                    or sum(size for size, _, _, _, _ in sizes) > MAX_TOTAL_BYTES):
-                raise ValueError('source constants embedded source bound')
+            if connection.execute("""SELECT 1 FROM source_file
+                    WHERE typeof(content)!='blob' OR typeof(path)!='text'
+                       OR length(path) NOT BETWEEN 1 AND 1024
+                       OR length(CAST(path AS BLOB))>4096 LIMIT 1""").fetchone():
+                raise ValueError('source constants embedded source shape')
             files = dict(connection.execute('SELECT path,content FROM source_file ORDER BY path'))
             source = import_source(files)
             if binding[0][1:] != (source_digest(source), str(source.config_uuid)):

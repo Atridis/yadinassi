@@ -58,7 +58,7 @@ test('reference profile choice is optional while legacy application snapshots re
 });
 test('picker projection rejects oversized, crossed, duplicate and malformed opaque identities',()=>{
   const request={id:1,method:'application.hello',params:{}};
-  for(const patch of [{ticket:'bad'},{session:'form-2'},{row:1,column:null},{row:null,column:'Product'},{row:4097,column:'Product'},
+  for(const patch of [{ticket:'bad'},{session:'form-2'},{row:1,column:null},{row:null,column:'Product'},{row:Number.MAX_SAFE_INTEGER+1,column:'Product'},
     {control:''},{title:'x'.repeat(1025)},{code:'x'.repeat(65)},{rows:Array(33).fill(choice().rows[0])},
     {rows:[...choice().rows,...choice().rows]},{rows:[{...choice().rows[0],choice:'record-1'}]},
     {rows:[{...choice().rows[0],description:'\ud800'}]},{error:'raw exception'},{error:'too_many_matches'},{uuid:'forbidden'}]){

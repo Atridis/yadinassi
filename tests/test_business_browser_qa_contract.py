@@ -36,7 +36,7 @@ class BusinessBrowserContractTests(unittest.TestCase):
         for text in ["'yadinassi-configuration-app/3'","'yadinassi-browser-attachment/1'",
             "'action generation pending'","headers['x-yadinassi-attachment']",'maxRetries:0',
             "session:['yadinassi.browser.resume/1']","tokens.push(token)",
-            "cell:'event revision control row column value'","['Label','Quantity','Checked']",'event.row<=4096',
+            "cell:'event revision control row column value'","['Label','Quantity','Checked']",'Number.isSafeInteger(event.row)',
             '/^open-[0-9a-f]{32}-[1-9][0-9]*$/','/^record-[1-9][0-9]{0,8}$/']:
             self.assertIn(text,self.source)
 

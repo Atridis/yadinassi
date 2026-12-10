@@ -49,14 +49,12 @@ def bind_condition(manager, node, parameters):
     from .relational_queries import _ParameterList, _key
     terms, references = [], []
 
-    def visit(part, depth=0):
-        if depth > 16:
-            raise ValueError('Slice condition nesting limit exceeded')
+    def visit(part):
         if type(part) is syntax.Predicate:
             if part.kind != 'and' or type(part.terms) is not tuple or not part.terms:
                 raise ValueError('Slice conditions support only AND')
             for child in part.terms:
-                visit(child, depth + 1)
+                visit(child)
             return
         member = type(part) is syntax.VirtualMembership
         if not member and (type(part) is not syntax.Comparison or part.operator != 'eq'):

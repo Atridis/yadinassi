@@ -17,20 +17,11 @@ from yadinassi.types.type_qualifiers import (BSLAllowedLength, BSLAllowedSign, B
                               BSLStringQualifiers)
 from yadinassi.collections.value_tables import (BSLCollectionIndex, BSLCollectionIndexes, BSLValueTable,
                            BSLValueTableColumn, BSLValueTableColumnCollection,
-                           BSLValueTableRow, _index_key_units, _index_token)
+                           BSLValueTableRow, _index_token)
 from yadinassi.types.values import BSLArray, BSLObject, BSLType, NULL
 
 _INDEX_FIELDS = vars(BSLObject)['__dict__']
 
-MAX_COLUMNS = 64
-MAX_ROWS = 1024
-MAX_CELLS = 4096
-MAX_NAME_UNITS = 128
-MAX_TITLE_UNITS = 1_000_000
-MAX_INDEXES = 64
-MAX_INDEX_COLUMNS = 256
-MAX_INDEX_CELLS = 16_384
-_MAX_INDEX_UNITS = 8_000_000  # Existing snapshot capture policy, not a table limit.
 
 # These are private tuple positions, not native stream ordinals. BinaryData,
 # UUID, references and arbitrary object descriptors are deliberately excluded.
@@ -42,7 +33,7 @@ _EMPTY_DESCRIPTION = ((), (0, 0, 0), (0, 0), 0, False)
 
 
 class TableSnapshotError(ValueError):
-    """Table shape, metadata or local budget is not supported."""
+    """Table shape or metadata is not supported."""
 
 
 def _field(value, name):
@@ -156,17 +147,13 @@ def _take_description(description):
 
 
 def _dimensions(columns, rows):
-    if (type(columns) is not tuple or type(rows) is not tuple or len(columns) > MAX_COLUMNS
-            or len(rows) > MAX_ROWS or len(columns) * len(rows) > MAX_CELLS
-            or (not columns and rows)):
-        raise TableSnapshotError('invalid or oversized table shape')
+    if type(columns) is not tuple or type(rows) is not tuple or (not columns and rows):
+        raise TableSnapshotError('invalid table shape')
 
 
 def _name(name):
-    if type(name) is not str or not name or len(name) > MAX_NAME_UNITS:
+    if type(name) is not str or not name:
         raise TableSnapshotError('invalid table column name')
-    if len(name) + sum(ord(c) > 0xffff for c in name) > MAX_NAME_UNITS:
-        raise TableSnapshotError('table column name budget exceeded')
     try:
         return _key(name)
     except (TypeError, ValueError):
@@ -174,10 +161,8 @@ def _name(name):
 
 
 def _title(title):
-    if type(title) is not str or len(title) > MAX_TITLE_UNITS:
-        raise TableSnapshotError('invalid or oversized column title')
-    if len(title) + sum(ord(c) > 0xffff for c in title) > MAX_TITLE_UNITS:
-        raise TableSnapshotError('column title budget exceeded')
+    if type(title) is not str:
+        raise TableSnapshotError('invalid column title')
     return title
 
 
@@ -186,12 +171,6 @@ def _schema_extra(payload):
     # its fields, descriptor tuples and primitive members in the same global
     # node budget. Plain legacy columns still cost one name metadata node.
     return 14 + len(payload[0])
-
-
-def _index_bounds(count, positions, rows):
-    if (count > MAX_INDEXES or positions > MAX_INDEX_COLUMNS
-            or rows * positions > MAX_INDEX_CELLS):
-        raise TableSnapshotError('table index budget exceeded')
 
 
 def _wire_index_definitions(table, indexes, columns, *, preserve_order=False):
@@ -226,20 +205,17 @@ def _wire_index_definitions(table, indexes, columns, *, preserve_order=False):
     return tuple(definitions) if preserve_order else signatures
 
 
-def _snapshot_signatures(indexes, columns, rows, reserve):
+def _snapshot_signatures(indexes, columns, reserve):
     # Snapshots record public column order. Lookup signatures have no order,
     # and duplicates are still outside the supported snapshot subset.
     if type(indexes) is not tuple:
         raise TableSnapshotError('invalid table indexes snapshot')
-    _index_bounds(len(indexes), 0, rows)
-    reserve(len(indexes))
-    positions, seen = 0, set()
+    if reserve is not None: reserve(len(indexes))
+    seen = set()
     for definition in indexes:
         if type(definition) is not tuple or not definition:
             raise TableSnapshotError('invalid index definition snapshot')
-        positions += len(definition)
-        _index_bounds(len(indexes), positions, rows)
-        reserve(len(definition))
+        if reserve is not None: reserve(len(definition))
         for position in definition:
             _integer(position, columns - 1)
         unique = set(definition)
@@ -293,7 +269,7 @@ def _charge_fixed_default(description, charge):
         charge(int(description.string_qualifiers.length))
 
 
-def take_table(table, *, encode, charge_text, reserve, charge_default_text=None):
+def take_table(table, *, encode, charge_text, reserve=None, charge_default_text=None):
     """Capture through one parent traversal and its shared budgets/cycle guard.
 
     encode validates/captures each cell at parent depth+1; reserve and
@@ -319,9 +295,8 @@ def take_table(table, *, encode, charge_text, reserve, charge_default_text=None)
                 or type(kernel.schema) is not Schema):
             raise TableSnapshotError('invalid direct table storage')
         schema_storage = kernel.schema
-        if (len(col_items) > MAX_COLUMNS or len(rows) > MAX_ROWS
-                or len(col_items) * len(rows) > MAX_CELLS or (not col_items and rows)):
-            raise TableSnapshotError('invalid or oversized table shape')
+        if not col_items and rows:
+            raise TableSnapshotError('invalid table shape')
         names, keys, metadata, defaults = (
             _field(schema_storage, name) for name in
             ('_names','_keys','_metadata','_defaults'))
@@ -342,8 +317,7 @@ def take_table(table, *, encode, charge_text, reserve, charge_default_text=None)
             offset=offsets.get(key)
             if type(offset) is not int or offset!=position:
                 raise TableSnapshotError('invalid direct schema offset')
-        _index_bounds(len(indexes.items), 0, len(rows))
-        reserve(len(col_items) + len(rows))
+        if reserve is not None: reserve(len(col_items) + len(rows))
         schema, descriptions, seen_names, column_positions = [], [], set(), {}
         plain = not indexes.items
         for position, column in enumerate(col_items):
@@ -367,28 +341,20 @@ def take_table(table, *, encode, charge_text, reserve, charge_default_text=None)
             schema.append((column.name, payload, title, width))
             descriptions.append(description)
         if not plain:
-            reserve(sum(_schema_extra(column[1]) for column in schema))
+            if reserve is not None: reserve(sum(_schema_extra(column[1]) for column in schema))
         definitions = _wire_index_definitions(table,indexes,col_items,preserve_order=True)
-        signatures = _snapshot_signatures(definitions,len(col_items),len(rows),reserve)
+        signatures = _snapshot_signatures(definitions,len(col_items),reserve)
         search = _field(table, '_search')
         if type(search) is not SearchIndexes or type(search.declarations) is not set:
             raise TableSnapshotError('invalid direct index declarations')
-        _index_bounds(len(search.declarations),0,len(rows))
-        declaration_positions=0
         for definition in search.declarations:
             if type(definition) is not tuple:
                 raise TableSnapshotError('invalid direct index declaration')
-            declaration_positions+=max(1,len(definition))
-            _index_bounds(len(search.declarations),declaration_positions,len(rows))
             if any(type(i) is not int for i in definition):
                 raise TableSnapshotError('invalid direct index declaration')
         if search.declarations != signatures:
             raise TableSnapshotError('inconsistent direct index declarations')
-        weights = [0] * len(col_items)
-        for definition in definitions:
-            for position in definition:
-                weights[position] += 1
-        index_units = 0
+        indexed = {position for definition in definitions for position in definition}
         encoded_rows, row_ids = [], set()
         for row in rows:
             if (type(row) is not BSLValueTableRow or row.table is not table
@@ -404,13 +370,11 @@ def take_table(table, *, encode, charge_text, reserve, charge_default_text=None)
                 node = encode(value)  # Parent admission/bounds precede scalar adjustment.
                 if not _cell_matches(description, value):
                     raise TableSnapshotError('cell does not match scalar schema')
-                if weights[position]:
+                if position in indexed:
                     try:
-                        index_units += weights[position] * _index_key_units((_index_token(value),))
+                        _index_token(value)
                     except (TypeError, ValueError, ArithmeticError):
                         raise TableSnapshotError('unsupported table index key') from None
-                    if index_units > _MAX_INDEX_UNITS:
-                        raise TableSnapshotError('table index key budget exceeded')
                 cells.append(node)
             encoded_rows.append(tuple(cells))
         if plain:
@@ -420,7 +384,7 @@ def take_table(table, *, encode, charge_text, reserve, charge_default_text=None)
         raise TableSnapshotError('incomplete table state') from None
 
 
-def restore_table(node, *, decode, charge_text, reserve, charge_default_text=None):
+def restore_table(node, *, decode, charge_text, reserve=None, charge_default_text=None):
     """Validate framing/schema before allocation and return only a complete graph.
 
     Plain three-field snapshots remain valid. Extended four-field snapshots
@@ -432,7 +396,7 @@ def restore_table(node, *, decode, charge_text, reserve, charge_default_text=Non
         raise TableSnapshotError('invalid table snapshot')
     columns, rows = node[1], node[2]
     _dimensions(columns, rows)
-    reserve(len(columns) + len(rows))
+    if reserve is not None: reserve(len(columns) + len(rows))
     extended = len(node) == 4
     schema, seen = [], set()
     for column in columns:
@@ -441,7 +405,7 @@ def restore_table(node, *, decode, charge_text, reserve, charge_default_text=Non
                 raise TableSnapshotError('invalid column snapshot')
             name, payload, title, width = column
             description = _description(payload)
-            reserve(_schema_extra(payload))
+            if reserve is not None: reserve(_schema_extra(payload))
             _title(title)
             _integer(width, 2 ** 32 - 1)
         else:
@@ -455,7 +419,7 @@ def restore_table(node, *, decode, charge_text, reserve, charge_default_text=Non
         _charge_fixed_default(description, charge_default_text)
         schema.append((name, description, title, width))
     definitions = node[3] if extended else ()
-    _snapshot_signatures(definitions, len(columns), len(rows), reserve)
+    _snapshot_signatures(definitions, len(columns), reserve)
     for row in rows:
         if type(row) is not tuple or len(row) != len(columns):
             raise TableSnapshotError('invalid table row snapshot')

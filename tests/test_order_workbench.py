@@ -186,7 +186,7 @@ class OrdersWorkbenchTests(WorkbenchHelpers, unittest.TestCase):
     def test_failed_complete_load_preserves_previous_record_and_oversize_is_never_truncated(self):
         loaded = self.open_order(self.controller)
         baseline = self.application.baseline; obj = self.application.object
-        seed(self.context, 'TOOBIG', 'Too many lines', 33)
+        seed(self.context, 'TOOBIG', 'Too large for the editor packet', 500)
         self.good(event(self.controller, control='SearchOrdersButton'))
         failed = self.open_order(self.controller, 'TOOBIG')
         self.assertIn('complete order', self.status(failed))

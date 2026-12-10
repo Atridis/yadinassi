@@ -80,7 +80,8 @@ class DirectTableSnapshot(unittest.TestCase):
         t=self.table();before=storage.capture(t)
         with self.assertRaises(ValueError):t.columns.add('A,B')
         self.assertEqual(storage.capture(t),before)
-    def test_declarations_bounded_before_elements(self):
-        from yadinassi.formats.storage import value_storage_table as codec
-        t=self.table();t._search.declarations=set((i,) for i in range(codec.MAX_INDEXES+1))
-        with self.assertRaises(storage.SnapshotError):storage.capture(t)
+    def test_declarations_must_match_the_index_handles(self):
+        t = self.table()
+        t._search.declarations = {(10_000,)}
+        with self.assertRaises(storage.SnapshotError):
+            storage.capture(t)

@@ -8,9 +8,8 @@ state codec does not widen Invocation argument/result admission.
 from decimal import Decimal
 
 from .form_tables import (FormTableColumn, FormTableSchema, BSLFormDataCollection,
-    MAX_TABLES, MAX_TABLE_COLUMNS as MAX_COLUMNS, MAX_TABLE_ROWS as MAX_ROWS,
-    MAX_TABLE_ALLOCATED as MAX_ROW_IDENTITIES, validate_table_data, table_text_size)
-from .form_model import BSLFormTable, MAX_TOTAL_TEXT, name, text, scalar
+    validate_table_data, table_text_size)
+from .form_model import BSLFormTable, MAX_TOTAL_TEXT, MAX_WIRE_ROW_ID, name, text, scalar
 from yadinassi.ui.protocol import encode_value, decode_value
 from .form_references import is_reference, adjust, encode, decode, reference_batch, active_reference_read
 from yadinassi.types.type_descriptions import BSLTypeDescription
@@ -23,14 +22,14 @@ def _keys(value, expected):
         raise ValueError('invalid table packet')
 
 
-def _integer(value, minimum=1, maximum=MAX_ROW_IDENTITIES):
+def _integer(value, minimum=1, maximum=MAX_WIRE_ROW_ID):
     if type(value) is not int or not minimum <= value <= maximum:
         raise ValueError('invalid table identity')
     return value
 
 
-def _list(value, maximum):
-    if type(value) is not list or len(value) > maximum:
+def _list(value, maximum=None):
+    if type(value) is not list or (maximum is not None and len(value) > maximum):
         raise ValueError('invalid table inventory')
     return value
 
@@ -105,14 +104,14 @@ def unpack_tables(packet, candidate, session):
     """Decode and validate detached tables; never mutate existing row handles."""
     existing = {row['name'].casefold(): row for row in pack_tables(session.form)}
     values = {}
-    for index, record in enumerate(_list(packet, MAX_TABLES), 1):
+    for index, record in enumerate(_list(packet), 1):
         _keys(record, 'id name title columns allocated rows')
-        if _integer(record['id'], 1, MAX_TABLES) != index:
+        if _integer(record['id']) != index:
             raise ValueError('invalid table identity order')
         key = name(record['name']).casefold()
         if key in values or key in candidate._attributes or key in session.reserved_names:
             raise ValueError('duplicate or reserved table name')
-        columns = tuple(_decode_column(column, session) for column in _list(record['columns'], MAX_COLUMNS))
+        columns = tuple(_decode_column(column, session) for column in _list(record['columns']))
         schema = FormTableSchema(record['name'], columns, text(record['title'], 1024))
         allocated = _integer(record['allocated'], 0)
         previous = existing.get(key)
@@ -120,7 +119,7 @@ def unpack_tables(packet, candidate, session):
             raise ValueError('table schema or allocation changed')
         previous_ids = set() if previous is None else {row[0] for row in previous['rows']}
         seen = set(); rows = []
-        for row in _list(record['rows'], MAX_ROWS):
+        for row in _list(record['rows']):
             identity, encoded = _row(row, 2)
             _integer(identity)
             if identity in seen or identity > allocated:
@@ -206,9 +205,9 @@ def admit_table_delta(form, cells, selections, scalar_data, *, table_text=None):
     """Whole delta admission before scalars, cells, or selection are changed."""
     tables = {table._identity: table for table in form._tables.values()}
     replacements = {}; seen = set()
-    for cell in _list(cells, 256):
+    for cell in _list(cells):
         table_id, row_id, column_index, encoded = _row(cell, 4)
-        _integer(table_id, 1, MAX_TABLES); _integer(row_id)
+        _integer(table_id); _integer(row_id)
         table = tables.get(table_id)
         if table is None:
             raise ValueError('unknown table')
@@ -238,9 +237,9 @@ def admit_table_delta(form, cells, selections, scalar_data, *, table_text=None):
         require_scalar_and_table_text(scalar_data, table_text)
     controls = {item._replica_id: item for item in form.items._values.values() if type(item) is BSLFormTable}
     admitted = []; seen = set()
-    for selection in _list(selections, MAX_TABLES):
+    for selection in _list(selections):
         control_id, table_id, row_id = _row(selection, 3)
-        _integer(control_id, 1, 1024); _integer(table_id, 1, MAX_TABLES)
+        _integer(control_id, 1, 1024); _integer(table_id)
         item = controls.get(control_id)
         if item is None or control_id in seen or not item.data_path:
             raise ValueError('unknown or repeated table selection')

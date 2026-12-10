@@ -6,6 +6,7 @@ existing full snapshot validator reconstructs an independent runtime value.
 """
 import base64
 from decimal import Decimal
+from yadinassi.streams.data_compression import expand_payload
 from .value_storage import BSLValueStorage, Snapshot, restore
 
 VERSION = 'yadinassi-source-storage-v1'
@@ -95,6 +96,20 @@ def _unpack(node, budget, depth=0):
     raise ValueError('source ValueStorage unknown primitive tag')
 
 
+def _restore_stored(snapshot):
+    # Declared expansion is validated before decoding an externally stored
+    # compressed leaf. Local snapshots are not subject to this envelope.
+    remaining = {'string_zlib': 3_000_000, 'binary_zlib': 16 * 1024 * 1024}
+
+    def expand(tag, data, expected):
+        if type(expected) is not int or not 0 <= expected <= remaining[tag]:
+            raise ValueError('source ValueStorage compressed payload bound')
+        remaining[tag] -= expected
+        return expand_payload(tag, data, expected)
+
+    return restore(snapshot, _expand=expand)
+
+
 def encode_storage(value):
     if type(value) is not BSLValueStorage:
         raise TypeError('constant ValueStorage required')
@@ -102,7 +117,7 @@ def encode_storage(value):
     if type(snapshot) is not Snapshot:
         raise ValueError('source ValueStorage snapshot integrity')
     wire = _pack(object.__getattribute__(snapshot, '_root'), _Budget())
-    restore(snapshot)  # Full type/schema/compression/graph budgets, no callbacks.
+    _restore_stored(snapshot)
     return [VERSION, wire]
 
 
@@ -110,5 +125,5 @@ def decode_storage(payload):
     if (type(payload) is not list or len(payload) != 2 or payload[0] != VERSION):
         raise ValueError('source ValueStorage version integrity')
     snapshot = Snapshot(_unpack(payload[1], _Budget()))
-    restore(snapshot)
+    _restore_stored(snapshot)
     return BSLValueStorage._from_snapshot(snapshot)

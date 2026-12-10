@@ -81,9 +81,11 @@ class MainDemoParseWitnessTests(unittest.TestCase):
             for files in variants:
                 with self.assertRaises(ValueError):main.canonical(replace(self.config, files=files))
 
-    def test_oversized_source_rejected_before_hash_or_lookup(self):
-        with patch.object(main.xml, 'MAX_FILE_BYTES', 1), patch.object(main, '_parsed_source_witness', side_effect=AssertionError('lookup before bound')):
-            with self.assertRaises(ValueError):main.canonical(self.config)
+    def test_changed_source_with_same_paths_rejected_by_hash(self):
+        first, *rest = self.config.files
+        files = ((first[0], first[1] + b' ' * 1_048_577), *rest)
+        with self.assertRaises(ValueError):
+            main.canonical(replace(self.config, files=files))
 
     def test_foreign_schema_hooks_do_not_run_on_hit(self):
         class Foreign:

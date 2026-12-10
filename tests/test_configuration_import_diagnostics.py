@@ -4,7 +4,7 @@ import re
 import unittest
 
 from yadinassi.configuration.configuration_diagnostics import (ImportDiagnostic, ImportRefusal,
-    from_exception, location, safe_path, safe_identifier, MAX_DIAGNOSTICS)
+    from_exception, location, safe_path, safe_identifier)
 from yadinassi.configuration.configuration_profile_import import prepare_files, ACCUMULATION, POSTING
 from yadinassi.configuration.configuration_xml import import_configuration
 from yadinassi.db.catalog.catalog_backend import BackendError
@@ -131,13 +131,15 @@ class ImportDiagnosticsTests(unittest.TestCase):
             with location():raise ValueError('missing qualifiers')
         self.assertIsNone(caught.exception.diagnostic.file)
 
-    def test_activation_diagnostics_bounded_and_stored_issues_unchanged(self):
+    def test_activation_report_includes_all_stored_issues(self):
         files=configuration_files()
         for i in range(40):files[f'Unknown{i}.xml']=b'<Root/>'
         original=import_configuration(files)
         prepared=prepare_files(files)
         self.assertEqual(prepared.configuration.activation_issues,original.activation_issues)
-        self.assertEqual(len(prepared.report()['diagnostics']),MAX_DIAGNOSTICS)
+        diagnostics = prepared.report()['diagnostics']
+        self.assertEqual(len(diagnostics), len(original.activation_issues))
+        self.assertIn('Unknown39.xml', {row['file'] for row in diagnostics})
 
     def test_configuration_digest_does_not_include_diagnostic_metadata(self):
         files=accumulation_source();first=prepare_files(files,profile=ACCUMULATION)

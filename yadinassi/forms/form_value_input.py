@@ -23,7 +23,6 @@ MAX_CHOICES = 128
 MAX_SELECTION_BYTES = 32768
 MAX_PRESENTATION = 1024
 INPUT_CAPABILITY = 'yadinassi-owned-input/1'
-MAX_INPUTS = 256
 _TOKEN = re.compile(r'[0-9a-f]{32}\Z')
 _SCALARS = {BSLType.STRING: str, BSLType.NUMBER: Decimal,
             BSLType.BOOLEAN: bool, BSLType.DATE: BSLDate}

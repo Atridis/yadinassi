@@ -48,16 +48,15 @@ def _metadata(connection, backend, storage):
 
 
 def _files(connection, storage):
-    if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR length(content)>1048576 OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
-        raise BackendError('integrity')
-    count, total = connection.execute('SELECT COUNT(*),COALESCE(SUM(length(content)),0) FROM configuration_file').fetchone()
-    if not 1 <= count <= storage._MAX_FILES or total > storage._MAX_CONFIG_BYTES:
+    if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
         raise BackendError('integrity')
     result = []
     for path, kind, content, digest in connection.execute('SELECT path,kind,content,sha256 FROM configuration_file ORDER BY path'):
         if sha256(content).hexdigest() != digest:
             raise BackendError('integrity')
         result.append(LaunchFile(path, kind, content, digest))
+    if not result:
+        raise BackendError('integrity')
     return tuple(result)
 
 

@@ -9,16 +9,16 @@ from decimal import Decimal
 import json
 
 from yadinassi.streams.file_io import _methods
-from .form_model import BSLFormAttribute, _Owned, name, scalar, text, MAX_TOTAL_TEXT
+from .form_model import BSLFormAttribute, _Owned, name, scalar, text, MAX_TOTAL_TEXT, MAX_WIRE_ROW_ID
 from .form_references import is_reference, adjust, encode, require_scope, reference_batch, active_reference_read
 from yadinassi.types.values import BSLType
 
-MAX_TABLES = 4
-MAX_TABLE_COLUMNS = 8
-MAX_TABLE_ROWS = 32
-MAX_TABLE_CELLS = 256
-MAX_TABLE_ALLOCATED = 4096
 MAX_TABLE_DATA_BYTES = 32768
+
+
+class FormTableCapacityError(ValueError):
+    """The complete table packet does not fit the transport envelope."""
+
 _TYPE_NAMES = {BSLType.STRING: 'String', BSLType.NUMBER: 'Number',
                BSLType.BOOLEAN: 'Boolean', BSLType.DATE: 'Date'}
 
@@ -47,7 +47,7 @@ class FormTableSchema:
     def __post_init__(self):
         name(self.name); text(self.title, 1024)
         if (type(self.columns) is not tuple or
-                not 1 <= len(self.columns) <= MAX_TABLE_COLUMNS or
+                not self.columns or
                 any(type(column) is not FormTableColumn for column in self.columns)):
             raise ValueError('ТаблицаФормы: неверная схема колонок')
         keys = [column.name.casefold() for column in self.columns]
@@ -66,7 +66,7 @@ class FormTableSnapshot:
 
 
 def _row_identity(value):
-    if type(value) is not int or not 1 <= value <= MAX_TABLE_ALLOCATED:
+    if type(value) is not int or not 1 <= value <= MAX_WIRE_ROW_ID:
         raise ValueError('ТаблицаФормы: неверный идентификатор строки')
     return value
 
@@ -108,35 +108,26 @@ def _has_variable_wire(form):
         table._variable_wire for table in form._tables.values())
 
 
-def _admit_usage(table, text_size, wire_size, count):
+def _admit_usage(table, text_size, wire_size):
     form = table._form
-    if len(form._tables) > MAX_TABLES:
-        raise ValueError('ТаблицаФормы: превышен предел таблиц')
-    if count > MAX_TABLE_ROWS:
-        raise ValueError('ТаблицаФормы: превышен предел строк')
-    cells = count * len(table.schema.columns)
     text_size += form._data.text_size
     wire_size += 2 + max(0, len(form._tables) - 1)
     for other in form._tables.values():
         if other is table:
             continue
-        other_count = len(other._rows)
-        if other_count > MAX_TABLE_ROWS:
-            raise ValueError('ТаблицаФормы: превышен предел строк')
-        cells += other_count * len(other.schema.columns)
         text_size += other._text_size
         wire_size += other._wire_size
-    if cells > MAX_TABLE_CELLS or text_size > MAX_TOTAL_TEXT:
+    if text_size > MAX_TOTAL_TEXT:
         raise ValueError('ТаблицаФормы: превышен предел данных')
     if wire_size > MAX_TABLE_DATA_BYTES:
-        raise ValueError('ТаблицаФормы: превышен предел передаваемых данных')
+        raise FormTableCapacityError('ТаблицаФормы: превышен предел передаваемых данных')
 
 
 def _validate_rows(table, rows):
     # Keep ordinary Interpreter/type-registry imports free of the opt-in UI.
     from yadinassi.ui.protocol import encode_value
-    if type(rows) is not tuple or len(rows) > MAX_TABLE_ROWS:
-        raise ValueError('ТаблицаФормы: превышен предел строк')
+    if type(rows) is not tuple:
+        raise ValueError('ТаблицаФормы: неверные строки')
     identities = set(); encoded_rows = []; total_text = 0
     for record in rows:
         if type(record) is not tuple or len(record) != 2:
@@ -174,22 +165,19 @@ def validate_table_data(form, replacements=None, scalar_data=None):
     if replacements is None: replacements = {}
     if type(replacements) is not dict or not set(replacements) <= set(form._tables):
         raise ValueError('ТаблицаФормы: неизвестная таблица')
-    if len(form._tables) > MAX_TABLES:
-        raise ValueError('ТаблицаФормы: превышен предел таблиц')
     data = form._data if scalar_data is None else scalar_data
     total_text = sum(len(value) for value in data.values() if type(value) is str)
-    cells = 0; packet = []
+    packet = []
     with reference_batch(getattr(form._session, "reference_scope", None)):
         for key, table in form._tables.items():
             rows = replacements[key] if key in replacements else table._snapshot().rows
             encoded_rows, row_text = _validate_rows(table, rows)
-            cells += len(rows) * len(table.schema.columns)
             total_text += row_text
             packet.append([table._identity, encoded_rows])
-    if cells > MAX_TABLE_CELLS or total_text > MAX_TOTAL_TEXT:
+    if total_text > MAX_TOTAL_TEXT:
         raise ValueError('ТаблицаФормы: превышен предел данных')
     if _wire_bytes(packet) > MAX_TABLE_DATA_BYTES:
-        raise ValueError('ТаблицаФормы: превышен предел передаваемых данных')
+        raise FormTableCapacityError('ТаблицаФормы: превышен предел передаваемых данных')
     return packet
 
 
@@ -200,7 +188,7 @@ class BSLFormDataCollection(_Owned):
 
     def __init__(self, form, schema, identity):
         super().__init__(form)
-        if type(schema) is not FormTableSchema or type(identity) is not int or not 1 <= identity <= MAX_TABLES:
+        if type(schema) is not FormTableSchema or type(identity) is not int or not 1 <= identity <= MAX_WIRE_ROW_ID:
             raise ValueError('ТаблицаФормы: неверная регистрация')
         for column in schema.columns: require_scope(column.value_type, form._session)
         self.schema, self._identity = schema, identity
@@ -242,7 +230,7 @@ class BSLFormDataCollection(_Owned):
         Checks local shape/value/identity invariants, not intermediate aggregate
         budgets: several tables may shrink/grow atomically in one response.
         """
-        if type(allocated) is not int or not self._allocated <= allocated <= MAX_TABLE_ALLOCATED:
+        if type(allocated) is not int or not self._allocated <= allocated <= MAX_WIRE_ROW_ID:
             raise ValueError('ТаблицаФормы: неверный счетчик строк')
         if self._variable_wire:
             with reference_batch(self._form._session.reference_scope):
@@ -279,7 +267,7 @@ class BSLFormDataCollection(_Owned):
 
     def add(self):
         self._check(True)
-        if self._allocated >= MAX_TABLE_ALLOCATED or len(self._rows) >= MAX_TABLE_ROWS:
+        if self._allocated >= MAX_WIRE_ROW_ID:
             raise ValueError('ТаблицаФормы: превышен предел строк')
         identity = self._allocated + 1
         if _has_variable_wire(self._form):
@@ -293,7 +281,7 @@ class BSLFormDataCollection(_Owned):
         row_text, row_wire = _row_usage(self, identity, values)
         text_size = self._text_size + row_text
         wire_size = self._wire_size + row_wire + bool(self._rows)
-        _admit_usage(self, text_size, wire_size, len(self._rows) + 1)
+        _admit_usage(self, text_size, wire_size)
         row = BSLFormDataCollectionItem(self, identity)
         row._values = {column.name.casefold(): value for column, value in zip(self.schema.columns, values)}
         self._rows.append(row)
@@ -456,6 +444,6 @@ class BSLFormDataCollectionItem(_Owned):
                      table._wire_size - _wire_bytes(_cell_packet(column, old))
                      + _wire_bytes(_cell_packet(column, value)))
         if not variable_wire:
-            _admit_usage(table, text_size, wire_size, len(table._rows))
+            _admit_usage(table, text_size, wire_size)
         self._values[key] = value
         table._commit_usage(text_size, wire_size)

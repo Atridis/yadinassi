@@ -215,40 +215,36 @@ class SnapshotDraftTests(unittest.TestCase):
         with self.assertRaises(snapshot.SnapshotError):
             snapshot.capture(mapping)
 
-    def test_18_node_and_depth_budgets(self):
-        with patch.object(snapshot, "MAX_NODES", 4):
-            self.assertEqual(roundtrip(array(None, None, None)).items,
-                             [None, None, None])
-            with self.assertRaises(snapshot.SnapshotError):
-                snapshot.capture(array(None, None, None, None))
-        with patch.object(snapshot, "MAX_DEPTH", 2):
-            self.assertEqual(roundtrip(array(array("x"))).items[0].items, ["x"])
-            with self.assertRaises(snapshot.SnapshotError):
-                snapshot.capture(array(array(array("x"))))
+    def test_18_large_graph_and_deep_nesting_roundtrip(self):
+        value = array(*([None] * 10_001))
+        for _ in range(80):
+            value = array(value)
+        restored = roundtrip(value)
+        for _ in range(80):
+            restored = restored.items[0]
+        self.assertEqual(restored.items, [None] * 10_001)
 
-    def test_19_cumulative_text_and_binary_budgets(self):
-        with patch.object(snapshot, "MAX_TEXT_UNITS", 4):
-            self.assertEqual(roundtrip(array("\U0001f600", "ab")).items, ["\U0001f600", "ab"])
-            with self.assertRaises(snapshot.SnapshotError):
-                snapshot.capture(array("\U0001f600", "abc"))
-        with patch.object(snapshot, "MAX_BINARY_BYTES", 4):
-            accepted = array(BSLBinaryData.from_bytes(b"ab"), BSLBinaryData.from_bytes(b"cd"))
-            self.assertEqual(roundtrip(accepted).items[1]._data, b"cd")
-            rejected = array(BSLBinaryData.from_bytes(b"abc"), BSLBinaryData.from_bytes(b"de"))
-            with self.assertRaises(snapshot.SnapshotError):
-                snapshot.capture(rejected)
+    def test_19_large_text_and_binary_leaves_roundtrip(self):
+        text = '😀' * 500_001
+        blob = b'b' * (9 * 1024 * 1024)
+        leaf = BSLBinaryData.from_bytes(blob)
+        restored = roundtrip(array(text, leaf, leaf)).items
+        self.assertEqual(restored[0], text)
+        self.assertEqual([part._data for part in restored[1:]], [blob, blob])
 
-    def test_20_decimal_limits_and_unsupported_runtime(self):
+    def test_20_large_decimal_roundtrip_and_unsupported_runtime(self):
         for value in (Decimal("NaN"), Decimal("sNaN"), Decimal("Infinity")):
             with self.assertRaises(snapshot.SnapshotError):
                 snapshot.capture(value)
-        with patch.object(snapshot, "MAX_NUMBER_DIGITS", 3):
-            self.assertEqual(roundtrip(Decimal("123")), Decimal("123"))
-            with self.assertRaises(snapshot.SnapshotError):
-                snapshot.capture(Decimal("1234"))
-        with patch.object(snapshot, "MAX_TOTAL_NUMBER_DIGITS", 4):
-            with self.assertRaises(snapshot.SnapshotError):
-                snapshot.capture(array(Decimal("123"), Decimal("45")))
+        value = Decimal("9" * 20_001)
+        restored = roundtrip(array(value, -Decimal(7))).items
+        self.assertEqual(restored, [value, Decimal(-7)])
+        from yadinassi import Interpreter
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.set_variable("wide", 10 ** 20_000)
+        vm.execute("Saved = New ValueStorage(Wide);")
+        self.assertEqual(vm.variables["saved"].get(), Decimal(10 ** 20_000))
         with patch.object(snapshot, "_CDecimal", None):
             with self.assertRaises(snapshot.SnapshotError):
                 snapshot.capture(Decimal("1"))

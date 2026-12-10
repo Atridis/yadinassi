@@ -222,13 +222,14 @@ class TableSnapshotDraftTests(unittest.TestCase):
             else: table._bounded_slice_read = True
             with self.subTest(change=change), self.assertRaises(table_hook.TableSnapshotError): MiniCodec().take(table)
 
-    def test_bounds_checked_before_traversal(self):
+    def test_row_width_checked_before_traversal(self):
         table = make_table(('a','b'), ((D(1),D(2)),))
-        calls=[]
-        with mock.patch.object(table_hook,'MAX_CELLS',1), self.assertRaises(table_hook.TableSnapshotError):
-            table_hook.take_table(table, encode=lambda x:calls.append(x),
-                                  reserve=lambda x:None, charge_text=lambda x:None)
-        self.assertEqual(calls,[])
+        list.pop(table.rows[0])
+        calls = []
+        with self.assertRaises(table_hook.TableSnapshotError):
+            table_hook.take_table(table, encode=calls.append,
+                                  reserve=lambda x: None, charge_text=lambda x: None)
+        self.assertEqual(calls, [])
 
     def test_parent_budget_and_failed_decode_do_not_publish(self):
         table = make_table()
@@ -257,11 +258,6 @@ class TableSnapshotDraftTests(unittest.TestCase):
         table = make_table(rows=((Hostile(),),))
         with self.assertRaises(ValueError): MiniCodec().take(table)
 
-    def test_utf16_name_limit_counts_supplementary_units(self):
-        # _key only permits identifier characters; non-BMP Deseret letters qualify.
-        table = make_table(('𐐀'*65,), ((D(1),),))
-        with self.assertRaises(table_hook.TableSnapshotError): MiniCodec().take(table)
-
     def test_incomplete_owner_shape_rejected(self):
         table = make_table(); del table.columns
         with self.assertRaises(table_hook.TableSnapshotError): MiniCodec().take(table)
@@ -286,12 +282,6 @@ class IntegratedValueStorageTableTests(unittest.TestCase):
         table.rows[0].set(D(0), outer)
         with self.assertRaises(ValueError): storage.capture(outer)
 
-    def test_capture_and_restore_share_global_node_budget(self):
-        table = make_table(); saved = storage.capture(table)
-        with mock.patch.object(storage, 'MAX_NODES', 3):
-            with self.assertRaises(ValueError): storage.capture(table)
-            with self.assertRaises(ValueError): storage.restore(saved)
-
     def test_forged_snapshot_rejected_at_restore(self):
         invalid = storage.Snapshot(('value_table', ('x',), ((),)))
         with self.assertRaises(ValueError): storage.restore(invalid)
@@ -312,58 +302,37 @@ class RealTableBoundaryTests(unittest.TestCase):
         row = tuple(('undefined',) for _ in names)
         return storage.Snapshot(('value_table', names, tuple(row for _ in range(rows))))
 
-    def test_columns_64_and_65_capture_restore(self):
-        at = self.table_with_shape(64, 0)
-        self.assertEqual(len(storage.restore(storage.capture(at)).columns.items), 64)
-        with self.assertRaises(storage.SnapshotError): storage.capture(self.table_with_shape(65, 0))
-        with self.assertRaises(storage.SnapshotError): storage.restore(self.shape_node(65, 0))
+    def test_table_shapes_above_old_quotas_roundtrip(self):
+        for columns, rows in ((65, 0), (1, 1025), (17, 241)):
+            with self.subTest(columns=columns, rows=rows):
+                source = self.table_with_shape(columns, rows)
+                snapshot = storage.capture(source)
+                for restored in (storage.restore(snapshot),
+                                 storage.restore(self.shape_node(columns, rows))):
+                    self.assertEqual((len(restored.columns.items), len(restored.rows)),
+                                     (columns, rows))
 
-    def test_rows_1024_and_1025_capture_restore(self):
-        at = self.table_with_shape(1, 1024)
-        self.assertEqual(len(storage.restore(storage.capture(at)).rows), 1024)
-        with self.assertRaises(storage.SnapshotError): storage.capture(self.table_with_shape(1, 1025))
-        with self.assertRaises(storage.SnapshotError): storage.restore(self.shape_node(1, 1025))
+    def test_long_column_name_roundtrip(self):
+        name = '𐐀' * 65
+        table = make_table((name,), ((D(1),),))
+        self.assertEqual(storage.restore(storage.capture(table)).columns.items[0].name, name)
 
-    def test_cells_4096_and_4097_capture_restore(self):
-        at = self.table_with_shape(16, 256)
-        restored = storage.restore(storage.capture(at))
-        self.assertEqual(len(restored.columns.items) * len(restored.rows), 4096)
-        with self.assertRaises(storage.SnapshotError): storage.capture(self.table_with_shape(17, 241))
-        with self.assertRaises(storage.SnapshotError): storage.restore(self.shape_node(17, 241))
+    def test_large_table_cell_restores_exact_text(self):
+        text = 'z' * 1_000_001
+        table = storage.BSLValueStorage(make_table(rows=((text,),))).get()
+        self.assertEqual(table.rows[0].get(D(0)), text)
 
-    def test_name_128_and_129_utf16_units_capture_restore(self):
-        at = '𐐀' * 64
-        over = at + 'a'
-        table = make_table((at,), ((D(1),),))
-        self.assertEqual(storage.restore(storage.capture(table)).columns.items[0].name, at)
-        with self.assertRaises(storage.SnapshotError): storage.capture(make_table((over,), ((D(1),),)))
-        forged = storage.Snapshot(('value_table', (over,), ((('number', D(1)),),)))
-        with self.assertRaises(storage.SnapshotError): storage.restore(forged)
-
-    def test_total_text_1000000_and_1000001_units_capture_restore(self):
-        at = 'z' * 999999  # plus the single UTF-16 unit of column name x
-        table = make_table(rows=((at,),))
-        self.assertEqual(len(storage.restore(storage.capture(table)).rows[0].get(D(0))), 999999)
-        over = 'z' * 1000000
-        with self.assertRaises(storage.SnapshotError): storage.capture(make_table(rows=((over,),)))
-        forged = storage.Snapshot(('value_table', ('x',), ((('string', over),),)))
-        with self.assertRaises(storage.SnapshotError): storage.restore(forged)
-
-    def test_depth_64_and_65_capture_restore(self):
-        def chain(count):
-            value = None
-            for _ in range(count):
-                parent = BSLArray(); parent.items = [value]; value = parent
-            return value
-        def node(count):
-            value = ('undefined',)
-            for _ in range(count): value = ('array', (value,))
-            return storage.Snapshot(('value_table', ('x',), ((value,),)))
-        # Root table is depth 0 and terminal scalar is depth 1 + array count.
-        self.assertIs(type(storage.restore(storage.capture(make_table(rows=((chain(63),),))))), BSLValueTable)
-        self.assertIs(type(storage.restore(node(63))), BSLValueTable)
-        with self.assertRaises(storage.SnapshotError): storage.capture(make_table(rows=((chain(64),),)))
-        with self.assertRaises(storage.SnapshotError): storage.restore(node(64))
+    def test_nested_table_cells_above_old_depth_roundtrip(self):
+        value = D(1)
+        for _ in range(80):
+            parent = BSLArray()
+            parent.items = [value]
+            value = parent
+        restored = storage.BSLValueStorage(make_table(rows=((value,),))).get()
+        value = restored.rows[0].get(D(0))
+        for _ in range(80):
+            value = value.items[0]
+        self.assertEqual(value, D(1))
 
     def test_missing_table_fields_are_catchable_in_bsl(self):
         fixtures=[]

@@ -1,10 +1,10 @@
-"""Bounded host-directory reader for official XML/BSL configuration packages."""
+"""Host-directory reader for official XML/BSL configuration packages."""
 import os
 import stat
 import sys
 from pathlib import Path
 from .configuration_diagnostics import location
-from .configuration_xml import import_configuration, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES
+from .configuration_xml import import_configuration
 
 
 def _snapshot(info):
@@ -47,8 +47,6 @@ def _host_directory(directory):
                     raise ValueError('unexpected system directory alias')
                 path = Path(target) / path.relative_to(prefix)
                 break
-    if len(path.parts) > 128:
-        raise ValueError('directory depth bound')
     for component in (path, *path.parents):
         info = os.lstat(component)
         if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
@@ -62,14 +60,11 @@ def load_configuration_directory(directory, *, numbering_policy='explicit', modu
                                 numbering_policy=numbering_policy, module_runtime=module_runtime)
 
 
-def read_configuration_directory(directory, *, max_files=MAX_FILES,
-                                 max_file_bytes=MAX_FILE_BYTES,
-                                 max_total_bytes=MAX_TOTAL_BYTES, max_depth=8):
-    """Read bounded, unchanged source bytes without choosing an active profile."""
+def read_configuration_directory(directory, *, max_files=None, max_file_bytes=None,
+                                 max_total_bytes=None, max_depth=None):
+    """Read unchanged source bytes; only caller-supplied read limits apply."""
     limits = (max_files, max_file_bytes, max_total_bytes, max_depth)
-    if any(type(value) is not int or value < 1 for value in limits):
-        raise ValueError('invalid source read limits')
-    if max_files > 50000 or max_file_bytes > 32 * 1024 * 1024 or max_total_bytes > 512 * 1024 * 1024 or max_depth > 32:
+    if any(value is not None and (type(value) is not int or value < 1) for value in limits):
         raise ValueError('invalid source read limits')
     with location(stage='read'):
         raw = os.fspath(directory)
@@ -84,17 +79,16 @@ def read_configuration_directory(directory, *, max_files=MAX_FILES,
         try:
             while pending:
                 path, relative, depth = pending.pop()
-                directories += 1
-                if directories > max_files or depth > max_depth:
+                if max_files is not None: directories += 1
+                if ((max_files is not None and directories > max_files)
+                        or (max_depth is not None and depth > max_depth)):
                     raise ValueError('configuration directory bound')
                 with os.scandir(path) as iterator:
                     entries = []
                     for entry in iterator:
-                        if len(entries) >= max_files:
+                        if max_files is not None and len(entries) >= max_files:
                             raise ValueError("configuration directory entry bound")
                         entries.append(entry)
-                if len(entries) > max_files:
-                    raise ValueError('configuration directory entry bound')
                 for entry in entries:
                     name = entry.name
                     if name in ('.','..') or '\\' in name or ':' in name:
@@ -108,16 +102,18 @@ def read_configuration_directory(directory, *, max_files=MAX_FILES,
                             raise ValueError('configuration reparse point unsupported')
                         if stat.S_ISDIR(before.st_mode):
                             pending.append((entry.path, logical+'/', depth+1));continue
-                        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > max_file_bytes:
+                        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
                             raise ValueError('unsupported configuration file')
-                        if len(files) >= max_files or total + before.st_size > max_total_bytes:
+                        if ((max_file_bytes is not None and before.st_size > max_file_bytes)
+                                or (max_files is not None and len(files) >= max_files)
+                                or (max_total_bytes is not None and total + before.st_size > max_total_bytes)):
                             raise ValueError('configuration file bound')
                         fd = os.open(entry.path, os.O_RDONLY | getattr(os,'O_BINARY',0) | getattr(os,'O_NOFOLLOW',0))
                         try:
                             opened = os.fstat(fd)
                             if not _path_matches_descriptor(before, opened) or not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
                                 raise ValueError('configuration source changed')
-                            chunks=[]; remaining=max_file_bytes+1
+                            chunks=[]; remaining=opened.st_size+1
                             while remaining:
                                 chunk=os.read(fd,min(65536,remaining))
                                 if not chunk:break
@@ -129,7 +125,8 @@ def read_configuration_directory(directory, *, max_files=MAX_FILES,
                                     or _snapshot(path_after) != _snapshot(before)):
                                 raise ValueError('configuration source changed')
                         finally:os.close(fd)
-                        total+=len(content);files[logical]=content
+                        if max_total_bytes is not None: total+=len(content)
+                        files[logical]=content
         except OSError:
             raise ValueError('configuration source unavailable') from None
         return files

@@ -168,7 +168,7 @@ class FormTableTests(unittest.TestCase):
         self.assertEqual(old.item_views, ())
 
     def test_fixed_schema_validation(self):
-        for columns in ((), [], (column('A'), column('a')), tuple(column('C'+str(i)) for i in range(9))):
+        for columns in ((), [], (column('A'), column('a'))):
             with self.assertRaises(ValueError): FormTableSchema('Lines', columns)
         for bad in ('ValueTable', 'String,Number', 'UUID'):
             with self.assertRaises(ValueError): FormTableColumn('A', BSLTypeDescription(bad))
@@ -190,13 +190,14 @@ class FormTableTests(unittest.TestCase):
             with self.assertRaises(Exception): session.dispatch('command', revision=1, control='RunButton')
             self.assertEqual(session.snapshot().tables[0].rows[0][0], 1)
 
-    def test_unique_binding_and_table_control_limit(self):
+    def test_binding_remains_unique_and_wide_table_inventory_is_admitted(self):
         session = make(create='Other = Items.Add("Other", Type("FormTable")); Other.DataPath = "Lines";')
         with self.assertRaises(Exception): session.open()
-        session = make(create='For I = 1 To 4 Do Items.Add("Table" + String(I), Type("FormTable")); EndDo;')
-        with self.assertRaises(Exception): session.open()
-        self.assertEqual(sum(type(item) is BSLFormTable for item in session.form.items._values.values()), 4)
-        with self.assertRaises(ValueError): FormSession('', tables=tuple(FormTableSchema('T'+str(i), (column('A'),)) for i in range(5)))
+        tables = tuple(FormTableSchema('T'+str(i), tuple(column('C'+str(c)) for c in range(9)))
+                       for i in range(5))
+        session = FormSession('', tables=tables)
+        self.assertEqual(len(session.form._tables), 5)
+        self.assertEqual(len(session.form._tables['t4'].schema.columns), 9)
 
     def test_table_and_scalar_field_bindings_are_disjoint(self):
         for create in ('F = Items.Add("Bad", Type("FormField")); F.DataPath = "Lines";',
@@ -257,33 +258,47 @@ class FormTableTests(unittest.TestCase):
             with self.assertRaises(ValueError): table._replace_rows(rows, allocated)
         self.assertEqual(table._rows[0]._row_id, 3)
 
-    def test_row_budget_is_checked_before_add(self):
+    def test_rows_above_old_quota_are_published(self):
         session = make(); session.open(); table = session.form._tables['lines']
         with active(session):
-            for _ in range(31): table.add()
-            with self.assertRaises(ValueError): table.add()
-        self.assertEqual((len(table._rows), table._allocated), (32, 32))
+            for _ in range(32): table.add()
+        self.assertEqual((len(table._rows), table._allocated), (33, 33))
+        from yadinassi.forms.form_table_replication import pack_tables
+        self.assertEqual(len(pack_tables(session.form)[0]['rows']), 33)
 
-    def test_lifetime_row_budget_is_not_reset_by_clear(self):
+    def test_row_id_not_reused_or_capped_at_old_lifetime_quota(self):
         session = make(); session.open(); table = session.form._tables['lines']
-        with patch('yadinassi.forms.form_tables.MAX_TABLE_ALLOCATED', 2), active(session):
-            table.clear(); table.add(); table.clear()
-            with self.assertRaises(ValueError): table.add()
-        self.assertEqual(table._allocated, 2)
-        self.assertEqual(table._rows, [])
+        with active(session):
+            for _ in range(4_096):
+                table.clear()
+                table.add()
+        self.assertEqual(table._allocated, 4_097)
+        self.assertEqual(table._rows[0]._row_id, 4_097)
+        from types import SimpleNamespace
+        from yadinassi.forms.form_replication import ReplicatedFormSession, _pack_state, _unpack_state
+        grid = session.form.items._values['grid']
+        grid.current_row = 4_097
+        bindings = [SimpleNamespace(name='Changed', endpoint=1, parameters=('Element',)),
+                    SimpleNamespace(name='RunCommand', endpoint=2, parameters=('Command',))]
+        packet = _pack_state(session, {b.name.casefold(): b for b in bindings})
+        client = ReplicatedFormSession('', lambda _: None, handlers=())
+        self.addCleanup(client.interpreter.close)
+        decoded, _, _ = _unpack_state(packet, client, {b.endpoint: b for b in bindings})
+        self.assertEqual(decoded.items._values['grid'].current_row, 4_097)
 
-    def test_aggregate_cells_budget(self):
+
+    def test_tables_publish_more_than_old_aggregate_cell_quota(self):
         tables = tuple(FormTableSchema('T'+str(i), tuple(column('C'+str(j)) for j in range(8))) for i in range(2))
         session = FormSession('', tables=tables)
         first, second = session.form._tables.values()
         with active(session):
             for _ in range(16): first.add(); second.add()
-            with self.assertRaises(ValueError): first.add()
-        self.assertEqual((len(first._rows), len(second._rows)), (16, 16))
+            first.add()
+        self.assertEqual((len(first._rows), len(second._rows)), (17, 16))
         # A replica installs a fully validated multi-table candidate. Its first
         # table may grow before its second table shrinks; never validate that
         # transient aggregate against the already-validated final budget.
-        growing = first._snapshot().rows + tuple((i, ('',) * 8) for i in range(17, 25))
+        growing = first._snapshot().rows + tuple((i, ('',) * 8) for i in range(18, 25))
         shrinking = second._snapshot().rows[:8]
         validate_table_data(session.form, {'t0': growing, 't1': shrinking})
         first._replace_rows(growing, 24)

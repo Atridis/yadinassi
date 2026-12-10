@@ -49,6 +49,12 @@ class SourceConstantStoreTests(unittest.TestCase):
             row = db.execute('SELECT profile,source_sha256,configuration_uuid FROM source_binding').fetchone()
         self.assertEqual(row, ('source-scalar-constants-extensions-v3', store.source_sha256, str(store.config_uuid)))
 
+    def test_embedded_source_has_no_fixed_file_count(self):
+        extra = {f'Extra/Module{i}.bsl': b'' for i in range(50_001)}
+        package = configuration(extra=extra)
+        self.store(package).close()
+        self.assertEqual(SourceConstantStore.load_source(self.path), package)
+
     def test_existing_file_never_overwritten(self):
         self.path.write_bytes(b'owner data')
         with self.assertRaises((ValueError, OSError)): self.store()

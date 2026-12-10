@@ -21,8 +21,8 @@ from dataclasses import dataclass
 
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.db.catalog.catalog_qualifiers import validate_string
-from .sqlite_catalog import (_APPLICATION_ID, _MAX_CONFIG_BYTES,
-                             _MAX_FILES, _MAX_ROW_BYTES, _decode,
+from .sqlite_catalog import (_APPLICATION_ID,
+                             _MAX_ROW_BYTES, _decode,
                              _private_parent, _schema)
 from .sqlite_catalog_layout import (REGISTRY_DDL, MIGRATION_MARKER_DDL, build_layout, save_layout, load_layout,
                                     quote_identifier, catalog_ddl, index_ddls)
@@ -67,12 +67,13 @@ def _check_source(db):
     issue_list = json.loads(issues)
     if type(issue_list) is not list or len(issue_list) > 2048 or any(type(x) is not str or len(x) > 1024 for x in issue_list) or (active and issue_list):
         raise BackendError('integrity')
-    count, size = db.execute('SELECT COUNT(*),COALESCE(SUM(length(content)),0) FROM configuration_file').fetchone()
-    if not 1 <= count <= _MAX_FILES or size > _MAX_CONFIG_BYTES: raise BackendError('integrity')
-    if db.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR length(CAST(kind AS BLOB))>6 OR typeof(content)!='blob' OR length(content)>1048576 OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))>64 LIMIT 1").fetchone(): raise BackendError('integrity')
+    if db.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR length(CAST(kind AS BLOB))>6 OR typeof(content)!='blob' OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))>64 LIMIT 1").fetchone(): raise BackendError('integrity')
+    has_source = False
     for path, kind, content, digest in db.execute('SELECT path,kind,content,sha256 FROM configuration_file'):
-        if (type(path) is not str or len(path) > 256 or path.startswith('/') or any(c in path for c in ('\\', ':', '\x00')) or any(p in ('', '.', '..') for p in path.split('/')) or kind not in ('xml', 'module') or type(content) is not bytes or len(content) > 1024*1024 or hashlib.sha256(content).hexdigest() != digest):
+        has_source = True
+        if (type(path) is not str or len(path) > 256 or path.startswith('/') or any(c in path for c in ('\\', ':', '\x00')) or any(p in ('', '.', '..') for p in path.split('/')) or kind not in ('xml', 'module') or type(content) is not bytes or hashlib.sha256(content).hexdigest() != digest):
             raise BackendError('integrity')
+    if not has_source: raise BackendError('integrity')
     count = db.execute('SELECT COUNT(*) FROM catalog_schema').fetchone()[0]
     if not 1 <= count <= 128: raise BackendError('integrity')
     if db.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))>36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>262144 LIMIT 1").fetchone(): raise BackendError('integrity')

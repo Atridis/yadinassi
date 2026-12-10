@@ -20,7 +20,6 @@ from yadinassi.execution.safe_mode import require_external_access
 from yadinassi.types.values import BSLObject, BSLArray, HostFunction
 
 MAX_BYTES = 16 * 1024 * 1024
-MAX_FILES = 100_000
 
 
 def _file_errors(function):
@@ -539,7 +538,7 @@ def find_files(path, mask=None, recursive=None):
     if '/' in mask or '\\' in mask: raise ValueError("Маска не должна содержать путь")
     if recursive:
         path = _search_root(path)
-    result = []; pending = [path]; inspected = 0
+    result = []; pending = [path]
     while pending:
         directory = pending.pop()
         if recursive:
@@ -552,9 +551,6 @@ def find_files(path, mask=None, recursive=None):
                 raise ValueError("Рекурсивный поиск требует обычный каталог")
         with os.scandir(directory) as entries:
             for entry in entries:
-                if inspected >= MAX_FILES:
-                    raise ValueError("Превышен предел числа файлов")
-                inspected += 1
                 if fnmatch.fnmatchcase(entry.name, mask):
                     result.append(BSLFile(entry.path))
                 if recursive:

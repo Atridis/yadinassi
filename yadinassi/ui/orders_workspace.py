@@ -19,7 +19,6 @@ from .protocol import encode_line, decode_line, encode_value, MAX_LINE_BYTES, MA
 
 PROTOCOL = 'yadinassi-orders-workspace/1'
 MAX_FORMS = 4
-MAX_SESSIONS = 256
 PACKAGES = {'intake': 'order-intake', 'editor': 'order-editor'}
 
 
@@ -72,7 +71,7 @@ class OrdersBroker:
             return result
         if operation == 'create':
             keys(payload, 'revision row')
-            if len(self.sessions) >= MAX_FORMS or self.allocated >= MAX_SESSIONS:
+            if len(self.sessions) >= MAX_FORMS:
                 return {'error': 'capacity'}
             if type(payload['revision']) is not int or payload['revision'] != self.revision:
                 return {'error': 'stale_list'}
@@ -283,8 +282,6 @@ class WorkspaceController:
                         raise ValueError('open token reused')
                     if sid is not None and sid not in self.sessions:
                         error, sid = 'retired_session', None
-                elif len(self.operations) >= MAX_SESSIONS:
-                    error = 'capacity'
                 else:
                     result = self._call('create', payload={'revision': params['revision'], 'row': params['row']})
                     error = result.get('error')

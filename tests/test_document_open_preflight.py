@@ -1,4 +1,4 @@
-"""Read-only capacity classification; no form or interpreter construction."""
+"""Read-only pinned document image; transport validation belongs to the editor."""
 from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
@@ -8,7 +8,7 @@ import unittest
 
 from yadinassi.db.catalog.catalog_backend import FieldSchema, TabularSectionSchema, TabularSectionRows, TabularRow, BackendError
 from yadinassi.db.document.document_backend import DocumentSchema, DocumentKey, DocumentRevision, DocumentCard
-from yadinassi.configuration.configuration_document import _OpenedDocument, _read_form_document, _FormCapacityError
+from yadinassi.configuration.configuration_document import _OpenedDocument, _read_form_document
 from yadinassi.forms.form_tables import FormTableSchema, FormTableColumn
 from yadinassi.types.type_descriptions import BSLTypeDescription
 
@@ -30,22 +30,24 @@ class DocumentOpenPreflightTests(unittest.TestCase):
         backend.begin_document_read=lambda:view
         return context,definition,key,card,view
 
-    def test_exact_row_and_aggregate_cell_limits_admitted(self):
+    def test_multiple_sections_are_pinned_together(self):
         context,definition,key,card,view=self.fixture(section_count=2,columns=4)
         opened=_read_form_document(context,definition,key)
         self.assertIs(opened.take(context,definition.document_schema,key),card)
         self.assertEqual(sum(len(s.rows) for s in card.tabular_sections),64)
         view.close.assert_called_once_with()
 
-    def test_one_extra_row_is_known_refusal_and_closes_lease(self):
+    def test_above_old_row_limit_still_pins_the_complete_card(self):
         context,definition,key,card,view=self.fixture(rows=33)
-        with self.assertRaises(_FormCapacityError):_read_form_document(context,definition,key)
+        opened = _read_form_document(context, definition, key)
+        self.assertIs(opened.take(context, definition.document_schema, key), card)
         view.close.assert_called_once_with()
         self.assertEqual(len(card.tabular_sections[0].rows),33)
 
-    def test_individually_valid_tables_cannot_exceed_aggregate_cells(self):
+    def test_above_old_cell_limit_still_pins_all_sections(self):
         context,definition,key,card,view=self.fixture(section_count=3,columns=3)
-        with self.assertRaises(_FormCapacityError):_read_form_document(context,definition,key)
+        opened = _read_form_document(context, definition, key)
+        self.assertIs(opened.take(context, definition.document_schema, key), card)
         view.close.assert_called_once_with()
         self.assertEqual(len(card.tabular_sections),3)
 

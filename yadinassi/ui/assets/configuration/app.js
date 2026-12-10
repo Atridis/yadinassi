@@ -3,7 +3,7 @@ const __formClient = (() => {
 /** Bounded form-only renderer protocol. No runtime, BSL or storage dependency. */
 const PROTOCOL = 'yadinassi-form-ui/1';
 const LIMITS = Object.freeze({bytes: 131072, text: 8192, controls: 128, messages: 64,
-  counter: 2147483647, discardCommands: 64, tables: 4, columns: 8, rows: 32, rowIds: 4096, controlIds: 1024, cells: 256, dateTicks: '3155378975990000'});
+  counter: 2147483647, discardCommands: 64, controlIds: 1024, dateTicks: '3155378975990000'});
 const ERROR_MESSAGES = Object.freeze({
   reference_refused: 'The reference selection was refused. Review the current value and choose again.',
   invalid_request: 'The host rejected this request. The displayed state is authoritative.',
@@ -177,7 +177,7 @@ function validateSnapshot(state) {
       state.discardCommands.length > LIMITS.discardCommands ||
       state.discardCommands.some(name => !validText(name) || !name.length) ||
       new Set(state.discardCommands).size !== state.discardCommands.length)) throw new FormError('transport');
-  const names = new Set(), tables = new Map(), controlIds = new Set(); let cells = 0;
+  const names = new Set(), tables = new Map(), controlIds = new Set();
   for (const item of state.items) {
     const table = item?.kind === 'table', group = item?.kind === 'group';
     const shape = group ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'parent', 'layoutKind', 'orientation', 'showTitle'] : table ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'tableId', 'columns', 'rows', 'currentRow']
@@ -199,7 +199,7 @@ function validateSnapshot(state) {
         throw new FormError('transport');
     } else if (table) {
       if (!integer(item.tableId) || !item.tableId || !Array.isArray(item.columns) || !item.columns.length ||
-          item.columns.length > LIMITS.columns || !Array.isArray(item.rows) || item.rows.length > LIMITS.rows)
+          !Array.isArray(item.rows))
         throw new FormError('transport');
       const columns = new Set(), rows = new Set();
       for (const column of item.columns) {
@@ -212,7 +212,7 @@ function validateSnapshot(state) {
         columns.add(column.name);
       }
       for (const row of item.rows) {
-        if (!keys(row, ['id', 'values']) || !integer(row.id) || !row.id || row.id > LIMITS.rowIds || rows.has(row.id) ||
+        if (!keys(row, ['id', 'values']) || !Number.isSafeInteger(row.id) || row.id < 1 || rows.has(row.id) ||
             !Array.isArray(row.values) || row.values.length !== item.columns.length) throw new FormError('transport');
         rows.add(row.id);
         row.values.forEach((value, index) => {
@@ -221,10 +221,9 @@ function validateSnapshot(state) {
           if (Object.hasOwn(item.columns[index], 'editor')) validateEditor(item.columns[index].editor, item.columns[index].type, value);
         });
       }
-      if (item.currentRow !== null && (!integer(item.currentRow) || !rows.has(item.currentRow))) throw new FormError('transport');
+      if (item.currentRow !== null && (!Number.isSafeInteger(item.currentRow) || !rows.has(item.currentRow))) throw new FormError('transport');
       if (tables.has(item.tableId)) throw new FormError('transport');
-      tables.set(item.tableId, true); cells += item.rows.length * item.columns.length;
-      if (tables.size > LIMITS.tables || cells > LIMITS.cells) throw new FormError('transport');
+      tables.set(item.tableId, true);
     } else {
       if (!['input', 'checkbox', 'label'].includes(item.view)) throw new FormError('transport');
       if (item.kind === 'button') { if (item.value !== null) throw new FormError('transport'); }
@@ -390,7 +389,7 @@ class FormClient {
         throw new FormError('invalid_input');
       const item = this.snapshot.items.find(candidate => candidate.name === values.control);
       if (item?.kind !== 'table' || !item.visible || !item.enabled || event === 'cell' && item.readOnly) throw new FormError('unavailable');
-      if (values.row !== null && (!integer(values.row) || !values.row || !item.rows.some(row => row.id === values.row)))
+      if (values.row !== null && (!Number.isSafeInteger(values.row) || values.row < 1 || !item.rows.some(row => row.id === values.row)))
         throw new FormError('invalid_input');
       params.control = item.name; params.row = values.row;
       if (event === 'cell') {
@@ -1807,14 +1806,14 @@ const recordFilters = (value,document) => {
     (document||value.posting==='all'&&value.dateFrom===''&&value.dateTo==='')&&
     (value.deletion!=='all'||value.posting!=='all'||value.dateFrom!==''||value.dateTo!==''||value.descending);
 };
-const sessionId = value => typeof value === 'string' && /^form-[1-9][0-9]{0,5}$/.test(value);
+const sessionId = value => typeof value === 'string' && /^form-[1-9][0-9]*$/.test(value);
 const recordKey = value => typeof value === 'string' && /^record-[1-9][0-9]{0,8}$/.test(value);
 const errors = ['closed','outcome_unknown','capacity','form_capacity','open_failed','retired_session','forms_open',
   'catalog_unavailable','catalog_limit','report_unavailable','report_busy','invalid_record','object_required','save_recovery_required',
   'startup_cancelled','startup_failed','exit_cancelled','reference_refused','owned_child_open','completion_failed','dialog_pending','dialog_refused','dialog_retired','input_pending','input_refused','input_retired','input_stale'];
 const opaque = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 const locator = value => text(value.control,128) && value.control.length > 0 &&
-  (value.row === null && value.column === null || Number.isInteger(value.row) && value.row >= 1 && value.row <= 4096 && text(value.column,128) && value.column.length > 0);
+  (value.row === null && value.column === null || Number.isSafeInteger(value.row) && value.row >= 1 && text(value.column,128) && value.column.length > 0);
 function referenceNavigation(choice) {
   if (!Object.hasOwn(choice,'navigation')) return choice.error !== 'snapshot_limit';
   const n=choice.navigation;
@@ -2602,7 +2601,7 @@ function mountApplication(environment, root, exchange = null) {
   function reconcile(result, request) {
     if(!result.error&&['application.catalogFilter','application.catalog'].includes(request?.method)&&client.state?.catalog?.entry===request.params.entry&&client.state.catalog.navigation)acceptedRecordDraft(client.state.catalog);
     status = result.error === 'form_capacity'
-      ? 'This saved document exceeds the editor row or cell limit. Nothing was opened or changed. Other forms and reports remain available.'
+      ? 'This saved document does not fit the editor data limit. Nothing was opened or changed. Other forms and reports remain available.'
       : result.error ? `Application: ${result.error}` : '';
     const fresh = []; let removedActive = false;
     for (const [id, entry] of mounts) if (!client.state.sessions.some(session => session.id === id)) {

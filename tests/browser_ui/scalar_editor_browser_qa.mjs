@@ -316,7 +316,7 @@ function checkRequest(request){
     if(['begin','clear'].includes(action.action)){
       exactKeys(action,'action control row column');
       assert.ok(action.control==='CategoryInput'&&action.row===null&&action.column===null||
-        action.control==='LinesTable'&&Number.isSafeInteger(action.row)&&action.row>0&&action.row<=4096&&action.column==='Product');
+        action.control==='LinesTable'&&Number.isSafeInteger(action.row)&&action.row>0&&action.column==='Product');
     }else{
       const shapes={filter:'action ticket code',cancel:'action ticket',apply:'action ticket choice'};
       assert.ok(Object.hasOwn(shapes,action.action));exactKeys(action,shapes[action.action]);
@@ -349,7 +349,7 @@ function checkRequest(request){
       assert.ok(Object.hasOwn(keys,event.event),'wire_event');exactKeys(event,keys[event.event]);
       assert.ok(Number.isSafeInteger(event.revision)&&event.revision>=0,'wire_revision');
       if(event.event==='cell'||event.event==='select'){
-        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1&&event.row<=4096,'opaque_row');
+        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1,'opaque_row');
         if(event.event==='cell')assert.ok(['DeliveryDate','Label','Quantity','Checked'].includes(event.column),'declared_column');
       }
       if(event.event==='change'||event.event==='cell'){

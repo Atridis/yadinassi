@@ -44,14 +44,14 @@ def compression_degree(settings):
 
 
 def compress_payload(data, degree):
-    """Called only after the existing capture budget admitted exact bytes."""
+    """Compress an already admitted private snapshot payload."""
     return zlib.compress(data, degree)
 
 
-def expand_payload(data, expected, limit):
+def expand_payload(tag, data, expected):
     """Bound output before zlib allocation and reject suffixes/truncation."""
     if (type(data) is not bytes or type(expected) is not int
-            or expected < 0 or expected > limit):
+            or expected < 0):
         raise ValueError('invalid compressed snapshot framing')
     try:
         decoder = zlib.decompressobj()
@@ -60,5 +60,5 @@ def expand_payload(data, expected, limit):
                 or decoder.unconsumed_tail):
             raise ValueError('invalid compressed snapshot payload')
         return result
-    except zlib.error:
+    except (OverflowError, zlib.error):
         raise ValueError('invalid compressed snapshot payload') from None

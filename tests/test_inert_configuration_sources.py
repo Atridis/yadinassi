@@ -78,17 +78,19 @@ class InertSourceImportTests(unittest.TestCase):
         files = sources(); files[1] = b'<x/>'
         with self.assertRaises(ValueError): import_inert_configuration(files)
 
-    def test_source_bounds(self):
-        files = sources(); files['Extra.bsl'] = b' ' * (1024*1024+1)
-        with self.assertRaises(ValueError): import_inert_configuration(files)
-        files = sources(); files.update({f'Extra{i}.bsl': b'' for i in range(2048)})
-        with self.assertRaises(ValueError): import_inert_configuration(files)
-        files = sources(); files.update({f'Extra{i}.bsl': b' ' * (1024*1024) for i in range(17)})
-        with self.assertRaises(ValueError): import_inert_configuration(files)
+    def test_inert_source_preserves_files_beyond_old_parsing_quotas(self):
+        files = sources()
+        payload = b'//' + b' ' * 1_048_576
+        extras = {f'Extra{i}.bsl': payload for i in range(17)}
+        extras.update({f'Tiny{i}.bsl': b'' for i in range(2049)})
+        extras['Extra.xml'] = b'<x>' * 33 + b'</x>' * 33
+        files.update(extras)
+        archive = import_inert_configuration(files)
+        admitted = {entry.path:entry.content for entry in archive.files}
+        self.assertEqual({name:admitted[name] for name in extras}, extras)
 
-    def test_xml_dtd_pi_depth_and_malformed_refused_even_auxiliary(self):
-        for raw in (b'<!DOCTYPE x [<!ENTITY e "x">]><x/>', b'<?unsafe instruction?><x/>',
-                    b'<x>'*33+b'</x>'*33, b'<x>'):
+    def test_unsafe_or_malformed_auxiliary_xml_is_refused(self):
+        for raw in (b'<!DOCTYPE x [<!ENTITY e "x">]><x/>', b'<?unsafe instruction?><x/>', b'<x>'):
             files = sources(); files['Extra.xml'] = raw
             with self.subTest(raw=raw[:50]), self.assertRaises(ValueError): import_inert_configuration(files)
 

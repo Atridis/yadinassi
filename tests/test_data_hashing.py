@@ -9,7 +9,6 @@ import zlib
 
 from yadinassi import Interpreter
 from yadinassi.formats.storage import serialization
-from yadinassi.streams import data_hashing as api
 from yadinassi.streams.data_hashing import BSLDataHashing as Hash, BSLHashFunction as Function
 from yadinassi.streams.binary_streams import (BSLMemoryStream as Memory, BSLFileStream as File,
     BSLBinaryDataBuffer as Buffer, BSLFileOpenMode as Mode, BSLFileAccess as Access,
@@ -74,7 +73,6 @@ class DataHashingTests(unittest.TestCase):
                 stream=Binary.from_bytes(data).open_stream_for_read()
                 with self.assertRaisesRegex(ValueError,'пока не поддерживается'): value.append(stream,0)
                 self.assertEqual(stream.current_position(),0);self.assertEqual(digest(value),before)
-                self.assertEqual(value._total,6)
                 stream.close()
         value=Hash(Function.SHA256);stream=Memory();before=digest(value)
         value.append(stream)
@@ -106,8 +104,9 @@ class DataHashingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='hashing-test-') as directory:
             path=Path(directory)/'owned.bin'; path.write_bytes(b'abcd')
             value=Hash(Function.SHA256); value.append('x'); before=digest(value)
-            with mock.patch.object(api,'MAX_TOTAL_BYTES',3), self.assertRaises(ValueError):
-                value.append_file(str(path))
+            with mock.patch.object(value, '_updated', side_effect=ValueError('digest failure')):
+                with self.assertRaises(ValueError):
+                    value.append_file(str(path))
             self.assertEqual(digest(value),before); path.unlink()
             with self.assertRaises(ValueError): value.append_file(str(path))
             self.assertEqual(digest(value),before)
@@ -142,20 +141,19 @@ class DataHashingTests(unittest.TestCase):
         for name in ('HashSum','ХешФункция'):
             with self.assertRaises((TypeError,ValueError)): value.set_member(name,1)
 
-    def test_budget_before_encoding_read_or_hash_mutation(self):
-        value=Hash(Function.SHA256); value.append('a'); before=digest(value)
-        stream=Memory(Buffer.from_bytes(b'bcde'))
-        with mock.patch.object(api,'MAX_TOTAL_BYTES',4):
-            with mock.patch.object(api,'_encoded') as encoded:
-                with self.assertRaises(ValueError): value.append('😀')
-                encoded.assert_not_called()
-            with mock.patch.object(stream,'_read_bytes', wraps=stream._read_bytes) as read:
-                with self.assertRaises(ValueError): value.append(stream)
-                read.assert_not_called()
-        self.assertEqual(stream.current_position(),0); self.assertEqual(digest(value),before)
-        with mock.patch.object(api,'MAX_BYTES',3), self.assertRaises(ValueError):
-            value.append(Binary.from_bytes(b'abcd'))
-        self.assertEqual(digest(value),before)
+    def test_feed_can_exceed_old_total_and_one_append_budgets(self):
+        value = Hash(Function.SHA256)
+        expected = hashlib.sha256()
+        chunk = b'x' * (8 * 1024 * 1024)
+        data = Binary.from_bytes(chunk)
+        for _ in range(9):
+            value.append(data)
+            expected.update(chunk)
+        # UTF-8 is encoded once and no resource counter spans calls.
+        text = '😀' * 1_048_577
+        value.append(text)
+        expected.update(text.encode('utf-8'))
+        self.assertEqual(digest(value), expected.digest())
 
     def test_read_or_digest_failure_rolls_back_cursor_and_hash(self):
         value=Hash(Function.SHA1); value.append('a'); before=digest(value)

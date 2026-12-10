@@ -15,15 +15,16 @@ from secrets import token_hex
 from threading import Lock
 import webbrowser
 
+from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.configuration.configuration_forms import load_configuration_forms
 from yadinassi.configuration.configuration_import import read_configuration_directory
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.execution.invocation import InvocationPort, InvocationServer, _decode_scalar, _encode_scalar
 from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
 from yadinassi.types.values import HostFunction
-from yadinassi.forms.form_dialogs import (DIALOG_CAPABILITY, MAX_DIALOGS, MAX_DIALOG_TEXT, MAX_DIALOG_TITLE,
+from yadinassi.forms.form_dialogs import (DIALOG_CAPABILITY, MAX_DIALOG_TEXT, MAX_DIALOG_TITLE,
     QuestionDialogMode, DialogReturnCode, OwnedDialog, dialog_text)
-from yadinassi.forms.form_value_input import (INPUT_CAPABILITY, MAX_INPUTS, ScalarInputSpec,
+from yadinassi.forms.form_value_input import (INPUT_CAPABILITY, ScalarInputSpec,
     ValueListSelection, OwnedInput, scalar_descriptor)
 from yadinassi.forms.form_replication import PROTOCOL as FULL_REPLICA_PROTOCOL
 from .form_app import FormController, FormProcess, PROTOCOL as FORM_PROTOCOL
@@ -32,7 +33,6 @@ from .protocol import decode_line, encode_line, MAX_LINE_BYTES, MAX_COUNTER, UIE
 
 PROTOCOL = 'yadinassi-configuration-app/3'
 MAX_FORMS = 8
-MAX_SESSIONS = 256
 MAX_PARAMETERS = 32
 
 
@@ -502,7 +502,7 @@ class ConfigurationBroker:
             if type(payload['parameters']) is not dict:
                 raise ValueError('invalid form parameters')
             values = _parameters({key: _decode_scalar(value) for key, value in payload['parameters'].items()})
-            if len(self.sessions) >= MAX_FORMS or self.allocated >= MAX_SESSIONS:
+            if len(self.sessions) >= MAX_FORMS:
                 return {'error': 'capacity'}
             record = payload['record']
             definition = self.definitions[entry]
@@ -516,15 +516,14 @@ class ConfigurationBroker:
             if definition.catalog_schema is not None or definition.document_schema is not None:
                 self._catalog(entry)
             context = self._open_context()
-            server = nocontext = None
+            server = nocontext = opened = None
             try:
                 definition = self.definitions[entry]
-                opened = None
                 if definition.document_schema is not None and reference is not None:
-                    from yadinassi.configuration.configuration_document import _read_form_document, _FormCapacityError
+                    from yadinassi.configuration.configuration_document import _read_form_document
                     # The record-list context may predate a file replacement.
-                    # Classify capacity only after this new context proves the
-                    # exact source and profile, without installing root services.
+                    # Verify the fresh context’s exact source/profile before
+                    # taking the document image for the new editor.
                     context.require_active(tabular_sections=True)
                     backend = context.backend
                     if backend.export_configuration() != dict(self.configuration.source_files):
@@ -541,15 +540,8 @@ class ConfigurationBroker:
                     elif (getattr(backend, 'posting_configuration', None) is not None
                             or getattr(backend, 'accumulation_configuration', None) is not None):
                         raise ValueError('ordinary form cannot activate posting source')
-                    try:
-                        opened = _read_form_document(context, definition, reference)
-                    except _FormCapacityError:
-                        # No interpreter, root service, journal or form identity
-                        # exists yet. Only this known preflight refusal is safe.
-                        context.close()
-                        return {'error': 'form_capacity'}
-                self.allocated += 1
-                sid = 'form-' + str(self.allocated)
+                    opened = _read_form_document(context, definition, reference)
+                sid = 'form-' + str(self.allocated + 1)
                 owned = None
                 if definition.catalog_schema is not None:
                     from yadinassi.configuration.configuration_catalog import CatalogObjectSession
@@ -593,6 +585,7 @@ class ConfigurationBroker:
                     self.bind_interpreter(server.session.interpreter)
                     if nocontext is not None:
                         self.bind_interpreter(nocontext._interpreter)
+                self.allocated += 1
                 self.sessions[sid] = (server, nocontext, context)
                 if owned is not None:
                     self.objects[sid] = owned
@@ -608,6 +601,9 @@ class ConfigurationBroker:
                 # A listed record may disappear before a new form is allocated.
                 # Only exact missing-record failure before any form interpreter
                 # exists is a safe refusal; failed cleanup still propagates.
+                from yadinassi.forms.form_tables import FormTableCapacityError
+                if opened is not None and server is None and type(error) is FormTableCapacityError:
+                    return {'error': 'form_capacity'}
                 if reference is not None and server is None and nocontext is None and type(error) is BackendError and error.code=='not_found':
                     return {'error':'invalid_record'}
                 raise
@@ -970,8 +966,6 @@ class ConfigurationController:
         _, target = session.interpreter.callback_target(callback)
         if target is not session.interpreter or callback.module is not session.form or callback._form_target is None:
             raise ValueError('input callback must target the current self-form')
-        if len(self.owner_inputs) >= MAX_FORMS or len(self.inputs) >= MAX_INPUTS:
-            raise ValueError('input capacity exhausted')
         return sid, session
 
     def _queue_input(self, sid, session, callback, kind, public, **values):
@@ -1071,8 +1065,6 @@ class ConfigurationController:
             raise ValueError('dialog callback must target the current self-form')
         text = dialog_text(text, MAX_DIALOG_TEXT)
         title = dialog_text(title, MAX_DIALOG_TITLE)
-        if len(self.owner_dialogs) >= MAX_FORMS or len(self.dialogs) >= MAX_DIALOGS:
-            raise ValueError('dialog capacity exhausted')
         ticket = token_hex(16)
         if ticket in self.dialogs or any(d.ticket == ticket for d in self.owner_dialogs.values()):
             raise ValueError('dialog ticket collision')
@@ -1107,7 +1099,7 @@ class ConfigurationController:
         if any(value is not None for value in (uniqueness, window, navigation)):
             raise ValueError('OpenForm window/uniqueness/navigation options are unsupported')
         entry, values = self._entry(name), _parameters(parameters)
-        if len(self.sessions) + len(self.pending) >= MAX_FORMS or len(self.issued) + len(self.pending) >= MAX_SESSIONS:
+        if len(self.sessions) + len(self.pending) >= MAX_FORMS:
             raise ValueError('form capacity exhausted')
         owned = None
         if len(arguments) == 7:
@@ -1196,7 +1188,7 @@ class ConfigurationController:
         _keys(choice, 'ticket control row column title code rows error'+(' navigation' if 'navigation' in choice else ''))
         if (type(choice['ticket']) is not str or not re.fullmatch('[0-9a-f]{32}', choice['ticket'])
                 or type(choice['control']) is not str or len(choice['control']) > 128
-                or choice['row'] is not None and (type(choice['row']) is not int or not 1 <= choice['row'] <= 4096)
+                or choice['row'] is not None and (type(choice['row']) is not int or not 1 <= choice['row'] <= MAX_WIRE_ROW_ID)
                 or choice['column'] is not None and (type(choice['column']) is not str or len(choice['column']) > 128)
                 or type(choice['title']) is not str or len(choice['title']) > 1024
                 or type(choice['code']) is not str or len(choice['code']) > 64
@@ -1445,7 +1437,7 @@ class ConfigurationController:
                 changed = result['changed']
                 if changed is not None:
                     _keys(changed, 'control row column')
-                    if type(changed['control']) is not str or len(changed['control']) > 128 or (changed['row'] is not None and (type(changed['row']) is not int or not 1 <= changed['row'] <= 4096)) or changed['column'] is not None and (type(changed['column']) is not str or len(changed['column']) > 128):
+                    if type(changed['control']) is not str or len(changed['control']) > 128 or (changed['row'] is not None and (type(changed['row']) is not int or not 1 <= changed['row'] <= MAX_WIRE_ROW_ID)) or changed['column'] is not None and (type(changed['column']) is not str or len(changed['column']) > 128):
                         raise ValueError('invalid changed reference control')
                 self.choice = None if result['choice'] is None else dict(result['choice'], session=sid)
                 self._reference_changed = changed
@@ -1489,7 +1481,7 @@ class ConfigurationController:
                     or not interpreter._context_stack or interpreter._context_stack[-1] != 'client'):
                 raise ValueError('OpenForm requires an active client form event')
             entry, values = self._entry(name), _parameters(parameters)
-            if len(self.sessions) + len(self.pending) >= MAX_FORMS or len(self.issued) + len(self.pending) >= MAX_SESSIONS:
+            if len(self.sessions) + len(self.pending) >= MAX_FORMS:
                 raise ValueError('form capacity exhausted')
             self.pending.append((entry, values, None))
         for alias in ('OpenForm', 'ОткрытьФорму'):
@@ -1513,7 +1505,7 @@ class ConfigurationController:
     def _open(self, entry, parameters, record=None, *, owned=None):
         if owned is None and self._owned_only_entry(entry):
             return None, None, 'open_failed'
-        if len(self.sessions) >= MAX_FORMS or len(self.issued) >= MAX_SESSIONS:
+        if len(self.sessions) >= MAX_FORMS:
             return None, None, 'capacity'
         result = self._call('create', payload={'entry': entry,
             'parameters': {key: _encode_scalar(value) for key, value in parameters.items()}, 'record': record})
@@ -1948,8 +1940,6 @@ class ConfigurationController:
                 elif (self.report is None or self.report.get('view') != 'Movements'
                       or not any(cell.get('recorder') == link for row in self.report['rows'] for cell in row)):
                     error = 'invalid_record'
-                elif len(self.operations) >= MAX_SESSIONS:
-                    error = 'capacity'
                 else:
                     grant = self._call('recorder', payload={'recorder':link})
                     error = grant.get('error')
@@ -1976,8 +1966,6 @@ class ConfigurationController:
                         raise ValueError('open intent reused')
                     if sid is not None and sid not in self.sessions:
                         sid, error = None, 'retired_session'
-                elif len(self.operations) >= MAX_SESSIONS:
-                    error = 'capacity'
                 else:
                     sid, form, error = self._open(entry, {}, record)
                     self.operations[token] = (intent, sid, error)

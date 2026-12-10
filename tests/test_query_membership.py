@@ -252,18 +252,18 @@ class MembershipTests(unittest.TestCase):
                     output=q.execute_batch()
                 self.assertEqual([x._rows for x in output.items],[(('1',),),(('1',),)])
 
-    def test_grammar_limits_and_closed_shapes(self):
+    def test_closed_shapes_and_membership_above_old_depth(self):
         for text in (
             'SELECT Code FROM Catalog.Products WHERE Amount IN ()',
             'SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount INTO T FROM Catalog.Products)',
             'SELECT Code FROM Catalog.Products WHERE Amount NOT=10',
             'SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount FROM Catalog.Products; DESTROY T)',
-            'SELECT Code FROM Catalog.Products WHERE '+'NOT '*34+'Amount=1',
         ):
             with self.subTest(text=text),self.assertRaises(ValueError): syntax.parse_query(text)
         inner='SELECT Amount FROM Catalog.Products'
         for _ in range(9): inner='SELECT Amount FROM Catalog.Products WHERE Amount IN ('+inner+')'
-        with self.assertRaisesRegex(ValueError,'subquery budget'): syntax.parse_query(inner)
+        self.assertIsInstance(syntax.parse_query(inner).predicate, syntax.Membership)
+        self.assertEqual(syntax.parse_query('SELECT Code FROM Catalog.Products WHERE ' + 'NOT ' * 34 + 'Amount=1').predicate.kind, 'not')
 
 
 class DocumentMembershipTests(unittest.TestCase):

@@ -4,7 +4,7 @@ The normal lexer owns strings, comments and preprocessing. Only routine bodies
 are omitted for discovery; the selected module is still fully compiled before
 execution. Invalid boundaries/headers are not guessed or silently ignored.
 """
-from .configuration_modules import MAX_ROUTINES, _ANNOTATIONS
+from .configuration_modules import _ANNOTATIONS
 from yadinassi.syntax.lexer import Lexer
 from yadinassi.syntax.parser import Parser
 from yadinassi.syntax import ast
@@ -14,7 +14,7 @@ from yadinassi.types.errors import BSLError
 def exported_names(content, path, side, compilation_profile, *, common=True):
     tokens = Lexer(content.decode('utf-8-sig'), '<configuration:' + path + '>',
                    execution_context=side, compilation_profile=compilation_profile).tokens()
-    output = []; index = 0; count = 0
+    output = []; index = 0
     def fail(token, message):
         raise BSLError(message, token.source, token.line, token.column)
     while index < len(tokens):
@@ -24,9 +24,6 @@ def exported_names(content, path, side, compilation_profile, *, common=True):
         output.append(token); index += 1
         if token.kind not in ('FUNCTION', 'PROCEDURE'):
             continue
-        count += 1
-        if count > MAX_ROUTINES:
-            fail(token, 'Source global declaration: routine bound')
         # Let the ordinary parser validate identifier/parameters/defaults below.
         # Locate the closing parameter parenthesis, without interpreting a body.
         depth = 0; opened = False

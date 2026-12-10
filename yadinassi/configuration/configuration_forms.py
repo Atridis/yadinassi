@@ -194,7 +194,12 @@ class FormDefinition:
         if self.document_schema:
             session._document_row_ids = {}
             if object_session is not None:
-                self._install_document_image(session, object_session.image())
+                from yadinassi.forms.form_tables import FormTableCapacityError
+                try:
+                    self._install_document_image(session, object_session.image())
+                except FormTableCapacityError:
+                    session.interpreter.close()
+                    raise
         if self.write_handler:
             routine = session._bind(self.write_handler, 'server', 1)
             if routine.parameters[0].by_value:

@@ -534,97 +534,44 @@ class NullableQuerySnapshotTests(unittest.TestCase):
 
 
 class TypedTableBudgetTests(unittest.TestCase):
-    def test_metadata_nodes_share_parent_budget_in_both_directions(self):
-        source = table_with(numeric(), (), title='Schema')
-        snapshot = storage.capture(source)
-        capture = storage._Capture(source); capture.take(source)
-        count = capture.nodes
-        self.assertGreater(count, 3)
-        with mock.patch.object(storage, 'MAX_NODES', count):
-            storage.capture(source); storage.restore(snapshot)
-        with mock.patch.object(storage, 'MAX_NODES', count - 1):
-            with self.assertRaises(storage.SnapshotError): storage.capture(source)
-            with self.assertRaises(storage.SnapshotError): storage.restore(snapshot)
-
-    def test_titles_and_cells_share_utf16_text_budget(self):
-        source = table_with(numeric(), (), title='𐐀' * 499998)
-        # Four units in Item, 999996 in the title.
-        snapshot = storage.capture(source)
-        self.assertEqual(storage.restore(snapshot).columns.items[0].title, source.columns.items[0].title)
-        source.columns.items[0].title += 'a'
-        with self.assertRaises(storage.SnapshotError): storage.capture(source)
-        forged = replace_schema(snapshot._root, title=source.columns.items[0].title)
-        with self.assertRaises(storage.SnapshotError): storage.restore(storage.Snapshot(forged))
-
-    def test_fixed_string_defaults_share_budget_before_allocation(self):
+    def test_large_title_preserved_with_typed_defaults(self):
+        title = '𐐀' * 500_001
         fixed = BSLTypeDescription('String', None,
                                   BSLStringQualifiers(D(4), BSLAllowedLength.FIXED))
-        source = table_with(fixed, ())
-        snapshot = storage.capture(source)
-        with mock.patch.object(storage, 'MAX_TEXT_UNITS', 8):
-            self.assertEqual(storage.restore(snapshot).add().get(0), '    ')
-            storage.capture(source)
-        with mock.patch.object(storage, 'MAX_TEXT_UNITS', 7):
-            with self.assertRaises(storage.SnapshotError):
-                storage.capture(source)
-            with self.assertRaises(storage.SnapshotError):
-                storage.restore(snapshot)
+        source = table_with(fixed, (), title=title)
+        restored = storage.BSLValueStorage(source).get()
+        self.assertEqual(restored.columns.items[0].title, title)
+        self.assertEqual(restored.add().get(0), '    ')
 
-    def test_title_local_limit_one_at_and_one_over(self):
-        source = table_with(None, (), title='𐐀' * 5)
-        with mock.patch.object(hooks, 'MAX_TITLE_UNITS', 10):
-            snapshot = storage.capture(source); storage.restore(snapshot)
-            source.columns.items[0].title += 'a'
-            with self.assertRaises(storage.SnapshotError): storage.capture(source)
-            with self.assertRaises(storage.SnapshotError):
-                storage.restore(storage.Snapshot(replace_schema(snapshot._root, title=source.columns.items[0].title)))
-
-    def test_index_count_limit_one_at_and_one_over(self):
+    def test_more_than_64_indexes_rebuild_with_the_same_columns(self):
         source = table_with(numeric(), ())
-        for i in range(1, hooks.MAX_INDEXES):
+        for i in range(1, 65):
             source.columns.add(f'C{i}')
         for column in source.columns.items:
             source.indexes.add(column.name)
-        snapshot = storage.capture(source)
-        self.assertEqual(len(storage.restore(snapshot).indexes.items), hooks.MAX_INDEXES)
-        source.indexes.add('Item,C1')
-        with self.assertRaises(storage.SnapshotError): storage.capture(source)
-        with self.assertRaises(storage.SnapshotError):
-            storage.restore(storage.Snapshot((*snapshot._root[:3], snapshot._root[3] + ((0, 1),))))
+        restored = storage.restore(storage.capture(source))
+        self.assertEqual(restored.indexes.items, [(i,) for i in range(65)])
 
-    def test_index_column_limit_one_at_and_one_over(self):
+    def test_index_positions_beyond_old_aggregate_quota_rebuild(self):
         source = table_with(numeric(), ())
-        source.columns.add('Other')
-        source.indexes.add('Item,Other')
-        with mock.patch.object(hooks, 'MAX_INDEX_COLUMNS', 2):
-            snapshot = storage.capture(source)
-            self.assertEqual(storage.restore(snapshot).indexes.items, [(0, 1)])
-            source.indexes.add('Other')
-            with self.assertRaises(storage.SnapshotError): storage.capture(source)
-            with self.assertRaises(storage.SnapshotError):
-                storage.restore(storage.Snapshot((*snapshot._root[:3], ((0, 1), (1,)))))
+        for i in range(1, 24):
+            source.columns.add(f'C{i}')
+        names = [column.name for column in source.columns.items]
+        for offset in range(12):
+            source.indexes.add(','.join(names[:offset] + names[offset + 1:]))
+        restored = storage.restore(storage.capture(source))
+        self.assertGreater(sum(map(len, restored.indexes.items)), 256)
+        self.assertEqual(restored.indexes.items, source.indexes.items)
 
-    def test_index_cell_work_limit_before_rebuild_or_cell_traversal(self):
-        source = table_with(numeric(), (D(1), D(2)))
-        source.columns.add('Other')
-        source.indexes.add('Item,Other')
-        with mock.patch.object(hooks, 'MAX_INDEX_CELLS', 4):
-            snapshot = storage.capture(source); storage.restore(snapshot)
-        with mock.patch.object(hooks, 'MAX_INDEX_CELLS', 3):
-            with mock.patch.object(storage._Capture, 'take') as capture:
-                # Direct hook verifies no cell encoder callback is reached.
-                with self.assertRaises(hooks.TableSnapshotError):
-                    hooks.take_table(source, encode=capture, reserve=lambda n: None, charge_text=lambda s: None)
-                capture.assert_not_called()
-            with self.assertRaises(storage.SnapshotError): storage.restore(snapshot)
-
-    def test_repeated_index_content_is_bounded_without_copying_caches(self):
+    def test_indexed_cells_are_restored_without_cached_index_state(self):
         source = table_with(None, ('a' * 100,)); source.indexes.add('Item')
         source.columns.add('Other')
         source.rows[0].set(1, 'b')
         source.indexes.add('Item,Other')
-        with mock.patch.object(hooks, '_MAX_INDEX_UNITS', 200):
-            with self.assertRaises(storage.SnapshotError): storage.capture(source)
+        restored = storage.restore(storage.capture(source))
+        self.assertEqual(restored.indexes.items, source.indexes.items)
+        self.assertEqual(restored.rows[0].get(D(0)), 'a' * 100)
+        self.assertEqual(restored.rows[0].get(D(1)), 'b')
 
     def test_qualifier_maxima_and_malformed_one_over(self):
         for description in (numeric(4096, 4096), BSLTypeDescription('String', None, BSLStringQualifiers(D(1000000)))):
@@ -634,14 +581,11 @@ class TypedTableBudgetTests(unittest.TestCase):
         object.__setattr__(source.columns.items[0].value_type.number_qualifiers, 'digits', D(4097))
         with self.assertRaises(storage.SnapshotError): storage.capture(source)
 
-    def test_nested_typed_tables_do_not_reset_node_text_or_cycle_budgets(self):
+    def test_nested_typed_tables_roundtrip_and_reject_cycles(self):
         child = table_with(numeric(), (), title='child')
         parent = table_with(None, (child,), title='parent')
-        snapshot = storage.capture(parent)
-        with mock.patch.object(storage, 'MAX_TEXT_UNITS', 18):
-            # Names (8) plus titles (11) exceed this shared budget.
-            with self.assertRaises(storage.SnapshotError): storage.capture(parent)
-            with self.assertRaises(storage.SnapshotError): storage.restore(snapshot)
+        restored = storage.BSLValueStorage(parent).get()
+        self.assertEqual(restored.rows[0].get(D(0)).columns.items[0].title, 'child')
         parent.rows[0].set(D(0), parent)
         with self.assertRaises(storage.SnapshotError): storage.capture(parent)
 

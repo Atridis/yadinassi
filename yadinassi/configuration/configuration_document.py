@@ -36,10 +36,6 @@ class DocumentSaveResult:
     listing: tuple = ()
 
 
-class _FormCapacityError(ValueError):
-    """Known refusal before a form or persistence operation has been created."""
-
-
 @dataclass(frozen=True)
 class _OpenedDocument:
     backend: object
@@ -61,13 +57,7 @@ class _OpenedDocument:
 
 
 def _read_form_document(context, definition, key):
-    """Pin the validated saved image before allocating any form/root service.
-
-    Only the existing row/cell bounds have a known, nonterminal refusal here.
-    Other validation or creation failures retain the fail-closed path. The same
-    immutable card and revision must be adopted, not reread after this check.
-    """
-    from yadinassi.forms.form_tables import MAX_TABLE_ROWS, MAX_TABLE_CELLS
+    """Pin the saved image; the real form validates its encoded table packet."""
     schema = definition.document_schema
     if (type(schema) is not DocumentSchema or type(key) is not DocumentKey
             or key.database_id != context.backend.database_id or key.document_id != schema.identity):
@@ -84,17 +74,8 @@ def _read_form_document(context, definition, key):
         if (tuple(section.section_id for section in card.tabular_sections) !=
                 tuple(section.identity for section in schema.tabular_sections)):
             raise BackendError('integrity')
-        tables = {table.name.casefold(): table for table in definition.tables}
         if tuple(name for name, _ in definition.object_sections) != tuple(s.name for s in schema.tabular_sections):
             raise ValueError('complete document form sections required')
-        cells = 0
-        for (_, slot), section in zip(definition.object_sections, card.tabular_sections):
-            table = tables[slot.casefold()]
-            if len(section.rows) > MAX_TABLE_ROWS:
-                raise _FormCapacityError('document does not fit bounded form')
-            cells += len(section.rows) * len(table.columns)
-        if cells > MAX_TABLE_CELLS:
-            raise _FormCapacityError('document does not fit bounded form')
         return opened
     finally:
         view.close()

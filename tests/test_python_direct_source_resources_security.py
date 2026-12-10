@@ -76,7 +76,7 @@ class SourceResourceSecurity(unittest.TestCase):
         calls=[]
         descriptor=property(lambda obj:calls.append('get'),lambda obj,value:calls.append('set'))
         for cls,name in ((BSLTextDocument,'_text'),(BSLTextDocument,'_spans'),
-                         (BSLTextDocument,'_units'),(BSLBinaryData,'_data')):
+                         (BSLBinaryData,'_data')):
             with self.subTest(cls=cls,name=name),patch.object(cls,name,descriptor,create=True):
                 with self.assertRaises(BoundaryViolation):create()
         self.assertEqual(calls,[])

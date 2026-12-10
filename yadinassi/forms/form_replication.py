@@ -15,6 +15,7 @@ from .form_model import (BSLClientApplicationForm, BSLFormAttribute, BSLFormFiel
     BSLFormButton, BSLFormCommand, BSLFormTable, BSLFormGroup, BSLFormFieldView, MAX_ATTRIBUTES, MAX_ITEMS,
     MAX_COMMANDS, MAX_TOTAL_TEXT, MAX_ALLOCATED, name, scalar, text)
 from .form_runtime import FormSession, _FormInterpreter
+from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.execution.invocation import (InvocationBinding, InvocationPort, InvocationError,
     MAX_CALLS, MAX_ENDPOINTS, _encode_scalar, _decode_scalar)
 from yadinassi.execution.codegen.native_targets import target_context
@@ -323,7 +324,7 @@ def _unpack_state_candidate(packet, session, handlers, *, table_image=None):
                 raise ValueError('unknown or duplicate table binding')
             table_paths.add(key_path)
             selected = row[10]
-            if selected is not None and _integer(selected, 1, 4096) not in candidate._tables[key_path]._by_id:
+            if selected is not None and _integer(selected, 1, MAX_WIRE_ROW_ID) not in candidate._tables[key_path]._by_id:
                 raise ValueError('removed table selection')
             item.data_path = path; item.current_row = selected
             item.action = _handler_name(action, handlers, 1)

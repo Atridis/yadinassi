@@ -80,7 +80,7 @@ class RuntimeBridge:
     def exchange(self, request):
         if not self.gate.acquire(blocking=False): raise LocalTransportError('busy')
         try:
-            if self._closed or self.failed or self.counter >= 4096: raise LocalTransportError('unavailable')
+            if self._closed or self.failed or self.counter >= MAX_COUNTER: raise LocalTransportError('unavailable')
             self.counter += 1
             forwarded = {**request, 'id': self.counter}
             # A newly opened renderer reattaches by reading state, never replaying

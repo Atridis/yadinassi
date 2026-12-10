@@ -1,14 +1,13 @@
 """Closed application SELECT grammar; this AST is never database SQL.
 
 Field projections, joins, grouping, aggregates and ordering are admitted.
-Nested membership SELECTs have bounded depth and are uncorrelated.
+Nested membership SELECTs are uncorrelated.
 """
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import lru_cache
 import re
 
-MAX_PREDICATE_DEPTH = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,9 +207,6 @@ class _Parser:
     def __init__(self, text):
         self.tokens = _lex(text)
         self.position = 0
-        self.expression_depth = 0
-        self.subquery_depth = 0
-        self.expression_heights = {}
 
     def peek(self):
         return self.tokens[self.position][0]
@@ -236,83 +232,57 @@ class _Parser:
                 parts.append(self.take('name'))
         return Field(tuple(parts))
 
-    def expression_node(self, operator, arguments):
-        def height(node):
-            if type(node) is Expression: return self.expression_heights[id(node)][1]
-            if type(node) is Aggregate: return 1 + height(node.field)
-            if type(node) is Comparison: return max(height(node.field), height(node.value))
-            if type(node) is Membership: return height(node.field)
-            if type(node) is Hierarchy: return max(height(node.field),height(node.root))
-            if type(node) is Predicate: return max(map(height, node.terms), default=0)
-            if type(node) is tuple: return max(map(height, node), default=0)
-            return 0
-        depth = 1 + height(arguments)
-        if depth > 32: raise ValueError('Query expression nesting limit exceeded')
-        result = Expression(operator, arguments)
-        self.expression_heights[id(result)] = (result, depth)
-        return result
-
     def expression(self, *, aggregates=True, precedence=0):
-        self.expression_depth += 1
-        try:
-            if self.expression_depth > 32:
-                raise ValueError('Query expression nesting limit exceeded')
-            if self.peek() in ('+', '-'):
-                operator = self.peek(); self.position += 1
-                operand = self.expression(aggregates=aggregates, precedence=3)
-                left = ((operand.copy_negate() if operator == '-' else operand) if type(operand) is Decimal
-                        else self.expression_node('unary' + operator, (operand,)))
-            elif self.accept('('):
-                left = self.expression(aggregates=aggregates)
-                self.take(')')
-            elif self.accept('case'):
-                branches = []
-                while self.accept('when'):
-                    condition = self.condition()
-                    self.take('then')
-                    branches.append((condition, self.expression(aggregates=aggregates)))
-                if not branches: raise ValueError('CASE requires WHEN')
-                otherwise = self.expression(aggregates=aggregates) if self.accept('else') else None
-                self.take('case_end')
-                left = self.expression_node('case', (tuple(branches), otherwise))
-            elif (self.peek() == 'name' and self.tokens[self.position + 1][0] == '('):
-                function = self.take('name').casefold()
-                self.take('(')
-                if function in ('isnull', 'естьnull'):
-                    first = self.expression(aggregates=aggregates)
-                    self.take(',')
-                    left = self.expression_node('coalesce', (first, self.expression(aggregates=aggregates)))
-                elif aggregates and function in _AGGREGATES:
-                    function = _AGGREGATES[function]
-                    distinct = self.accept('distinct')
-                    field = None if self.accept('*') else self.expression(aggregates=False)
-                    if field is None and (function != 'count' or distinct):
-                        raise ValueError('Only COUNT(*) admits a wildcard')
-                    left = Aggregate(function, field, distinct)
-                else: raise ValueError('Unsupported query function or nested aggregate')
-                self.take(')')
-            elif self.accept('null'):
-                left = NullLiteral()
-            elif self.peek() == 'name':
-                left = self.field()
-            else:
-                left = self.scalar()
-            priorities = {'+': 1, '-': 1, '*': 2, '/': 2}
-            while self.peek() in priorities and priorities[self.peek()] > precedence:
-                operator = self.peek(); self.position += 1
-                right = self.expression(aggregates=aggregates, precedence=priorities[operator])
-                left = self.expression_node(operator, (left, right))
-            return left
-        finally:
-            self.expression_depth -= 1
+        if self.peek() in ('+', '-'):
+            operator = self.peek(); self.position += 1
+            operand = self.expression(aggregates=aggregates, precedence=3)
+            left = ((operand.copy_negate() if operator == '-' else operand) if type(operand) is Decimal
+                    else Expression('unary' + operator, (operand,)))
+        elif self.accept('('):
+            left = self.expression(aggregates=aggregates)
+            self.take(')')
+        elif self.accept('case'):
+            branches = []
+            while self.accept('when'):
+                condition = self.condition()
+                self.take('then')
+                branches.append((condition, self.expression(aggregates=aggregates)))
+            if not branches: raise ValueError('CASE requires WHEN')
+            otherwise = self.expression(aggregates=aggregates) if self.accept('else') else None
+            self.take('case_end')
+            left = Expression('case', (tuple(branches), otherwise))
+        elif (self.peek() == 'name' and self.tokens[self.position + 1][0] == '('):
+            function = self.take('name').casefold()
+            self.take('(')
+            if function in ('isnull', 'естьnull'):
+                first = self.expression(aggregates=aggregates)
+                self.take(',')
+                left = Expression('coalesce', (first, self.expression(aggregates=aggregates)))
+            elif aggregates and function in _AGGREGATES:
+                function = _AGGREGATES[function]
+                distinct = self.accept('distinct')
+                field = None if self.accept('*') else self.expression(aggregates=False)
+                if field is None and (function != 'count' or distinct):
+                    raise ValueError('Only COUNT(*) admits a wildcard')
+                left = Aggregate(function, field, distinct)
+            else: raise ValueError('Unsupported query function or nested aggregate')
+            self.take(')')
+        elif self.accept('null'):
+            left = NullLiteral()
+        elif self.peek() == 'name':
+            left = self.field()
+        else:
+            left = self.scalar()
+        priorities = {'+': 1, '-': 1, '*': 2, '/': 2}
+        while self.peek() in priorities and priorities[self.peek()] > precedence:
+            operator = self.peek(); self.position += 1
+            right = self.expression(aggregates=aggregates, precedence=priorities[operator])
+            left = Expression(operator, (left, right))
+        return left
 
     def source(self):
         if self.accept('('):
-            self.subquery_depth += 1
-            if self.subquery_depth > 8:
-                raise ValueError('Query subquery budget exceeded')
-            try: derived = self.statement()
-            finally: self.subquery_depth -= 1
+            derived = self.statement()
             if derived.into is not None:
                 raise ValueError('Derived source cannot create a temporary table')
             self.take(')'); self.take('as')
@@ -380,14 +350,12 @@ class _Parser:
         alias = self.take('name') if self.accept('as') else (section or catalog)
         return Source(catalog, alias, section, family=source_family, period_boundary=boundary, virtual_condition=virtual_condition)
 
-    def dimension_condition(self, depth=0):
+    def dimension_condition(self):
         """Explicit virtual argument, never an inferred WHERE pushdown."""
-        if depth > 16:
-            raise ValueError('Virtual dimension condition nesting limit exceeded')
         terms = []
         while True:
             if self.accept('('):
-                terms.append(self.dimension_condition(depth + 1))
+                terms.append(self.dimension_condition())
                 self.take(')')
             else:
                 field = Field((self.take('name'),))
@@ -418,24 +386,21 @@ class _Parser:
             self.accept('+')
         return Decimal(sign + self.take('number'))
 
-    def condition(self, depth=0):
-        if depth > MAX_PREDICATE_DEPTH:
-            raise ValueError('Query predicate nesting limit exceeded')
-        terms = [self.conjunction(depth)]
+    def condition(self):
+        terms = [self.conjunction()]
         while self.accept('or'):
-            terms.append(self.conjunction(depth))
+            terms.append(self.conjunction())
         return terms[0] if len(terms) == 1 else Predicate('or', tuple(terms))
 
-    def conjunction(self, depth):
-        terms = [self.atom(depth)]
+    def conjunction(self):
+        terms = [self.atom()]
         while self.accept('and'):
-            terms.append(self.atom(depth))
+            terms.append(self.atom())
         return terms[0] if len(terms) == 1 else Predicate('and', tuple(terms))
 
-    def atom(self, depth):
-        if depth > MAX_PREDICATE_DEPTH: raise ValueError('Query predicate nesting limit exceeded')
+    def atom(self):
         if self.accept('not'):
-            return Predicate('not', (self.atom(depth + 1),))
+            return Predicate('not', (self.atom(),))
         if self.peek() == '(':
             # Decide from the matching close instead of recursively reparsing a
             # failed predicate as arithmetic. This bounds work for nested input.
@@ -452,7 +417,7 @@ class _Parser:
             follows = self.tokens[close + 1][0]
             if follows not in ('=', '<>', '<', '<=', '>', '>=', 'is', 'in', 'not', 'between', '+', '-', '*', '/'):
                 self.position += 1
-                result = self.condition(depth + 1)
+                result = self.condition()
                 self.take(')')
                 return result
         field = self.expression()
@@ -476,11 +441,7 @@ class _Parser:
                 else:
                     self.take('(')
                     if self.peek() == 'select':
-                        self.subquery_depth += 1
-                        if self.subquery_depth > 8:
-                            raise ValueError('Query subquery budget exceeded')
-                        try: values = self.statement()
-                        finally: self.subquery_depth -= 1
+                        values = self.statement()
                         if values.into is not None: raise ValueError('Membership subquery cannot create a temporary table')
                     else:
                         items = [self.expression()]

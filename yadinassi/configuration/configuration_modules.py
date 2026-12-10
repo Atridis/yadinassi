@@ -13,8 +13,6 @@ from yadinassi.syntax.parser import Parser
 
 
 MODULE_RUNTIME = 'managed-client-server-v1'
-MAX_COMMON_MODULES = 128
-MAX_ROUTINES = 2048
 _ANNOTATIONS = frozenset(('ATCLIENT', 'ATSERVER', 'ATSERVERNOCONTEXT',
                           'ATCLIENTATSERVERNOCONTEXT'))
 
@@ -44,7 +42,7 @@ _DIRECT_COMMON_MODULE_METADATA_ABI = (CommonModuleDefinition,
 def read_common_modules(files, names, used, issues):
     from .configuration_xml import (MD, _activation_properties, _envelope_issues,
                                     _fail, _name, _object, _props, _text, _uuid)
-    if len(names) > MAX_COMMON_MODULES or len({n.casefold() for n in names}) != len(names):
+    if len({n.casefold() for n in names}) != len(names):
         _fail('common module inventory')
     result = []
     allowed = {'Name', 'Synonym', 'Comment', 'Global', 'ClientManagedApplication',
@@ -109,8 +107,6 @@ def compile_module(content, path, side, *, common, compilation_profile="standalo
     program = Parser(tokens).parse()
     if common and any(type(node) is not ast.Routine for node in program):
         raise ValueError('common modules contain only procedures and functions')
-    if sum(type(node) is ast.Routine for node in program) > MAX_ROUTINES:
-        raise ValueError('configuration module routine bound')
     result = []
     for node in program:
         if type(node) is ast.Routine:
@@ -143,22 +139,16 @@ def compile_session_module(content, *, compilation_profile="standalone", allow_o
 def validate_module_sources(configuration):
     """Preflight all admitted bodies without running initializers or handlers."""
     files = {entry.path: entry.content for entry in configuration.files}
-    total = 0
     for module in configuration.common_modules:
         if type(module) is not CommonModuleDefinition or module.path not in files:
             raise ValueError('missing or invalid common module source')
         for side, enabled in (('client', module.client), ('server', module.server)):
             if enabled:
                 with location(stage='compile', file=module.path):
-                    program = compile_module(files[module.path], module.path, side, common=True)
-                total += len(program)
-    session, _ = compile_session_module(files.get('Ext/SessionModule.bsl',b''))
-    total += len(session)
+                    compile_module(files[module.path], module.path, side, common=True)
+    compile_session_module(files.get('Ext/SessionModule.bsl',b''))
     app = 'Ext/ManagedApplicationModule.bsl'
     if app in files:
         with location(stage='compile', file=app):
-            program = compile_module(files[app], app, 'client', common=False)
-        total += sum(type(node) is ast.Routine for node in program)
-    if total > MAX_ROUTINES:
-        raise ValueError('configuration runtime routine bound')
+            compile_module(files[app], app, 'client', common=False)
     return configuration

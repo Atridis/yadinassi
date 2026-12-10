@@ -144,7 +144,7 @@ class InventoryStatementBrowserContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, self.source)
         self.assertNotIn("name:'Receipt card'", scenario)
         self.assertNotIn('Document number', scenario)
-        self.assertIn('MAX_TABLE_ROWS=32', self.docs)
+        self.assertIn('detached report pagination, not the editable-form', self.docs)
         self.assertIn('unchanged', self.docs)
 
     def test_retired_dom_actions_cannot_retarget(self):

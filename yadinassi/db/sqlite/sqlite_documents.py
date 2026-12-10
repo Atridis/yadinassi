@@ -694,14 +694,17 @@ class DocumentView:
             definitions.update((field.identity, field) for field in attributes
                                if field.kind in ('string','number','boolean','datetime'))
             pairs = {field:(definition, fields_sql[field]) for field,definition in definitions.items()}
-            from yadinassi.db.query.query_parser import MAX_PREDICATE_DEPTH
-            def lower(term, depth=0):
-                # Each parsed parenthesized level can contribute AND and OR.
-                # Raw read-view requests don't necessarily originate there.
-                if depth > 2*(MAX_PREDICATE_DEPTH+1):
-                    raise BackendError('unsupported')
+            active = set()
+            def lower(term):
                 if type(term) is CatalogPredicate:
-                    return compound_where(term,lambda child:lower(child,depth+1))
+                    marker = id(term)
+                    if marker in active:
+                        raise BackendError('unsupported')
+                    active.add(marker)
+                    try:
+                        return compound_where(term, lower)
+                    finally:
+                        active.remove(marker)
                 if type(term) is CatalogComparison and type(term.field) is str and term.field == 'ref':
                     clauses, values = self._document_where(schema,(term,))
                     return '(' + clauses[0] + ')',tuple(values)

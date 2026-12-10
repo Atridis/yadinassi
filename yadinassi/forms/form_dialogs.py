@@ -6,7 +6,6 @@ from types import MappingProxyType
 from yadinassi.types.values import BSLObject
 
 DIALOG_CAPABILITY = 'yadinassi-owned-dialog/1'
-MAX_DIALOGS = 256
 MAX_DIALOG_TEXT = 4096
 MAX_DIALOG_TITLE = 256
 

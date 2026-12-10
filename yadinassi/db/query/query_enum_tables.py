@@ -173,14 +173,22 @@ def _preflight_parameters(owner, catalogs, parameters):
 
 
 def _preflight_virtual_condition(node):
-    """Check shape and nesting before the fresh field/domain checks."""
+    """Check shape before the fresh field/domain checks."""
     from . import query_parser as syntax
-    pending = [(node, 0)]
+    active = set()
+    pending = [(node, False)]
     while pending:
-        part, depth = pending.pop()
-        if depth > 16:
-            raise ValueError('Virtual dimension condition nesting limit exceeded')
-        if type(part) is syntax.Predicate:
-            if part.kind != 'and' or type(part.terms) is not tuple or not part.terms:
-                raise ValueError('Virtual dimension conditions support only AND')
-            pending.extend((child, depth + 1) for child in part.terms)
+        part, exiting = pending.pop()
+        if type(part) is not syntax.Predicate:
+            continue
+        marker = id(part)
+        if exiting:
+            active.remove(marker)
+            continue
+        if marker in active:
+            raise ValueError('Cyclic virtual dimension condition')
+        if part.kind != 'and' or type(part.terms) is not tuple or not part.terms:
+            raise ValueError('Virtual dimension conditions support only AND')
+        active.add(marker)
+        pending.append((part, True))
+        pending.extend((child, False) for child in reversed(part.terms))

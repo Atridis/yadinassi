@@ -285,8 +285,16 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
         self.assertEqual(self.extra(app, owner).get('Calls'), 1)
         self.assert_completion_released(vm, app.dialogs[d['ticket']], refs)
 
-    def test_capacity_refuses_before_publication_or_handler(self):
-        with patch('yadinassi.ui.configuration_app.MAX_DIALOGS',0): self.refused(sources())
+    def test_completed_dialogs_do_not_exhaust_owner_capacity(self):
+        _, app, _, owner, first = self.pending()
+        dialog = first
+        for _ in range(256):
+            self.assertIsNone(self.answer(app, owner, dialog)['error'])
+            result = self.event(app, owner)
+            self.assertIsNone(result['form']['result']['error'])
+            dialog = result['dialogs'][0]
+        self.assertNotEqual(dialog['ticket'], first['ticket'])
+        self.assertEqual(self.answer(app, owner, first)['error'], 'dialog_retired')
 
     def test_ticket_collision_does_not_replace_existing_receipt(self):
         _,app,_,owner,d=self.pending(); sibling=self.open(app,token='sibling')

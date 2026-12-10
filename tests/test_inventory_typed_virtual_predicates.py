@@ -82,8 +82,8 @@ class TypedVirtualGrammarTests(unittest.TestCase):
     def test_many_flat_in_terms_are_distinct_from_nested_terms(self):
         condition = self.parse(' AND '.join(['Unit IN (&Units)']*129)).virtual_condition
         self.assertEqual(len(condition.terms), 129)
-        with self.assertRaisesRegex(ValueError,'nesting'):
-            self.parse('('*18+'Unit IN (&Units)'+')'*18)
+        nested = self.parse('(' * 18 + 'Unit IN (&Units)' + ')' * 18).virtual_condition
+        self.assertEqual(nested, condition.terms[0])
 
 
 class TypedVirtualRuntimeTests(unittest.TestCase):

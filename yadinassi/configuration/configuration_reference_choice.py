@@ -7,6 +7,7 @@ from copy import copy, deepcopy
 from secrets import token_hex
 from uuid import UUID
 
+from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.db.catalog.catalog_backend import (BackendError, CatalogComparison, CatalogPredicate,
     CatalogOrder, CatalogScanRequest, CatalogValuePage, CatalogValueRow, CatalogKey)
 from yadinassi.forms.form_model import BSLFormField, BSLFormTable
@@ -56,7 +57,7 @@ class ConfigurationReferenceChoice:
             if attr is None: raise ValueError('unknown reference field')
             kind=attr.value_type; holder=form; member=slot
         else:
-            if type(row) is not int or not 1<=row<=4096 or type(column) is not str or len(column)>128:
+            if type(row) is not int or not 1<=row<=MAX_WIRE_ROW_ID or type(column) is not str or len(column)>128:
                 raise ValueError('exact reference row/column required')
             table=form._tables.get(slot)
             if table is None: raise ValueError('unknown reference table')

@@ -22,14 +22,14 @@ const recordFilters = (value,document) => {
     (document||value.posting==='all'&&value.dateFrom===''&&value.dateTo==='')&&
     (value.deletion!=='all'||value.posting!=='all'||value.dateFrom!==''||value.dateTo!==''||value.descending);
 };
-const sessionId = value => typeof value === 'string' && /^form-[1-9][0-9]{0,5}$/.test(value);
+const sessionId = value => typeof value === 'string' && /^form-[1-9][0-9]*$/.test(value);
 const recordKey = value => typeof value === 'string' && /^record-[1-9][0-9]{0,8}$/.test(value);
 const errors = ['closed','outcome_unknown','capacity','form_capacity','open_failed','retired_session','forms_open',
   'catalog_unavailable','catalog_limit','report_unavailable','report_busy','invalid_record','object_required','save_recovery_required',
   'startup_cancelled','startup_failed','exit_cancelled','reference_refused','owned_child_open','completion_failed','dialog_pending','dialog_refused','dialog_retired','input_pending','input_refused','input_retired','input_stale'];
 const opaque = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 const locator = value => text(value.control,128) && value.control.length > 0 &&
-  (value.row === null && value.column === null || Number.isInteger(value.row) && value.row >= 1 && value.row <= 4096 && text(value.column,128) && value.column.length > 0);
+  (value.row === null && value.column === null || Number.isSafeInteger(value.row) && value.row >= 1 && text(value.column,128) && value.column.length > 0);
 function referenceNavigation(choice) {
   if (!Object.hasOwn(choice,'navigation')) return choice.error !== 'snapshot_limit';
   const n=choice.navigation;

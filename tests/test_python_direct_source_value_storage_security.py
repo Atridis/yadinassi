@@ -89,7 +89,7 @@ class SourceValueStorageSecurity(unittest.TestCase):
     def test_bookkeeping_descriptors_and_scalar_factory_hooks(self):
         boundary=self.boundary();create=direct.resolve_constructor(boundary,'valuestorage');calls=[]
         descriptor=property(lambda self:calls.append('get'),lambda self,value:calls.append('set'))
-        for cls,name in ((storage._Capture,'source_direct'),(storage._Restore,'budget')):
+        for cls,name in ((storage._Capture,'source_direct'),(storage._Restore,'expand')):
             with patch.object(cls,name,descriptor,create=True):
                 with self.assertRaises(BoundaryViolation):create('value')
         for cls in (storage.BSLDate,storage.BSLUUID):

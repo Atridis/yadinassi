@@ -10,7 +10,6 @@ from dataclasses import dataclass, replace
 from yadinassi.types.errors import BSLError, BSLRuntimeError, IncompleteInput
 import re
 
-MAX_DIAGNOSTICS = 32
 STAGES = frozenset(('read', 'xml', 'schema', 'activation', 'compile', 'storage'))
 _PROPERTIES = frozenset(('Type', 'Name', 'Properties', 'ChildObjects',
     'StringQualifiers', 'NumberQualifiers', 'DateQualifiers', 'CodeLength',
@@ -38,6 +37,7 @@ _REASONS = {
     'case-colliding paths': 'source_path_collision',
     'file count': 'source_budget_exceeded',
     'file byte bound': 'source_budget_exceeded',
+    'source file content type': 'source_file_type',
     'total byte bound': 'source_budget_exceeded',
     'only XML/BSL interchange supported': 'source_file_unsupported',
     'non UTF-8 source': 'source_encoding_invalid',
@@ -120,8 +120,6 @@ _REASONS.update({
     'common module inventory': 'source_common_module_inventory',
     'common module return-value reuse unsupported': 'source_common_module_return_value_reuse_unsupported',
     'common modules contain only procedures and functions': 'source_common_modules_contain_only_procedures_and_functions',
-    'configuration module routine bound': 'source_configuration_module_routine_bound',
-    'configuration runtime routine bound': 'source_configuration_runtime_routine_bound',
     'configured module annotations/imports are outside this profile': 'source_configured_module_annotations_imports_are_outside_this_profile',
     'demo_directories_v1 warehouse semantics': 'source_demo_directories_v1_warehouse_semantics',
     'demo_kinds_v1 catalog semantics': 'source_demo_kinds_v1_catalog_semantics',
@@ -406,7 +404,7 @@ def activation_diagnostics(configuration):
                                ('InformationRegisters/', configuration.information_registers))
         for obj in values}
     result = []
-    for issue in configuration.activation_issues[:MAX_DIAGNOSTICS]:
+    for issue in configuration.activation_issues:
         # Existing immutable issue strings remain untouched in the stored schema.
         # Parse only known prefixes, never render arbitrary suffixes/namespaces.
         reason, _, detail = issue.partition(':')

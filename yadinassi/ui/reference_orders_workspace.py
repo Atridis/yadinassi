@@ -25,7 +25,6 @@ from .reference_orders import ReferenceOrdersSession, CatalogChoiceSession, APPL
 
 PROTOCOL = 'yadinassi-reference-orders/1'
 MAX_FORMS = 2
-MAX_SESSIONS = 256
 PACKAGES = {'order': 'reference-order', 'choice': 'catalog-choice'}
 _APPLY = InvocationBinding('ApplyChoice', APPLY_CHOICE_ENDPOINT, (), False)
 _EMPTY_DELTA = {'attributes': [], 'items': [], 'title': None, 'cells': [], 'selections': []}
@@ -53,7 +52,7 @@ class ReferenceOrdersBroker:
         self.choices = {}
 
     def _create(self, kind, *, record=None, owner=None, ticket=None):
-        if len(self.sessions) >= MAX_FORMS or self.allocated >= MAX_SESSIONS:
+        if len(self.sessions) >= MAX_FORMS:
             raise ValueError('workspace capacity')
         self.allocated += 1
         sid = 'form-' + str(self.allocated)
@@ -61,8 +60,6 @@ class ReferenceOrdersBroker:
         try:
             application = (ReferenceOrdersSession(context, initial_record=record) if kind == 'order'
                            else CatalogChoiceSession(context, ticket.target))
-            if kind == 'order':
-                application.choice_limit = MAX_SESSIONS - self.allocated
             package = self.packages[kind]
             server = ReplicatedFormServer(package.source, package.endpoints,
                 handlers=package.handlers, attributes=package.attributes, tables=package.tables,
@@ -98,7 +95,7 @@ class ReferenceOrdersBroker:
             return result
         if operation == 'create':
             keys(payload, 'revision row')
-            if self.sessions or self.allocated >= MAX_SESSIONS - 1:
+            if self.sessions:
                 return {'error': 'capacity'}
             if type(payload['revision']) is not int or payload['revision'] != self.revision:
                 return {'error': 'stale_list'}
@@ -391,8 +388,6 @@ class ReferenceWorkspaceController:
                     elif sid is not None:
                         form = self.sessions[sid][0].exchange({'jsonrpc': '2.0', 'id': 1,
                             'method': 'form.snapshot', 'params': {}})
-                elif len(self.operations) >= MAX_SESSIONS:
-                    error = 'capacity'
                 else:
                     result = self._call('create', payload={'revision': params['revision'], 'row': params['row']})
                     error = result.get('error')

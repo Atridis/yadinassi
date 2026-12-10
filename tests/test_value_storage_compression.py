@@ -122,39 +122,20 @@ class ValueStorageCompressionTests(unittest.TestCase):
         self.assertEqual(second.items[0].items, ['a' * 100])
         self.assertEqual(first.items[2].get().items, ['inner'])
 
-    def test_logical_text_budget_is_enforced_before_compression(self):
-        with patch('yadinassi.formats.storage.value_storage.MAX_TEXT_UNITS', 4):
-            with self.assertRaises(SnapshotError): BSLValueStorage('😀😀x', BSLDeflation())
-            self.assertEqual(BSLValueStorage('😀😀', BSLDeflation()).get(), '😀😀')
+    def test_large_compressed_payloads_roundtrip_without_local_quotas(self):
+        text = '😀' * 500_001
+        data = b'a' * (9 * 1024 * 1024)
+        blob = BSLBinaryData.from_bytes(data)
+        restored = BSLValueStorage(array(text, blob, blob), BSLDeflation()).get()
+        self.assertEqual(restored.items[0], text)
+        self.assertEqual([leaf._data for leaf in restored.items[1:]], [data, data])
 
-    def test_aggregate_text_budget_is_enforced_again_on_get(self):
-        holder = BSLValueStorage(array('abc', 'def'), BSLDeflation())
-        with patch('yadinassi.formats.storage.value_storage.MAX_TEXT_UNITS', 5):
-            with self.assertRaises(SnapshotError): holder.get()
-
-    def test_binary_capture_and_restore_budgets_are_unchanged(self):
-        source = array(BSLBinaryData.from_bytes(b'ab'), BSLBinaryData.from_bytes(b'cd'))
-        holder = BSLValueStorage(source, BSLDeflation())
-        with patch('yadinassi.formats.storage.value_storage.MAX_BINARY_BYTES', 3):
-            with self.assertRaises(SnapshotError): BSLValueStorage(source, BSLDeflation())
-            with self.assertRaises(SnapshotError): holder.get()
-
-    def test_compressed_byte_budget_applies_to_capture_and_restore(self):
-        holder = BSLValueStorage('abc', BSLDeflation())
-        with patch('yadinassi.formats.storage.value_storage.MAX_COMPRESSED_BYTES', 1):
-            with self.assertRaises(SnapshotError): BSLValueStorage('abc', BSLDeflation())
-            with self.assertRaises(SnapshotError): holder.get()
-
-    def test_compression_does_not_erase_node_depth_or_cycle_limits(self):
-        root = array(array('value'))
-        holder = BSLValueStorage(root, BSLDeflation())
-        with patch('yadinassi.formats.storage.value_storage.MAX_DEPTH', 1):
-            with self.assertRaises(SnapshotError): BSLValueStorage(root, BSLDeflation())
-            with self.assertRaises(SnapshotError): holder.get()
-        with patch('yadinassi.formats.storage.value_storage.MAX_NODES', 2):
-            with self.assertRaises(SnapshotError): holder.get()
+    def test_compression_roundtrips_large_graph_and_still_rejects_cycles(self):
+        root = array(*(['value'] * 10_001))
+        self.assertEqual(BSLValueStorage(root, BSLDeflation()).get().items, root.items)
         root.items.append(root)
-        with self.assertRaises(SnapshotError): BSLValueStorage(root, BSLDeflation())
+        with self.assertRaises(SnapshotError):
+            BSLValueStorage(root, BSLDeflation())
 
     def test_corrupt_truncated_and_concatenated_payloads_fail(self):
         packed = zlib.compress(b'abc')
@@ -171,11 +152,10 @@ class ValueStorageCompressionTests(unittest.TestCase):
         for data in (bytearray(packed), None, 'bad'):
             with self.assertRaises(SnapshotError): malformed(('binary_zlib', data, 3)).get()
 
-    def test_deflate_bomb_is_bounded_by_declared_and_logical_lengths(self):
-        packed = zlib.compress(b'a' * 100000)
-        with self.assertRaises(SnapshotError): malformed(('binary_zlib', packed, 3)).get()
-        with patch('yadinassi.formats.storage.value_storage.MAX_BINARY_BYTES', 100):
-            with self.assertRaises(SnapshotError): malformed(('binary_zlib', packed, 100000)).get()
+    def test_compressed_payload_cannot_exceed_its_declared_length(self):
+        packed = zlib.compress(b'a' * 100_000)
+        with self.assertRaises(SnapshotError):
+            malformed(('binary_zlib', packed, 3)).get()
 
     def test_invalid_text_encoding_fails_without_publishing(self):
         with self.assertRaises(SnapshotError): malformed(('string_zlib', zlib.compress(b'\xff'), 1)).get()

@@ -57,7 +57,7 @@ def _snapshot(value):
     # them. Decoder remains responsible for all semantic budgets and codecs.
     while pending:
         item,depth=pending.pop();nodes+=1
-        if nodes>100000 or depth>3*storage.MAX_DEPTH+10:
+        if nodes>100000 or depth>202:
             raise ValueError('source ValueStorage snapshot envelope exceeded')
         kind=type(item)
         if kind is tuple:

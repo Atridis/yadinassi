@@ -23,9 +23,6 @@ XS = 'http://www.w3.org/2001/XMLSchema'
 CFG = 'http://v8.1c.ru/8.1/data/enterprise/current-config'
 DUMP_INFO = 'http://v8.1c.ru/8.3/xcf/dumpinfo'
 _XML_WHITESPACE = ' \t\r\n'
-MAX_FILES = 2048
-MAX_FILE_BYTES = 1024 * 1024
-MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _RESERVED = frozenset(('code','код','description','наименование','ref','ссылка',
     'deletionmark','пометкаудаления','write','записать','isnew','этоновый',
     'metadata','метаданные','getobject','получитьобъект','setnewobjectref','установитьссылкунового'))
@@ -92,7 +89,7 @@ def _parse(raw):
         _fail('DTD/entities forbidden')
     try:
         text = raw.decode('utf-8-sig')
-        pending=[]; stack=[]; namespaces={}; count=0
+        pending=[]; stack=[]; namespaces={}
         # ElementTree normally discards processing instructions, including
         # prologue/epilogue instructions. No PI semantics are supported here.
         # XML declarations are parsed separately and are not PI events.
@@ -101,8 +98,7 @@ def _parse(raw):
             elif event=='start-ns': pending.append(value)
             elif event=='start':
                 scope=dict(stack[-1]) if stack else {};scope.update(pending);pending.clear()
-                stack.append(scope);namespaces[id(value)]=scope;count+=1
-                if len(stack)>32 or count>20000:_fail('XML structure bound')
+                stack.append(scope);namespaces[id(value)]=scope
             else:
                 root=value;stack.pop()
     except (UnicodeError,ET.ParseError): _fail('malformed UTF-8 XML')
@@ -474,9 +470,9 @@ def _dump_info_matches(raw, config_uuid, name, catalogs, metadata_versions):
 
 
 def _accept_source_files(files, *, templates=False):
-    if type(files) is not dict or not 1<=len(files)<=MAX_FILES:_fail('file count')
+    if type(files) is not dict or not files:_fail('file count')
     if any(type(path) is not str for path in files):_fail('invalid path type')
-    accepted=[];total=0;normalized=set()
+    accepted=[];normalized=set()
     for path,raw in sorted(files.items()):
         with location(file=path):
             if (type(path) is not str or len(path)>256 or '\\' in path or ':' in path
@@ -487,9 +483,7 @@ def _accept_source_files(files, *, templates=False):
             if not resource and not package_resource and p.suffix.lower() not in ('.xml','.bsl'):_fail('unsupported source resource')
             if path.casefold() in normalized:_fail('case-colliding paths')
             normalized.add(path.casefold())
-            if type(raw) is not bytes or len(raw)>MAX_FILE_BYTES:_fail('file byte bound')
-            total+=len(raw)
-            if total>MAX_TOTAL_BYTES:_fail('total byte bound')
+            if type(raw) is not bytes:_fail('source file content type')
             if not resource:
                 try:raw.decode('utf-8-sig')
                 except UnicodeError:_fail('non UTF-8 source')

@@ -11,6 +11,7 @@ import sys
 from threading import Lock
 import webbrowser
 
+from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.forms.form_replication import ReplicatedFormServer, ReplicatedFormSession
 from yadinassi.execution.invocation import InvocationError
@@ -39,11 +40,13 @@ class FormProcess(RuntimeBridge):
     def exchange(self, raw):
         if not self.gate.acquire(blocking=False):
             raise LocalTransportError('busy')
+        admitted = False
         try:
-            if self._closed or self.failed or self.counter >= 4096:
+            if self._closed or self.failed:
                 raise LocalTransportError('unavailable')
             if type(raw) is not bytes or not 1 <= len(raw) <= MAX_LINE_BYTES or not raw.endswith(b'\n'):
                 raise ValueError('invalid form frame')
+            admitted = True
             self.counter += 1
             self._requests.put_nowait(raw)
             reply = self._replies.get(timeout=EXCHANGE_TIMEOUT)
@@ -55,7 +58,7 @@ class FormProcess(RuntimeBridge):
             raise LocalTransportError('unavailable') from None
         except BaseException:
             # Once admitted, cancellation may interrupt a write/read anywhere.
-            if self.counter:
+            if admitted:
                 self.failed = True
             raise
         finally:
@@ -268,7 +271,7 @@ class FormController:
                     raise ValueError('invalid form event')
                 if event in ('cell', 'select'):
                     row = params['row']
-                    if (row is not None and (type(row) is not int or not 1 <= row <= 4096)
+                    if (row is not None and (type(row) is not int or not 1 <= row <= MAX_WIRE_ROW_ID)
                             or event == 'cell' and (row is None or type(params['column']) is not str)):
                         raise ValueError('invalid table event')
                 value = (decode_value(params['value']) if event == 'cell' else

@@ -202,39 +202,33 @@ class InventoryApplicationTests(unittest.TestCase):
         return self.app.exchange({'jsonrpc':'2.0','id':1,'method':'application.openRecord',
             'params':{'entry':entry,'record':record,'request':request}})['result']
 
-    def test_oversized_saved_document_refuses_before_form_or_root_and_keeps_sibling(self):
+    def test_oversized_saved_document_refuses_at_wire_capacity_and_keeps_sibling(self):
         sid=self.open('Catalog.Warehouses.Form.Card')
         self.event(sid,'change',control='DescriptionInput',value='Authoritative sibling draft')
         revision=self.app.sessions[sid][0].session.revision
-        entry,record=self.seed_saved_lines(52)
+        entry,record=self.seed_saved_lines(400)
         before=self.path.read_bytes();allocated=self.broker.allocated
-        from yadinassi.configuration.configuration_forms import FormDefinition
-        create=FormDefinition.create_server
-        with patch('yadinassi.configuration.demos.inventory_application_sessions.InventoryRootOperations') as root, patch(
-                'yadinassi.configuration.configuration_forms.FormDefinition.create_server',autospec=True,side_effect=create) as server:
-            for request in ('capacity-probe','capacity-probe','another-capacity-probe'):
-                result=self.open_saved_result(entry,record,request)
-                self.assertEqual(result['error'],'form_capacity');self.assertIsNone(result['session'])
-                self.assertFalse(result['state']['uncertain'])
-            root.assert_not_called()
-            self.assertTrue(all(call.kwargs.get('_validate_only') is True for call in server.call_args_list))
+        for request in ('capacity-probe','capacity-probe','another-capacity-probe'):
+            result=self.open_saved_result(entry,record,request)
+            self.assertEqual(result['error'],'form_capacity');self.assertIsNone(result['session'])
+            self.assertFalse(result['state']['uncertain'])
         self.assertEqual(self.path.read_bytes(),before)
         self.assertEqual(self.broker.allocated,allocated)
         self.assertEqual(self.app.sessions[sid][0].session.revision,revision)
         self.assertEqual(self.app.active,sid)
-        self.assertEqual(len(self.cards()[0].tabular_sections[0].rows),52)
+        self.assertEqual(len(self.cards()[0].tabular_sections[0].rows),400)
         projection=self.rpc('report',report='StockBalance',at='2026-11-12T00:00:00',start=None,end=None)
         self.assertEqual(projection['state']['report']['rows'],[])
         self.assertEqual(self.path.read_bytes(),before)
         self.open('Document.Issue.Form.Card',request='small-form-after-refusal')
 
-    def test_saved_document_at_row_limit_opens_complete_same_revision(self):
-        entry,record=self.seed_saved_lines(32);card=self.cards()[0]
+    def test_saved_document_above_old_row_limit_opens_complete_same_revision(self):
+        entry,record=self.seed_saved_lines(52);card=self.cards()[0]
         result=self.open_saved_result(entry,record)
         self.assertIsNone(result['error']);sid=result['session']
         self.assertEqual(self.broker.objects[sid].object._revision,card.revision)
         table=next(i for i in self.app.sessions[sid][0]._snapshot()['items'] if i['kind']=='table')
-        self.assertEqual(len(table['rows']),32)
+        self.assertEqual(len(table['rows']),52)
         self.event(sid,'close');self.assertFalse(self.app.uncertain)
 
     def test_open_preflight_preserves_unknown_failure_as_uncertain(self):
@@ -315,7 +309,7 @@ class InventoryApplicationTests(unittest.TestCase):
 
     def test_failed_cleanup_never_returns_safe_capacity(self):
         from yadinassi.ui.local_app import LocalTransportError
-        entry,record=self.seed_saved_lines(52)
+        entry,record=self.seed_saved_lines(400)
         original=self.broker._open_context
         def broken_close():
             context=original();close=context.close

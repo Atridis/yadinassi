@@ -51,7 +51,6 @@ from yadinassi.db.catalog.catalog_backend import (BackendError, Capabilities, Ca
 _APPLICATION_ID = 0x59414449
 _CANONICAL_UUID_GLOB = '-'.join('[0-9a-f]' * digits for digits in (8, 4, 4, 4, 12))
 _ZERO_RECORD_ID = '00000000-0000-0000-0000-000000000000'
-_MAX_FILES = 2048
 _MAX_CONFIG_BYTES = 16 * 1024 * 1024
 _MAX_ROW_BYTES = 1024 * 1024
 _MAX_SECTIONS = 16
@@ -999,10 +998,7 @@ class SQLiteCatalogBackend:
                 info[0][2] != self.configuration_generation or info[0][4] != 1 or
                 info[0][5] != _json(list(self.activation_issues))):
             raise BackendError('schema_changed')
-        if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR length(content)>1048576 OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
-            raise BackendError('integrity')
-        count, total = connection.execute('SELECT COUNT(*),COALESCE(SUM(length(content)),0) FROM configuration_file').fetchone()
-        if not 1 <= count <= _MAX_FILES or total > _MAX_CONFIG_BYTES:
+        if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
             raise BackendError('integrity')
         files = {}; entries = []; source_entries = []
         for path, kind, content, digest in connection.execute('SELECT path,kind,content,sha256 FROM configuration_file ORDER BY path'):
@@ -1060,10 +1056,7 @@ class SQLiteCatalogBackend:
                 info[0][2] != self.configuration_generation or info[0][4] != 1 or
                 info[0][5] != _json(list(self.activation_issues))):
             raise BackendError('schema_changed')
-        if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR length(content)>1048576 OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
-            raise BackendError('integrity')
-        count, total = connection.execute('SELECT COUNT(*),COALESCE(SUM(length(content)),0) FROM configuration_file').fetchone()
-        if not 1 <= count <= _MAX_FILES or total > _MAX_CONFIG_BYTES:
+        if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
             raise BackendError('integrity')
         files = {}; entries = []; source_entries = []
         for path, kind, content, digest in connection.execute('SELECT path,kind,content,sha256 FROM configuration_file ORDER BY path'):
@@ -1323,16 +1316,15 @@ class SQLiteCatalogBackend:
                 or info[2] != self.configuration_generation): raise BackendError('schema_changed')
         if (type(info[4]) is not int or info[4] != 1
                 or info[5] != _json(list(self.activation_issues))): raise BackendError('schema_changed')
-        if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR length(content)>1048576 OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
+        if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
             raise BackendError('integrity')
-        count, total = connection.execute('SELECT COUNT(*),COALESCE(SUM(length(content)),0) FROM configuration_file').fetchone()
-        valid_count = (1 <= count <= _MAX_FILES if self._demo_profile() in (CATALOG_FORMS_PROFILE, APPLICATION_PROFILE) else count == 19)
-        if not valid_count or total > _MAX_CONFIG_BYTES: raise BackendError('schema_changed')
         files = {}; entries = []
         for path, kind, content, digest in connection.execute('SELECT path,kind,content,sha256 FROM configuration_file ORDER BY path'):
             if hashlib.sha256(content).hexdigest() != digest: raise BackendError('integrity')
             files[path] = content
             entries.append([path, kind, len(content), digest])
+        if self._demo_profile() not in (CATALOG_FORMS_PROFILE, APPLICATION_PROFILE) and len(files) != 19:
+            raise BackendError('schema_changed')
         prepared_key = ('catalog_forms', self.database_id, self.format_version,
             self.storage_version, self._sqlite_schema_version, tuple(info),
             self._demo_profile(), tuple(tuple(entry) for entry in entries))
@@ -1373,10 +1365,8 @@ class SQLiteCatalogBackend:
             raise BackendError('integrity')
         if (database_id, info[2]) != (self.database_id, self.configuration_generation):
             raise BackendError('schema_changed')
-        if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR length(content)>1048576 OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
+        if connection.execute("SELECT 1 FROM configuration_file WHERE typeof(path)!='text' OR length(CAST(path AS BLOB))>1024 OR typeof(kind)!='text' OR kind NOT IN ('xml','module') OR typeof(content)!='blob' OR typeof(sha256)!='text' OR length(CAST(sha256 AS BLOB))!=64 LIMIT 1").fetchone():
             raise BackendError('integrity')
-        count, total = connection.execute('SELECT COUNT(*),COALESCE(SUM(length(content)),0) FROM configuration_file').fetchone()
-        if not 1 <= count <= _MAX_FILES or total > _MAX_CONFIG_BYTES: raise BackendError('integrity')
         files = {}; entries = []
         for path, kind, content, digest in connection.execute('SELECT path,kind,content,sha256 FROM configuration_file ORDER BY path'):
             if hashlib.sha256(content).hexdigest() != digest: raise BackendError('integrity')
@@ -2053,7 +2043,7 @@ class SQLiteCatalogBackend:
         finally: connection.close()
 
     def _export_configuration_snapshot(self, connection):
-        """Bounded exact file export on the caller's owned read snapshot."""
+        """Exact file export on the caller's owned read snapshot."""
         if _source_profile_for_issues(self.activation_issues) == DOCUMENT_FORMS_PROFILE:
             imported = self._document_form_source_snapshot(connection)
             return {f.path: f.content for f in imported.files}
@@ -2063,12 +2053,12 @@ class SQLiteCatalogBackend:
         if self.storage_version in (5, 6):
             imported, _, _, _ = (self._demo_source_snapshot(connection) if self.storage_version == 6 else self._inert_source_snapshot(connection))
             return {f.path: f.content for f in imported.files}
-        count,total = connection.execute('SELECT COUNT(*),COALESCE(SUM(length(content)),0) FROM configuration_file').fetchone()
-        if not 1 <= count <= _MAX_FILES or total > _MAX_CONFIG_BYTES: raise BackendError('integrity')
         result = {}
         for path, content, digest in connection.execute('SELECT path,content,sha256 FROM configuration_file ORDER BY path'):
-            if type(content) is not bytes or type(path) is not str or len(path) > 256 or len(content) > 1024*1024 or hashlib.sha256(content).hexdigest() != digest: raise BackendError('integrity')
+            if type(content) is not bytes or type(path) is not str or len(path) > 256 or hashlib.sha256(content).hexdigest() != digest: raise BackendError('integrity')
             result[path] = content
+        if not result:
+            raise BackendError('integrity')
         return result
 
     @lifecycle
@@ -3576,12 +3566,12 @@ def _preflight_create(configuration, *, activate=True, query_indexes=False, _sou
         validate_register_configuration(registers, schemas, documents)
         if sum(len(_json(d)) for d in (*definitions,*document_definitions,*register_definitions)) > _MAX_CONFIG_BYTES: raise BackendError('invalid_input')
     files = tuple(configuration.files)
-    if not 1 <= len(files) <= _MAX_FILES or sum(len(f.content) for f in files) > _MAX_CONFIG_BYTES:
+    if not files:
         raise BackendError('invalid_input')
     if len({f.path for f in files}) != len(files): raise BackendError('invalid_input')
     for f in files:
         if type(f.kind) is not str or f.kind not in ('xml','module'): raise BackendError('invalid_input')
-        if type(f.path) is not str or len(f.path) > 256 or f.path.startswith('/') or '\\' in f.path or ':' in f.path or '\x00' in f.path or any(p in ('','.', '..') for p in f.path.split('/')) or type(f.content) is not bytes or len(f.content) > 1024*1024:
+        if type(f.path) is not str or len(f.path) > 256 or f.path.startswith('/') or '\\' in f.path or ':' in f.path or '\x00' in f.path or any(p in ('','.', '..') for p in f.path.split('/')) or type(f.content) is not bytes:
             raise BackendError('invalid_input')
     if storage_version == 6:
         from yadinassi.configuration.configuration_xml import _demo_configuration

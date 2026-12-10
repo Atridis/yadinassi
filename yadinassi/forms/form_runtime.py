@@ -8,6 +8,7 @@ Native form-context semantics remain provisional until source-bound acquisition.
 from dataclasses import dataclass
 from threading import Lock
 from decimal import localcontext
+from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.runtime import Interpreter
 from yadinassi.syntax import ast
 from yadinassi.execution.codegen.native_targets import target_context
@@ -15,11 +16,8 @@ from .form_model import (BSLClientApplicationForm, BSLFormAttribute, BSLFormFiel
                          BSLFormButton, BSLFormTable, BSLFormGroup, BSLFormCommand, FORM_FIELD_VIEWS,
                          MAX_ATTRIBUTES, MAX_TOTAL_TEXT, name, scalar, text)
 
-from .form_tables import (FormTableSchema, BSLFormDataCollection, MAX_TABLES,
+from .form_tables import (FormTableSchema, BSLFormDataCollection,
                           validate_table_data, table_text_size)
-
-MAX_SOURCE = 65536
-MAX_HANDLERS = 128
 
 
 class FormLimitError(RuntimeError):
@@ -127,7 +125,7 @@ class FormSession:
             raise TypeError('allow_extensions requires a Boolean')
         if type(attributes) not in (tuple,list) or len(attributes)>MAX_ATTRIBUTES:
             raise ValueError('Форма: слишком много реквизитов')
-        if type(tables) is not tuple or len(tables) > MAX_TABLES or any(type(t) is not FormTableSchema for t in tables):
+        if type(tables) is not tuple or any(type(t) is not FormTableSchema for t in tables):
             raise ValueError('Форма: неверные таблицы')
         if bindings is None: bindings = {}
         if type(bindings) is not dict or len(bindings)>4: raise ValueError('Форма: неверные события')
@@ -188,7 +186,7 @@ class FormSession:
             self._catalog_server = (database_context, database_context.backend, self.interpreter._catalogs)
         from .form_program import admitted_program
         program = admitted_program(source, compilation_profile=self.interpreter.compilation_profile)
-        if len(program)>MAX_HANDLERS*2 or any(not isinstance(node,(ast.Routine,ast.Var)) for node in program):
+        if any(not isinstance(node,(ast.Routine,ast.Var)) for node in program):
             raise ValueError('Форма: модуль допускает только объявления подпрограмм и переменных')
         if any(isinstance(n,ast.Routine) and n.is_async for n in program):
             raise ValueError('Форма: асинхронные обработчики пока не поддерживаются')
@@ -383,7 +381,7 @@ class FormSession:
         if event != 'close': name(control)
         if event in ('change', 'cell'): scalar(value)
         if event in ('cell', 'select'):
-            if row is not None and (type(row) is not int or not 1 <= row <= 4096):
+            if row is not None and (type(row) is not int or not 1 <= row <= MAX_WIRE_ROW_ID):
                 raise ValueError('ТаблицаФормы: неверный идентификатор строки')
             if event == 'cell':
                 if row is None: raise ValueError('ТаблицаФормы: строка не выбрана')

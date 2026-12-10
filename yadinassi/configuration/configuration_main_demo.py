@@ -256,11 +256,8 @@ def _canonical_witness(configuration):
     paths = {p for p, _ in configuration.files}
     if len(paths) != len(configuration.files):
         raise ValueError('main demo configuration required')
-    # Bound input before using the exact bytes as the key. A changed byte
-    # misses and runs the same hash validation in the importer.
-    if (paths != SOURCE_SHA256.keys()
-            or any(len(raw) > xml.MAX_FILE_BYTES for _, raw in configuration.files)
-            or sum(len(raw) for _, raw in configuration.files) > xml.MAX_TOTAL_BYTES):
+    # Changed bytes miss the cached witness and are revalidated by hash.
+    if paths != SOURCE_SHA256.keys():
         raise ValueError('main demo source mismatch')
     witness = _parsed_source_witness(tuple(sorted(configuration.files)), tuple(SOURCE_SHA256.items()))
     # A caller may forge even frozen dataclasses via object.__setattr__. Compare

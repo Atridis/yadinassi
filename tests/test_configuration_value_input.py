@@ -295,14 +295,23 @@ class InputHostTests(InputFixture, unittest.TestCase):
         self.assertTrue(app.uncertain); self.assertEqual(app.inputs[descriptor['ticket']].state, 'uncertain')
         self.assertFalse(app.gate.locked()); self.assertFalse(session._gate.locked())
 
-    def test_ticket_budget_and_collision_refuse_before_publication(self):
+    def test_ticket_collision_refuses_before_publication(self):
         _, app, _, owner, descriptor = self.pending(); sibling = self.open(app, token='sibling')
         with patch('yadinassi.ui.configuration_app.token_hex', return_value=descriptor['ticket']):
             self.assertIsNotNone(self.event(app, sibling)['form']['result']['error'])
         self.assertEqual(len(app.inputs), 1)
-        with patch('yadinassi.ui.configuration_app.MAX_INPUTS', 1):
-            self.assertIsNotNone(self.event(app, sibling)['form']['result']['error'])
         self.assertEqual(app.inputs[descriptor['ticket']].owner, owner)
+
+    def test_completed_inputs_do_not_exhaust_owner_capacity(self):
+        _, app, _, owner, first = self.pending()
+        descriptor = first
+        for _ in range(256):
+            self.assertIsNone(self.answer(app, owner, descriptor)['error'])
+            result = self.event(app, owner)
+            self.assertIsNone(result['form']['result']['error'])
+            descriptor = result['inputs'][0]
+        self.assertNotEqual(descriptor['ticket'], first['ticket'])
+        self.assertEqual(self.answer(app, owner, first)['error'], 'input_retired')
 
     def test_plain_text_limits_arity_and_omitted_slots_fail_closed(self):
         for showing in ('ShowInputValue(Callback);', 'ShowInputValue(Callback,1,"",Type("Number"),1);',

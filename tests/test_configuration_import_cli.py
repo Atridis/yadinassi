@@ -114,15 +114,15 @@ class ConfigurationImportCLITests(unittest.TestCase):
             self.assertEqual(error.exception.code,2)
         self.assertFalse(self.database.exists())
 
-    def test_directory_entry_bound_precedes_file_inspection(self):
+    def test_explicit_directory_limit_precedes_file_inspection(self):
         import yadinassi.configuration.configuration_import as reader
         @contextmanager
         def entries(path):
             # No file methods: overflow must be rejected before any stat/read.
-            yield iter([object()] * (reader.MAX_FILES + 1))
+            yield iter([object(), object()])
         with mock.patch.object(reader.os, 'scandir', entries):
             with self.assertRaisesRegex(ValueError, '^configuration directory entry bound$'):
-                reader.load_configuration_directory(self.source)
+                reader.read_configuration_directory(self.source, max_files=1)
         self.assertFalse(self.database.exists())
 
     def test_host_directory_canonical_spelling_and_closed_system_aliases(self):

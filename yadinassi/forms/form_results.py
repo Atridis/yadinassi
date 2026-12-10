@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from yadinassi.execution.invocation import _encode_scalar, _decode_scalar
 from yadinassi.ui.protocol import encode_line, decode_line
 
-MAX_RESULT_FIELDS = 32
 MAX_RESULT_BYTES = 65536
 
 
@@ -12,8 +11,6 @@ def freeze_result(value):
     from .direct_form_parameters import structure_items
     fields = structure_items(value)
     if fields is not None:
-        if len(fields) > MAX_RESULT_FIELDS:
-            raise ValueError('owned form result field limit')
         items = []
         for key, item in fields:
             if type(key) is not str or not key.isidentifier() or len(key) > 128:

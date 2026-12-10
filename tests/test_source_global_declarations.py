@@ -13,6 +13,11 @@ class SourceGlobalDeclarationTests(unittest.TestCase):
         output=[];app=SourceApplication(configuration(code,modules,server),output=output.append)
         self.addCleanup(app.close);app.start();return output
 
+    def test_export_after_two_thousand_private_routines_is_callable(self):
+        body = '\n'.join(f'Procedure Work{i}() EndProcedure' for i in range(2048))
+        body += '\nFunction Answer() Export Return 42; EndFunction'
+        self.assertEqual(self.run_app([('Tools', body, False)]), ['42'])
+
     def test_unused_body_parser_error_deferred(self):
         modules=[('A','Function Answer() Export\nReturn 42;\nEndFunction',False),
                  ('B','Function Unused() Export\nReturn If Then;\nEndFunction',False)]

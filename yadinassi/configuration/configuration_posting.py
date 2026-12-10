@@ -30,13 +30,11 @@ class PostingConfiguration:
 def import_posting_configuration(files,*,posting_runtime=None):
     with location(file='Configuration.xml'):
         if type(posting_runtime) is not str or posting_runtime!=PROFILE:raise ValueError('explicit posting source grant required')
-        if type(files) is not dict or not 1<=len(files)<=xml.MAX_FILES:raise ValueError('posting source count')
-        total=0
+        if type(files) is not dict or not files:raise ValueError('posting source count')
         for path,raw in files.items():
             with location(file=path):
-                if type(path) is not str or type(raw) is not bytes or len(raw)>xml.MAX_FILE_BYTES:raise ValueError('posting source shape')
-                total+=len(raw)
-        if total>xml.MAX_TOTAL_BYTES or 'Configuration.xml' not in files:raise ValueError('posting source budget')
+                if type(path) is not str or type(raw) is not bytes:raise ValueError('posting source shape')
+        if 'Configuration.xml' not in files:raise ValueError('missing posting configuration')
         obj,ns,root=xml._object(files['Configuration.xml'],'Configuration',include_root=True)
         props=xml._props(obj);identity=xml._uuid(obj.get('uuid'));name=xml._name(xml._text(props,'Name'))
         issues=[];xml._envelope_issues(root,obj,issues,name)

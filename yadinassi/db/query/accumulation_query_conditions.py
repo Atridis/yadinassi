@@ -41,14 +41,12 @@ def bind_condition(manager, source, parameters, *, typed=False):
         return _bind_typed(manager, node, parameters)
     terms = []
 
-    def bind(node, depth=0):
-        if depth > 16:
-            raise ValueError('Virtual dimension condition nesting limit exceeded')
+    def bind(node):
         if type(node) is syntax.Predicate:
             if node.kind != 'and' or type(node.terms) is not tuple or not node.terms:
                 raise ValueError('Virtual dimension conditions support only AND')
             for part in node.terms:
-                bind(part, depth + 1)
+                bind(part)
             return
         if (type(node) is not syntax.Comparison or node.operator != 'eq'
                 or type(node.field) is not syntax.Field or len(node.field.parts) != 1
@@ -152,14 +150,12 @@ def _bind_typed(manager, node, parameters):
         raise ValueError('Typed virtual predicates require the enum inventory profile')
     terms = []
 
-    def bind(part, depth=0):
-        if depth > 16:
-            raise ValueError('Virtual dimension condition nesting limit exceeded')
+    def bind(part):
         if type(part) is syntax.Predicate:
             if part.kind != 'and' or type(part.terms) is not tuple or not part.terms:
                 raise ValueError('Virtual dimension conditions support only AND')
             for child in part.terms:
-                bind(child, depth + 1)
+                bind(child)
             return
         member = type(part) is syntax.VirtualMembership
         if not member and (type(part) is not syntax.Comparison or part.operator != 'eq'):

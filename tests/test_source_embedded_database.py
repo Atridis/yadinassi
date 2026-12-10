@@ -98,7 +98,7 @@ class EmbeddedSourceTests(unittest.TestCase):
     def test_text_instead_of_blob_refused(self):
         self.create()
         self.change("UPDATE source_file SET content='text' WHERE path='Resources/data.bin'")
-        with self.assertRaisesRegex(ValueError, 'bound'): SourceConstantStore.load_source(self.path)
+        with self.assertRaisesRegex(ValueError, 'embedded source shape'): SourceConstantStore.load_source(self.path)
 
     def test_path_re_admission_even_with_updated_digest(self):
         self.create()
@@ -137,7 +137,7 @@ class EmbeddedSourceTests(unittest.TestCase):
     def test_path_size_bounded_before_content_read(self):
         self.create()
         self.change("UPDATE source_file SET path=? WHERE path='Resources/data.bin'", ('x' * 1025,))
-        with self.assertRaisesRegex(ValueError, 'bound'): SourceConstantStore.load_source(self.path)
+        with self.assertRaisesRegex(ValueError, 'embedded source shape'): SourceConstantStore.load_source(self.path)
 
     def test_binding_size_bounded_before_materialization(self):
         self.create()
@@ -147,6 +147,6 @@ class EmbeddedSourceTests(unittest.TestCase):
     def test_nul_padded_paths_and_bindings_bounded_as_bytes(self):
         self.create()
         self.change("UPDATE source_file SET path=? WHERE path='Resources/data.bin'", ('x\0' + 'x' * 4096,))
-        with self.assertRaisesRegex(ValueError, 'bound'): SourceConstantStore.load_source(self.path)
+        with self.assertRaisesRegex(ValueError, 'embedded source shape'): SourceConstantStore.load_source(self.path)
         self.change("UPDATE source_binding SET source_sha256=?", ('x' * 64 + '\0' + 'x' * 4096,))
         with self.assertRaisesRegex(ValueError, 'binding bound'): SourceConstantStore.load_source(self.path)

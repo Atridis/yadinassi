@@ -90,9 +90,11 @@ class FormPackageTests(unittest.TestCase):
         (self.directory / 'server.bsl').write_bytes(b'\xff')
         with self.assertRaises(ValueError): load_server(self.directory)
 
-    def test_source_and_manifest_limits(self):
-        (self.directory / 'client.bsl').write_bytes(b'x' * 65537)
-        with self.assertRaises(ValueError): load_client(self.directory)
+    def test_long_local_source_and_manifest_wire_limit(self):
+        path = self.directory / 'client.bsl'
+        text = path.read_text(encoding='utf-8') + '\n// ' + 'x' * 65_537
+        path.write_bytes(text.encode('utf-8'))
+        self.assertEqual(load_client(self.directory).source, text)
         (self.directory / 'server.json').write_bytes(b' ' * (MAX_LINE_BYTES + 1))
         with self.assertRaises(ValueError): load_server(self.directory)
 
@@ -250,6 +252,14 @@ class FormControllerTests(unittest.TestCase):
 class FormProcessTests(unittest.TestCase):
     def process(self, directory=EXAMPLE, database=None):
         value = FormProcess(directory, database); self.addCleanup(value.close); return value
+
+    def test_process_keeps_serving_past_old_request_quota(self):
+        process = self.process()
+        process.counter = 4096
+        controller = FormController(load_client(EXAMPLE), process.exchange)
+        self.assertIsNone(state(controller)['error'])
+        self.assertGreater(process.counter, 4096)
+        self.assertIsNone(event(controller)['error'])
 
     def test_actual_separate_process_calculation_and_owned_cleanup(self):
         process=self.process(); controller=FormController(load_client(EXAMPLE),process.exchange)

@@ -78,9 +78,10 @@ class DimensionConditionGrammarTests(unittest.TestCase):
         condition = self.parse('Balance','&A,'+' AND '.join(['Product=&P']*129)).virtual_condition
         self.assertEqual(len(condition.terms), 129)
 
-    def test_virtual_nesting_is_bounded(self):
-        with self.assertRaisesRegex(ValueError,'nesting'):
-            self.parse('Balance','&A,'+'('*18+'Product=&P'+')'*18)
+    def test_virtual_nesting_above_old_quota_keeps_the_same_predicate(self):
+        expected = self.parse('Balance', '&A,Product=&P').virtual_condition
+        plan = self.parse('Balance', '&A,' + '(' * 18 + 'Product=&P' + ')' * 18)
+        self.assertEqual(plan.virtual_condition, expected)
 
     def test_condition_is_retained_on_join_derived_and_union_sources(self):
         query=syntax.parse_package('SELECT A.QuantityBalance FROM '+REG+'Balance(&At,Product=&P) AS A '

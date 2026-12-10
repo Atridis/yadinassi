@@ -4,7 +4,6 @@ import hashlib
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
 from yadinassi.runtime import Interpreter
 from yadinassi.formats.storage.serialization import value_to_string_internal
@@ -57,14 +56,9 @@ class ValueStorageRuntimeTests(unittest.TestCase):
         self.assertEqual(restored.get().items, ['a'])
         self.assertEqual(inner.get().items, ['a'])
 
-    def test_04_nested_storage_counts_budget(self):
-        inner = BSLValueStorage(array(None, None, None))
-        with patch('yadinassi.formats.storage.value_storage.MAX_NODES', 4):
-            with self.assertRaises(SnapshotError):
-                BSLValueStorage(inner)
-        with patch('yadinassi.formats.storage.value_storage.MAX_DEPTH', 1):
-            with self.assertRaises(SnapshotError):
-                BSLValueStorage(inner)
+    def test_04_nested_storage_can_roundtrip_a_large_graph(self):
+        inner = BSLValueStorage(array(*([None] * 10_001)))
+        self.assertEqual(BSLValueStorage(inner).get().get().items, [None] * 10_001)
 
     def test_05_bad_private_snapshot_fails_closed(self):
         holder = BSLValueStorage(Decimal(1))
@@ -86,14 +80,9 @@ class ValueStorageRuntimeTests(unittest.TestCase):
         self.assertEqual(holder.get()._data, b'\x00\xff\x80')
         self.assertIsNot(holder.get(), holder.get())
 
-    def test_07_shared_dag_is_charged_per_occurrence(self):
+    def test_07_shared_dag_is_copied_per_occurrence(self):
         child = array(None, None)
-        root = array(child, child)
-        with patch('yadinassi.formats.storage.value_storage.MAX_NODES', 6):
-            with self.assertRaises(SnapshotError):
-                BSLValueStorage(root)
-        with patch('yadinassi.formats.storage.value_storage.MAX_NODES', 7):
-            result = BSLValueStorage(root).get()
+        result = BSLValueStorage(array(child, child)).get()
         self.assertIsNot(result.items[0], result.items[1])
 
     def test_08_cycles_fail_closed(self):
@@ -155,15 +144,11 @@ class ValueStorageRuntimeTests(unittest.TestCase):
         self.assertEqual(vm.execute('Q[Undefined]'), 'undefined')
         self.assertEqual(vm.execute('Q.Count()'), 3)
 
-    def test_direct_fixed_map_snapshot_keeps_budgets_and_rejects_identity_keys(self):
+    def test_direct_fixed_map_snapshot_rejects_identity_keys(self):
         vm = Interpreter()
         self.addCleanup(vm.close)
         vm.execute('M=New Map; M.Insert(True,"value"); F=New FixedMap(M);')
-        with patch('yadinassi.formats.storage.value_storage.MAX_NODES', 2):
-            with self.assertRaisesRegex(SnapshotError, 'invalid or oversized map'):
-                capture(vm.variables['f'], _source_direct=True)
-        with patch('yadinassi.formats.storage.value_storage.MAX_NODES', 3):
-            capture(vm.variables['f'], _source_direct=True)
+        self.assertIsInstance(capture(vm.variables['f'], _source_direct=True), Snapshot)
         vm.execute('A=New Array; M.Insert(A,"key"); F=New FixedMap(M);')
         with self.assertRaisesRegex(SnapshotError, 'invalid native map key'):
             capture(vm.variables['f'], _source_direct=True)

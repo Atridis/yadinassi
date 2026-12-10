@@ -100,7 +100,7 @@ class ConfigurationReferenceBrowserContractTests(unittest.TestCase):
         self.requires("packet.method==='application.reference'", "'session revision action'", "'action control row column'",
                       "filter:'action ticket code',cancel:'action ticket',apply:'action ticket choice'",
                       "action.control==='CategoryInput'&&action.row===null&&action.column===null",
-                      "action.control==='LinesTable'", "action.column==='Product'", 'action.row<=4096',
+                      "action.control==='LinesTable'", "action.column==='Product'", 'Number.isSafeInteger(action.row)',
                       "'unissued_picker_ticket'", "'crossed_picker_owner'", "'unissued_choice'",
                       "'persistent_uuid_in_request'", "'persistent_uuid_in_reply'", "'type scope target key text'")
         request = self.source.split('function checkRequest(request){', 1)[1].split('async function scenario', 1)[0]

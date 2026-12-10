@@ -377,9 +377,9 @@ class BackendQualifierTests(unittest.TestCase):
             rows = bad.tabular_sections[0].rows
             bad = replace(bad, tabular_sections=(TabularSectionRows(self.section.identity,
                 rows + (TabularRow(uuid4(), ('ab😀', Decimal(0), Decimal(0))),)),))
-            before = (list(tx._changes), list(tx._outcomes), tx._section_write_bytes, tx._section_write_rows)
+            before = (list(tx._changes), list(tx._outcomes))
             with self.assertRaisesRegex(BackendError, 'invalid_input'): tx.create(bad)
-            self.assertEqual((tx._changes, tx._outcomes, tx._section_write_bytes, tx._section_write_rows), before)
+            self.assertEqual((tx._changes, tx._outcomes), before)
             self.assertIsNone(tx.read_catalog(bad.key))
             self.assertEqual(len(tx.commit()), 1)
         finally: tx.close()
@@ -425,7 +425,7 @@ class BackendQualifierTests(unittest.TestCase):
         draft = self.draft(); tx = self.backend.begin_write(uuid4())
         try:
             tx.create(self.draft('old'))
-            before = (list(tx._changes), list(tx._outcomes), tx._section_write_bytes, tx._section_write_rows)
+            before = (list(tx._changes), list(tx._outcomes))
             from yadinassi.db.catalog.catalog_qualifiers import normalize_field
             calls = 0
             def fail_on_section(value, field):
@@ -435,7 +435,7 @@ class BackendQualifierTests(unittest.TestCase):
                 return normalize_field(value, field)
             with patch('yadinassi.db.sqlite.sqlite_catalog.normalize_field', side_effect=fail_on_section):
                 with self.assertRaises(MemoryError): tx.create(draft)
-            self.assertEqual((tx._changes, tx._outcomes, tx._section_write_bytes, tx._section_write_rows), before)
+            self.assertEqual((tx._changes, tx._outcomes), before)
             self.assertIsNone(tx.read_catalog(draft.key))
             self.assertEqual(len(tx.commit()), 1)
         finally: tx.close()
@@ -444,8 +444,8 @@ class BackendQualifierTests(unittest.TestCase):
         from contextlib import nullcontext
         import yadinassi.db.sqlite.sqlite_catalog as storage
         original = _View._record_change
-        stages = ('Revision', 'CatalogWriteOutcome', '_json', 'changes_copy', 'outcomes_copy',
-                  '_changes', '_outcomes', '_section_write_bytes', '_section_write_rows', 'after_all')
+        stages = ('Revision', 'CatalogWriteOutcome', 'changes_copy', 'outcomes_copy',
+                  '_changes', '_outcomes', 'after_all')
         case = 0
         for updating in (False, True):
             for stage in stages:
@@ -459,9 +459,9 @@ class BackendQualifierTests(unittest.TestCase):
                         tx = self.backend.begin_write(operation)
                         try:
                             tx.create(prior)
-                            before = (tx._changes, tx._outcomes, tx._section_write_bytes, tx._section_write_rows)
+                            before = (tx._changes, tx._outcomes)
                             def fail(view, *args, **kwargs):
-                                if stage in ('Revision', 'CatalogWriteOutcome', '_json'):
+                                if stage in ('Revision', 'CatalogWriteOutcome'):
                                     guard = patch.object(storage, stage, side_effect=error_type('injected'))
                                 elif stage in ('changes_copy', 'outcomes_copy'):
                                     attribute = {'changes_copy': '_changes', 'outcomes_copy': '_outcomes'}[stage]
@@ -481,7 +481,6 @@ class BackendQualifierTests(unittest.TestCase):
                                 if updating: tx.update(replace(target, description='new'), revision)
                                 else: tx.create(target)
                             self.assertIs(tx._changes, before[0]); self.assertIs(tx._outcomes, before[1])
-                            self.assertEqual((tx._section_write_bytes, tx._section_write_rows), before[2:])
                             self.assertFalse(tx._poisoned)
                             self.assertEqual(tx.read_catalog(target.key), expected)
                             revisions = tx.commit()

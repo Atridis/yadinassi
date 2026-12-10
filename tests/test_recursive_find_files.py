@@ -73,14 +73,20 @@ class RecursiveFindFilesTests(unittest.TestCase):
                     with self.assertRaises((TypeError, ValueError)):
                         f.find_files(str(self.root), mask, recursive)
 
-    def test_entry_budget_is_global_and_includes_nonmatches(self):
-        self.touch('one/a.txt'); self.touch('two/b.txt')
-        for mask in ('*.txt', '*.missing'):
-            with self.subTest(mask=mask), patch.object(f, 'MAX_FILES', 3):
-                with self.assertRaisesRegex(ValueError, 'предел числа файлов'):
-                    self.names(mask)
-        with patch.object(f, 'MAX_FILES', 4):
-            self.assertEqual(len(self.names()), 2)
+    def test_search_does_not_stop_before_matching_late_entry(self):
+        from contextlib import contextmanager
+        from itertools import chain, repeat
+        missing = SimpleNamespace(name='other')
+        match = SimpleNamespace(name='late.txt', path=str(self.root / 'late.txt'))
+
+        @contextmanager
+        def entries(directory):
+            self.assertEqual(directory, str(self.root))
+            yield chain(repeat(missing, 100_001), (match,))
+
+        with patch.object(f.os, 'scandir', entries):
+            found = f.find_files(str(self.root), '*.txt').items
+        self.assertEqual([item.get_member('Name') for item in found], ['late.txt'])
 
     def test_deep_search_uses_no_recursive_python_calls(self):
         relative = Path(*(['d'] * 80)) / 'last.txt'

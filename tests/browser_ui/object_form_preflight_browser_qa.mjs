@@ -209,7 +209,7 @@ try:
     assert len(owner.commit())==2
    schema=next(s for s in config.documents if s.name=='Receipt')
    with closing(InventoryRootOperations(context,config)) as operations:
-    for number,count,command in [('R52',52,'Post'),('R1',1,'Write')]:
+    for number,count,command in [('R52',52,'Post'),('R1',1,'Write'),('RLarge',400,'Write')]:
      draft=DocumentDraft(DocumentKey(backend.database_id,schema.identity,uuid4()),number,datetime(2026,11,11,12),False,
        (cards['Warehouses'],),(TabularSectionRows(schema.tabular_sections[0].identity,
          tuple(TabularRow(uuid4(),(cards['Products'],Decimal(i),Decimal(i*10))) for i in range(1,count+1))),),False)
@@ -219,7 +219,7 @@ try:
    try: core.launch_snapshot()
    except BackendError as failure: assert failure.code=='unsupported'
    else: raise AssertionError('core15_ui_grant')
-  result={'created':True,'core15Denied':True,'setupCatalogs':2,'setupDocuments':2,'setupRows':53,'setupMovements':52}
+  result={'created':True,'core15Denied':True,'setupCatalogs':2,'setupDocuments':3,'setupRows':453,'setupMovements':52}
  elif sys.argv[1]=='audit':
   before=sha256(database.read_bytes()).digest()
   with closing(SQLiteCatalogBackend(database,read_only=True)) as backend:
@@ -241,17 +241,17 @@ try:
     for schema in reader.documents():
      fingerprint.append(repr(schema))
      for card in sorted(reader.select_documents(schema.identity,DocumentSelection(limit=4)),key=lambda c:c.number):
-      assert schema.name=='Receipt' and card.number in ('R1','R52') and not card.deletion_mark
+      assert schema.name=='Receipt' and card.number in ('R1','R52','RLarge') and not card.deletion_mark
       assert type(card.key) is DocumentKey and type(card.date) is datetime and card.date==datetime(2026,11,11,12)
       assert card.posted is (card.number=='R52')
       assert card.values==(cards['Warehouses'].key,) and len(card.tabular_sections)==1
-      rows=card.tabular_sections[0].rows;assert len(rows)==(52 if card.number=='R52' else 1)
+      rows=card.tabular_sections[0].rows;assert len(rows)=={'R1':1,'R52':52,'RLarge':400}[card.number]
       for i,row in enumerate(rows,1):
        assert row.values==(cards['Products'].key,Decimal(i),Decimal(i*10))
        assert all(type(v) is Decimal for v in row.values[1:])
       if card.number=='R52':recorder=card.key
       documents.append(card);fingerprint.append(repr(card))
-    assert len(documents)==2 and recorder is not None
+    assert len(documents)==3 and recorder is not None
     register,=config.registers;fingerprint.append(repr(register));movements=[];quantity=Decimal(0);amount=Decimal(0)
     for key,partition in _accumulation_port(owner).scan(register.identity):
      assert type(key) is DocumentKey
@@ -268,7 +268,7 @@ try:
       assert all(type(v) is Decimal for v in resources.values())
       quantity+=resources['Quantity'];amount+=resources['Amount'];movements.append(i)
     assert movements==list(range(1,53)) and quantity==Decimal(1378) and amount==Decimal(13780)
-    result={'catalogs':2,'documents':2,'rows':53,'movements':52,'quantity':str(quantity),'amount':str(amount),
+    result={'catalogs':2,'documents':3,'rows':453,'movements':52,'quantity':str(quantity),'amount':str(amount),
      'fingerprint':sha256('\n'.join(fingerprint).encode()).hexdigest(),'sourceDigest':snap.source_digest,
      'databaseSha256':before.hex(),'periodTicks':str(_date_from_datetime(datetime(2026,11,11,12)).ticks)}
   assert sha256(database.read_bytes()).digest()==before
@@ -397,7 +397,7 @@ function checkRequest(request,trace){
       assert.ok(Object.hasOwn(keys,event.event),'wire_event');exactKeys(event,keys[event.event]);
       assert.ok(Number.isSafeInteger(event.revision)&&event.revision>=0,'wire_revision');
       if(event.event==='cell'||event.event==='select'){
-        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1&&event.row<=4096,'opaque_row');
+        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1,'opaque_row');
         if(event.event==='cell')assert.ok(['Quantity','Amount'].includes(event.column),'declared_column');
       }
       if(event.event==='change'||event.event==='cell'){
@@ -483,9 +483,9 @@ async function main(){
   owned=await mkdtemp(path.join(temporary,'p-'));
   home=path.join(owned,'home');await mkdir(home);
   env=childEnvironment(process.env,home);env.PYTHONPATH=repo;
-  assert.deepEqual(inventoryFixture('create'),{created:true,core15Denied:true,setupCatalogs:2,setupDocuments:2,setupRows:53,setupMovements:52},'typed_seed_audit');
+  assert.deepEqual(inventoryFixture('create'),{created:true,core15Denied:true,setupCatalogs:2,setupDocuments:3,setupRows:453,setupMovements:52},'typed_seed_audit');
   const initialAudit=inventoryFixture('audit');assert.equal(initialAudit.quantity,'1378.000','typed_seed_audit');assert.equal(initialAudit.amount,'13780.00','typed_seed_audit');
-  report.fixture={catalogs:2,documents:2,savedRows:53,movements:52,beforeBrowser:true,typedOnly:true};
+  report.fixture={catalogs:2,documents:3,savedRows:453,movements:52,beforeBrowser:true,typedOnly:true};
   phase='sandbox_launch';
   report.launch={stage:'children_before',returned:false,children:null,groupVerified:false,
     executableVerified:false,commandVerified:false,profileVerified:false};
@@ -607,7 +607,7 @@ async function main(){
   const writer=()=>page.waitForFunction(()=>{const b=document.querySelector('.browser-ownership');return b?.dataset.role==='writer'&&b.nextElementSibling?.inert===false;},null,{timeout:remaining(10000)});
   const reportPanel=()=>page.getByRole('region',{name:'Saved stock reports',exact:true});
   const tabs=()=>page.getByRole('navigation',{name:'Open forms',exact:true});
-  const capacityText='This saved document exceeds the editor row or cell limit. Nothing was opened or changed. Other forms and reports remain available.';
+  const capacityText='This saved document does not fit the editor data limit. Nothing was opened or changed. Other forms and reports remain available.';
   const flushPaint=async()=>{await idle();await bounded(page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))),remaining(5000),'paint_timeout');};
   const catalogEntry=async title=>{
     checkpoint('catalog');const reply=replyFor(p=>p.method==='application.catalog');
@@ -705,7 +705,7 @@ async function main(){
     assert.equal(opened.result.error,null,'small_open_refused');owner=opened.result.session;ownerSessions=structuredClone(opened.result.state.sessions);
     assert.equal(owner,'form-1','owner_identity_changed');await value('Description','Main warehouse');ownerPanel=panels().nth(0);
     checkpoint('draft_focus');await field('Description').fill('RAW DRAFT');
-    await catalogEntry('Receipt card');await assertRaw();await selectNumber('R52');await returnOwner();
+    await catalogEntry('Receipt card');await assertRaw();await selectNumber('RLarge');await returnOwner();
     const refused=await openSelected();await capacity(refused.result,ownerSessions);await assertRaw();
     assert.equal(await ownerPanel.isVisible(),true,'owner_not_visible');unchanged();
     await screenshot(screenshots[0]);
@@ -738,12 +738,12 @@ async function main(){
     noWrites();unchanged();await naturalStop();unchanged();
     checkpoint('restart');await startHost();await page.goto(url);await writer();await flushPaint();
     assert.deepEqual(lastApplicationState.sessions,[],'capacity_changed_sessions');
-    await catalogEntry('Receipt card');await selectNumber('R52');const refused=await openSelected();await capacity(refused.result,[]);
+    await catalogEntry('Receipt card');await selectNumber('RLarge');const refused=await openSelected();await capacity(refused.result,[]);
     await smallOpen('form-1');await countPanels(0);await showReport('Balance');await showReport('Movements');unchanged();
     await reportPanel().scrollIntoViewIfNeeded();await screenshot(screenshots[2]);await naturalStop();unchanged();
     assert.equal(rpc,25,'no_replay');
     report.acceptance={storedSourceLauncher:true,explicitFullForms15:true,core15Denied:true,typedSetupBeforeBrowser:true,
-      saved52Rows:true,small1Row:true,knownCapacityRefusal:true,unchangedOwner:true,rawDraftPreserved:true,
+      saved400Rows:true,small1Row:true,knownCapacityRefusal:true,unchangedOwner:true,rawDraftPreserved:true,
       doubleClickOneRPC:true,realRefusalDelay:true,noReplay:true,oldThreeReports:true,localDraftRestored:true,
       genuineClose:true,naturalRestart:true,independentTypedAudit:true,unchangedFileBytes:true,noFormWrites:true,
       reportWrites:false,unknownOutcomeInjected:false,restartReceiptRecovery:false,nativeWindowParity:false};

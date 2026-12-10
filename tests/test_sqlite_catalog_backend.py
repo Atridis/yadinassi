@@ -144,9 +144,9 @@ class BackendTests(unittest.TestCase):
         for code in ('10','20','30'):
             tx.create(self.draft(code=code))
         self.assertEqual(len(tx.commit()),3)
-    def test_configuration_file_bounds_refuse_before_creation(self):
+    def test_configuration_file_shape_refused_before_creation(self):
         from dataclasses import replace
-        for file in (ConfigurationFile('a.xml',b'x'*(1024*1024+1),'xml'),ConfigurationFile('a'*257,b'x','xml')):
+        for file in (ConfigurationFile('a.xml','not bytes','xml'),ConfigurationFile('a'*257,b'x','xml')):
             path=Path(self.directory.name)/'rejected.sqlite'
             with self.assertRaises(BackendError):SQLiteCatalogBackend.create(path,replace(self.config,files=(file,)))
             self.assertFalse(path.exists())

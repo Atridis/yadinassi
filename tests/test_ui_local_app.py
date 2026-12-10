@@ -109,6 +109,15 @@ class LocalRendererHTTPTests(unittest.TestCase):
 
 
 class LocalRendererRuntimeTests(unittest.TestCase):
+    def test_catalog_stdio_uses_the_protocol_counter_not_an_app_quota(self):
+        repository_object, path, _, _ = repository(self); repository_object.close()
+        bridge = RuntimeBridge(str(path)); self.addCleanup(bridge.close)
+        bridge.counter = 4096
+        hello = {'jsonrpc': '2.0', 'id': 1, 'method': 'editor.hello',
+                 'params': {'protocol': 'yadinassi-editor/0'}}
+        reply = bridge.exchange(hello)
+        self.assertEqual((bridge.counter, reply['id'], reply['result']['revision']), (4097, 1, 0))
+
     def test_real_child_reattaches_without_replaying_or_reopening_database(self):
         repository_object, path, unused, ids = repository(self); repository_object.close()
         bridge = RuntimeBridge(str(path)); self.addCleanup(bridge.close)

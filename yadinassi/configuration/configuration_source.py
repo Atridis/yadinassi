@@ -5,8 +5,8 @@ onto an approximate schema. Import never compiles or executes BSL. Startup is a
 separate operation, so an unused unsupported module cannot prevent admission.
 """
 from dataclasses import dataclass
-from hashlib import sha256
 import io
+from hashlib import sha256
 import json
 from pathlib import PurePosixPath
 from uuid import UUID
@@ -86,21 +86,10 @@ def _xml(raw):
     text = raw.decode('utf-8-sig')
     if '<!DOCTYPE' in text.upper() or '<!ENTITY' in text.upper():
         raise ValueError('DTD/entities forbidden')
-    depth = count = 0
-    root = None
-    for event, element in ET.iterparse(io.StringIO(text), events=('start', 'end')):
-        if event == 'start':
-            if root is None:
-                root = element
-            depth += 1
-            count += 1
-            if depth > 128 or count > 250000:
-                raise ValueError('XML structure bound')
-        else:
-            depth -= 1
-    if root is None:
-        raise ValueError('empty XML')
-    return root
+    parser = ET.iterparse(io.StringIO(text))
+    for _ in parser:
+        pass
+    return parser.root
 
 
 def _identity(obj):
@@ -130,23 +119,20 @@ def _metadata(root, path):
 
 def import_source(files):
     """Snapshot the full package; no family whitelist and no executable claims."""
-    if type(files) is not dict or not 1 <= len(files) <= MAX_FILES:
+    if type(files) is not dict or not files:
         raise ValueError('configuration file bound')
     if any(type(path) is not str for path in files):
         raise ValueError('unsafe configuration path')
     accepted = []; metadata = []; diagnostics = []
-    paths = set(); identities = set(); names = set(); total = 0
+    paths = set(); identities = set(); names = set()
     for path, raw in sorted(files.items()):
         with location(stage='read', file=path):
             _path(path)
             if path.casefold() in paths:
                 raise ValueError('case-colliding paths')
             paths.add(path.casefold())
-            if type(raw) is not bytes or len(raw) > MAX_FILE_BYTES:
-                raise ValueError('file byte bound')
-            total += len(raw)
-            if total > MAX_TOTAL_BYTES:
-                raise ValueError('total byte bound')
+            if type(raw) is not bytes:
+                raise ValueError('source file content type')
             suffix = PurePosixPath(path).suffix.lower()
             kind = 'xml' if suffix == '.xml' else 'module' if suffix == '.bsl' else 'resource'
             if kind == 'xml':
@@ -181,8 +167,7 @@ def import_source(files):
 
 
 def load_source_directory(directory):
-    return import_source(read_configuration_directory(directory, max_files=MAX_FILES,
-        max_file_bytes=MAX_FILE_BYTES, max_total_bytes=MAX_TOTAL_BYTES, max_depth=32))
+    return import_source(read_configuration_directory(directory))
 
 
 def save_source_archive(path, source):

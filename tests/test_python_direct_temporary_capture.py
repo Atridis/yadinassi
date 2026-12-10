@@ -40,13 +40,15 @@ class DirectTemporaryCaptureTests(unittest.TestCase):
         dict.__setitem__(malformed, 'key', ['Key', None])
         with self.assertRaises(snapshots.SnapshotError): snapshots.capture(malformed, _source_direct=True)
 
-    def test_existing_node_depth_text_limits(self):
-        with patch.object(snapshots, 'MAX_NODES', 3):
-            with self.assertRaises(snapshots.SnapshotError): snapshots.capture([None]*3, _source_direct=True)
-        with patch.object(snapshots, 'MAX_DEPTH', 1):
-            with self.assertRaises(snapshots.SnapshotError): snapshots.capture([[None]], _source_direct=True)
-        with patch.object(snapshots, 'MAX_TEXT_UNITS', 2):
-            with self.assertRaises(snapshots.SnapshotError): snapshots.capture(new_structure('Long', None), _source_direct=True)
+    def test_large_direct_snapshot_with_deep_nesting(self):
+        value = [new_structure('Long', 'a' * 1_000_001)] + [None] * 10_001
+        for _ in range(80):
+            value = [value]
+        result = snapshots.restore(snapshots.capture(value, _source_direct=True))
+        for _ in range(80):
+            result = result.items[0]
+        self.assertEqual(len(result.items), 10_002)
+        self.assertEqual(result.items[0].get('Long'), 'a' * 1_000_001)
 
     def test_store_identity_and_failed_replace_atomicity(self):
         app = SourceApplication(configuration(''), output=lambda _: None)

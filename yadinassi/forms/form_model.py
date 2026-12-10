@@ -18,6 +18,8 @@ MAX_TEXT = 65536
 MAX_NAME = 128
 MAX_TOTAL_TEXT = 262144
 MAX_ALLOCATED = 1024
+# Row IDs are JSON numbers; browser integers must round-trip exactly.
+MAX_WIRE_ROW_ID = (1 << 53) - 1
 
 
 def text(value, limit=MAX_TEXT):
@@ -251,7 +253,7 @@ class BSLFormTable(BSLFormField):
             if value is None:
                 self.current_row = None; return
             if (type(value) is not Decimal or not value.is_finite() or
-                    value != value.to_integral_value() or not 1 <= value <= 4096):
+                    value != value.to_integral_value() or not 1 <= value <= MAX_WIRE_ROW_ID):
                 raise ValueError('ТаблицаФормы: неверный идентификатор строки')
             self._table()._lookup_id(int(value))
             self.current_row = int(value)
@@ -316,9 +318,6 @@ class BSLFormCollection(_Owned):
             if item_type is BSLType.FORM_FIELD: item = BSLFormField(self._form, item_name)
             elif item_type is BSLType.FORM_BUTTON: item = BSLFormButton(self._form, item_name)
             elif item_type is BSLType.FORM_TABLE:
-                from .form_tables import MAX_TABLES
-                if sum(type(x) is BSLFormTable for x in self._values.values()) >= MAX_TABLES:
-                    raise ValueError('ТаблицаФормы: превышен предел элементов таблиц')
                 item = BSLFormTable(self._form, item_name)
             else: raise TypeError('Форма: поддерживаются ПолеФормы, КнопкаФормы и ТаблицаФормы')
         self._form._session._allocated += 1

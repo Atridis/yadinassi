@@ -26,6 +26,19 @@ def source_application(files, output):
 
 
 class ModuleValidationTests(unittest.TestCase):
+    def test_configuration_admits_all_modules_and_routines(self):
+        modules = [(f'Module{i}', 'Procedure Work() EndProcedure', {}) for i in range(128)]
+        body = '\n'.join(f'Procedure Work{i}() EndProcedure' for i in range(2048))
+        body += '\nFunction Last() Export Return 17; EndFunction'
+        modules.append(('Tools', body, {}))
+        files = module_files(modules)
+        config = import_configuration(files, module_runtime=MODULE_RUNTIME)
+        self.assertFalse(config.activation_issues)
+        self.assertEqual(len(config.common_modules), 129)
+        program = compile_module(body.encode(), 'Tools', 'client', common=True)
+        self.assertEqual(len(program), 2049)
+        self.assertEqual(program[-1].name, 'Last')
+
     def test_import_is_opt_in_and_keeps_exact_source(self):
         files = module_files([CLIENT])
         self.assertTrue(import_configuration(files).activation_issues)

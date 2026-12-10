@@ -52,13 +52,13 @@ class DerivedGrammarTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError): syntax.parse_query(text)
 
-    def test_shared_depth_bound_with_membership(self):
+    def test_derived_sources_and_membership_above_old_depth(self):
         text = 'SELECT Amount AS N FROM Catalog.Products'
         for _ in range(9): text = 'SELECT D.N FROM (' + text + ') AS D'
-        with self.assertRaisesRegex(ValueError, 'subquery budget'): syntax.parse_query(text)
+        self.assertEqual(syntax.parse_query(text).projections[0].field.parts, ('D', 'N'))
         text = 'SELECT Amount AS N FROM Catalog.Products WHERE Amount IN (SELECT Amount FROM Catalog.Products)'
         for _ in range(8): text = 'SELECT D.N FROM (' + text + ') AS D'
-        with self.assertRaisesRegex(ValueError, 'subquery budget'): syntax.parse_query(text)
+        self.assertEqual(syntax.parse_query(text).projections[0].field.parts, ('D', 'N'))
 
     def test_right_full_require_predicate_and_lateral_is_closed(self):
         for text in ('SELECT P.Code FROM Catalog.Products AS P RIGHT JOIN Catalog.Products AS Q',

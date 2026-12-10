@@ -39,18 +39,27 @@ class NakedResourcesTests(unittest.TestCase):
                         vm.execute(f'a={constructor};')
                     self.assertNotIn('a',vm.variables)
             with self.assertRaisesRegex(ValueError,'предел ресурсов'):resources.bounded_array(D(5))
-    def test_simple_boundaries_and_empty(self):
-        for dimensions in ((),(D(0),),(D(4),),(D(5),)):self.compare(dimensions,cap=4)
-    def test_nested_objects_count_not_just_leaf_slots(self):
-        self.assertEqual(self.compare((D(2),D(3)),cap=10)[0],'ok')
-        self.assertIs(self.compare((D(2),D(3)),cap=9)[0],ValueError)
+    def test_small_arrays_and_empty(self):
+        for dimensions in ((), (D(0),), (D(4),), (D(5),)):
+            self.compare(dimensions)
+
+    def test_protected_budget_counts_nested_objects_not_just_leaf_slots(self):
+        dimensions = (D(2), D(3))
+        expected = [[None] * 3, [None] * 3]
+        with patch.object(values, '_MAX_ARRAY_CONSTRUCTION', 9):
+            self.assertEqual(native_shape(BSLArray(*dimensions)), expected)
+            with self.assertRaisesRegex(ValueError, 'предел ресурсов'):
+                resources.bounded_array(*dimensions)
+        self.assertEqual(direct_shape(resources.bounded_array(*dimensions, max_slots=10)), expected)
     def test_independent_nested_arrays(self):
         array=resources.bounded_array(D(2),D(2));array[0][0]=7
         self.assertEqual(direct_shape(array),[[7,None],[None,None]])
         self.assertIsNot(array[0],array[1])
-    def test_dimension_limit(self):
-        self.compare((D(1),)*64,cap=127)
-        self.compare((D(1),)*65,cap=129)
+    def test_plain_array_is_not_limited_to_protected_depth(self):
+        with patch.object(values, '_MAX_ARRAY_DIMENSIONS', 1):
+            self.assertEqual(native_shape(BSLArray(D(1), D(1))), [[None]])
+            with self.assertRaisesRegex(ValueError, 'предел измерений'):
+                resources.bounded_array(D(1), D(1))
     def test_local_bsl_array_constructor_has_no_fixed_dimension_ceiling(self):
         vm=Interpreter()
         self.addCleanup(vm.close)
@@ -72,15 +81,23 @@ class NakedResourcesTests(unittest.TestCase):
     def test_all_dimensions_validate_before_integer_conversion(self):
         with patch.object(resources,'int',side_effect=AssertionError('integer materialized'),create=True):
             with self.assertRaisesRegex(ValueError,'отрицательным'):resources.bounded_array(D(1),D(-1))
-    def test_insert_cap_matches_and_failure_has_no_mutation(self):
+    def test_protected_insert_cap_and_failure_has_no_mutation(self):
         with patch.object(values,'_MAX_INSERT_GROWTH',4):
             for index in (D(0),D(1),D(2),D(5),D(6),D(-1),D('0.5'),True,D('Infinity')):
                 reference=BSLArray();reference.items[:]=[1,2];direct=[1,2];outcomes=[]
                 for action in (lambda:reference.insert(index,7),lambda:resources.bounded_insert(direct,index,7)):
                     try:outcomes.append(('ok',action()))
                     except Exception as error:outcomes.append((type(error),str(error)))
-                self.assertEqual(*outcomes);self.assertEqual(reference.items,direct)
-                if outcomes[0][0]!='ok':self.assertEqual(direct,[1,2])
+                if type(index) is D and index == D(6):
+                    self.assertEqual(outcomes[0][0], 'ok')
+                    self.assertIs(outcomes[1][0], ValueError)
+                    self.assertEqual(reference.items, [1, 2, None, None, None, None, 7])
+                    self.assertEqual(direct, [1, 2])
+                else:
+                    self.assertEqual(*outcomes)
+                    self.assertEqual(reference.items, direct)
+                    if outcomes[0][0] != 'ok':
+                        self.assertEqual(direct, [1, 2])
     def test_insert_missing_value_and_explicit_caps(self):
         array=[];resources.bounded_insert(array,D(2),max_growth=3);self.assertEqual(array,[None,None,None])
         with self.assertRaises(ValueError):resources.bounded_array(D(3),max_slots=2)

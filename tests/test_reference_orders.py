@@ -278,17 +278,14 @@ class ReferenceOrdersTests(unittest.TestCase):
         self.assertEqual(self.form(owner)['error'], 'outcome_unknown')
         self.assertEqual(self.controller.counter, count)
 
-    def test_lifetime_choice_capacity_is_known_without_allocating_or_locking(self):
+    def test_choices_continue_past_old_workspace_lifetime_limit(self):
         self.broker.allocated = 254
         owner = self.open()['session']
-        app = self.broker.applications[owner]
-        self.assertEqual(app.choice_limit, 1)
         self.command(self.choice(owner), 'Cancel')
         result = self.command(owner, 'ChooseCustomer')
         self.assertFalse(result['state']['uncertain'])
-        self.assertEqual(len(result['state']['sessions']), 1)
-        self.assertIn('Selection limit reached', item(result, 'FieldStatus')['value']['value'])
-        self.assertIsNone(app.active_choice)
+        self.assertEqual(len(result['state']['sessions']), 2)
+        self.assertIn('form-257', self.broker.sessions)
 
     def test_stale_list_revision_and_bool_row_are_rejected(self):
         self.rpc('list', {'code': ''})

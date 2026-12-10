@@ -60,11 +60,12 @@ class DocumentFormCompilerTests(unittest.TestCase):
         self.assertEqual(table._snapshot().rows,((1,(True,)),))
         self.assertEqual(session._document_row_ids,{('objectfield4',1):uid})
 
-    def test_overflow_rejected_not_truncated(self):
+    def test_wire_overflow_rejected_not_truncated(self):
+        from yadinassi.forms.form_tables import FormTableCapacityError
         d=self.definition();server=d.create_server();session=server.session;self.addCleanup(session.interpreter.close)
         values=tuple((f,session.form._data[s.casefold()]) for f,s in d.object_fields)
-        image=DocumentImage(values,(('Lines',tuple(DocumentRowImage(None,(('Flag',False),)) for _ in range(33))),))
-        with self.assertRaises(ValueError):d._install_document_image(session,image)
+        image=DocumentImage(values,(('Lines',tuple(DocumentRowImage(None,(('Flag',False),)) for _ in range(2_000))),))
+        with self.assertRaises(FormTableCapacityError):d._install_document_image(session,image)
         self.assertEqual(session.form._tables['objectfield4']._snapshot().rows,())
 
     def test_unknown_dotted_xml_path_rejected(self):

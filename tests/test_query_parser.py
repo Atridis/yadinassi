@@ -100,12 +100,22 @@ class QueryParserTests(unittest.TestCase):
     def test_large_explicit_top_is_not_capped(self):
         self.assertEqual(parse_query('SELECT TOP 10001 Code FROM Catalog.Products').limit, 10001)
 
-    def test_recursive_depth_and_number_precision_and_host_types(self):
+    def test_number_precision_and_host_types(self):
         with self.assertRaises(TypeError): parse_query(object())
         for text in (' ' * 70000,
-                     'SELECT Code FROM Catalog.Products WHERE Amount = '+'1'*10000,
-                     'SELECT Code FROM Catalog.Products WHERE '+'('*34+'Code="x"'+')'*34):
+                     'SELECT Code FROM Catalog.Products WHERE Amount = '+'1'*10000):
             with self.assertRaises(ValueError): parse_query(text)
+
+    def test_query_nesting_beyond_old_quotas(self):
+        arithmetic = '(' * 48 + 'Amount' + ')' * 48
+        predicate = '(' * 48 + 'Code = "x"' + ')' * 48
+        plan = parse_query(f'SELECT {arithmetic} AS Amount FROM Catalog.Products WHERE {predicate}')
+        self.assertEqual(plan.projections[0].field.parts, ('Amount',))
+        self.assertEqual(plan.predicate.value, 'x')
+        query = 'SELECT Code FROM Catalog.Products'
+        for _ in range(10):
+            query = f'SELECT Code FROM ({query}) AS Nested'
+        self.assertIsNotNone(parse_query(query))
 
 
 if __name__ == '__main__': unittest.main()

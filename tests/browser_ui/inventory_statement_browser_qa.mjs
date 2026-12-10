@@ -438,7 +438,7 @@ function checkRequest(request,trace){
       assert.ok(Object.hasOwn(keys,event.event),'wire_event');exactKeys(event,keys[event.event]);
       assert.ok(Number.isSafeInteger(event.revision)&&event.revision>=0,'wire_revision');
       if(event.event==='cell'||event.event==='select'){
-        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1&&event.row<=4096,'opaque_row');
+        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1,'opaque_row');
         if(event.event==='cell')assert.ok(['Quantity','Amount'].includes(event.column),'declared_column');
       }
       if(event.event==='change'||event.event==='cell'){
@@ -790,7 +790,7 @@ async function main(){
     unchanged();await reportPanel().scrollIntoViewIfNeeded();await screenshot(screenshots[1]);
   });
   await scenario(scenarioNames[2],async()=>{
-    // MAX_TABLE_ROWS=32 bounds editable forms, not the detached 52-row report.
+    // The detached 52-row report has its own paged transport.
     // Exercise drafts on the existing small sibling card, never the seed Receipt.
     let reply=replyFor(p=>p.method==='application.catalog');await entries().getByRole('button',{name:'Warehouses card',exact:true}).click();await reply;await idle();
     await catalog().locator('tbody tr').filter({has:page.getByRole('cell',{name:'W1',exact:true})}).getByRole('checkbox').check();
