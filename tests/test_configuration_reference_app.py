@@ -170,14 +170,14 @@ class ReferenceApplicationTests(unittest.TestCase):
     def test_reference_callback_write_refreshes_list_even_after_later_error(self):
         self.app.close();self.process.close();files=sources()
         key='Catalogs/Products/Forms/Card/Ext/Form/Module.bsl'
-        callback=b'''Procedure Changed(Element)
+        callback='''Procedure Changed(Element)
  If Element.Name = "CategoryInput" Then
   SelectedCategory = Object.Category;
   Object.Description = "Saved from reference callback";
   If SelectedCategory.IsEmpty() Then Object.Description = "Cleared and saved"; EndIf;
   SaveAtServer();
-  If SelectedCategory.IsEmpty() Then Raise "after saved"; EndIf;
- EndIf;'''
+  If SelectedCategory.Пустая() Then Raise "after saved"; EndIf;
+ EndIf;'''.encode('utf-8')
         files[key]=files[key].replace(b'Procedure Changed(Element)',callback)
         self.setup_application(files)
         entry=self.app.names['catalog.products.form.card'];self.rpc('catalog',entry=entry)

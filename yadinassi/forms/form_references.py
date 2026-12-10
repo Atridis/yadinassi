@@ -186,6 +186,8 @@ class FormCatalogReference(BSLObject):
     def is_empty(self):
         return self.key is None
 
+    _bsl_value_isempty = _bsl_proc_isempty = is_empty
+
     def get_member(self, name):
         if name.casefold() in ("isempty", "пустая"):
             return HostFunction(name, self.is_empty)
