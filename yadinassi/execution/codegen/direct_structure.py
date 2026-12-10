@@ -44,8 +44,18 @@ class _DirectStructure(dict, DirectMethodNames):
         # initial composition version. Duplicate names replace the spelling/value.
         self._version = len(self)
 
-    def __getitem__(self,name):return structure_get(self,name)
-    def __setitem__(self,name,value):return structure_set(self,name,value)
+    def __getitem__(self, name):
+        entry = dict.get(self, structure_key(name), _MISSING_ENTRY)
+        if entry is _MISSING_ENTRY:
+            raise ValueError('Свойство структуры не найдено: ' + name)
+        return entry[1]
+
+    def __setitem__(self, name, value):
+        key = structure_key(name)
+        entry = dict.get(self, key, _MISSING_ENTRY)
+        if entry is _MISSING_ENTRY:
+            raise ValueError('Свойство структуры не найдено: ' + name)
+        dict.__setitem__(self, key, (entry[0], value))
     def __delitem__(self,name):return structure_delete(self,name)
     def __contains__(self,name):return dict.__contains__(self,structure_key(name))
     def get(self,name,default=None):
@@ -69,8 +79,9 @@ class _DirectStructure(dict, DirectMethodNames):
 def structure_key(name):
     if type(name) is not str:
         raise TypeError('Имя свойства структуры должно быть строкой')
-    if (not name or not (name[0].isalpha() or name[0]=='_')
-            or not all(char.isalnum() or char=='_' for char in name)):
+    letters_and_digits = name.replace('_', '')
+    if (not name or not (name[0].isalpha() or name[0] == '_')
+            or (letters_and_digits and not letters_and_digits.isalnum())):
         raise ValueError('Недопустимое имя свойства структуры: '+name)
     return name.casefold()
 
@@ -84,18 +95,14 @@ def structure_get_known(value, key, spelling):
     return entry[1]
 
 
-def structure_get(value,name):
-    return structure_get_known(value,structure_key(name),name)
+structure_get = _DirectStructure.__getitem__
+structure_set = _DirectStructure.__setitem__
 
 
 def structure_set_known(value,key,spelling,new_value):
     entry = dict.get(value, key, _MISSING_ENTRY)
     if entry is _MISSING_ENTRY:raise ValueError('Свойство структуры не найдено: '+spelling)
     dict.__setitem__(value,key,(entry[0],new_value))
-
-
-def structure_set(value,name,new_value):
-    structure_set_known(value,structure_key(name),name,new_value)
 
 
 def structure_insert(value,name,new_value=None):

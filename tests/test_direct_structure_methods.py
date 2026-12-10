@@ -30,14 +30,20 @@ class StructureDirectTests(unittest.TestCase):
         s=new_structure('Name',D(7));self.assertTrue(structure_property(s,' NAME ',Ref()));self.assertEqual(values,[7])
         self.assertFalse(structure_property(s,'missing',Ref()));self.assertEqual(values,[7,None])
     def test_invalid_keys_match_canonical(self):
-        for name in (' Name ','\tName\t','bad-key',D(1)):
+        for name in (' Name ', '\tName\t', 'bad-key', '9_name', 'i\u0307', D(1)):
             errors=[]
             for action in (lambda:BSLStructure('Name',D(7)).get(name),lambda:structure_get(new_structure('Name',D(7)),name)):
                 try:action()
                 except Exception as error:errors.append((type(error),str(error)))
             self.assertEqual(len(errors),2);self.assertEqual(*errors)
+        # Декомпозированное имя недопустимо даже при совпадении casefold с полем.
+        s = new_structure('İ', 7)
+        with self.assertRaises(ValueError): s['i\u0307'] = 9
+        self.assertEqual(s['İ'], 7)
     def test_unicode_casefold(self):
         s=new_structure('ß',D(1));s.insert('SS',D(2));self.assertEqual((len(s),s['ß'],list(s.items())),(1,2,[('SS',D(2))]))
+        s = new_structure('___,Имя_²', 1, 2)
+        self.assertEqual((s['___'], s['ИМЯ_²']), (1, 2))
     def test_count_property_distinct(self):
         s=new_structure('Count',D(7));self.assertEqual(s['count']+len(s),vm_values('s=New Structure("Count",7);result=s.Count+s.Count();','result')[0])
     def test_composition_change_rejected_but_value_updates_live(self):
