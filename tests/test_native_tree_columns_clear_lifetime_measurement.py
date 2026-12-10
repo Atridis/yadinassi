@@ -1,12 +1,8 @@
 """Execute CL BSL against distinguishable models, not inferred native answers."""
-from contextlib import contextmanager
-from decimal import Decimal
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 from yadinassi import Interpreter
-from yadinassi.types.values import HostFunction
-from yadinassi.collections.value_trees import BSLValueTreeColumnCollection as Columns, BSLValueTreeRowCollection as Rows
+from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
 from scripts import native_1c_tree_columns_clear_lifetime_contract as wire
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,41 +10,26 @@ SOURCE = (ROOT / 'integrational_tests/measurements/tree_columns_clear_lifetime.b
 HELPERS = SOURCE[:SOURCE.index('Сообщить("CL-C1:')]
 
 
-def emit():
-    output = []; Interpreter(output.append).execute(SOURCE)
+def emit(source=SOURCE, *, target=None):
+    output = []
+    kwargs = {} if target is None else {"native_target": target}
+    Interpreter(output.append, **kwargs).execute(source)
     return ('\n'.join(output) + '\n').encode('ascii')
 
 
-@contextmanager
-def model(mode='forward'):
-    method, live, insert, clear = Columns.get_method, Rows._live, Rows.insert, Rows.clear
-    def get_method(receiver, name):
-        if name.casefold() not in ('clear', 'очистить'): return method(receiver, name)
-        if mode == 'missing': raise ValueError('Метод не найден')
-        def action():
-            if mode == 'noop': return
-            tree = receiver.table
-            old_rows = list(tree._all_rows)
-            for row in old_rows:
-                row._deleted = True; row.cells.clear(); row.rows.items.clear()
-            tree._all_rows.clear(); tree.rows.items.clear()
-            for column in receiver.items: column._deleted = True
-            receiver.items.clear()
-            if mode in ('forward', 'detached'):
-                for row in old_rows:
-                    row.rows._probe_held = True
-                    if mode == 'forward': row.rows.items = tree.rows.items
-        return HostFunction(name, action, returns_value=False)
-    def held_live(receiver):
-        if not getattr(receiver, '_probe_held', False): live(receiver)
-    def held_insert(receiver, index):
-        if mode == 'forward' and getattr(receiver, '_probe_held', False): return insert(receiver.tree.rows, index)
-        return insert(receiver, index)
-    def held_clear(receiver):
-        if mode == 'forward' and getattr(receiver, '_probe_held', False): return clear(receiver.tree.rows)
-        return clear(receiver)
-    with patch.object(Columns, 'get_method', get_method), patch.object(Rows, '_live', held_live), patch.object(Rows, 'insert', held_insert), patch.object(Rows, 'clear', held_clear):
-        yield
+def emit_linux(source=SOURCE):
+    return emit(source, target=LINUX_8_3_27_1508)
+
+
+CLEAR = 'Если Case = 2 Тогда T.Columns.Очистить(); Иначе T.Columns.Clear(); КонецЕсли;'
+ADD = '      Returned = Rows.Add();'
+INSERT = 'Rows = Held[2]; Returned = Rows.Insert(0);'
+
+
+def replace_once(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError(f'expected one lifetime observation site: {old}')
+    return source.replace(old, new, 1)
 
 
 class LifetimeMeasurementTests(unittest.TestCase):
@@ -56,12 +37,18 @@ class LifetimeMeasurementTests(unittest.TestCase):
         raw = emit(); records = wire.validate_output(raw)
         self.assertEqual([r['checkpoints'][1]['status'] for r in records], ['O'] * 6)
         with self.assertRaises(wire.AvailabilityError): wire.require_available(raw)
-        with model('missing'): raw = emit()
+        raw = emit_linux(replace_once(SOURCE, CLEAR, 'ВызватьИсключение "Метод не найден";'))
         self.assertEqual([r['checkpoints'][1]['status'] for r in wire.validate_output(raw)], ['M'] * 6)
 
     def test_forwarding_and_detached_are_distinct_observations(self):
-        with model(): forward = wire.require_available(emit())
-        with model('detached'): detached = wire.require_available(emit())
+        forward = wire.require_available(emit_linux())
+        # Route only the controlled Add to an unrelated tree to model a
+        # returned row that did not join the original tree.
+        detached_source = replace_once(
+            SOURCE, ADD, '      Detached = Новый ДеревоЗначений; Returned = Detached.Rows.Add();')
+        detached = wire.require_available(emit_linux(detached_source))
+        self.assertEqual([len(c['snapshot']['nodes']) for c in detached[2]['checkpoints']],
+                         [4, 0, 0, 0, 0])
         self.assertNotEqual(forward, detached)
         case = forward[2]['checkpoints']
         self.assertEqual([len(c['snapshot']['nodes']) for c in case], [4, 0, 1, 2, 3])
@@ -75,33 +62,28 @@ class LifetimeMeasurementTests(unittest.TestCase):
         self.assertEqual(last['queries'][12][1], last['snapshot']['nodes'][0].row)
 
     def test_invalidated_wrappers_and_noop_are_not_normalized(self):
-        with model('invalidate'): invalidated = wire.require_available(emit())
+        invalidated = wire.require_available(emit_linux(replace_once(
+            SOURCE, ADD, '      ВызватьИсключение "synthetic invalidated rows";')))
         self.assertEqual(invalidated[2]['checkpoints'][2]['status'], 'O')
-        with model('noop'): raw = emit()
+        raw = emit_linux(replace_once(SOURCE, CLEAR, 'Returned = Неопределено;'))
         # A no-op can exceed the bounded active-row domain during later Add;
         # it must never pass availability, whether it is decoded or rejected.
         with self.assertRaises((wire.AvailabilityError, wire.ObservationError)): wire.require_available(raw)
 
     def test_repeated_invocation_same_capture(self):
-        with model(): self.assertEqual(emit(), emit())
+        self.assertEqual(emit_linux(), emit_linux())
 
     def test_action_error_is_captured_before_query_helpers(self):
-        with model():
-            original = Rows.insert
-            def fail(receiver, index):
-                if getattr(receiver, '_probe_held', False): raise ValueError('Метод не найден private-action')
-                return original(receiver, index)
-            with patch.object(Rows, 'insert', fail): records = wire.validate_output(emit())
+        failure = 'ВызватьИсключение "Метод не найден private-action";'
+        source = replace_once(SOURCE, ADD, '      ' + failure)
+        source = replace_once(source, INSERT, failure)
+        records = wire.validate_output(emit_linux(source))
         self.assertEqual(records[2]['checkpoints'][2]['status'], 'M')
         self.assertEqual(records[3]['checkpoints'][3]['status'], 'M')
 
     def test_unsupported_returned_value_is_observer_failure(self):
-        with model():
-            original = Rows.insert
-            def wrong(receiver, index):
-                if getattr(receiver, '_probe_held', False): return Decimal(7)
-                return original(receiver, index)
-            with patch.object(Rows, 'insert', wrong): raw = emit()
+        raw = emit_linux(replace_once(SOURCE, ADD, '      Returned = 7;'))
+        self.assertIn(b'CL-3: [XO]', raw)
         with self.assertRaises(wire.ObservationError): wire.validate_output(raw)
 
 
