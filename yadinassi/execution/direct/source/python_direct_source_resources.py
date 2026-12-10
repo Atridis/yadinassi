@@ -43,7 +43,7 @@ def check_factories():
     for cls,abi in ((BSLTextDocument,_DIRECT_TEXT_DOCUMENT_ABI),(BSLBinaryData,_DIRECT_SOURCE_BINARY_ABI)):
         if any(getattr(cls,name) is not expected for name,expected in abi):
             raise BoundaryViolation('source resource hooks changed')
-    for cls,fields in ((BSLTextDocument,('_text','_spans','_units')),(BSLBinaryData,('_data',))):
+    for cls,fields in ((BSLTextDocument,('_text','_spans')),(BSLBinaryData,('_data',))):
         if any(any(name in vars(base) for base in cls.__mro__) for name in fields):
             raise BoundaryViolation('source resource field descriptors changed')
     if vars(BSLBinaryData).get('from_bytes') is not _DIRECT_SOURCE_BINARY_FROM_BYTES:
@@ -59,14 +59,14 @@ def check(boundary,value,*,external=False):
     if type(value) is BSLTextDocument:
         if any(name in vars(value) for name,_ in _DIRECT_TEXT_DOCUMENT_ABI):
             raise BoundaryViolation('source text instance hooks changed')
-        raw=value._text;spans=value._spans;units=value._units
-        if type(raw) is not str or type(spans) is not list or type(units) is not int:
+        raw=value._text;spans=value._spans
+        if type(raw) is not str or type(spans) is not list:
             raise BoundaryViolation('source text fields changed')
-        if len(spans)>text._MAX_LINES or any(type(span) is not tuple or len(span)!=3
+        if any(type(span) is not tuple or len(span)!=3
                 or any(type(i) is not int for i in span) for span in spans):
             raise BoundaryViolation('source text spans changed')
         text._text(raw)
-        if units!=text._units(raw) or spans!=text._spans(raw):
+        if spans!=text._spans(raw):
             raise BoundaryViolation('source text invariants changed')
     elif type(value) is BSLBinaryData:
         if any(name in vars(value) for name,_ in _DIRECT_SOURCE_BINARY_ABI):

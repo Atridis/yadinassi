@@ -87,6 +87,15 @@ class FormRuntimeTests(unittest.TestCase):
         self.assertEqual(dict(first.attributes)['Name'],'')
         with self.assertRaises(ValueError):session.dispatch('close',revision=4)
 
+    def test_ordinary_form_does_not_expire_after_ten_thousand_events(self):
+        session=make(); session.open()
+        for revision in range(1, 10002):
+            result=session.dispatch('change',revision=revision,control='NameField',value='still open')
+        self.assertEqual(dict(result.attributes)['Name'], 'still open')
+        with self.assertRaisesRegex(ValueError, 'устаревшая'):
+            session.dispatch('close',revision=1)
+        self.assertEqual(session.dispatch('close',revision=session.revision).state, 'closed')
+
     def test_cancel_close_and_revision(self):
         session=make();session.open()
         session.dispatch('change',revision=1,control='NameField',value='stay')

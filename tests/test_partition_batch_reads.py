@@ -85,7 +85,7 @@ class RecorderBatchTests(BatchContract, unittest.TestCase):
 
 
 class AccumulationBatchTests(BatchContract, unittest.TestCase):
-    setUp = accumulation_fixture.AccumulationStorageTests.setUp
+    setUp = accumulation_fixture.AccumulationStorageTests.setup_storage
     request = accumulation_fixture.AccumulationStorageTests.request
 
     def test_duplicate_occurrences_remain_distinct(self):

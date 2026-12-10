@@ -131,7 +131,8 @@ class CatalogSectionTests(unittest.TestCase):
         revision = self.create(draft)
         unchanged = replace(draft, description='Edited', tabular_sections=None)
         revision = self.update(unchanged, revision)
-        self.assertEqual(self.read(draft.key).tabular_sections, draft.tabular_sections)
+        self.assertEqual({part.section_id: part.rows for part in self.read(draft.key).tabular_sections},
+                             {part.section_id: part.rows for part in draft.tabular_sections})
         reordered = replace(draft, tabular_sections=(self.section(second, first),))
         revision = self.update(reordered, revision)
         card = self.read(draft.key)
@@ -470,7 +471,7 @@ class CatalogSectionTests(unittest.TestCase):
                     tx.rollback()
 
     def test_write_read_and_reorder_above_former_section_row_quota(self):
-        rows = tuple(self.row(text=str(i)) for i in range(1100))
+        rows = tuple(self.row(text=str(i)) for i in range(10001))
         draft = self.draft((self.section(*rows),))
         revision = self.create(draft)
         self.assertEqual(self.read(draft.key).tabular_sections[0].rows, rows)
@@ -478,12 +479,14 @@ class CatalogSectionTests(unittest.TestCase):
         self.update(replace(draft, tabular_sections=(self.section(*reordered),)), revision)
         self.assertEqual(self.read(draft.key).tabular_sections[0].rows, reordered)
 
-    def test_section_payload_limit_is_aggregate_not_per_row(self):
-        notes = tuple(TabularRow(uuid4(), ('x' * 65536,)) for _ in range(17))
+    def test_sections_write_and_reopen_above_former_aggregate_byte_cap(self):
+        notes = tuple(TabularRow(uuid4(), ('x' * 65536,)) for _ in range(257))
         draft = self.draft((TabularSectionRows(self.notes.identity, notes),))
-        with self.assertRaises(BackendError):
-            self.create(draft)
-        self.assertIsNone(self.read(draft.key))
+        self.create(draft)
+        self.reopen()
+        actual = next(part.rows for part in self.read(draft.key).tabular_sections
+                      if part.section_id == self.notes.identity)
+        self.assertEqual(actual, notes)
 
     def test_section_count_limits_reject_before_creating_file(self):
         too_many = tuple(TabularSectionSchema(uuid4(), 'Section%d' % i) for i in range(17))
@@ -522,15 +525,16 @@ class CatalogSectionTests(unittest.TestCase):
         with self.assertRaises(BackendError):
             self.read(draft.key)
 
-    def test_persisted_aggregate_payload_overflow_is_rejected_on_read(self):
+    def test_large_persisted_part_is_read_without_aggregate_byte_quota(self):
         notes = tuple(TabularRow(uuid4(), ('small',)) for _ in range(17))
         draft = self.draft((TabularSectionRows(self.notes.identity, notes),))
         self.create(draft)
         column = quote_identifier(self.backend._section_layout.field_name(
             self.product.identity, self.notes.identity, self.notes.fields[0].identity))
         self.sql('UPDATE ' + self.table(self.notes) + ' SET ' + column + '=?', ('x' * 65536,))
-        with self.assertRaises(BackendError):
-            self.read(draft.key)
+        parts = self.read(draft.key).tabular_sections
+        actual = next(part.rows for part in parts if part.section_id == self.notes.identity)
+        self.assertEqual(actual, tuple(TabularRow(row.identity, ('x' * 65536,)) for row in notes))
 
     def test_mapping_tamper_is_rejected_on_reopen(self):
         from copy import deepcopy
@@ -659,20 +663,17 @@ class CatalogSectionTests(unittest.TestCase):
         self.assertEqual(before, self.path.read_bytes())
         self.reopen()
 
-    def test_selection_and_scan_share_nested_row_budget(self):
-        from unittest.mock import patch
+    def test_selection_and_scan_keep_complete_nested_rows_in_each_page(self):
         from yadinassi.db.catalog.catalog_backend import CatalogSelection, CatalogScanRequest
+        rows = tuple(self.row() for _ in range(5001))
         for code in ('10', '20'):
-            self.create(self.draft((self.section(self.row(), self.row()),), code=code))
-        with patch('yadinassi.db.sqlite.sqlite_catalog._MAX_ROWS', 3):
-            view = self.backend.begin_read()
-            try:
-                with self.assertRaisesRegex(BackendError, 'unsupported'):
-                    view.select_catalog(self.product.identity, CatalogSelection(2))
-                with self.assertRaisesRegex(BackendError, 'unsupported'):
-                    view.scan_catalog(self.product.identity, CatalogScanRequest(page_size=1))
-            finally:
-                view.close()
+            self.create(self.draft((self.section(*rows),), code=code))
+        with closing(self.backend.begin_read()) as view:
+            cards = view.select_catalog(self.product.identity, CatalogSelection(2))
+            page = view.scan_catalog(self.product.identity, CatalogScanRequest(page_size=1))
+            self.assertEqual([c.tabular_sections[0].rows for c in cards], [rows, rows])
+            self.assertEqual(page.cards[0].tabular_sections[0].rows, rows)
+            self.assertIsNotNone(page.continuation)
 
     def test_schema_reuse_preserves_full_section_cards(self):
         from yadinassi.db.catalog.catalog_backend import CatalogScanRequest, CatalogOrder
@@ -847,58 +848,20 @@ class CatalogSectionTests(unittest.TestCase):
         self.assertEqual(self.read(draft.key), before)
         self.assertIsNone(self.read(staged.key))
 
-    def test_transaction_row_budget_is_shared_between_owners(self):
-        from unittest.mock import patch
-        first = self.draft((self.section(self.row(), self.row()),), code='10')
-        excess = self.draft((self.section(self.row(), self.row()),), code='20')
-        last = self.draft((self.section(self.row()),), code='30')
-        with patch('yadinassi.db.sqlite.sqlite_catalog._MAX_ROWS', 3):
-            tx = self.backend.begin_write(uuid4())
-            try:
-                tx.create(first)
-                with self.assertRaisesRegex(BackendError, 'unsupported'):
-                    tx.create(excess)
-                self.assertIsNone(tx.read_catalog(excess.key))
-                tx.create(last)
-                revisions = tx.commit()
-                self.assertEqual(tuple(r.record_id for r in revisions),
-                                 (first.key.record_id, last.key.record_id))
-            finally:
-                tx.close()
-        self.assertEqual(len(self.read(first.key).tabular_sections[0].rows), 2)
-        self.assertEqual(len(self.read(last.key).tabular_sections[0].rows), 1)
-        self.assertIsNone(self.read(excess.key))
-
-    def test_transaction_byte_budget_is_shared_between_owners(self):
-        from unittest.mock import patch
-        first = self.draft((TabularSectionRows(self.notes.identity,
-            (TabularRow(uuid4(), ('first' * 100,)),)),), code='10')
-        excess = self.draft((TabularSectionRows(self.notes.identity,
-            (TabularRow(uuid4(), ('other' * 100,)),)),), code='20')
-        legacy = self.draft(code='30')
-        view = self.backend.begin_read()
-        try:
-            schema = view.catalog_schema(first.key.catalog_id)
-            first_size = len(_json(view._draft_sections(first, schema)))
-            second_size = len(_json(view._draft_sections(excess, schema)))
-        finally:
-            view.close()
-        with patch('yadinassi.db.sqlite.sqlite_catalog._MAX_CONFIG_BYTES', first_size + second_size - 1):
-            tx = self.backend.begin_write(uuid4())
-            try:
-                tx.create(first)
-                with self.assertRaisesRegex(BackendError, 'unsupported'):
-                    tx.create(excess)
-                self.assertIsNone(tx.read_catalog(excess.key))
-                tx.create(legacy)
-                revisions = tx.commit()
-                self.assertEqual(tuple(r.record_id for r in revisions),
-                                 (first.key.record_id, legacy.key.record_id))
-            finally:
-                tx.close()
-        self.assertIsNone(self.read(excess.key))
-        self.assertIsNotNone(self.read(first.key))
-        self.assertIsNotNone(self.read(legacy.key))
+    def test_transaction_can_write_more_than_former_nested_row_and_byte_quotas(self):
+        rows = tuple(self.row() for _ in range(5001))
+        text_rows = tuple(TabularRow(uuid4(), ('x' * 65536,)) for _ in range(129))
+        drafts = tuple(self.draft((self.section(*rows), TabularSectionRows(self.notes.identity, text_rows)),
+                                  code=code) for code in ('10', '20'))
+        with closing(self.backend.begin_write(uuid4())) as tx:
+            for draft in drafts:
+                tx.create(draft)
+            revisions = tx.commit()
+        self.assertEqual(tuple(r.record_id for r in revisions),
+                         tuple(draft.key.record_id for draft in drafts))
+        for draft in drafts:
+            self.assertEqual({part.section_id: part.rows for part in self.read(draft.key).tabular_sections},
+                             {part.section_id: part.rows for part in draft.tabular_sections})
 
     def self_reference_schema(self):
         self.backend.close()

@@ -28,8 +28,9 @@ class InventoryReferenceBatchTests(unittest.TestCase):
 
     @staticmethod
     def lookups(trace):
-        return [sql for sql in trace if sql.startswith(('SELECT 1 FROM "', 'SELECT record_id FROM "'))
-                and 'record_id' in sql]
+        return [sql for sql in trace if sql.startswith(
+            ('SELECT 1 FROM "catalog_', 'SELECT record_id FROM "catalog_'))
+            and 'record_id' in sql]
 
     def test_movement_and_document_read_deduplicate_occurrences(self):
         key = self.document(256)

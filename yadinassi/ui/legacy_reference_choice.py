@@ -10,7 +10,6 @@ from .catalog_view import CatalogRepository
 from .protocol import CatalogRef, UIError, encode_line
 
 PAGE_SIZE = 32
-MAX_ACTIONS = 1024
 
 
 def _immutable(value):
@@ -28,7 +27,7 @@ class LegacyReferenceChooser:
         self._ticket = None
         self._snapshot = None
         self._choices, self._cursors = {}, {}
-        self._query, self._page, self._actions = '', 0, 0
+        self._query, self._page = '', 0
 
     def _check(self, ticket):
         if type(ticket) is not str or self._ticket is None or ticket != self._ticket:
@@ -41,9 +40,6 @@ class LegacyReferenceChooser:
         if current != self._pin:
             self.cancel()
             raise UIError('catalog_unavailable')
-        if self._actions >= MAX_ACTIONS:
-            self.cancel()
-            raise UIError('message_limit')
 
     def _load(self):
         repository = CatalogRepository(self._backend, own_backend=False)
@@ -83,7 +79,6 @@ class LegacyReferenceChooser:
         self._snapshot, self._pin, self._ticket = snapshot, pin, ticket
         self._choices, self._cursors = choices, cursors
         self._query, self._page = query, page
-        self._actions += 1
         return result
 
     def begin(self):
@@ -134,4 +129,4 @@ class LegacyReferenceChooser:
     def cancel(self):
         self._pin = self._ticket = self._snapshot = None
         self._choices, self._cursors = {}, {}
-        self._query, self._page, self._actions = '', 0, 0
+        self._query, self._page = '', 0

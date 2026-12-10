@@ -19,7 +19,6 @@ from .form_tables import (FormTableSchema, BSLFormDataCollection, MAX_TABLES,
                           validate_table_data, table_text_size)
 
 MAX_SOURCE = 65536
-MAX_EVENTS = 10000
 MAX_HANDLERS = 128
 
 
@@ -162,7 +161,7 @@ class FormSession:
         self._completion_active = False
         self._owned_form_enrollment = None
         self._owned_close = None
-        self._busy = False; self._events = 0
+        self._busy = False
         self._gate = Lock(); self._allocated = 0
         from .form_references import FormReferenceScope
         if reference_scope is not None and type(reference_scope) is not FormReferenceScope:
@@ -354,8 +353,7 @@ class FormSession:
         try:
             if self._busy or self.closed: raise ValueError('Форма: закрыта или обработчик уже исполняется')
             if type(revision) is not int or revision != self.revision: raise ValueError('Форма: устаревшая версия')
-            if self._events >= MAX_EVENTS: raise FormLimitError('Форма: превышен предел событий')
-            self._events += 1; self._messages = []; self._busy = True
+            self._messages = []; self._busy = True
         except BaseException:
             self._gate.release(); raise
 

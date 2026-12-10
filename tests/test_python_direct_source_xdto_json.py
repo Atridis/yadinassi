@@ -214,16 +214,11 @@ class SourceXDTOJSONTests(unittest.TestCase):
         fields=vm.variables['r'].__dict__;fields.pop('_source');fields[Key()]='{}';effects.clear()
         with self.assertRaises(basic.DENIED):vm.execute('R.SetString("{}");')
         self.assertEqual(effects,[])
-    def test_output_and_close_quota_preserve_writer(self):
-        app=self.ready();vm=app.interpreter;vm.execute('P.Label="long JSON output";');before=dict(vm.variables['w'].__dict__)
+    def test_string_output_is_not_subject_to_external_snapshot_limit(self):
+        app=self.ready();vm=app.interpreter;vm.execute('P.Label="long JSON output";')
         with patch.object(codec,'MAX_TEXT',8):
-            with self.assertRaises(basic.DENIED):vm.execute('XDTOFactory.WriteJSON(W,P);')
-        self.assertEqual(vm.variables['w'].__dict__,before)
-        vm.execute('XDTOFactory.WriteJSON(W,P);');before=dict(vm.variables['w'].__dict__)
-        with patch.object(codec,'MAX_TEXT',8):
-            with self.assertRaises(basic.DENIED):vm.execute('W.Close();')
-        self.assertEqual(vm.variables['w'].__dict__,before)
-        vm.execute('S=W.Close();');self.assertIn('long JSON output',vm.variables['s'])
+            vm.execute('XDTOFactory.WriteJSON(W,P);S=W.Close();')
+        self.assertIn('long JSON output',vm.variables['s'])
     def test_internal_map_and_array_class_hooks_no_callbacks(self):
         from yadinassi.collections.maps import BSLMap
         from yadinassi.types.values import BSLArray

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
 import re
+from sys import maxsize
 from typing import Callable
 
 from yadinassi.temporal.dates import BSLDate
@@ -567,8 +568,7 @@ class _ArrayBase(BSLObject, DirectMethodNames):
 _MAX_INSERT_GROWTH = 1_000_000  # Yadinassi allocation budget, not a native limit.
 
 
-# Constructor budgets count slots plus nested array objects (not the root).
-# These are Yadinassi limits, not inferred limits of the native platform.
+# Explicit protected codegen boundary policy, not BSLArray model limits.
 _MAX_ARRAY_CONSTRUCTION = 1_000_000
 _MAX_ARRAY_DIMENSIONS = 64
 
@@ -593,8 +593,6 @@ class BSLArray(_ArrayBase):
             ])
             return
         sizes = (size, *dimensions)
-        if len(sizes) > _MAX_ARRAY_DIMENSIONS:
-            raise ValueError("Массив: превышен предел измерений Yadinassi (64)")
         # Validate every dimension before allocating any nested arrays.
         # Keep Decimals until each reachable allocation is proven affordable.
         for value in sizes:
@@ -610,27 +608,30 @@ class BSLArray(_ArrayBase):
         for depth, value in enumerate(sizes):
             if depth:
                 cost += parents  # Each parent slot becomes a distinct array.
-            remaining = _MAX_ARRAY_CONSTRUCTION - cost
+            remaining = maxsize - cost
             if parents and (remaining < 0 or value > remaining // parents):
-                raise ValueError("Массив: превышен предел ресурсов Yadinassi "
-                                 "(1000000 элементов и вложенных массивов)")
+                raise ValueError("Размер массива вне диапазона Python")
             width = int(value) if parents else 0
             widths.append(width)
             parents *= width
             cost += parents
 
-        def create(depth):
-            if depth == len(widths) - 1:
-                return [None] * widths[depth]
-            items = []
-            for _ in range(widths[depth]):
-                child = object.__new__(BSLArray)
-                object.__setattr__(child, "items", create(depth + 1))
-                items.append(child)
-            return items
-
-        # Publish only the complete shape; failed validation leaves self intact.
-        object.__setattr__(self, "items", create(0))
+        root = [None] * widths[0]
+        pending = [(iter(range(len(root))), root, 1)] if len(widths) > 1 else []
+        while pending:
+            indexes, parent, depth = pending[-1]
+            index = next(indexes, None)
+            if index is None:
+                pending.pop()
+                continue
+            child = object.__new__(BSLArray)
+            items = [None] * widths[depth]
+            object.__setattr__(child, "items", items)
+            parent[index] = child
+            if depth + 1 < len(widths):
+                pending.append((iter(range(len(items))), items, depth + 1))
+        # Publish only the complete shape; failed allocation leaves self intact.
+        object.__setattr__(self, "items", root)
 
     def get(self, index: object) -> object:
         items = self.items
@@ -672,8 +673,8 @@ class BSLArray(_ArrayBase):
         # Compare Decimals before int(): a huge exponent must not expand into
         # an enormous Python integer or allocation. Existing in-range inserts
         # need only one new element and retain their shifting behavior.
-        if position >= len(self.items) + _MAX_INSERT_GROWTH:
-            raise ValueError("Вставить: превышен предел роста массива Yadinassi (1000000 элементов)")
+        if position >= maxsize:
+            raise ValueError("Индекс вставки вне диапазона Python")
         offset = int(position)
         if offset < len(self.items):
             self.items.insert(offset, value)

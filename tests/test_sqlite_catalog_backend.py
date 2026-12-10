@@ -139,12 +139,11 @@ class BackendTests(unittest.TestCase):
         connection.execute('UPDATE catalog_schema SET definition=? WHERE identity=?',('{bad',str(self.product.identity)));connection.commit();connection.close()
         with self.assertRaises(BackendError) as error:self.backend.begin_read()
         self.assertEqual(error.exception.code,'schema_changed')
-    def test_exact_transaction_change_limit_can_commit(self):
-        from unittest.mock import patch
-        with patch('yadinassi.db.sqlite.sqlite_catalog._MAX_ROWS',2):
-            tx=self.backend.begin_write(uuid4());tx.create(self.draft(code='10'));tx.create(self.draft(code='20'))
-            with self.assertRaisesRegex(BackendError,'unsupported'):tx.create(self.draft(code='30'))
-            self.assertEqual(len(tx.commit()),2)
+    def test_multiple_changes_commit_together(self):
+        tx=self.backend.begin_write(uuid4())
+        for code in ('10','20','30'):
+            tx.create(self.draft(code=code))
+        self.assertEqual(len(tx.commit()),3)
     def test_configuration_file_bounds_refuse_before_creation(self):
         from dataclasses import replace
         for file in (ConfigurationFile('a.xml',b'x'*(1024*1024+1),'xml'),ConfigurationFile('a'*257,b'x','xml')):

@@ -7,7 +7,6 @@ from yadinassi.types.type_descriptions import BSLTypeDescription, _number_value
 from yadinassi.types.type_qualifiers import BSLAllowedLength
 from yadinassi.types.values import (BSLFixedCollection, BSLObject, BSLType, HostFunction, NULL)
 
-_MAX_FIXED_STRING_ALLOCATION = 1_000_000
 _DESCRIPTION_STATE = vars(BSLObject)["__dict__"]
 
 
@@ -77,8 +76,6 @@ def _default(description):
     if description.types == (BSLType.STRING,):
         q = description.string_qualifiers
         if q.allowed_length is BSLAllowedLength.FIXED:
-            if q.length > _MAX_FIXED_STRING_ALLOCATION:
-                raise ValueError("ТаблицаЗначений: превышен предел ресурсов Yadinassi")
             return " " * int(q.length)
     return description.adjust_value()
 

@@ -291,11 +291,9 @@ class JSONFamilyTests(unittest.TestCase):
             writer.write_value(D('1.25E+9'), True)
             with self.assertRaises(ValueError):
                 writer.write_value(D('Infinity'))
-            with patch('yadinassi.formats.json.json_processing.MAX_TEXT', 100):
-                with self.assertRaises(ValueError):
-                    writer.write_value(D('1E+150'), True)
+            writer.write_value(D('1E+150'), True)
             writer.write_end_array()
-        self.assertEqual(writer.close(), '[null,false,true,"ёж\\u2028\\u2029\\"\\\\",4,1.250,1.25E9]')
+        self.assertEqual(writer.close(), '[null,false,true,"ёж\\u2028\\u2029\\"\\\\",4,1.250,1.25E9,1E150]')
 
     def test_bad_writer_sequences_and_reuse(self):
         w = BSLJSONWriter()
@@ -309,18 +307,26 @@ class JSONFamilyTests(unittest.TestCase):
         self.assertEqual(self.write(self.read(w.close())), '{"a":1}')
         w.set_string(); w.write_value(True); self.assertEqual(w.close(), 'true')
 
-    def test_cycles_resource_bounds_and_no_host_hooks(self):
+    def test_cycles_and_no_host_hooks(self):
         a = BSLArray(); a.add(a)
         with self.assertRaises(ValueError): self.write(a)
         class Hostile:
             def __str__(self): raise AssertionError('host hook')
         with self.assertRaises(TypeError): self.write(Hostile())
-        with patch('yadinassi.formats.json.json_processing.MAX_TEXT', 100):
-            a = BSLArray(); a.add('x' * 80); a.add('x' * 80)
-            with self.assertRaises(ValueError): self.write(a)
-            with self.assertRaises(ValueError): BSLJSONReader().set_string(' ' * 101)
-        with self.assertRaises(ValueError): self.write(D('1E1000000'))
-        with self.assertRaises(ValueError): self.read('[' * 130 + '0' + ']' * 130)
+        with self.assertRaises(ValueError): self.write(D('Infinity'))
+
+    def test_ordinary_json_above_former_text_token_and_depth_quotas(self):
+        text = 'Я' * 1_000_001
+        self.assertEqual(self.read(self.write(text)), text)
+        writer = BSLJSONWriter()
+        writer.set_string()
+        writer.write_value(text)
+        self.assertEqual(self.read(writer.close()), text)
+        data = self.read('[' + ','.join(['0'] * 100_001) + ']')
+        self.assertEqual(len(data.items), 100_001)
+        self.assertEqual(self.write(data), '[' + ','.join(['0'] * 100_001) + ']')
+        text = '[' * 130 + '0' + ']' * 130
+        self.assertEqual(self.write(self.read(text)), text)
 
     def test_procedure_semantics_and_private_surface(self):
         self.vm.execute('w=New JSONWriter;w.SetString();')

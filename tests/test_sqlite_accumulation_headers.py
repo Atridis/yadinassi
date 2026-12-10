@@ -23,7 +23,7 @@ class AccumulationHeaderTests(unittest.TestCase):
 
     def test_header_admission_returns_none_and_never_operates_on_rows(self):
         with closing(self.backend.begin_read()) as view, ExitStack() as stack:
-            for method in ('read', 'scan', 'describe', 'replace', '_references', '_encoded'):
+            for method in ('read', 'scan', 'replacement_identity', 'replace', '_references', '_encoded'):
                 stack.enter_context(patch.object(movements.AccumulationMovementPort, method,
                     side_effect=AssertionError('row/reference operation '+method)))
             stack.enter_context(patch.object(storage, 'load_layout', side_effect=AssertionError('redundant layout')))

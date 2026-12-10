@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.db.catalog.catalog_qualifiers import validate_string
 from .sqlite_catalog import (_APPLICATION_ID, _MAX_CONFIG_BYTES,
-                             _MAX_FILES, _MAX_ROW_BYTES, _MAX_ROWS, _decode,
+                             _MAX_FILES, _MAX_ROW_BYTES, _decode,
                              _private_parent, _schema)
 from .sqlite_catalog_layout import (REGISTRY_DDL, MIGRATION_MARKER_DDL, build_layout, save_layout, load_layout,
                                     quote_identifier, catalog_ddl, index_ddls)
@@ -94,8 +94,7 @@ def _copy_records(db, database_id, schemas, layout):
         for ddl in index_ddls(schema, layout): db.execute(ddl)
     # All target tables now exist; deferred FKs permit forward/cyclic references.
     for identity, schema in schemas.items():
-        count, size = db.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(record_id AS BLOB))+length(CAST(code AS BLOB))+length(CAST(description AS BLOB))+length(CAST(values_json AS BLOB))+32),0) FROM catalog_record WHERE catalog_id=?", (identity,)).fetchone()
-        if count > _MAX_ROWS: raise BackendError('unsupported')
+        count, = db.execute('SELECT COUNT(*) FROM catalog_record WHERE catalog_id=?', (identity,)).fetchone()
         bad = db.execute("SELECT 1 FROM catalog_record WHERE catalog_id=? AND (typeof(record_id)!='text' OR length(CAST(record_id AS BLOB))>36 OR typeof(revision)!='integer' OR typeof(code)!='text' OR length(CAST(code AS BLOB))>? OR typeof(description)!='text' OR length(CAST(description AS BLOB))>? OR typeof(deletion_mark)!='integer' OR typeof(values_json)!='text' OR length(CAST(values_json AS BLOB))>?) LIMIT 1", (identity,schema.code_length*4,schema.description_length*4,_MAX_ROW_BYTES*4)).fetchone()
         if bad: raise BackendError('integrity')
         table = quote_identifier(layout.table_name(schema.identity))

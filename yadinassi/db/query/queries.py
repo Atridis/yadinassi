@@ -32,7 +32,6 @@ from yadinassi.types.type_qualifiers import (BSLStringQualifiers, BSLNumberQuali
 QUERY_CONSTRUCTOR_NAMES = ('query', 'запрос')
 QUERY_CONSTRUCTOR_SERVICES = tuple('new:' + name for name in QUERY_CONSTRUCTOR_NAMES)
 
-_MAX_PARAMETERS = 128
 _STANDARD = {'ref':'ref', 'ссылка':'ref', 'code':'code', 'код':'code',
              'description':'description', 'наименование':'description',
              'parent':'parent','родитель':'parent','isfolder':'is_folder','этогруппа':'is_folder',
@@ -255,8 +254,6 @@ class BSLQuery(BSLObject):
         if not syntax.identifier(name):
             raise ValueError('Invalid query parameter name')
         key = name.casefold()
-        if key not in self._parameters and len(self._parameters) >= _MAX_PARAMETERS:
-            raise ValueError('Query parameter count limit exceeded')
         from yadinassi.types.values import NULL
         if value is NULL:
             from yadinassi.configuration.demos.inventory_enum_runtime import query_binding

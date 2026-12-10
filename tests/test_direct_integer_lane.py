@@ -150,15 +150,17 @@ class IntegerLaneTests(unittest.TestCase):
         self.assertEqual(vm.execute('R=StrLen(X); R;'),D(5))
         self.assertEqual(vm.execute('String(X)'), '1\u00a0234')
 
-    def test_machine_integer_presentation_matches_decimal_and_keeps_large_limit(self):
+    def test_integer_presentation_matches_decimal_including_large_values(self):
         from yadinassi.types.values import to_string
 
         for value in (0, 7, -7, 999, -1000, 1000, 1000000001,
                       2**64-1, -(2**64-1), 2**64, -2**64, 10**100):
             with self.subTest(value=value):
                 self.assertEqual(to_string(value), to_string(D(value)))
-        with self.assertRaisesRegex(ValueError, '4096 десятичных разрядов'):
-            to_string(10**4096)
+        value = 10**4096
+        rendered = to_string(value)
+        self.assertEqual(rendered, to_string(D(value)))
+        self.assertEqual(rendered.replace('\u00a0', ''), '1' + '0' * 4096)
 
     def test_native_remainder_keeps_fractional_operands_and_large_quotient_error(self):
         from decimal import InvalidOperation

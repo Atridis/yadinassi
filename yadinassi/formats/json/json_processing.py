@@ -23,14 +23,17 @@ from .json_dates import (BSLJSONSerializerSettings, BSLJSONDateFormat,
                          read_json_date, write_json_date)
 
 MAX_TEXT = 1_000_000
-MAX_DEPTH = 128
 
 
 def _text(value):
     if type(value) is not str:
         raise TypeError("JSON: ожидается Строка")
+    return value
+
+
+def _external_text(value):
     if len(value) > MAX_TEXT:
-        raise ValueError("JSON: превышен предел ресурсов Yadinassi")
+        raise ValueError("JSON: превышен размер внешнего снимка")
     return value
 
 
@@ -144,19 +147,17 @@ def _load(text):
         raise ValueError("JSON: некорректный документ") from error
 
 
-def _tokens(value, depth=0):
-    if depth > MAX_DEPTH:
-        raise ValueError("JSON: превышена глубина Yadinassi")
+def _tokens(value):
     if type(value) is _Pairs:
         yield T.START_OBJECT, None
         for name, item in value:
             yield T.PROPERTY_NAME, name
-            yield from _tokens(item, depth + 1)
+            yield from _tokens(item)
         yield T.END_OBJECT, None
     elif type(value) is list:
         yield T.START_ARRAY, None
         for item in value:
-            yield from _tokens(item, depth + 1)
+            yield from _tokens(item)
         yield T.END_ARRAY, None
     else:
         kind = {str: T.STRING, Decimal: T.NUMBER, bool: T.BOOLEAN, type(None): T.NULL}[type(value)]
@@ -207,7 +208,7 @@ class BSLJSONReader(BSLObject, DirectMethodNames):
         with _open_regular(filename, encoding) as stream:
             if detect_utf16 and stream.buffer.peek(2).startswith(b"\xfe\xff"):
                 stream.reconfigure(encoding="utf-16-be")
-            text = stream.read(MAX_TEXT + 1)
+            text = _external_text(stream.read(MAX_TEXT + 1))
         if code in ("utf16", "utf16le", "utf16be") and text.startswith("\ufeff"):
             text = text[1:]
         self.set_string(text)
@@ -218,7 +219,7 @@ class BSLJSONReader(BSLObject, DirectMethodNames):
         encoding = "UTF-8" if encoding is None or encoding == "" else encoding
         # Stream attachment starts a new document. Read-ahead is deliberately a
         # bounded snapshot, not a promise about the native parser's byte cursor.
-        text = read_snapshot(stream, lambda data: _text(file_io._decode(data, encoding, 'utf-8')))
+        text = read_snapshot(stream, lambda data: _external_text(file_io._decode(data, encoding, 'utf-8')))
         self.close()
         self.set_string(text)
 
@@ -232,12 +233,10 @@ class BSLJSONReader(BSLObject, DirectMethodNames):
         if self._source is None:
             raise ValueError("JSON: источник не открыт")
         if self._tokens is None:
-            tokens = []
-            for token in _tokens(_load(self._source)):
-                if len(tokens) >= 100_000:
-                    raise ValueError("JSON: превышен предел токенов Yadinassi")
-                tokens.append(token)
-            self._tokens = tokens
+            try:
+                self._tokens = list(_tokens(_load(self._source)))
+            except RecursionError as error:
+                raise ValueError("JSON: слишком глубокая вложенность") from error
         self._position += 1
         if self._position >= len(self._tokens):
             self._current = (T.NONE, None)
@@ -316,14 +315,11 @@ def _names(value, *, allow_string=False):
     if allow_string and type(value) is str:
         return frozenset((_text(value),))
     if type(value) in (list, PlainArray):
-        length, items = list.__len__(value), list.__iter__(value)
+        items = list.__iter__(value)
     elif type(value) in (BSLArray, BSLFixedArray):
         items = value.items
-        length = len(items)
     else:
         raise TypeError("JSON: ожидается массив имен свойств")
-    if length > 100_000:
-        raise ValueError("JSON: превышен предел имен свойств Yadinassi")
     return frozenset(_text(name) for name in items)
 
 
@@ -333,9 +329,7 @@ def _nesting(value):
     if (type(value) is not int and (type(value) is not Decimal or not value.is_finite()
                                     or value != value.to_integral_value())) or not 1 <= value <= 500:
         raise ValueError("JSON: максимальная вложенность должна быть целым числом от 1 до 500")
-    # The documented default is 500. The existing bounded parser has its own
-    # smaller resource ceiling, which this option cannot relax.
-    return min(int(value), MAX_DEPTH)
+    return int(value)
 
 
 def read_json_events(reader, read_to_map=False, date_properties=None, date_format=None,
@@ -352,13 +346,8 @@ def read_json_events(reader, read_to_map=False, date_properties=None, date_forma
     # Preserve the measured cursor rule: always advance before consuming.
     if not reader.read() or reader._current[0] in (T.END_ARRAY, T.END_OBJECT):
         return None
-    remaining = 100_000
 
     def consume(depth, name=None):
-        nonlocal remaining
-        remaining -= 1
-        if depth > MAX_DEPTH or remaining < 0:
-            raise ValueError("JSON: превышен предел глубины или числа значений Yadinassi")
         kind, value = reader._current
         if kind in (T.START_OBJECT, T.START_ARRAY) and depth + 1 > maximum:
             raise ValueError("JSON: превышена максимальная вложенность контейнеров")
@@ -444,20 +433,9 @@ def encode_json_events(value, settings=None, *, has_converter=False):
         raise ValueError("JSON: запись массивов как объектов пока не поддерживается")
     # Capture scalar options once, independently of handler mutations.
     date_format, date_variant = settings.date_serialization_format, settings.date_writing_variant
-    seen, remaining, size = set(), 100_000, 0
+    seen = set()
 
-    def account(text):
-        nonlocal size
-        size += len(text)
-        if size > MAX_TEXT:
-            raise ValueError("JSON: превышен предел ресурсов Yadinassi")
-        return text
-
-    def encode(item, depth, name=None, *, may_convert=True, can_cancel=False):
-        nonlocal remaining
-        remaining -= 1
-        if depth > MAX_DEPTH or remaining < 0:
-            raise ValueError("JSON: превышен предел глубины или числа значений Yadinassi")
+    def encode(item, name=None, *, may_convert=True, can_cancel=False):
         kind = type(item)
         if id(kind) not in _JSON_TYPES:
             if not has_converter or not may_convert:
@@ -471,10 +449,10 @@ def encode_json_events(value, settings=None, *, has_converter=False):
                 return _SKIP_JSON_PROPERTY
             # One replacement only; never recursively call a handler on its own
             # unsupported result. Nested unsupported children still get handlers.
-            return (yield from encode(item, depth, name, may_convert=False, can_cancel=can_cancel))
+            return (yield from encode(item, name, may_convert=False, can_cancel=can_cancel))
         if kind in _JSON_PRIMITIVES:
-            return account(_encode_primitive(item, kind))
-        if kind is BSLDate: return account(_quote(write_json_date(item, date_format, date_variant)))
+            return _encode_primitive(item, kind)
+        if kind is BSLDate: return _quote(write_json_date(item, date_format, date_variant))
         if id(item) in seen:
             raise ValueError("JSON: циклическая коллекция")
         seen.add(id(item))
@@ -496,8 +474,6 @@ def encode_json_events(value, settings=None, *, has_converter=False):
             else:
                 storage = (item if direct_structure or direct_map or kind is PlainArray or kind is list
                            else item.items if array else item._items)
-            if len(storage) > remaining:
-                raise ValueError("JSON: превышен предел числа значений Yadinassi")
             children = (list(dict.values(item)) if direct_structure else
                         list(dict.items(storage)) if direct_map else list(item))
             for child in children:
@@ -508,17 +484,16 @@ def encode_json_events(value, settings=None, *, has_converter=False):
                     key = _text(key)
                 else:
                     key, source = _text(child.key), child.value
-                encoded = yield from encode(source, depth + 1, key, can_cancel=not array)
+                encoded = yield from encode(source, key, can_cancel=not array)
                 if encoded is _SKIP_JSON_PROPERTY:
                     continue
                 if not array:
-                    encoded = account(_quote(key) + ":") + encoded
+                    encoded = _quote(key) + ":" + encoded
                 entries.append(encoded)
-            account(("[" if array else "{") + ("," * max(0, len(entries) - 1)) + ("]" if array else "}"))
             return ("[" if array else "{") + ",".join(entries) + ("]" if array else "}")
         finally:
             seen.remove(id(item))
-    return (yield from encode(value, 0))
+    return (yield from encode(value))
 
 
 def _encode(value, settings=None):
@@ -583,10 +558,8 @@ def _layout(text, settings):
     newline = "\r\n" if settings.new_lines is BSLJSONLineBreak.WINDOWS else (
         os.linesep if settings.new_lines is BSLJSONLineBreak.AUTO else "\n")
     def indent(depth):
-        if len(settings.padding_symbols) * depth > MAX_TEXT:
-            raise ValueError("JSON: превышен предел ресурсов Yadinassi")
         return settings.padding_symbols * depth
-    result, size, depth, quoted, escaped = [], 0, 0, False, False
+    result, depth, quoted, escaped = [], 0, False, False
     for index, char in enumerate(text):
         part = char
         if quoted:
@@ -604,9 +577,6 @@ def _layout(text, settings):
                 part = newline + indent(depth) + char
         elif char == ",": part += newline + indent(depth)
         elif char == ":": part += " "
-        size += len(part)
-        if size > MAX_TEXT:
-            raise ValueError("JSON: превышен предел ресурсов Yadinassi")
         result.append(part)
     return "".join(result)
 
@@ -623,7 +593,6 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
         self._parts = []
         self._stack = []
         self._root = False
-        self._size = 0
         if _source_context is not None:
             from yadinassi.execution.direct.source.python_direct_source_xdto_json import enroll_source_codec
             enroll_source_codec(_source_context, self)
@@ -693,10 +662,7 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
                 pass
 
     def _append(self, value):
-        if self._size + len(value) > MAX_TEXT:
-            raise ValueError("JSON: превышен предел ресурсов Yadinassi")
         self._parts.append(value)
-        self._size += len(value)
 
     def _prefix(self):
         if not self._active:
@@ -724,8 +690,6 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
         frame[2] = True
 
     def _start(self, kind):
-        if len(self._stack) >= MAX_DEPTH:
-            raise ValueError("JSON: превышена глубина Yadinassi")
         self._prefix()
         self._append("{" if kind == "object" else "[")
         self._stack.append([kind, 0, False])
@@ -749,14 +713,10 @@ class BSLJSONWriter(BSLObject, DirectMethodNames):
             raise TypeError("ЗаписатьЗначение: ожидается Булево")
         encoded = _encode_primitive(value, kind)
         if use_format_with_exponent and kind in (int, Decimal):
-            if len(encoded) > MAX_TEXT:
-                raise ValueError("JSON: превышен предел ресурсов Yadinassi")
             encoded = format(Decimal(value), "E").replace("E+", "E")
         self._write_encoded(encoded)
 
     def _write_encoded(self, value):
-        if self._size + len(value) + 1 > MAX_TEXT:
-            raise ValueError("JSON: превышен предел ресурсов Yadinassi")
         self._prefix()
         self._append(value)
 
@@ -892,7 +852,7 @@ _DIRECT_SOURCE_JSON_CLASSES=tuple((cls,cls.__mro__,tuple(vars(cls).items()))
          BSLJSONSerializerSettings,BSLJSONDateFormat,_source_json_dates.BSLJSONDateWritingVariant,
          _Pairs,BSLMap,BSLArray,_source_json_structures.BSLKeyAndValue)
         for base in receiver.__mro__))
-_DIRECT_SOURCE_JSON_LIMITS=(MAX_TEXT,MAX_DEPTH)
+_DIRECT_SOURCE_JSON_EXTERNAL_TEXT=MAX_TEXT
 _DIRECT_SOURCE_JSON_CONSTANTS=(T,_JSON_SCALARS,_JSON_COLLECTIONS,_JSON_TYPES,
                                _SKIP_JSON_PROPERTY,json,os,os.linesep,_DIRECT_FIXED_MAP_STORAGE)
 _DIRECT_SOURCE_JSON_STDLIB=tuple((module,name,value) for module,names in

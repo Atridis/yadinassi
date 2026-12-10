@@ -73,17 +73,11 @@ class _ArrayGapInsertTests(ArrayBackendContract):
                 self.vm.execute(f'Try a.Insert({expression}); Except a.Insert(2, "recovered"); EndTry;')
                 self.assertEqual(self.array_items(self.vm.execute('a')), ['old', None, 'recovered'])
 
-    def test_growth_boundary_before_mutation(self):
-        with patch('yadinassi.types.values._MAX_INSERT_GROWTH', 4):
-            a = BSLArray(); a.add('old')
-            a.insert(Decimal(4), 'tail')
-            self.assertEqual(a.items, ['old', None, None, None, 'tail'])
-            before = a.items[:]
-            with self.assertRaisesRegex(ValueError, 'предел роста'):
-                a.insert(Decimal(9), 'bad')
-            self.assertEqual(a.items, before)
-            a.insert(Decimal(0), 'head')
-            self.assertEqual(a.items, ['head'] + before)
+    def test_model_can_insert_above_former_growth_quota(self):
+        a = BSLArray(); a.add('old')
+        a.insert(Decimal(1000002), 'tail')
+        self.assertEqual((a.items[0], a.items[-2], a.items[-1], len(a.items)),
+                         ('old', None, 'tail', 1000003))
 
     def test_host_huge_and_nonfinite_decimal_rejected(self):
         a = BSLArray(); a.add('old')

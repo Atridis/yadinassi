@@ -116,28 +116,16 @@ class MultidimensionalArrayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 BSLArray(Decimal(0), Decimal(value))
 
-    def test_cumulative_budget_counts_nested_arrays(self):
-        # Small patched limit tests exact accounting without large allocations.
-        with patch('yadinassi.types.values._MAX_ARRAY_CONSTRUCTION', 10):
-            self.assertEqual(len(BSLArray(Decimal(10)).items), 10)
-            self.assertEqual(len(BSLArray(Decimal(2), Decimal(3)).items), 2)  # 2+2+6
-            self.assertEqual(len(BSLArray(Decimal(3), Decimal(1)).items), 3)  # 3+3+3
-            for sizes in ((11,), (2, 4), (4, 1), (2, 3, 1)):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов'):
-                    BSLArray(*(Decimal(size) for size in sizes))
-        self.assertEqual(len(BSLArray(Decimal(1000000)).items), 1000000)
-        for sizes in ((Decimal(1000001),), (Decimal('1e1000000'),),
-                      (Decimal(1000), Decimal(1000))):
-            with self.assertRaisesRegex(ValueError, 'предел ресурсов'):
-                BSLArray(*sizes)
+    def test_ordinary_array_model_uses_python_sizes(self):
+        self.assertEqual(len(BSLArray(Decimal(1000001)).items), 1000001)
+        with self.assertRaisesRegex(ValueError, 'диапазона Python'):
+            BSLArray(Decimal('1e1000000'))
 
-    def test_dimension_limit_and_decimal_context(self):
-        value = BSLArray(*([Decimal(1)] * 64))
-        for _ in range(63):
+    def test_dimensions_and_decimal_context(self):
+        value = BSLArray(*([Decimal(1)] * 1001))
+        for _ in range(1000):
             value = value.items[0]
         self.assertEqual(value.items, [None])
-        with self.assertRaisesRegex(ValueError, 'измерений'):
-            BSLArray(*([Decimal(0)] * 65))
         with localcontext() as context:
             context.prec = 1
             context.traps[Inexact] = True

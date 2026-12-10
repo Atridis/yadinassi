@@ -45,9 +45,9 @@ def _hooks():
         current=vars(cls)
         if cls.__mro__ is not mro or len(current)!=len(entries) or any(current.get(k) is not v for k,v in entries):
             raise BoundaryViolation('source JSON class hooks changed')
-    for name,maximum in zip(('MAX_TEXT','MAX_DEPTH'),reader_module._DIRECT_SOURCE_JSON_LIMITS):
-        value=vars(reader_module).get(name)
-        if type(value) is not int or not 0<value<=maximum:raise BoundaryViolation('source JSON quota changed')
+    value=reader_module.MAX_TEXT
+    if type(value) is not int or not 0<value<=reader_module._DIRECT_SOURCE_JSON_EXTERNAL_TEXT:
+        raise BoundaryViolation('source JSON external snapshot bound changed')
     token,scalars,collections,encode_types,skip,json,os,linesep,fixed_storage=reader_module._DIRECT_SOURCE_JSON_CONSTANTS
     if (reader_module.T is not token or reader_module._JSON_SCALARS is not scalars
             or reader_module._JSON_COLLECTIONS is not collections or reader_module._JSON_TYPES is not encode_types
@@ -95,7 +95,7 @@ def _state(value):
         if set(fields)!={'_source','_tokens','_position','_current'}:
             raise BoundaryViolation('source JSON reader instance hooks changed')
     if type(value) is _WRITER:
-        if set(fields)!={'_active','_file','_filename','_encoding','_stream_encoding','_stream_add_bom','_settings','_parts','_stack','_root','_size'}:
+        if set(fields)!={'_active','_file','_filename','_encoding','_stream_encoding','_stream_add_bom','_settings','_parts','_stack','_root'}:
             raise BoundaryViolation('source JSON writer instance hooks changed')
         if fields['_file'] is not None or fields['_filename'] is not None or fields['_stream_encoding'] is not None or fields['_stream_add_bom'] is not False:
             raise BoundaryViolation('source JSON file/stream capability forbidden')
@@ -255,7 +255,7 @@ def captured_factory(boundary,function,*,require_value=False,argument_count=None
     def call(*args):
         owner=check(len(args));handle=args[0];_check(boundary,handle)
         if operation is _WRITE:
-            if type(handle) is not _WRITER or handle._active is not True or handle._root or handle._stack or handle._parts or handle._size!=0:
+            if type(handle) is not _WRITER or handle._active is not True or handle._root or handle._stack or handle._parts:
                 raise ValueError('source JSON WriteJSON requires empty active string writer')
             value=args[1]
             if objects.owns(value):objects._check(boundary,value)

@@ -590,7 +590,7 @@ class DocumentView:
         self._view._require()
         key = ('document-full', schema.identity, schema)
         if self._view._cache_validation_allowed() and key in self._view._validated_sources:
-            return self._view._validated_sources[key]
+            return self._view._validated_sources[key][0]
         self._preflight(schema)
         count = selected = 0
         validation = self._connection.execute(
@@ -615,7 +615,8 @@ class DocumentView:
         finally:
             validation.close()
         if self._view._cache_validation_allowed():
-            self._view._validated_sources[key] = count
+            # ReadHandle only retains immutable tuples of counts across leases.
+            self._view._validated_sources[key] = (count,)
         return count
 
     def _document_where(self, schema, predicate):

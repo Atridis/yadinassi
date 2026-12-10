@@ -341,9 +341,8 @@ class DirectConfigurationCommandTests(unittest.TestCase):
                 try:
                     with self.assertRaises(BoundaryViolation):context.checkpoint()
                     with self.assertRaises(BoundaryViolation):FormBoundary(session,routine)
-                    self.assertEqual(session._steps,0)
                 finally:scope.leave()
-                context.checkpoint();self.assertEqual(session._steps,1)
+                context.checkpoint()
             finally:context.leave()
         finally:
             session._busy=False;session._gate.release()

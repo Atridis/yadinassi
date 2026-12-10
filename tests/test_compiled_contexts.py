@@ -63,8 +63,8 @@ class StrictContextTests(unittest.TestCase):
             'test_source_constant_handlers.SourceConstantHandlerTests.test_value_passed_to_helper_by_reference_updates_typed_storage',
         ],('_SourceInterpreter','_ValueInterpreter'))
 
-    def test_form_step_budget_is_preserved(self):
-        self.run_existing(['test_form_runtime.FormRuntimeTests.test_execution_budget'],('_FormInterpreter',))
+    def test_long_form_handler_keeps_strict_backend(self):
+        self.run_existing(['test_form_runtime.FormRuntimeTests.test_form_handler_can_run_more_than_one_hundred_thousand_steps'],('_FormInterpreter',))
 
     def test_event_allowlist_budget_and_recovery(self):
         self.run_existing([
@@ -87,15 +87,15 @@ class StrictContextTests(unittest.TestCase):
                         vm.execute('x=1;')
                     self.assertNotIn('x',vm.variables)
 
-    def test_object_post_result_budget_and_live_reference(self):
+    def test_object_preparation_and_live_reference(self):
         self.run_existing([
-            'test_catalog_object_preparation.CatalogObjectPreparationTests.test_bounded_text_expansion',
+            'test_catalog_object_preparation.CatalogObjectPreparationTests.test_original_bsl_accepts_and_trims_same_candidate_without_write',
             'test_catalog_object_preparation.CatalogObjectPreparationTests.test_direct_field_arguments_are_live_references',
         ],('_ObjectInterpreter',))
 
-    def test_posting_step_budget_and_measured_outcomes(self):
+    def test_long_posting_handler_and_measured_outcomes(self):
         self.run_existing([
-            'test_document_posting_runtime.PostingRuntimeTests.test_budget_failure_cannot_be_caught_and_leaves_no_rows',
+            'test_document_posting_runtime.PostingRuntimeTests.test_finite_long_handler_completes_and_can_commit',
             'test_document_posting_runtime.PostingRuntimeTests.test_fourteen_measured_outcomes',
         ],('_PostingInterpreter',))
 

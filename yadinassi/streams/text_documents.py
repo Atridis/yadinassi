@@ -15,21 +15,12 @@ from yadinassi.types.values import BSLObject, HostFunction
 from . import file_io
 
 
-# Explicit local resource limits, not inferred limits of the 1C platform.
-_MAX_TEXT_UNITS = 1_000_000
-_MAX_LINES = 100_000
 _BREAK = re.compile(r"\r\n|\r|\n")
-
-
-def _units(text):
-    return len(text) + sum(ord(character) > 0xffff for character in text)
 
 
 def _text(value):
     if type(value) is not str:
         raise TypeError("ТекстовыйДокумент: ожидается Строка без неявного преобразования")
-    if len(value) > _MAX_TEXT_UNITS or _units(value) > _MAX_TEXT_UNITS:
-        raise ValueError("ТекстовыйДокумент: превышен предел текста Yadinassi")
     # Native probes cover scalar Unicode, including an astral character and a
     # combining mark. Lone surrogate code units are outside this bounded slice.
     if any(0xd800 <= ord(character) <= 0xdfff for character in value):
@@ -77,13 +68,9 @@ def _spans(text):
     result = []
     start = 0
     for match in _BREAK.finditer(text):
-        if len(result) >= _MAX_LINES:
-            raise ValueError("ТекстовыйДокумент: превышен предел строк Yadinassi")
         result.append((start, match.start(), match.end()))
         start = match.end()
     if start < len(text):
-        if len(result) >= _MAX_LINES:
-            raise ValueError("ТекстовыйДокумент: превышен предел строк Yadinassi")
         result.append((start, len(text), len(text)))
     return result
 
@@ -96,7 +83,6 @@ class BSLTextDocument(BSLObject):
     def __init__(self):
         self._text = ""
         self._spans = []
-        self._units = 0
 
     def __str__(self):
         # Object display is independently observed; it is not the type display.
@@ -121,9 +107,7 @@ class BSLTextDocument(BSLObject):
     def set_text(self, value):
         text = _text(value)
         spans = _spans(text)
-        units = _units(text)
-        # Commit only after every input/resource validation has succeeded.
-        self._text, self._spans, self._units = text, spans, units
+        self._text, self._spans = text, spans
 
     def read(self, filename, encoding=None, separator=None):
         file_io._encoding(encoding)  # Validate all options before filesystem I/O.
@@ -131,7 +115,7 @@ class BSLTextDocument(BSLObject):
         text = file_io._decode(file_io._read_bytes(filename), encoding, default="utf-8")
         if separator:
             text = text.replace(separator, "\n")
-        # Decode, scalar Unicode, text/line budgets and span construction must
+        # Decode, scalar Unicode and span construction must
         # all succeed before replacing any part of the old document.
         self.set_text(text)
 
@@ -155,12 +139,9 @@ class BSLTextDocument(BSLObject):
                         (not replacement and self._text[end:end + 1] == "\n"))
         if start > 0 and self._text[start - 1] == "\r" and following_lf:
             raise ValueError("ТекстовыйДокумент: новый CRLF на границе изменения пока не поддерживается")
-        units = self._units - _units(self._text[start:end]) + _units(replacement)
-        if units > _MAX_TEXT_UNITS:
-            raise ValueError("ТекстовыйДокумент: превышен предел текста Yadinassi")
         text = self._text[:start] + replacement + self._text[end:]
         spans = _spans(text)
-        self._text, self._spans, self._units = text, spans, units
+        self._text, self._spans = text, spans
 
     def add_line(self, value):
         value = _line_text(value)
@@ -194,7 +175,7 @@ class BSLTextDocument(BSLObject):
             self._replace(start, end, "")
 
     def clear(self):
-        self._text, self._spans, self._units = "", [], 0
+        self._text, self._spans = "", []
 
     # File access remains inside the bounded file_io boundary.
     _bsl_proc_read = _bsl_proc_read_text_defaults = read
@@ -247,4 +228,4 @@ _DIRECT_TEXT_DOCUMENT_ABI=tuple((name,getattr(BSLTextDocument,name)) for name in
     '__new__','__init__','__getattribute__','__setattr__','get_method','__str__','get_text','line_count','_line_count','get_line',
     'set_text','read','write','_replace','add_line','insert_line','replace_line','delete_line','clear'))
 _DIRECT_TEXT_HELPERS=tuple((name,globals()[name]) for name in (
-    '_units','_text','_line_text','_index','_separator','_spans'))
+    '_text','_line_text','_index','_separator','_spans'))

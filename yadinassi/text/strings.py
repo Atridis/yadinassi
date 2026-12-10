@@ -398,10 +398,6 @@ def compare(first: object, second: object) -> Decimal:
 # metadata value or a universal native default. No environment/locale lookup.
 _NSTR_DEFAULT_LANGUAGE = "ru"
 _NSTR_SPACE = " \t"
-# Local resource limits, independent of the measurement observer's 64 units.
-_NSTR_MAX_TEMPLATE_UNITS = 1_000_000
-_NSTR_MAX_CODE_UNITS = 128
-
 def _nstr_scalar(value: object) -> str:
     kind = type(value)
     # Class equality/membership can invoke a hostile metaclass __eq__. Identity
@@ -414,11 +410,6 @@ def _nstr_scalar(value: object) -> str:
     return to_string(value)
 
 
-def _nstr_bound(text: str, maximum: int) -> None:
-    if len(text) > maximum or len(text) + sum(ord(c) > 0xffff for c in text) > maximum:
-        raise ValueError("НСтр: превышен предел текста или кода языка Yadinassi")
-
-
 def _nstr_letter(character: str) -> bool:
     # Explicit bounded alphabet: no host Unicode identifier/casefold expansion.
     return ("a" <= character <= "z" or "A" <= character <= "Z"
@@ -427,7 +418,7 @@ def _nstr_letter(character: str) -> bool:
 
 
 def nstr(value: object, language: object = _OMITTED) -> str:
-    """Bounded multilingual selection; see docs/nstr-runtime.md for policy.
+    """Multilingual selection; see docs/nstr-runtime.md for policy.
 
     Parse the whole input even after finding the first matching key. A malformed
     later entry invalidates the earlier selection. No template/output table,
@@ -435,8 +426,6 @@ def nstr(value: object, language: object = _OMITTED) -> str:
     """
     text = _nstr_scalar(value)
     code = "" if language is _OMITTED else _nstr_scalar(language)
-    _nstr_bound(text, _NSTR_MAX_TEMPLATE_UNITS)
-    _nstr_bound(code, _NSTR_MAX_CODE_UNITS)
     if not code:
         code = _NSTR_DEFAULT_LANGUAGE
     # Numeric presentations are not language codes in this bounded grammar.
@@ -454,8 +443,6 @@ def nstr(value: object, language: object = _OMITTED) -> str:
             position += 1
         if position == start:
             return ""
-        if position - start > _NSTR_MAX_CODE_UNITS:
-            raise ValueError("НСтр: превышен предел кода языка Yadinassi")
         capture = selected is None and text[start:position].lower() == selected_code
         while position < length and text[position] in _NSTR_SPACE:
             position += 1

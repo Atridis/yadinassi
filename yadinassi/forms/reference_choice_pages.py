@@ -5,7 +5,6 @@ from yadinassi.db.catalog.catalog_backend import (BackendError,CatalogKey,Catalo
     CatalogOrder,CatalogScanRequest,CatalogValuePage,CatalogValueRow)
 
 PAGE_SIZE=32
-MAX_NAVIGATIONS=1024
 
 
 def load_choices(manager, code=''):
@@ -48,7 +47,7 @@ def load_choices(manager, code=''):
 class ChoicePages:
     def __init__(self, rows, *, full):
         self.rows=rows;self.full=full;self.query='';self.page=1
-        self.filtered=rows;self.cursors={};self.issued=0
+        self.filtered=rows;self.cursors={}
 
     def search(self, query):
         if type(query) is not str or len(query)>128 or '\x00' in query:raise ValueError('bounded query required')
@@ -63,8 +62,7 @@ class ChoicePages:
         self.page=self.cursors[cursor]
 
     def project(self):
-        if self.issued>=MAX_NAVIGATIONS:raise ValueError('choice page budget')
-        self.issued+=1;self.cursors={}
+        self.cursors={}
         pages=max(1,(len(self.filtered)+PAGE_SIZE-1)//PAGE_SIZE)
         def cursor(page):
             if not 1<=page<=pages:return None
