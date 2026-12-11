@@ -324,8 +324,10 @@ class StrictNativeGateTests(unittest.TestCase):
         block = ('def check_saved_native_outputs('
                  + text.split('def check_saved_native_outputs(', 1)[1]
                  .split('def check_timezone_configuration(', 1)[0])
+        # Reviewed common frozen-process bound: all launches receive 120s;
+        # source/output binding and full comparison stay intact.
         self.assertEqual(hashlib.sha256(block.encode('utf-8')).hexdigest(),
-                         "b33e21b4ff36634d33e4ac85d56ab5ddf82f29e61a94a8d1ff3abc53a6c30529")
+                         "fedb9d03ec8a564f73f02ae106e16f0388766a336bb656671f8094e6eded857e")
 
     def test_frozen_full_modes_and_bounded_command_aliases(self):
         expected = (ROOT / 'tests/fixtures/native_windows/values.out').read_text(encoding='utf-8-sig')
