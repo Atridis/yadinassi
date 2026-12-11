@@ -250,10 +250,10 @@ class ConfigurationFormLayoutTests(unittest.TestCase):
             files = layout_sources(); files[PATH] = files[PATH].replace(old, new)
             with self.subTest(new=new), self.assertRaises(ValueError): self.definition(files)
 
-    def test_depth_limit_enforced_without_recursive_overflow(self):
+    def test_nested_groups_beyond_previous_depth_limit(self):
         files = sources('counter'); key = 'CommonForms/Counter/Ext/Form.xml'
         for i in range(8): files[key] = wrap_controls(files[key], f'<UsualGroup name="G{i}" id="{100+i}"><ChildItems>')
-        with self.assertRaisesRegex(ValueError, 'depth'): load_configuration_forms(files)
+        self.assertIsNotNone(load_configuration_forms(files).resolve('CommonForm.Counter'))
 
     def test_total_item_limit_not_per_group(self):
         files = sources('counter'); key = 'CommonForms/Counter/Ext/Form.xml'

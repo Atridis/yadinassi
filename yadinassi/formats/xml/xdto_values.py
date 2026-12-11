@@ -15,7 +15,6 @@ MAX_TEXT=262144
 MAX_DEPTH=32
 MAX_TYPES=128
 MAX_PROPERTIES=256
-MAX_LIST=4096
 
 
 def text(v):
@@ -348,8 +347,7 @@ class BSLXDTOList(_Readonly):
         return super().get_member(name)
     def insert(self,i,value):
         i=index(i,len(self._items),end=True)
-        cap=min(MAX_LIST,self._prop._upper if self._prop._upper>=0 else MAX_LIST)
-        if len(self._items)>=cap:raise ValueError('XDTO: превышен размер списка')
+        if self._prop._upper>=0 and len(self._items)>=self._prop._upper:raise ValueError('XDTO: превышен размер списка')
         factory=self._owner._factory;previous=factory._nodes,factory._units
         try:
             v=_prepare(self._prop,value,self._owner);factory._reserve(1,0)

@@ -167,15 +167,20 @@ class XMLReaderTests(unittest.TestCase):
             r=x.BSLXMLReader(); r._set_source('<!DOCTYPE a><a/>'.encode(enc),None,None)
             with self.assertRaises(ValueError): r.read()
 
-    def test_resource_budgets(self):
-        with patch.object(x,'MAX_XML_DEPTH',3):
-            with self.assertRaises(ValueError): self.reader('<a><a><a><a/></a></a></a>').read()
-        with patch.object(x,'MAX_XML_NODES',3):
-            with self.assertRaises(ValueError): self.reader('<a><b/><c/></a>').read()
-        with patch.object(x,'MAX_XML_BYTES',4):
-            with self.assertRaises(ValueError): self.reader('<abc/>')
-        with patch.object(x,'MAX_NAMESPACE_BINDINGS',2):
-            with self.assertRaises(ValueError): self.reader('<a xmlns:p="p"><b/></a>').read()
+    def test_ordinary_reader_accepts_more_events_and_depth(self):
+        depth = 270
+        r = self.reader('<a>'*depth + '<b/>'*50001 + '</a>'*depth)
+        count = 0
+        while r.read():
+            count += 1
+        self.assertEqual(count, 2*(depth+50001))
+
+    def test_string_reader_accepts_bytes_above_old_ceiling(self):
+        value = 'я'* (8*1024*1024 + 1)
+        r = self.reader('<a>'+value+'</a>')
+        self.assertTrue(r.read())
+        self.assertTrue(r.read())
+        self.assertEqual(r.get_member('Value'),value)
 
     def test_bilingual_interpreter_optional_types_errors(self):
         vm=Interpreter()
@@ -192,7 +197,7 @@ class XMLReaderTests(unittest.TestCase):
         vm.execute('r.ИгнорироватьПробелы=Ложь;')
         self.assertFalse(vm.execute('r.IgnoreWhitespace'))
 
-    def test_attribute_and_whitespace_global_budgets_and_settings_copy(self):
+    def test_attribute_and_whitespace_and_settings_copy(self):
         settings=x.BSLXMLReaderSettings()
         r=self.reader('<a> <b/> </a>',settings)
         r.read(); r.set_member('IgnoreWhitespace',False)
@@ -200,8 +205,6 @@ class XMLReaderTests(unittest.TestCase):
         self.assertTrue(r.read()); self.assertEqual(r.get_member('Value'),' ')
         r.set_member('IgnoreWhitespace',True); r.read(); r.read(); r.read()
         self.assertEqual(r.get_member('NodeType'),x.T.END)
-        with patch.object(x,'MAX_XML_NODES',6):
-            with self.assertRaises(ValueError): self.reader('<a x="1" y="2" z="3"><b x="1" y="2" z="3" q="4"/></a>').read()
         r=self.reader('<a x="1"/>'); r.read()
         for index in (D('NaN'),D('Infinity'),D('-1'),D('0.5')):
             with self.assertRaises((TypeError,ValueError)): r.get_attribute(index)

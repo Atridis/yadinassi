@@ -171,7 +171,6 @@ def _ordered_predicate(plan):
     """Canonicalize the bound SQL candidate, never the residual predicate."""
     if plan.predicate is None: return None
     from .relational_queries import _BoundField, BSLDate, BSLCatalogReference, BSLDocumentReference
-    from .query_ordered_predicates import total_number
 
     def constant(value):
         if type(value) is Decimal or type(value) is str or type(value) is bool:
@@ -198,7 +197,7 @@ def _ordered_predicate(plan):
         if type(right) is _BoundField:
             kind = type(left)
             if (kind is str or kind is bool or kind is BSLDate or kind is BSLCatalogReference
-                    or kind is BSLDocumentReference or (kind is Decimal and total_number(plan,left))):
+                    or kind is BSLDocumentReference or (kind is Decimal and left.is_finite())):
                 return syntax.Comparison(right,_REVERSED_COMPARISON[node.operator],left),None
             return node,None
         if type(left) is _BoundField: return node,None

@@ -1,4 +1,4 @@
-"""A bounded XML lexical conversion pair, not an XML document parser."""
+"""An XML lexical conversion pair, not an XML document parser."""
 
 from decimal import Decimal
 import re
@@ -12,14 +12,10 @@ from yadinassi.types.values import BSLType, NULL
 from yadinassi.types.unique_identifiers import BSLUUID, canonical_codec_uuid
 
 
-# Implementation budgets, not inferred limits of native Number or XML values.
-_MAX_NUMBER_DIGITS = 4096
-_MAX_NUMBER_TEXT = 2 * _MAX_NUMBER_DIGITS + 16
 _NUMBER = re.compile(
     r'(?P<mantissa>[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))'
     r'(?P<suffix>[eE][+-]?[0-9]+|,[0-9]+)?'
 )
-_MAX_DATE_TEXT = 4096
 _UNIX_EPOCH_SECONDS = 62135596800
 _MAX_DATE_SECONDS = MAX_TICKS // TICKS_PER_SECOND
 _DATE = re.compile(
@@ -30,8 +26,8 @@ _DATE = re.compile(
 )
 
 
-def _bounded_number(value: Decimal, operation: str) -> Decimal:
-    """Normalize exactly and guard fixed-point expansion before allocating it."""
+def _canonical_number(value: Decimal, operation: str) -> Decimal:
+    """Normalize the decimal spelling without rounding."""
     if not value.is_finite():
         raise ValueError(f"{operation}: ожидается конечное число")
     if value.is_zero():
@@ -42,16 +38,12 @@ def _bounded_number(value: Decimal, operation: str) -> Decimal:
         end -= 1
         exponent += 1
     digits = digits[:end]
-    if max(len(digits) + max(exponent, 0), -exponent) > _MAX_NUMBER_DIGITS:
-        raise ValueError(f"{operation}: превышен предел ресурсов Yadinassi (4096 десятичных разрядов)")
     # Tuple construction is exact even under a hostile ambient Decimal context.
     return Decimal((sign, digits, exponent))
 
 
 def _number_value(text: str) -> Decimal:
-    if len(text) > _MAX_NUMBER_TEXT:
-        raise ValueError("XMLЗначение: превышен предел ресурсов Yadinassi")
-    # Native observations include space, tab and LF; the bounded XML whitespace
+    # Native observations include space, tab and LF; the XML whitespace
     # set also includes CR. Never strip arbitrary Unicode whitespace.
     match = _NUMBER.fullmatch(text.strip(' \t\r\n'))
     if match is None:
@@ -62,7 +54,7 @@ def _number_value(text: str) -> Decimal:
     # Native 1e3, 1E-3 and 1,5 all read as 1. Limit this prefix behavior to
     # complete exponent-shaped or decimal-comma spellings, never Python's
     # exponent parser or Number()'s localized comma conversion.
-    return _bounded_number(Decimal(mantissa), "XMLЗначение")
+    return _canonical_number(Decimal(mantissa), "XMLЗначение")
 
 
 def _date_value(text: str) -> BSLDate:
@@ -73,8 +65,6 @@ def _date_value(text: str) -> BSLDate:
     writer, which discards fractional ticks. Zoned input denotes an instant;
     unzoned input remains a naive calendar date.
     """
-    if len(text) > _MAX_DATE_TEXT:
-        raise ValueError("XMLЗначение: превышен предел ресурсов Yadinassi (4096 символов даты)")
     match = _DATE.fullmatch(text)
     if match is None:
         raise ValueError("XMLЗначение: неверное или неподдерживаемое XML-представление Дата")
@@ -126,7 +116,7 @@ def xml_string(value: object) -> str:
     if type(value) is bool:
         return "true" if value else "false"
     if type(value) is Decimal:
-        return format(_bounded_number(value, "XMLСтрока"), "f")
+        return format(_canonical_number(value, "XMLСтрока"), "f")
     if type(value) is BSLDate:
         value.require_known()
         # The native .1234, .5 and .9999 witnesses all discard the fraction.

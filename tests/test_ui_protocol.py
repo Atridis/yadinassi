@@ -62,7 +62,7 @@ class UIValueTests(unittest.TestCase):
                                 ('00000000-0000-0000-0000-000000000000', RECORD),
                                 (CATALOG, '{' + RECORD + '}')):
             with self.assertRaises(UIError): CatalogRef(catalog, record)
-        for value in ('x' * 8193, '😀' * 2049, '\ud800'):
+        for value in ('x' * 131073, '😀' * 32769, '\ud800'):
             with self.assertRaises(UIError): encode_value(value)
 
 
@@ -78,15 +78,15 @@ class UIProtocolTests(unittest.TestCase):
 
     def test_duplicate_keys_nonjson_numbers_encoding_and_frames(self):
         for raw in (b'{"x":1,"x":2}', b'{"x":NaN}', b'{"x":Infinity}',
-                    b'{"x":1.0}', b'{"x":1e1}', b'{"x":123456789012}',
+                    b'{"x":1.0}', b'{"x":1e1}', b'{"x":9007199254740992}',
                     b'{}\n{}\n', b'{\n"x":1}', b'{}\r\n', b'\xff',
                     b'\xef\xbb\xbf{}', b'{', b'{"x":"\\ud800"}'):
             with self.subTest(raw=raw), self.assertRaises(UIError): decode_line(raw)
 
     def test_limits_are_enforced_before_recursive_parse_or_dispatch(self):
-        for raw in (b' ' * (MAX_LINE_BYTES + 1), b'[' * 10000,
-                    ('[0,' + '0,' * 9000 + '0]').encode(),
-                    json.dumps({'x': 'a' * 8193}).encode()):
+        wide = [[0]*9001, '😀'*2049, 2**31]
+        self.assertEqual(decode_line(encode_line(wide)), wide)
+        for raw in (b' ' * (MAX_LINE_BYTES + 1), b'[' * 10000):
             with self.assertRaises(UIError): decode_line(raw)
         data = {}; data['cycle'] = data
         with self.assertRaises(UIError): encode_line(data)

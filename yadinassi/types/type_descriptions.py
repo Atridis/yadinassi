@@ -46,8 +46,6 @@ _QUALIFIERS = (("number_qualifiers", BSLNumberQualifiers),
                ("date_qualifiers", BSLDateQualifiers),
                ("binary_data_qualifiers", BSLBinaryDataQualifiers))
 _OMITTED = object()
-_MAX_TYPE_ARGUMENT = 4096
-_MAX_NUMBER_DIGITS = 4096
 
 
 def _unsupported(message):
@@ -87,7 +85,7 @@ def _reference_description_kind(description):
         from yadinassi.db.query.query_reference_tables import description_binding
         return description_binding(description).value_type
     kinds = description.types
-    if type(kinds) is not tuple or len(kinds) > _MAX_TYPE_ARGUMENT:
+    if type(kinds) is not tuple:
         raise ValueError('ОписаниеТипов: недопустимый состав типов')
     references = [kind for kind in kinds if _is_reference_type(kind)]
     if not references:
@@ -126,8 +124,6 @@ def _type_set(value):
     if value is None or (type(value) is str and not value):
         return set()
     if type(value) is str:
-        if len(value) > _MAX_TYPE_ARGUMENT:
-            raise ValueError("ОписаниеТипов: превышен предел ресурсов Yadinassi (4096 символов)")
         kinds = []
         for token in value.split(","):
             kind = _NAMES.get(token.strip().casefold())
@@ -143,8 +139,6 @@ def _type_set(value):
             kinds = value
         else:
             raise TypeError("ОписаниеТипов: ожидается строка или Массив значений Тип")
-        if list.__len__(kinds) > _MAX_TYPE_ARGUMENT:
-            raise ValueError("ОписаниеТипов: превышен предел ресурсов Yadinassi (4096 типов)")
     # Native arrays are list storage. Do not invoke subclass length/iteration
     # protocols or copy/box the array before validating its type descriptors.
     references = [kind for kind in list.__iter__(kinds) if _is_reference_type(kind)]
@@ -212,14 +206,11 @@ def _qualified_number(value, qualifiers):
     if not digits:
         return value  # Unqualified Number preserves every stored digit.
     fraction = int(qualifiers.fraction_digits)
-    maximum = Decimal((0, (9,) * digits, -fraction))
-    # Comparisons and tuple construction are exact under arbitrary host contexts.
-    if value.copy_abs() > maximum:
-        return maximum.copy_negate() if value.is_signed() else maximum
-    rounded = round_number(value, Decimal(fraction))
-    if rounded.copy_abs() > maximum:
-        return maximum.copy_negate() if rounded.is_signed() else maximum
-    return rounded
+    rounded = round_number(value, qualifiers.fraction_digits)
+    if rounded.is_zero() or rounded.adjusted() + 1 <= digits - fraction:
+        return rounded
+    # Construct the boundary only if the actual value overflows.
+    return Decimal((int(rounded.is_signed()), (9,) * digits, -fraction))
 
 
 def _qualified_string(value, qualifiers):
@@ -296,7 +287,7 @@ def _qualifier_key(description):
 
 def source_type_arguments(owner, values):
     """Resolve a single enum name against the current application."""
-    if values and type(values[0]) is str and len(values[0]) <= _MAX_TYPE_ARGUMENT:
+    if values and type(values[0]) is str:
         token = values[0].strip()
         prefix, separator, _ = token.partition('.')
         if (separator and ',' not in token and prefix.casefold() in

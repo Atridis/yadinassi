@@ -78,7 +78,7 @@ class FormEventSimulationTests(unittest.TestCase):
         with patch.object(sim, '_EventInterpreter', side_effect=AssertionError('VM constructed')):
             for name, value in (('description', []), ('code', object()),
                                 ('description', Text('abc')), ('cancel', 1),
-                                ('deletion_mark', 0), ('description', 'x' * 65537)):
+                                ('deletion_mark', 0)):
                 with self.subTest(name=name), self.assertRaises((TypeError, ValueError)):
                     self.run_event(**{name: value})
 
@@ -159,23 +159,15 @@ class FormEventSimulationTests(unittest.TestCase):
             self.run_event(description=' x ')
         self.assertEqual(self.run_event().messages, ())
 
-    def test_admission_budget_rejects_without_changing_warm_draft(self):
+    def test_warm_draft_rejects_foreign_source_without_losing_state(self):
         draft = sim.FormDraftSession(SOURCE, binding(), catalog_xml=CATALOG, form_xml=FORM,
                                      definition_xml=DEFINITION, code='01', description=' abc ')
-        _, nodes = analysis._parse(SOURCE)
-        # The exact source succeeds at the limit and warms both its source
-        # preparation and direct execution before testing one node over.
-        with patch.object(analysis, 'MAX_AST_NODES', nodes):
-            before = draft.change_description(' x ', revision=0)
-        self.assertEqual(dict(before.values)['Description'], 'x')
-        self.assertEqual(len(before.messages), 1)
-        with patch.object(analysis, 'MAX_AST_NODES', nodes - 1), \
-             patch.object(sim, '_EventInterpreter', side_effect=AssertionError('handler started')):
-            with self.assertRaisesRegex(FormModuleAnalysisError, 'AST budget'):
+        before = draft.change_description(' x ', revision=0)
+        draft._source = SOURCE + b'Stale;'
+        with patch.object(sim, '_EventInterpreter', side_effect=AssertionError('handler started')):
+            with self.assertRaises(FormModuleAnalysisError):
                 draft.change_description(' recovered ', revision=before.revision)
         self.assertIs(draft.snapshot(), before)
-        with patch.object(analysis, 'MAX_AST_NODES', nodes):
-            after = draft.change_description(' recovered ', revision=before.revision)
-        self.assertEqual(after.revision, before.revision + 1)
+        draft._source = SOURCE
+        after=draft.change_description(' recovered ', revision=before.revision)
         self.assertEqual(dict(after.values)['Description'], 'recovered')
-        self.assertEqual(after.messages, ())

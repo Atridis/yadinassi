@@ -142,7 +142,7 @@ class ScanTests(unittest.TestCase):
             CatalogPredicate('or',(CatalogComparison('code','eq','0002'),CatalogComparison('code','eq','0004')))))
         page=view.scan_catalog(self.product.identity,CatalogScanRequest(predicate,(CatalogOrder(amount,True),)))
         self.assertEqual([c.values[1] for c in page.cards],[Decimal(4),Decimal(2)])
-        for bad in (2,2.0,True,Decimal('NaN'),Decimal('1e99999')):
+        for bad in (2,2.0,True,Decimal('NaN'),Decimal('Infinity')):
             with self.subTest(bad=type(bad).__name__),self.assertRaises(BackendError):
                 view.scan_catalog(self.product.identity,CatalogScanRequest(CatalogComparison(amount,'eq',bad)))
         view.close()
@@ -226,12 +226,23 @@ class ScanTests(unittest.TestCase):
             self.assertIsNotNone(read())
             self.assertFalse(any('typeof(record_id)' in q or 'COALESCE(SUM(length(' in q for q in trace),trace)
 
-    def test_large_decimal_coefficient_refuses_before_tuple_expansion(self):
-        view=self.backend.begin_read();amount=self.product.fields[1].identity
-        large=Decimal('1.'+'0'*100000)
-        with self.assertRaisesRegex(BackendError,'invalid_input'):
-            view.scan_catalog(self.product.identity,CatalogScanRequest(CatalogComparison(amount,'eq',large)))
-        view.close()
+    def test_long_decimal_coefficient_compares_by_value(self):
+        self.seed()
+        with closing(self.backend.begin_read()) as view:
+            amount = self.product.fields[1].identity
+            operand = Decimal('1.' + '0' * 100_000)
+            page = view.scan_catalog(self.product.identity,
+                CatalogScanRequest(CatalogComparison(amount, 'eq', operand)))
+            self.assertEqual([card.values[1] for card in page.cards], [Decimal(1)])
+
+    def test_long_string_lookup_is_not_truncated_to_width(self):
+        self.seed()
+        operand = '0000' + 'x' * 70_000
+        with closing(self.backend.begin_read()) as view:
+            page = view.scan_catalog(self.product.identity,
+                CatalogScanRequest(CatalogComparison('code', 'eq', operand)))
+            self.assertEqual(page.cards, ())
+            self.assertEqual(view._find_catalog_ref_exact(self.product.identity, 'code', operand), ())
 
     def test_runtime_exact_find_reaches_late_row_and_refuses_ambiguous_description(self):
         from yadinassi import Interpreter

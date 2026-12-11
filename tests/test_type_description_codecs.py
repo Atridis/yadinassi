@@ -261,8 +261,8 @@ class TypeDescriptionCodecPolicyTests(unittest.TestCase):
                           '{"S",' + token + ',0}'):
                 with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, FORMAT_ERROR):
                     read(frame('{"Pattern",' + entry + '}'))
-        for entry in ('{"N",0,0,0}', '{"N",0,1,1}', '{"N",2,3,0}', '{"N",4097,0,0}',
-                      '{"S",0,0}', '{"S",0,1}', '{"S",1000001,0}',
+        for entry in ('{"N",0,0,0}', '{"N",0,1,1}', '{"N",2,3,0}',
+                      '{"S",0,0}', '{"S",0,1}',
                       '{"D","DT"}', '{"D","DateTime"}', '{"D",D}',
                       '{"D","d"}', '{"D","t"}', '{"D",1}', '{"D",2}', '{"D",3}'):
             with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, FORMAT_ERROR):
@@ -271,8 +271,11 @@ class TypeDescriptionCodecPolicyTests(unittest.TestCase):
             for entry in ('{"N",5,2,' + token + '}', '{"S",4,' + token + '}'):
                 with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, FORMAT_ERROR):
                     read(frame('{"Pattern",' + entry + '}'))
+        for entry in ('{"N",4097,0,0}', '{"S",1000001,0}'):
+            payload = frame('{"Pattern",' + entry + '}')
+            self.assertEqual(''.join(write(read(payload)).split()), payload)
         for entry in ('{"N",' + '1' * 10000 + ',0,0}', '{"S",' + '1' * 10000 + ',0}'):
-            with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
+            with self.assertRaises(ValueError):
                 read(frame('{"Pattern",' + entry + '}'))
 
     def test_scalar_description_map_keys_preserve_value_lookup_through_codecs(self):
@@ -365,35 +368,10 @@ class TypeDescriptionCodecPolicyTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             write(value)
 
-    def test_text_node_and_depth_budgets_cover_descriptions(self):
+    def test_large_array_with_type_descriptions_round_trips(self):
         value = BSLTypeDescription('Number,String,Date,Boolean')
-        payload = write(value)
-        with patch.object(serialization, '_MAX_TEXT', len(payload)):
-            self.assertEqual(write(value), payload)
-            read(payload)
-        with patch.object(serialization, '_MAX_TEXT', len(payload) - 1):
-            for operation, argument in ((write, value), (read, payload)):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    operation(argument)
-        allowed, rejected = array(value, value), array(value, value, value)
-        allowed_payload, rejected_payload = write(allowed), write(rejected)
-        # Each Pattern entry is metadata; token and value budgets both remain bounded.
-        with patch.object(serialization, '_MAX_NODES', 4):
-            self.assertEqual(write(allowed), allowed_payload)
-            self.assertEqual(len(read(allowed_payload).items), 2)
-        with patch.object(serialization, '_MAX_NODES', 3):
-            with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                write(rejected)
-            with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                read(rejected_payload)
-        allowed, rejected = array(array(value)), array(array(array(value)))
-        allowed_payload, rejected_payload = write(allowed), write(rejected)
-        with patch.object(serialization, '_MAX_DEPTH', 2):
-            self.assertEqual(write(allowed), allowed_payload)
-            read(allowed_payload)
-            for operation, argument in ((write, rejected), (read, rejected_payload)):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    operation(argument)
+        payload = write(array(*([value] * 10001)))
+        self.assertEqual(write(read(payload)), payload)
 
     def test_codec_and_unsupported_guard_preserve_decimal_context(self):
         value = BSLTypeDescription('String,Number')

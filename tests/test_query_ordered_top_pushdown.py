@@ -553,7 +553,7 @@ class OrderedTopGenericTests(unittest.TestCase):
                     with self.assertRaisesRegex(BackendError,'unsupported'):
                         ordered_where(predicate,{'a':(field,'a'),'b':(replace(other,qualifiers=differing),'b')})
 
-    def test_out_of_range_bound_decimal_is_not_reordered_or_hidden(self):
+    def test_out_of_range_arithmetic_is_not_reordered_or_hidden(self):
         from yadinassi.db.query.queries import BSLQuery
         db=SQLiteDBContext(self.path)
         self.addCleanup(db.close)
@@ -561,7 +561,7 @@ class OrderedTopGenericTests(unittest.TestCase):
         self.addCleanup(vm.close)
         self.create(self.draft(code='1'))
         start = 'SELECT TOP 1 Code FROM Catalog.Products WHERE Code=&Key AND '
-        for comparison in ('Amount<&Huge', '&Huge>Amount'):
+        for comparison in ('Amount < (&Huge + 0)', '(&Huge + 0) > Amount'):
             q=BSLQuery(vm._catalogs,start+'('+comparison+' AND Description=Description)')
             q.set_parameter('Huge',Decimal('1e38'))
             with self.subTest(comparison=comparison), patch.object(

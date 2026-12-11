@@ -17,7 +17,7 @@ from .form_model import (BSLClientApplicationForm, BSLFormAttribute, BSLFormFiel
 from .form_runtime import FormSession, _FormInterpreter
 from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.execution.invocation import (InvocationBinding, InvocationPort, InvocationError,
-    MAX_CALLS, MAX_ENDPOINTS, _encode_scalar, _decode_scalar)
+    _encode_scalar, _decode_scalar)
 from yadinassi.execution.codegen.native_targets import target_context
 from yadinassi.syntax import ast
 from yadinassi.syntax.lexer import Token
@@ -109,7 +109,7 @@ def _source(source, side):
 
 
 def _bindings(values, *, handlers=False):
-    if type(values) is not tuple or len(values) > MAX_ENDPOINTS:
+    if type(values) is not tuple:
         raise ValueError('invalid form binding inventory')
     by_id = {}; by_name = {}
     for binding in values:
@@ -144,7 +144,7 @@ def _handler_id(handler, handlers):
 
 
 def _handler_name(endpoint, handlers, arity):
-    _integer(endpoint, 0, MAX_ENDPOINTS)
+    _integer(endpoint)
     if endpoint == 0:
         return ''
     binding = handlers.get(endpoint)
@@ -447,7 +447,7 @@ class ReplicatedFormServer:
                  reference_scope=None, _catalog_server=False):
         _source(source, 'server')
         self._handlers, self._handler_names = _bindings(handlers, handlers=True)
-        if type(endpoints) is not dict or len(endpoints) > MAX_ENDPOINTS:
+        if type(endpoints) is not dict:
             raise ValueError('invalid form endpoints')
         bindings = {} if bindings is None else bindings
         if type(bindings) is not dict or len(bindings) > 4:
@@ -486,7 +486,7 @@ class ReplicatedFormServer:
             self._routines[endpoint] = routine
             self.bindings.append(binding)
         self.bindings = tuple(self.bindings)
-        self._gate = Lock(); self._last_id = 0; self._sequence = 0; self._requests = 0
+        self._gate = Lock(); self._last_id = 0; self._sequence = 0
         self._allow_host_sync = False
         self._table_image = None
         self._replica_protocol = None
@@ -549,19 +549,17 @@ class ReplicatedFormServer:
                 if self._replica_protocol is not None and protocol is not self._replica_protocol:
                     raise ValueError('form replica protocol changed')
                 _integer(request['revision']); _integer(request['sequence'], 1)
-                _integer(request['endpoint'], 0, MAX_ENDPOINTS)
+                _integer(request['endpoint'])
                 generation = _table_generation(request['table_generation']) if protocol == TABLE_PROTOCOL else None
                 if (request['protocol'] != protocol or request['operation'] not in ('open', 'call', 'close', 'dispose', 'sync')
                         or request['operation'] == 'sync' and not self._allow_host_sync):
                     raise ValueError('invalid request')
-                _rows(request['arguments'], 32)
+                if type(request['arguments']) is not list: raise ValueError('invalid arguments')
             except Exception:
                 return self._reply(request_id, reason='invalid_request', protocol=protocol)
             if request_id <= self._last_id or request['sequence'] != self._sequence + 1:
                 return self._reply(request_id, reason='sequence', protocol=protocol)
-            if self._requests >= MAX_CALLS:
-                return self._reply(request_id, reason='request_limit', protocol=protocol)
-            self._last_id = request_id; self._requests += 1
+            self._last_id = request_id
             session = self.session; operation = request['operation']
             if operation == 'open' and generation is not None:
                 return self._reply(request_id, reason='invalid_request', protocol=protocol)
@@ -699,7 +697,7 @@ class ReplicatedFormSession(FormSession):
         try:
             if self.uncertain:
                 raise InvocationError('outcome_unknown')
-            if self._request_id >= MAX_CALLS:
+            if self._request_id >= MAX_COUNTER:
                 raise InvocationError('request_limit')
             request_id = self._request_id + 1
             image = self._table_image

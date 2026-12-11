@@ -284,13 +284,14 @@ class InventoryReportControlTests(ControlsFixture,unittest.TestCase):
         for report,ticket in [('StockBalance',state['ticket']),('StockStatement','other'),('StockStatement',None)]:
             with self.subTest(report=report),self.assertRaises(BackendError):self.controls.resolve(report,ticket)
 
-    def test_generation_exhaustion_never_reuses_ticket_or_changes_selection(self):
-        state=self.open()
-        with patch(CONTROLS+'MAX_GENERATION',self.controls._generation):
-            with self.assertRaises(BackendError):self.act('empty',filter='Product')
-            self.assertEqual(self.controls.state,state)
-            with self.assertRaises(BackendError):self.open()
-            self.assertEqual(self.controls.state,state)
+    def test_counter_beyond_previous_limit_never_reuses_ticket(self):
+        old = self.open()
+        self.controls._generation = 2**32
+        current = self.open()
+        self.assertNotEqual(old['ticket'], current['ticket'])
+        with self.assertRaises(BackendError):
+            self.controls.resolve('StockStatement', old['ticket'])
+        self.assertEqual(self.controls.resolve('StockStatement', current['ticket']), ())
 
     def test_duplicate_row_tokens_fail_closed(self):
         self.catalog('Products','P1','One');self.catalog('Products','P2','Two');state=self.open()

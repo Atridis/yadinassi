@@ -105,15 +105,14 @@ class DescriptionConstructionTests(unittest.TestCase):
                 finally:
                     vm.close()
 
-    def test_exact_native_array_and_existing_element_limits(self):
+    def test_exact_native_array_above_old_element_limit(self):
         for array_kind in (list, PlainArray):
             with self.subTest(array_kind=array_kind):
                 source = array_kind([BSLType.NUMBER] * 4096)
                 description = TD(source)
                 self.assertEqual(description.types, (BSLType.NUMBER,))
                 source.append(BSLType.NUMBER)
-                with self.assertRaisesRegex(ValueError, '4096 типов'):
-                    TD(source)
+                self.assertEqual(TD(source).types, (BSLType.NUMBER,))
                 source.clear()
                 self.assertEqual(description.types, (BSLType.NUMBER,))
                 with self.assertRaisesRegex(TypeError, 'элементы массива'):
@@ -269,13 +268,17 @@ class DescriptionConstructionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 TD(names).adjust_value(value)
 
-    def test_constructor_resource_budgets_are_explicit(self):
-        for source in (' ' * 4097, array(*([BSLType.STRING] * 4097))):
-            with self.assertRaisesRegex(ValueError, 'ресурсов Yadinassi'):
-                TD(source)
+    def test_long_type_arguments_still_normalize(self):
+        for source in (' ' * 4097 + 'String', array(*([BSLType.STRING] * 4097))):
+            self.assertEqual(TD(source).types, (BSLType.STRING,))
 
 
 class DescriptionAdjustmentTests(unittest.TestCase):
+    def test_large_qualifiers_do_not_materialize_unused_clamp_or_padding(self):
+        from sys import maxsize
+        self.assertEqual(TD('Number', BSLNumberQualifiers(maxsize, 2)).adjust_value(D('1.234')), D('1.23'))
+        self.assertEqual(TD('String', None, BSLStringQualifiers(maxsize)).adjust_value('я🙂'), 'я🙂')
+
     def test_native_scalar_conversion_observations(self):
         cases = [('Number', '12.5', D('12.5')), ('Number', 'abc', D(0)),
                  ('Number', True, D(1)), ('Number', None, D(0)),

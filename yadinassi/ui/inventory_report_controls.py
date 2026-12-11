@@ -5,6 +5,7 @@ separate admitted snapshots; the latter revalidates the selected typed keys.
 This module owns no database lease, transaction root, form or callback evaluator.
 """
 from dataclasses import dataclass
+from yadinassi.ui.protocol import MAX_COUNTER
 import secrets
 from uuid import UUID
 
@@ -15,7 +16,6 @@ from yadinassi.configuration.demos.inventory_application_reports import (Invento
     InventoryReportChoices, InventoryReportChoiceSnapshot, InventoryReportChoice, InventoryReportResult,
     MAX_CHOICES, MAX_LABEL_LENGTH, _statement_options)
 
-MAX_GENERATION = 2147483647
 
 
 def _keys(value, names):
@@ -93,7 +93,7 @@ class InventoryReportControls:
         return grant
 
     def _ticket(self, kind):
-        if self._generation >= MAX_GENERATION:
+        if self._generation >= MAX_COUNTER:
             raise BackendError('unsupported')
         self._generation += 1
         return kind+'-'+self._nonce+'-'+str(self._generation)

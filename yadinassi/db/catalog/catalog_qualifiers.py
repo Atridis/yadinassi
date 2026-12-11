@@ -1,16 +1,12 @@
 """Bounded metadata assignment conversion, not a permissive storage decoder.
 
 The half-up checkpoint is shared with TypeDescription/ValueTable observations;
-CatalogObject assignment/Write still needs its own native measurement. These
-resource limits and refusal of split UTF-16 surrogates are local safety rules.
+CatalogObject assignment/Write still needs its own native measurement. The
+refusal of split UTF-16 surrogates is required by strict UTF-8 storage.
 """
-import sys
 from decimal import Decimal
 
 from yadinassi.numeric.numbers import round_number
-
-_MAX_TEXT_CHARS = 65536
-_MAX_DECIMAL_BYTES = 2048
 
 
 def _string_bytes(value, length):
@@ -18,8 +14,6 @@ def _string_bytes(value, length):
         raise TypeError('catalog String required')
     if type(length) is not int or not 0 <= length <= 65536:
         raise ValueError('unsupported catalog String qualifier')
-    if len(value) > _MAX_TEXT_CHARS:
-        raise ValueError('catalog String resource limit')
     # Strict encoding rejects even a surrogate in the discarded suffix. Never
     # repair, substitute, or silently discard malformed incoming Unicode.
     return value.encode('utf-16-le')
@@ -43,12 +37,6 @@ def bound_number(value):
         raise TypeError('catalog Number required')
     if not value.is_finite():
         raise ValueError('finite catalog Number required')
-    # as_tuple() allocates proportional to coefficient size. Refuse before it
-    # is called, using the same explicit CPython boundary as backend scans.
-    if sys.implementation.name != 'cpython' or Decimal.__sizeof__ is object.__sizeof__:
-        raise ValueError('unsupported catalog Number resource accounting')
-    if value.__sizeof__() > _MAX_DECIMAL_BYTES:
-        raise ValueError('catalog Number resource limit')
 
 
 def normalize_number(value, qualifiers):
@@ -64,7 +52,7 @@ def normalize_number(value, qualifiers):
     # Preserve the sign of already valid zero for historical canonical receipts.
     # Its exponent is bounded without expanding a tiny/huge exponent into text.
     if value.is_zero():
-        return Decimal((value.as_tuple().sign, (0,), -scale))
+        return Decimal((int(value.is_signed()), (0,), -scale))
     maximum = Decimal((0, (9,) * digits, -scale))
     if value.copy_abs() > maximum:
         return maximum.copy_negate() if value.is_signed() else maximum

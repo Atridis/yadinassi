@@ -3,14 +3,13 @@
 Topology is immutable after admission. Appearance remains each item's own BSL
 state; effective appearance is derived without writing into descendants.
 """
-MAX_LAYOUT_DEPTH = 8
 
 
 def validate_layout(rows, items):
     from .form_model import BSLFormGroup, MAX_ITEMS, name
     if type(rows) not in (list, tuple) or not 1 <= len(rows) <= MAX_ITEMS:
         raise ValueError('invalid form layout inventory')
-    result = []; seen = {}; depths = {}; page_counts = {}
+    result = []; seen = {}; page_counts = {}
     for row in rows:
         if type(row) not in (list, tuple) or len(row) != 5:
             raise ValueError('invalid form layout node')
@@ -34,12 +33,9 @@ def validate_layout(rows, items):
             raise ValueError('noncanonical form layout parent')
         if (kind == 'page') != (seen.get(parent_key) == 'pages'):
             raise ValueError('pages require direct Page children only')
-        depth = depths.get(parent_key, 0) + 1
-        if depth > MAX_LAYOUT_DEPTH:
-            raise ValueError('form layout depth limit')
         if kind == 'pages': page_counts[key] = 0
         if kind == 'page': page_counts[parent_key] += 1
-        seen[key] = kind; depths[key] = depth
+        seen[key] = kind
         result.append((item_name, parent, kind, orientation, show_title))
     if tuple(row[0] for row in result) != tuple(item.name for item in items.values()):
         raise ValueError('form layout order differs from item order')

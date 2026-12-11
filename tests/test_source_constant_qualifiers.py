@@ -40,10 +40,15 @@ class ConstantQualifierTests(unittest.TestCase):
     def test_unlimited_string_roundtrip(self):
         store=self.store(string(0));text='hello '*1000;store.set('Choice',text);self.assertEqual(store.get('Choice'),text)
 
-    def test_unlimited_string_byte_bound_not_disabled(self):
-        store=self.store(string(0));store.set('Choice','old')
-        with self.assertRaises(ValueError):store.set('Choice','я'*40000)
-        self.assertEqual(store.get('Choice'),'old')
+    def test_unlimited_string_roundtrips_above_old_text_and_encoded_size_limits(self):
+        store=self.store(string(0))
+        text='я'*70_000
+        store.set('Choice',text)
+        self.assertEqual(store.get('Choice'),text)
+        store.close()
+        reopened=SourceConstantStore.reopen(self.path,package(string(0)))
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.get('Choice'),text)
 
     def test_unlimited_rejects_nonstring(self):
         with self.assertRaises(TypeError):self.store(string(0)).set('Choice',True)

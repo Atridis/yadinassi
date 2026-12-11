@@ -1,4 +1,4 @@
-"""Bounded XML 1.0 writer; no DTD, entities or external resources."""
+"""XML 1.0 writer; no DTD, entities or external resources."""
 from xml.parsers import expat
 from yadinassi.execution.safe_mode import require_external_access
 from yadinassi.execution.direct.python_direct_xml_ownership import detached_event, detached_event_slot, source_string_slot
@@ -13,18 +13,18 @@ _XML_URI = 'http://www.w3.org/XML/1998/namespace'
 _XMLNS_URI = 'http://www.w3.org/2000/xmlns/'
 
 
-def _text(value):
+def _text(value, *, bounded=True):
     if type(value) is not str:
         raise TypeError('XML: ожидается Строка')
-    if len(value) > MAX_TEXT:
+    if bounded and len(value) > MAX_TEXT:
         raise ValueError('XML: превышен предел ресурсов Yadinassi')
     if any(not (c in '\t\r\n' or '\x20' <= c <= '\ud7ff' or '\ue000' <= c <= '\ufffd' or '\U00010000' <= c <= '\U0010ffff') for c in value):
         raise ValueError('XML: недопустимый символ XML 1.0')
     return value
 
 
-def _name(value, qualified=True):
-    value = _text(value)
+def _name(value, qualified=True, *, bounded=True):
+    value = _text(value, bounded=bounded)
     parts = value.split(':') if qualified else [value]
     if len(parts) > 2 or any(not p or not (p[0].isalpha() or p[0] == '_') or
                             any(not (c.isalnum() or c in '_.-') for c in p) for p in parts):
@@ -34,13 +34,12 @@ def _name(value, qualified=True):
     return value
 
 
-def _escape(value, attribute=False):
-    value = _text(value)
+def _escape(value, attribute=False, *, bounded=True):
+    value = _text(value, bounded=bounded)
     chars = {'&': '&amp;', '<': '&lt;', '>': '&gt;'}
     if attribute:
         chars.update({'"': '&quot;', '\r': '&#xD;', '\n': '&#xA;', '\t': '&#x9;'})
-    size = sum(len(chars.get(c, c)) for c in value)
-    if size > MAX_TEXT:
+    if bounded and sum(len(chars.get(c, c)) for c in value) > MAX_TEXT:
         raise ValueError('XML: превышен предел экранированного текста')
     return ''.join(chars.get(c, c) for c in value)
 
@@ -59,7 +58,6 @@ class BSLXMLWriterSettings(BSLObject):
         self.indent_chars = '\t' if indent_chars is None else _text(indent_chars)
         if any(c not in ' \r\n\t' for c in self.indent_chars):
             raise ValueError('XML: отступ должен состоять из пробельных символов')
-        if len(self.indent_chars) > 256: raise ValueError('XML: превышен предел отступа')
     def __str__(self): return 'ПараметрыЗаписиXML'
     def get_member(self, name):
         names = {'encoding': 'encoding', 'кодировка': 'encoding', 'version': 'version', 'версия': 'version',
@@ -86,7 +84,8 @@ def _detached_writer_method(method):
 class BSLXMLWriter(BSLObject):
     # Stable empty copyreg bookkeeping, captured by the source ABI below.
     __slotnames__ = []
-    def __init__(self, *, _source_context=None):
+    def __init__(self, *, _source_context=None, _bounded=False):
+        self._bounded = _bounded or _source_context is not None
         self._active = False; self._stream = None; self._indent_setting = True
         self._settings = BSLXMLWriterSettings(''); self._stack = []
         if _source_context is not None:
@@ -154,7 +153,7 @@ class BSLXMLWriter(BSLObject):
         for element in self._stack: result.update(element['ns'])
         return result
     def lookup_prefix(self, uri):
-        self._require(); uri = _text(uri)
+        self._require(); uri = _text(uri, bounded=self._bounded)
         for prefix, mapped in reversed(tuple(self._scope().items())):
             if uri == mapped: return prefix
         return None
@@ -184,18 +183,18 @@ class BSLXMLWriter(BSLObject):
         self._require(); self._finish_start()
         (self._stack[-1]['children'] if self._stack else self._roots).append(node)
     def write_start_element(self, name, uri=None):
-        self._require(); name = _name(name, uri is None)
-        uri = None if uri is None else _text(uri)
-        if len(self._stack) >= MAX_DEPTH: raise ValueError('XML: превышен предел глубины')
+        self._require(); name = _name(name, uri is None, bounded=self._bounded)
+        uri = None if uri is None else _text(uri, bounded=self._bounded)
+        if self._bounded and len(self._stack) >= MAX_DEPTH: raise ValueError('XML: превышен предел глубины')
         self._finish_start()
-        self._charge(len(name)*2+5, 1)
+        if self._bounded: self._charge(len(name)*2+5, 1)
         element = {'kind':'element','name':name,'uri':uri,'qname':None,'ns':{},'attrs':[],
                    'attrkeys':set(),'children':[],'pending':True}
         (self._stack[-1]['children'] if self._stack else self._roots).append(element)
         self._stack.append(element)
     def write_namespace_mapping(self, prefix, uri):
-        self._require(); prefix = _text(prefix); uri = _text(uri)
-        if prefix: _name(prefix, False)
+        self._require(); prefix = _text(prefix, bounded=self._bounded); uri = _text(uri, bounded=self._bounded)
+        if prefix: _name(prefix, False, bounded=self._bounded)
         if not self._stack or not self._stack[-1]['pending'] or self._attribute is not None:
             raise ValueError('XML: пространство имен должно предшествовать содержимому')
         if prefix == 'xmlns' or uri == _XMLNS_URI or (prefix == 'xml') != (uri == _XML_URI) or (prefix and not uri):
@@ -204,13 +203,14 @@ class BSLXMLWriter(BSLObject):
         if prefix in element['ns']: raise ValueError('XML: повторное объявление префикса')
         if prefix and any(name.startswith(prefix+':') for name,_ in element['attrs']) and self._scope().get(prefix) != uri:
             raise ValueError('XML: нельзя изменить пространство уже записанного атрибута')
-        escaped = _escape(uri, True); self._charge(len(prefix)+len(escaped)+10, 1)
+        escaped = _escape(uri, True, bounded=self._bounded)
+        if self._bounded: self._charge(len(prefix)+len(escaped)+10, 1)
         element['ns'][prefix] = uri
         element['attrs'].append(('xmlns:'+prefix if prefix else 'xmlns', escaped))
     def _attribute_name(self, name, uri):
         if not self._stack or not self._stack[-1]['pending'] or self._attribute is not None:
             raise ValueError('XML: атрибут должен предшествовать содержимому')
-        name = _name(name, uri is None); uri = None if uri is None else _text(uri)
+        name = _name(name, uri is None, bounded=self._bounded); uri = None if uri is None else _text(uri, bounded=self._bounded)
         if name == 'xmlns' or name.startswith('xmlns:'):
             raise ValueError('XML: используйте ЗаписатьСоответствиеПространстваИмен')
         qname = self._resolve(name, uri, True)
@@ -224,12 +224,13 @@ class BSLXMLWriter(BSLObject):
         if len(args) == 1: uri,value = None,args[0]
         elif len(args) == 2: uri,value = args
         else: raise TypeError('XML: ожидаются имя, значение или имя, URI, значение')
-        qname,key = self._attribute_name(name,uri); value = _escape(value,True)
-        self._charge(len(qname)+len(value)+4,1)
+        qname,key = self._attribute_name(name,uri); value = _escape(value,True,bounded=self._bounded)
+        if self._bounded: self._charge(len(qname)+len(value)+4,1)
         self._stack[-1]['attrkeys'].add(key); self._stack[-1]['attrs'].append((qname,value))
     def write_start_attribute(self,name,uri=None):
         self._require(); qname,key=self._attribute_name(name,uri)
-        self._charge(len(qname)+4,1); self._attribute=[qname,key,[]]
+        if self._bounded: self._charge(len(qname)+4,1)
+        self._attribute=[qname,key,[]]
     def write_end_attribute(self):
         self._require()
         if self._attribute is None: raise ValueError('XML: нет открытого атрибута')
@@ -237,11 +238,13 @@ class BSLXMLWriter(BSLObject):
         self._stack[-1]['attrkeys'].add(key); self._stack[-1]['attrs'].append((name,''.join(parts)))
         self._attribute=None
     def write_text(self,value):
-        self._require(); escaped=_escape(value,self._attribute is not None)
+        self._require(); escaped=_escape(value,self._attribute is not None,bounded=self._bounded)
         if self._attribute is not None:
-            self._charge(len(escaped)); self._attribute[2].append(escaped); return
+            if self._bounded: self._charge(len(escaped))
+            self._attribute[2].append(escaped); return
         if not self._stack: raise ValueError('XML: текст должен находиться внутри элемента')
-        self._finish_start(); self._charge(len(escaped),1)
+        self._finish_start()
+        if self._bounded: self._charge(len(escaped),1)
         self._stack[-1]['children'].append({'kind':'text','value':escaped})
     def write_end_element(self):
         self._require()
@@ -250,34 +253,38 @@ class BSLXMLWriter(BSLObject):
     def write_xml_declaration(self):
         self._require()
         if self._roots or self._stack: raise ValueError('XML: декларация должна быть первой')
-        value = '<?xml version="1.0"' + (' encoding="'+_escape(self._settings.encoding,True)+'"' if self._settings.encoding else '') + '?>'
-        self._charge(len(value),1); self._roots.append({'kind':'declaration','value':value})
+        value = '<?xml version="1.0"' + (' encoding="'+_escape(self._settings.encoding,True,bounded=self._bounded)+'"' if self._settings.encoding else '') + '?>'
+        if self._bounded: self._charge(len(value),1)
+        self._roots.append({'kind':'declaration','value':value})
     def write_comment(self,value):
-        self._require(); value=_text(value)
+        self._require(); value=_text(value, bounded=self._bounded)
         if '--' in value or value.endswith('-'): raise ValueError('XML: недопустимый комментарий')
-        self._finish_start(); self._charge(len(value)+7,1)
+        self._finish_start()
+        if self._bounded: self._charge(len(value)+7,1)
         self._append({'kind':'comment','value':'<!--'+value+'-->'})
     def write_cdata_section(self,value):
-        self._require(); value=_text(value)
+        self._require(); value=_text(value, bounded=self._bounded)
         if not self._stack: raise ValueError('XML: CDATA должна находиться внутри элемента')
         if ']]>' in value: raise ValueError('XML: недопустимая CDATA')
-        self._finish_start(); self._charge(len(value)+12,1)
+        self._finish_start()
+        if self._bounded: self._charge(len(value)+12,1)
         self._append({'kind':'cdata','value':'<![CDATA['+value+']]>'})
     def write_processing_instruction(self,name,value):
-        self._require(); name=_name(name,False);value=_text(value)
+        self._require(); name=_name(name,False,bounded=self._bounded);value=_text(value, bounded=self._bounded)
         if name.casefold() == 'xml' or '?>' in value: raise ValueError('XML: недопустимая инструкция')
-        self._finish_start(); self._charge(len(name)+len(value)+5,1)
+        self._finish_start()
+        if self._bounded: self._charge(len(name)+len(value)+5,1)
         self._append({'kind':'pi','value':'<?'+name+(' '+value if value else '')+'?>'})
     def write_raw(self,value):
-        self._require(); value=_text(value)
+        self._require(); value=_text(value, bounded=self._bounded)
         self._finish_start()
         # Bounded extension: unlike native unchecked WriteRaw, validate a local
         # fragment. No DTD/entity loading, files or network can be consulted.
         # !todo Unchecked malformed fragment insertion is intentionally absent.
-        mappings = ''.join(' xmlns'+(':'+p if p else '')+'="'+_escape(u,True)+'"'
+        mappings = ''.join(' xmlns'+(':'+p if p else '')+'="'+_escape(u,True,bounded=self._bounded)+'"'
                            for p,u in self._scope().items() if p != 'xml')
         source='<wrapper'+mappings+'>'+value+'</wrapper>'
-        if len(source)>MAX_TEXT: raise ValueError('XML: превышен предел фрагмента')
+        if self._bounded and len(source)>MAX_TEXT: raise ValueError('XML: превышен предел фрагмента')
         parser=expat.ParserCreate(namespace_separator='|')
         parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
         depth=0; nodes=0
@@ -294,13 +301,14 @@ class BSLXMLWriter(BSLObject):
             nonlocal nodes
             nodes+=1
             if nodes>MAX_NODES:raise ValueError('XML: превышен предел фрагмента')
-        parser.StartElementHandler=start;parser.EndElementHandler=end
-        parser.CharacterDataHandler=event;parser.CommentHandler=event;parser.ProcessingInstructionHandler=event
+        if self._bounded:
+            parser.StartElementHandler=start;parser.EndElementHandler=end
+            parser.CharacterDataHandler=event;parser.CommentHandler=event;parser.ProcessingInstructionHandler=event
         parser.StartDoctypeDeclHandler=forbidden;parser.EntityDeclHandler=forbidden
         parser.ExternalEntityRefHandler=forbidden;parser.SkippedEntityHandler=forbidden
         try:parser.Parse(source,True)
         except expat.ExpatError as error:raise ValueError('XML: некорректный фрагмент') from error
-        self._charge(len(value),nodes)
+        if self._bounded: self._charge(len(value),nodes)
         self._append({'kind':'raw','value':value})
     def write_current(self,reader):
         from .xml_io import BSLXMLReader
@@ -319,8 +327,9 @@ class BSLXMLWriter(BSLObject):
         elif kind == 'attribute': self.write_attribute(event['name'],event['value'])
         elif kind in ('text','whitespace'):
             value = event['value']
-            if not self._stack and not _text(value).strip():
-                self._require(); self._charge(len(value),1)
+            if not self._stack and not _text(value, bounded=self._bounded).strip():
+                self._require()
+                if self._bounded: self._charge(len(value),1)
                 self._roots.append({'kind':'whitespace','value':value})
             else: self.write_text(value)
         elif kind == 'cdata': self.write_cdata_section(event['value'])
@@ -329,31 +338,49 @@ class BSLXMLWriter(BSLObject):
         elif kind == 'declaration': self.write_xml_declaration()
         else: raise ValueError('XML: текущее состояние чтения не поддерживается')
     def _render(self):
-        chunks=[]; size=0
-        def emit(text):
-            nonlocal size
-            size+=len(text)
-            if size>MAX_TEXT: raise ValueError('XML: превышен предел результата')
-            chunks.append(text)
-        def node(value,depth):
-            if value['kind']!='element': emit(value['value']);return
+        chunks=[]
+        emit=chunks.append
+        if self._bounded:
+            size=0
+            def emit(text):
+                nonlocal size
+                size+=len(text)
+                if size>MAX_TEXT: raise ValueError('XML: превышен предел результата')
+                chunks.append(text)
+        # Maintain one iterator per open element, not one Python call per level.
+        pending = [(iter(self._roots), None, False)]
+        first_root = True
+        while pending:
+            values, closing_name, indent_children = pending[-1]
+            depth = len(pending) - 1
+            value = next(values, None)
+            if value is None:
+                pending.pop()
+                if closing_name is not None:
+                    if indent_children: emit('\n'+self._settings.indent_chars*(depth-1))
+                    emit('</'+closing_name+'>')
+                continue
+            if depth == 0:
+                if not first_root and self._settings.indent: emit('\n')
+                first_root = False
+            elif indent_children and value['kind'] != 'raw':
+                emit('\n'+self._settings.indent_chars*depth)
+            if value['kind']!='element':
+                emit(value['value'])
+                continue
             emit('<'+value['qname'])
             for name,text in value['attrs']:
                 emit(('\n'+self._settings.indent_chars*(depth+1)) if self._settings.indent_attributes else ' ')
                 emit(name+'="'+text+'"')
-            if not value['children']: emit('/>');return
+            children = value['children']
+            if not children:
+                emit('/>')
+                continue
             emit('>')
-            # Native XML33: CDATA participates in indentation; raw insertion
-            # suppresses its own leading indent but not the parent's closing LF.
-            pretty=self._settings.indent and not any(x['kind'] == 'text' for x in value['children'])
-            for child in value['children']:
-                if pretty and child['kind'] != 'raw': emit('\n'+self._settings.indent_chars*(depth+1))
-                node(child,depth+1)
-            if pretty: emit('\n'+self._settings.indent_chars*depth)
-            emit('</'+value['qname']+'>')
-        for index,value in enumerate(self._roots):
-            if index and self._settings.indent: emit('\n')
-            node(value,0)
+            # Native XML33: CDATA is indented; raw insertion suppresses
+            # its leading indent but not the parent's closing line break.
+            pretty = self._settings.indent and not any(x['kind'] == 'text' for x in children)
+            pending.append((iter(children), value['qname'], pretty))
         return ''.join(chunks)
     @file_io._file_errors
     def close(self):

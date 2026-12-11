@@ -79,10 +79,6 @@ from .types.values import (
 
 
 # Explicit Yadinassi resource limits, not asserted native language limits.
-EVAL_MAX_SOURCE = 65536
-EVAL_MAX_DEPTH = 16
-EXECUTE_MAX_SOURCE = 65536
-EXECUTE_MAX_DEPTH = 16
 
 
 def _eval_marker(value: object) -> object:

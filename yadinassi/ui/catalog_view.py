@@ -12,7 +12,7 @@ from yadinassi.db.catalog.catalog_backend import (BackendError, Capabilities, Ca
                                CatalogSchema, CatalogSelection, FieldSchema, Revision,
                                CatalogScanRequest, CatalogOrder, CatalogValuePage, CatalogValueRow)
 from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND
-from .protocol import CatalogRef, MAX_PAGE, UIError, bounded_text, encode_value, uuid_text
+from .protocol import CatalogRef, UIError, bounded_text, encode_value, uuid_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +72,7 @@ class CatalogView:
 
     def page(self, offset=0, limit=8):
         if (type(offset) is not int or type(limit) is not int or
-                not 0 <= offset <= len(self.cards) or not 1 <= limit <= MAX_PAGE):
+                not 0 <= offset <= len(self.cards) or limit < 1):
             raise UIError('page')
         return {'catalog': self.catalog.identity, 'catalogName': self.catalog.name,
                 'offset': offset, 'limit': limit, 'total': len(self.cards),
@@ -346,7 +346,7 @@ class CatalogRepository:
 
     def capabilities(self):
         return {'mode': 'read-only', 'canWrite': False, 'canEdit': False,
-                'formRuntime': False, 'actual1CForms': False, 'maxPage': MAX_PAGE,
+                'formRuntime': False, 'actual1CForms': False,
                 'rowSupport': 'checked-on-selection', 'consistency': 'transaction-snapshot'}
 
     def close(self):

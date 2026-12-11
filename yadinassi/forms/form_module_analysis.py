@@ -18,13 +18,6 @@ from yadinassi.syntax.parser import Parser
 
 PROFILE = 'catalog-form-name-validation-static-v1'
 NATIVE_PARITY = False
-MAX_SOURCE_BYTES = 16384
-MAX_XML_BYTES = 32768
-MAX_TOKENS = 512
-MAX_AST_NODES = 256
-MAX_DEPTH = 24
-MAX_XML_NODES = 256
-MAX_TEXT = 1024
 _MD = 'http://v8.1c.ru/8.3/MDClasses'
 _FORM = 'http://v8.1c.ru/8.3/xcf/logform'
 _CORE = 'http://v8.1c.ru/8.1/data/core'
@@ -108,9 +101,9 @@ def _name(value):
     return value
 
 
-def _bytes(raw, digest, limit):
-    if type(raw) is not bytes or not 1 <= len(raw) <= limit:
-        _fail('byte budget')
+def _bytes(raw, digest):
+    if type(raw) is not bytes or not raw:
+        _fail('source bytes')
     if type(digest) is not str or not re.fullmatch('[0-9a-f]{64}', digest):
         _fail('hash format')
     if sha256(raw).hexdigest() != digest:
@@ -118,22 +111,18 @@ def _bytes(raw, digest, limit):
 
 
 def _xml(raw, *, with_namespaces=False):
-    # Ban DTDs, entities, comments and CDATA before parsing. Byte bounds apply
-    # before decoding; UTF-16 cannot hide declaration characters.
+    # Ban DTDs, entities, comments and CDATA before parsing; UTF-16 cannot hide declarations.
     try:
         text = raw.decode('utf-8-sig')
         without_declaration = re.sub(r'^<\?xml\s+[^?]*\?>', '', text, count=1)
         if '<!' in text or '<?' in without_declaration or '\x00' in text:
             _fail('XML declarations')
         parser = ET.iterparse(StringIO(text), events=('start-ns', 'start', 'end'))
-        scopes = {}; stack = []; declarations = []; count = 0
+        scopes = {}; stack = []; declarations = []
         for event, value in parser:
             if event == 'start-ns':
                 declarations.append(value)
             elif event == 'start':
-                count += 1
-                if count > MAX_XML_NODES or len(stack) > MAX_DEPTH:
-                    _fail('XML budget')
                 scope = dict(stack[-1]) if stack else {}
                 scope.update(declarations); declarations.clear()
                 stack.append(scope)
@@ -346,29 +335,21 @@ def _parse(source):
         _fail('source annotations')
     try:
         tokens = Lexer(text, '<static-form-module>').tokens()
-        if len(tokens) > MAX_TOKENS: _fail('token budget')
-        nesting = 0
-        for token in tokens:
-            if token.kind not in _TOKENS: _fail('token outside profile')
-            if token.kind in ('(', 'IF', 'PROCEDURE'):
-                nesting += 1
-                if nesting > MAX_DEPTH: _fail('syntax depth')
-            elif token.kind in (')', 'ENDIF', 'ENDPROCEDURE'):
-                nesting -= 1
+        if any(token.kind not in _TOKENS for token in tokens):
+            _fail('token outside profile')
         program = Parser(tokens).parse()
     except (BSLError, RecursionError):
         _fail('source syntax')
-    pending = [(program, 0)]; count = 0
+    pending = [program]; count = 0
     while pending:
-        value, depth = pending.pop()
+        value = pending.pop()
         if isinstance(value, ast.Node):
             shape = tuple(f.name for f in fields(value) if f.name != 'token')
             if _SHAPES.get(type(value)) != shape: _fail('AST outside profile')
             count += 1
-            if count > MAX_AST_NODES or depth > MAX_DEPTH: _fail('AST budget')
-            pending.extend((getattr(value, field), depth + 1) for field in shape)
+            pending.extend(getattr(value, field) for field in shape)
         elif type(value) in (tuple, list):
-            pending.extend((child, depth) for child in value)
+            pending.extend(value)
     return program, count
 
 
@@ -406,7 +387,7 @@ def _body(routine, server):
     if type(assignment) is not ast.Assign or type(assignment.value) is not ast.Literal:
         _fail('message text')
     message = assignment.value.value
-    if type(message) is not str or not 1 <= len(message) <= MAX_TEXT or '\x00' in message:
+    if type(message) is not str or not message or '\x00' in message:
         _fail('message text')
     message_body = (
         ('Assign', _name_node('Сообщение'), ('New', 'СообщениеПользователю', ())),
@@ -440,17 +421,16 @@ def _input_key(source, binding, *, catalog_xml, form_xml, definition_xml,
     if any(type(p) is not str for p in paths) or paths != (
             f'Catalogs/{binding.catalog_name}.xml', base + '.xml', base + '/Ext/Form.xml', base + '/Ext/Form/Module.bsl'):
         _fail('canonical paths')
-    for raw, digest, limit in ((source, binding.source_sha256, MAX_SOURCE_BYTES),
-            (catalog_xml, binding.catalog_sha256, MAX_XML_BYTES),
-            (form_xml, binding.form_sha256, MAX_XML_BYTES),
-            (definition_xml, binding.definition_sha256, MAX_XML_BYTES)):
-        _bytes(raw, digest, limit)
+    for raw, digest in ((source, binding.source_sha256),
+            (catalog_xml, binding.catalog_sha256), (form_xml, binding.form_sha256),
+            (definition_xml, binding.definition_sha256)):
+        _bytes(raw, digest)
     identities=tuple(i.int for i in identities)
     # Snapshot primitive values, not aliases to a caller-owned frozen dataclass.
     binding_values=(identities,binding.configuration_generation,binding.catalog_name,binding.form_name,
                     binding.source_sha256,binding.catalog_sha256,binding.form_sha256,binding.definition_sha256)
     return (binding_values,source,catalog_xml,form_xml,definition_xml,paths,
-            PROFILE,MAX_SOURCE_BYTES,MAX_XML_BYTES,MAX_TOKENS,MAX_AST_NODES,MAX_DEPTH,MAX_XML_NODES,MAX_TEXT)
+            PROFILE)
 
 
 def _analyze_form_module(source, binding, *, catalog_xml, form_xml, definition_xml,

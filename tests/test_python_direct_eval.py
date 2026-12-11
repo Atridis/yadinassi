@@ -90,8 +90,8 @@ class DirectEvalTests(unittest.TestCase):
             self.assertTrue(vm.variables['caught']);self.assertEqual(effects,[])
         vm=Interpreter();self.assertEqual(vm.execute('Eval(12)'),Decimal(12))
         vm.execute('Try Eval(Undefined);Except Caught=True;EndTry;');self.assertTrue(vm.variables['caught'])
-        vm=Interpreter();vm.variables['s']='1'*65537
-        vm.execute('Try Eval(S);Except Caught=True;EndTry;');self.assertTrue(vm.variables['caught'])
+        vm=Interpreter();vm.variables['s']='1'+' '*65537
+        self.assertEqual(vm.execute('Eval(S)'),Decimal(1))
         vm=Interpreter();vm.execute('S="Eval(S)";Try Eval(S);Except Caught=True;EndTry;R=Eval("1");')
         self.assertTrue(vm.variables['caught']);self.assertEqual(vm.variables['r'],1)
 
@@ -133,7 +133,7 @@ Next=Eval("Effect()");''')
     def test_depth_shared_across_dual_calls(self):
         vm=Interpreter(compilation_profile='managed-thick-file')
         vm.execute('&AtClientAtServerNoContext\nFunction D(Val N) If N=0 Then Return 0;EndIf;Return Eval("D(N-1)");EndFunction Try R=Eval("D(20)");Except Caught=True;EndTry;S=Eval("D(2)");')
-        self.assertTrue(vm.variables['caught']);self.assertEqual(vm.variables['s'],0)
+        self.assertNotIn('caught',vm.variables);self.assertEqual(vm.variables['r'],0);self.assertEqual(vm.variables['s'],0)
 
 class EvalPreparationReuseTests(unittest.TestCase):
     def test_reuse_preparation_not_values(self):
@@ -161,16 +161,11 @@ class EvalPreparationReuseTests(unittest.TestCase):
                 self.assertEqual(parse.call_count,parses)
                 vm.execute('R=Eval("0");');self.assertEqual(parse.call_count,parses+1)
 
-    def test_limits_are_checked_after_warmup(self):
-        from yadinassi import BSLError
-        vm=Interpreter(allow_extensions=True)
-        with patch('yadinassi.runtime.EVAL_MAX_SOURCE',65536):
-            def shrink():
-                import yadinassi.runtime as runtime
-                runtime.EVAL_MAX_SOURCE=1
-            vm.register_function('Shrink',shrink)
-            with self.assertRaisesRegex(BSLError,'предел текста'):vm.execute('S=0;S=Eval("S+1");Shrink();S=Eval("S+1");')
-        self.assertEqual(vm.variables['s'],1)
+    def test_large_source_executes_even_when_it_is_not_cached(self):
+        vm=Interpreter();self.addCleanup(vm.close)
+        vm.variables['code']='S+1'+' '*70000
+        vm.execute('S=1;S=Eval(Code);S=Eval(Code);')
+        self.assertEqual(vm.variables['s'],3)
 
     def test_retained_units_do_not_retain_owner_or_scope(self):
         import gc,weakref

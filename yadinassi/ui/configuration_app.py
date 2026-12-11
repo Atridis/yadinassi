@@ -32,7 +32,6 @@ from .local_app import LocalTransportError, LocalUIServer, _Handler
 from .protocol import decode_line, encode_line, MAX_LINE_BYTES, MAX_COUNTER, UIError
 
 PROTOCOL = 'yadinassi-configuration-app/3'
-MAX_PARAMETERS = 32
 
 
 def _keys(value, fields):
@@ -41,14 +40,14 @@ def _keys(value, fields):
 
 
 def _parameters(values):
-    """Snapshot a small scalar map; never admit a form/object/reference handle."""
+    """Snapshot the scalar map; never admit a form/object/reference handle."""
     if values is None:
         values = {}
     from yadinassi.forms.direct_form_parameters import structure_items
     pairs = structure_items(values)
     if pairs is not None:
         values = dict(pairs)
-    if type(values) is not dict or len(values) > MAX_PARAMETERS:
+    if type(values) is not dict:
         raise ValueError('scalar form parameters required')
     seen = set(); result = {}
     for key, value in values.items():
@@ -272,7 +271,7 @@ class ConfigurationBroker:
                 rows.append({'key':key,'code':code,'description':description,'deletionMark':deletion})
         previous = self.projections.get(page.entry)
         version = 1 if previous is None else previous['version'] + 1
-        if version > 2147483647: raise ValueError('record version lifetime exhausted')
+        if version > MAX_COUNTER: raise ValueError('record version lifetime exhausted')
         navigation = page.navigation
         result = {'entry':page.entry,'version':version,'rows':rows,'navigation':navigation}
         encode_line(result)

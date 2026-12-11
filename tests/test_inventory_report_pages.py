@@ -107,12 +107,16 @@ class InventoryReportPagesTests(unittest.TestCase):
             with self.assertRaises(ReportPageError): self.pages.read(old['snapshot'], value)
 
     def test_oversized_row_refuses_whole_snapshot(self):
-        with self.assertRaises(ReportPageError): self.pages.install(projection(1, 'x' * 65536))
+        with self.assertRaises(ReportPageError): self.pages.install(projection(1, 'x' * 131072))
         self.assertFalse(self.pages.active)
 
-    def test_oversized_header_refused(self):
-        data = projection(); data['report'] = 'x' * 16385
-        with self.assertRaises(ReportPageError): self.pages.install(data)
+    def test_old_header_and_page_budgets_do_not_reject_valid_page(self):
+        data = projection(13, '界'*1700)
+        data['notes'] = ['x'*6000]*3
+        page = self.pages.install(data)
+        self.assertEqual(page['notes'], data['notes'])
+        self.assertEqual(page['rows'], data['rows'])
+        self.assertIsNone(page['page']['next'])
 
     def test_large_detached_snapshot_preserves_all_rows_and_wire_page_limit(self):
         original = projection(1001, '界' * 1400)

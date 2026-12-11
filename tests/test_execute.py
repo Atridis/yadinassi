@@ -169,11 +169,10 @@ class ExecuteTests(unittest.TestCase):
     def test_source_and_depth_limits_reset_after_failures(self):
         self.vm.variables['code'] = ' ' * 65536
         self.vm.execute('Execute(code);')
-        self.vm.variables['code'] += ' '
-        with self.assertRaisesRegex(BSLError, 'предел текста'):
-            self.vm.execute('Execute(code);')
+        self.vm.variables['code'] += ' '*5000
+        self.vm.execute('Execute(code);')
         self.vm.variables['code'] = 'Execute(code);'
-        with self.assertRaisesRegex(BSLError, 'предел вложенности'):
+        with self.assertRaises(BSLError):
             self.vm.execute('Execute(code);')
         self.assertEqual(self.vm._execute_depth[0], 0)
         self.assertIsNone(self.vm.locals)

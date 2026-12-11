@@ -55,20 +55,3 @@ def references(family, schema):
     """Trusted quoted physical table and ordered typed field identifiers."""
     return quote_identifier(table_name(family, schema)), tuple(
         quote_identifier(attribute_column(field)) for field in schema.fields)
-
-
-def payload_cost(columns):
-    # Recheck actual bytes before materializing typed values from an external
-    # database. Wide numbers occupy 16 bytes even if their logical tag is
-    # shorter, so allow that bounded physical representation overhead.
-    physical = '+'.join('COALESCE(length(CAST(' + name + ' AS BLOB)),0)' for name in columns)
-    return f'MAX(payload_bytes,({physical})-{16 * len(columns)})'
-
-
-def check_row_bytes(connection, table, columns, where, args, *, max_row_bytes,
-                    oversize_code='unsupported'):
-    # Reject an oversized physical row before fetching its values from SQLite.
-    cost = payload_cost(columns)
-    if connection.execute(f'SELECT 1 FROM {table}{where} AND {cost}>? LIMIT 1',
-                          (*args, max_row_bytes)).fetchone():
-        raise BackendError(oversize_code)

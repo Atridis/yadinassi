@@ -47,6 +47,28 @@ class SQLiteDocumentTests(unittest.TestCase):
         values = ('hello',Decimal('12.50'),True,datetime(2026,11,9),CatalogKey(self.context.backend.database_id,s.fields[-1].target_catalog_id,uuid4()))
         return DocumentDraft(DocumentKey(self.context.backend.database_id,s.identity,uuid4()),'',datetime(2026,11,9),False,values,(),True)
 
+    def test_large_schema_is_persisted_and_reopened(self):
+        files = document_files(catalogs=False, fields=False)
+        xml = files['Documents/Orders.xml'].decode()
+        marker = '</ChildObjects></Document>'
+        sections = ''.join(
+            f'<TabularSection uuid="{uuid4()}"><Properties><Name>Extra{i:04d}</Name></Properties>'
+            f'<ChildObjects><Attribute uuid="{uuid4()}"><Properties><Name>Flag</Name>'
+            '<Type><v8:Type>xs:boolean</v8:Type></Type></Properties></Attribute></ChildObjects></TabularSection>'
+            for i in range(680))
+        files['Documents/Orders.xml'] = xml.replace(marker, sections + marker).encode()
+        path = self.path.with_name('large-schema.sqlite')
+        imported = import_configuration(files)
+        with closing(SQLiteDBContext.create(path, imported)):
+            with closing(sqlite3.connect(path)) as db:
+                size, = db.execute('SELECT length(definition) FROM document_schema').fetchone()
+            self.assertGreater(size, 65536)
+        with closing(SQLiteDBContext(path)) as reopened:
+            with closing(Interpreter(database_context=reopened)) as vm:
+                result = vm.execute('D=Documents.Orders.CreateDocument();D.Date=Date(2026,11,9);R=D.Extra0679.Add();R.Flag=True;'
+                                    'D.Write();D.Ref.GetObject().Extra0679.Get(0).Flag')
+                self.assertIs(result, True)
+
     def test_sql_helper_closes_connections_after_success_and_error(self):
         real_connect = sqlite3.connect
         connections = []
@@ -143,6 +165,41 @@ class SQLiteDocumentTests(unittest.TestCase):
                 foreign.execute('Value.' + field)
             with self.subTest(readonly=key), self.assertRaises(BSLRuntimeError):
                 self.vm.execute(key + '.' + field + '="wrong";')
+
+    def test_large_document_bundle_write_read_count_reopen(self):
+        import re
+
+        files = document_files(catalogs=False, fields=False)
+        path = Path(self.temp.name) / 'wide.sqlite'
+        attributes = ''.join(
+            f'<Attribute uuid="{uuid4()}"><Properties><Name>Text{i}</Name><Type>'
+            '<v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>4096</v8:Length>'
+            '<v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers>'
+            '</Type></Properties></Attribute>'
+            for i in range(17)
+        ).encode()
+        files['Documents/Orders.xml'] = re.sub(rb'<Attribute .*?</Attribute>', attributes,
+                                              files['Documents/Orders.xml'])
+        config = import_configuration(files)
+        self.assertFalse(config.activation_issues)
+        schema, = config.documents
+        contents = tuple('x' * 4096 for _ in schema.tabular_sections[0].fields)
+        rows = tuple(TabularRow(uuid4(), contents) for _ in range(17))
+        self.assertGreater(len(rows) * sum(map(len, contents)), 1024 * 1024)
+        parts = (TabularSectionRows(schema.tabular_sections[0].identity, rows),)
+        with closing(SQLiteDBContext.create(path, config)) as context:
+            key = DocumentKey(context.backend.database_id, schema.identity, uuid4())
+            draft = DocumentDraft(key, '', datetime(2026, 11, 9), False, (), parts, True)
+            with closing(context.backend.begin_document_write(uuid4())) as view:
+                view.create(draft)
+                view.commit()
+        with closing(SQLiteDBContext(path)) as context:
+            with closing(Interpreter(database_context=context)) as vm:
+                self.assertEqual(vm.execute(
+                    'Q = New Query("SELECT COUNT(*) AS N FROM Document.Orders.Lines"); '
+                    'Q.Execute().Unload()[0].N'), len(rows))
+            with closing(context.backend.begin_document_read()) as view:
+                self.assertEqual(view.read_document(key).tabular_sections, parts)
 
     def test_document_preflight_checks_count_and_header_in_one_scan(self):
         self.vm.execute('D=Documents.Orders.CreateDocument();D.Date=Date(2026,11,9);D.Write();')

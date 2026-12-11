@@ -41,10 +41,7 @@ def _validate_catalogs(catalogs, domain):
         raise BackendError('invalid_input')
     identities = set(); names = set()
     for catalog in catalogs:
-        raw = s._json(s._schema_data(catalog, enforce_serialized_limit=False, enum_domain=domain))
-        # Apply the encoder's same character limit to the JSON we already need.
-        if len(raw) > 65536:
-            raise BackendError('invalid_input')
+        raw = s._json(s._schema_data(catalog, enum_domain=domain))
         if (s._schema(raw, allow_numbering=True, enum_domain=domain) != catalog
                 or catalog.hierarchy != 'none' or catalog.identity in identities
                 or catalog.name.casefold() in names):

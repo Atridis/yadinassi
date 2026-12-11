@@ -95,13 +95,10 @@ def _execute_fragment(text,context,parent,bindings,visible,profile):
     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
     vm=getattr(context,'vm',None)
     if vm is None:raise BoundaryViolation('direct Execute requires an interpreter-owned boundary')
-    from yadinassi.runtime import EXECUTE_MAX_SOURCE, EXECUTE_MAX_DEPTH
     if text is None:text=''
     if type(text) is not str:raise TypeError('Выполнить: ожидается строка или Неопределено')
-    if len(text)>EXECUTE_MAX_SOURCE:raise ValueError('Выполнить: превышен предел текста Yadinassi (65536 символов)')
     depth=getattr(context,'_execute_depth',None)
     if depth is None:depth=context._execute_depth=[0]
-    if depth[0]>=EXECUTE_MAX_DEPTH:raise ValueError('Выполнить: превышен предел вложенности Yadinassi (16)')
     level=depth[0]
     depth[0]+=1
     scope=None
@@ -119,7 +116,7 @@ def _execute_fragment(text,context,parent,bindings,visible,profile):
         else:
             from .python_direct_value_tree import CONSTRUCTOR_NAMES
             constructor_names+=CONSTRUCTOR_NAMES
-        key=(text,_contract(vm),constructor_names,external_names,profile is not None,EXECUTE_MAX_SOURCE,EXECUTE_MAX_DEPTH)
+        key=(text,_contract(vm),constructor_names,external_names,profile is not None)
         if profile is not None:
             from .source.python_direct_source_fragments import prepared_cache
             cache=prepared_cache(context,'execute')
@@ -148,7 +145,7 @@ def _execute_fragment(text,context,parent,bindings,visible,profile):
                 raise UnsupportedNakedSyntax(str(error)) from None
             # No AST, mutable Program, caller scope, references or authorization is retained.
             unit=(routines,constructors,calls,plan.function,plan.constants,plan.source_name,plan.source_text)
-            cache.remember(key,unit,EXECUTE_MAX_SOURCE)
+            cache.remember(key,unit)
         else:
             _admit_bindings(vm,*unit[:3])
         function,constants,source_name,source_text=unit[3:]

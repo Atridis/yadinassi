@@ -108,7 +108,7 @@ test('strict snapshots reject extra keys, wrong booleans, duplicate names and co
 test('hostile strings remain literal data while byte and Unicode limits are enforced', () => {
   const hostile = '<img src=x onerror=alert(1)>\u0000 & " __proto__';
   assert.equal(validateSnapshot(state(0, {title: hostile, items: [field('__proto__', {type: 'String', value: hostile})]})).title, hostile);
-  for (const value of ['a'.repeat(8193), 'я'.repeat(4097), '\ud800']) assert.throws(() => validateScalar({type: 'String', value}));
+  for (const value of ['a'.repeat(131073), 'я'.repeat(65537), '\ud800']) assert.throws(() => validateScalar({type: 'String', value}));
   assert.doesNotThrow(() => validateScalar({type: 'String', value: 'я'.repeat(4096)}));
 });
 

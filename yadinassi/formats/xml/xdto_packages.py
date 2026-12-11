@@ -5,7 +5,6 @@ from .xdto_values import (XS, MAX_TYPES, MAX_PROPERTIES, MAX_DEPTH, BSLXDTOValue
 from .xdto_schema import _xml_tree, _identifier, _boolean, MAX_SCHEMA_BYTES
 
 NS = 'http://v8.1c.ru/8.1/xdto'
-MAX_PACKAGES = 8
 
 
 def _attrs(node, name, allowed):
@@ -50,7 +49,7 @@ def _acyclic(edges):
 
 def load_packages(factory, definitions, *, allow_existing_dependencies=False):
     """Construct into a fresh unpublished factory; definitions carry owned bytes."""
-    if not isinstance(definitions, tuple) or len(definitions) > MAX_PACKAGES:
+    if not isinstance(definitions, tuple):
         raise ValueError('XDTO package: package count')
     existing = {p._uri for p in factory._packages._items} if allow_existing_dependencies else set()
     packages = {}; declarations = []; edges = {}; total = 0

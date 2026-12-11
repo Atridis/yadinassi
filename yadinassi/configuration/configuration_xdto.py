@@ -13,9 +13,9 @@ class ConfigurationXDTOPackage:
 def read_xdto_packages(files, names, used, issues):
     from .configuration_xml import (MD, _object, _props, _uuid, _text, _fail,
         _envelope_issues, _activation_properties)
-    from yadinassi.formats.xml.xdto_packages import load_packages, MAX_PACKAGES
+    from yadinassi.formats.xml.xdto_packages import load_packages
     from yadinassi.formats.xml.xdto_io import BSLXDTOFactory
-    if len(names) > MAX_PACKAGES or len({n.casefold() for n in names}) != len(names):
+    if len({n.casefold() for n in names}) != len(names):
         _fail('XDTO package inventory')
     result = []
     for name in names:

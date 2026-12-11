@@ -48,13 +48,12 @@ class _Witness:
         self.enums = {}
 
     def fields(self, prefix, definitions, *, physical_name=attribute_column, present_references=True):
-        tests, text, sizes = [], [], []
+        tests = []
         for field in definitions:
             column = prefix + quote_identifier(physical_name(field))
             kind = field.kind
             if kind == 'string':
                 tests.append(text_check(column, field.qualifiers[0]))
-                text.append(f'length({column})')
             elif kind == 'number':
                 tests.append(number_check(column,field))
             elif kind == 'boolean':
@@ -80,8 +79,7 @@ class _Witness:
                 tests.append(f"typeof({column})='text' AND {column} IN({names})")
             else:
                 return None
-            sizes.append(f'COALESCE(length(CAST({column} AS BLOB)),0)')
-        return tests, _sum(text), _sum(sizes)
+        return tests
 
 
 def _fits(connection, sql, schema, bind_count):
@@ -113,18 +111,15 @@ def _fits(connection, sql, schema, bind_count):
 
 @_boundary
 def count(view, schema, section, *, deletion_mark=None):
-    from .sqlite_documents import _MAX_ROW
-
     if deletion_mark is not None and (type(deletion_mark) is not bool or section is not None):
         return None
     raw = view._view
     witness = _Witness(raw._backend,schema.identity)
-    fields = witness.fields('a.',schema.fields)
-    if fields is None: return None
-    tests, _, size = fields
+    tests = witness.fields('a.',schema.fields)
+    if tests is None: return None
     tests.extend((_uuid('r.record_id'),"typeof(r.revision)='integer' AND r.revision>0",
                   text_check('r.number',min(36,schema.number_length),nonempty=True),
-                  _date('r.date'),_boolean('r.deletion_mark'),f'({size})<={_MAX_ROW}'))
+                  _date('r.date'),_boolean('r.deletion_mark')))
     joins, attribute_count = '', None
     if schema.fields:
         attributes = quote_identifier(data_table(schema))
@@ -141,11 +136,10 @@ def count(view, schema, section, *, deletion_mark=None):
               f'{_valid(tests)} AS valid FROM document_record AS r{joins} WHERE r.document_id=:doc')
     parts = []
     for part in schema.tabular_sections:
-        fields = witness.fields('s.',part.fields)
-        if fields is None: return None
-        tests,_,size = fields
+        tests = witness.fields('s.',part.fields)
+        if tests is None: return None
         tests.extend(('s.document_id=:doc',_uuid('s.row_id'),
-                      "typeof(s.row_number)='integer' AND s.row_number>0",f'52+({size})<={_MAX_ROW}'))
+                      "typeof(s.row_number)='integer' AND s.row_number>0"))
         table = quote_identifier(section_table(schema,part))
         selected = 'COUNT(*)' if section is not None and section.identity==part.identity else '0'
         parts.append(f'SELECT s.record_id,0,{selected},'
@@ -189,10 +183,9 @@ def catalog_header_witness(view, schema, *, alias='', text_fields=()):
     layout = view._catalog_layout
     def physical_name(field):
         return layout.field_name(schema.identity, field.identity)
-    fields = witness.fields(prefix, schema.fields, physical_name=physical_name,
-                            present_references=False)
-    if fields is None: return None
-    tests = fields[0]
+    tests = witness.fields(prefix, schema.fields, physical_name=physical_name,
+                           present_references=False)
+    if tests is None: return None
     tests.extend((_uuid(prefix+'record_id'), f"typeof({prefix}revision)='integer' AND {prefix}revision>0",
                   text_check(prefix+'code', schema.code_length),
                   text_check(prefix+'description', schema.description_length),

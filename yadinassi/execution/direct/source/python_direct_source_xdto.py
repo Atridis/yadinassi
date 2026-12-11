@@ -117,8 +117,6 @@ def _hooks():
     for name in ('MAX_TYPES','MAX_PROPERTIES','MAX_DEPTH'):
         if getattr(xdto_packages,name)>getattr(values,name):
             raise BoundaryViolation('source XDTO descriptor quota aliases differ')
-    if source.MAX_PACKAGES>xdto_packages.MAX_PACKAGES:
-        raise BoundaryViolation('source XDTO package quota aliases differ')
 
 
 def _field_keys(value):
@@ -230,7 +228,7 @@ def _owner(boundary):
         if type(item) is not configuration_source.SourceMetadata or any(type(getattr(item,n)) is not str for n in ('family','name','path')) or type(item.identity) is not UUID:
             raise BoundaryViolation('source XDTO metadata entry changed')
     if (type(owner._loaded) is not set or any(type(v) is not str for v in owner._loaded)
-            or len(owner._loaded)>xdto_packages.MAX_PACKAGES or type(owner._bytes) is not int
+            or type(owner._bytes) is not int
             or not 0<=owner._bytes<=source.MAX_SCHEMA_BYTES):raise BoundaryViolation('source XDTO load accounting changed')
     if owner._inventory is not None:
         inventory=owner._inventory

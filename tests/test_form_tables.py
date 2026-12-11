@@ -233,11 +233,11 @@ class FormTableTests(unittest.TestCase):
 
     def test_failed_cell_value_does_not_change_selection_or_value(self):
         session = make(); session.open()
-        with self.assertRaises(ValueError): session.dispatch('cell', revision=1, control='Grid', row=1, column='Label', value='x' * 8193)
+        with self.assertRaises(ValueError): session.dispatch('cell', revision=1, control='Grid', row=1, column='Label', value='x' * 131073)
         snap = session.snapshot()
         self.assertEqual(snap.tables[0].rows[0][1][0], 'first')
         self.assertEqual(snap.selections, (('Grid', None),))
-        self.assertEqual(snap.revision, 2)
+        self.assertEqual(snap.revision, 1)
 
     def test_handler_error_retains_completed_cell_and_selection(self):
         session = make(changed='Element.CurrentData.Label = "known"; Raise "stop";'); session.open()

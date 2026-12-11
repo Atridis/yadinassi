@@ -181,11 +181,7 @@ class ValueTableDefensiveCodecTests(unittest.TestCase):
             write(table)
         table = sample()
         stream = write(table)
-        with patch('yadinassi.formats.storage.serialization._MAX_NODES', 4):
-            with self.assertRaisesRegex(ValueError, 'предел ресурсов'):
-                write(table)
-            with self.assertRaisesRegex(ValueError, 'предел ресурсов'):
-                read(stream)
+        self.assertEqual(write(read(stream)),stream)
 
     def test_canonical_snapshot_shapes_and_column_metadata(self):
         # Bounded model checks; only the native fixture tests claim exact 1C bytes.

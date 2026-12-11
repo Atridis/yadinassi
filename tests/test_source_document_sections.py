@@ -26,6 +26,35 @@ class SourceDocumentSectionTests(unittest.TestCase):
     def test_bundle_reopen(self):
         source=package();s=self.store(source);rid=uuid4();s.write_document_bundle('Invoice',rid,0,self.values(),{'lines':({'flag':True},)});s.close()
         other=SourceDocumentSectionStore.reopen(self.path,source);self.addCleanup(other.close);self.assertEqual(other.read_document_bundle('Invoice',rid)[3],{'lines':({'flag':True},)})
+    def test_large_bundle_and_database_reopen(self):
+        # 268k per section, 1.34M per document, 17M across the database.
+        text_type = ('<v8:Type>xs:string</v8:Type><v8:StringQualifiers>'
+                     '<v8:Length>2048</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength>'
+                     '</v8:StringQualifiers>')
+        names = [f'Part{i}' for i in range(5)]
+        parts = ''.join(
+            f'<TabularSection uuid="{uuid4()}"><Properties><Name>{name}</Name></Properties>'
+            f'<ChildObjects>{catalog.attribute("Text" + name, text_type)}</ChildObjects></TabularSection>'
+            for name in names
+        )
+        source = package(children=parts)
+        store = self.store(source)
+        sections = {name.lower(): ({('Text' + name).lower(): 'x' * 2048},) * 132
+                    for name in names}
+        for _ in range(13):
+            rid = uuid4()
+            store.write_document_bundle('Invoice', rid, 0, self.values(str(rid)[:8]), sections)
+        count, total, maximum = store._connection.execute(
+            'SELECT count(*), sum(length(payload)), max(length(payload)) FROM source_document_section'
+        ).fetchone()
+        self.assertEqual(count, 65)
+        self.assertGreater(maximum, 262144)
+        self.assertGreater(total, 16777216)
+        store.close()
+        other = SourceDocumentSectionStore.reopen(self.path, source)
+        self.addCleanup(other.close)
+        self.assertEqual(other.read_document_bundle('Invoice', rid)[3], sections)
+
     def test_more_than_16_sections_write_and_reopen(self):
         names = [f'Lines{i}' for i in range(17)]
         parts = ''.join(SECTION.replace('00000000-0000-0000-0000-000000000099',str(uuid4()))

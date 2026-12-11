@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from yadinassi.execution.direct.posting_activation import ACTIVE_POSTING
 from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_EVEN
 from uuid import UUID
-import sys
 
 from yadinassi.db.catalog.catalog_backend import (CatalogOrder,
                               CatalogScanRequest, CatalogValuePage, CatalogValueRow,
@@ -80,11 +79,8 @@ def _parameter_value(value):
     if kind is str:
         return value
     if kind is Decimal:
-        if sys.implementation.name != 'cpython' or Decimal.__sizeof__ is object.__sizeof__:
-            raise ValueError('Query numeric implementation is unsupported')
-        if (not value.is_finite() or value.__sizeof__() > 2048
-                or len(value.as_tuple().digits) > 38 or abs(value.adjusted()) > 38):
-            raise ValueError('Query parameter number limit exceeded')
+        if not value.is_finite():
+            raise ValueError('Query parameter requires a finite Number')
     elif kind is BSLDate:
         value.require_known()
     elif kind is not bool and kind is not BSLCatalogReference and kind is not BSLDocumentReference and kind is not BSLEnumReference:

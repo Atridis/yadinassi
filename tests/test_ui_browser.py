@@ -89,7 +89,7 @@ class UIBrowserTests(unittest.TestCase):
 
     def test_encoding_failure_does_not_publish_partial_state(self):
         self.client.hello()
-        with mock.patch.object(self.session, '_state', return_value={'oversize': 'x' * 9000}):
+        with mock.patch.object(self.session, '_state', return_value={'oversize': 'x' * 131072}):
             self.error(self.event(2, event='selectCatalog',
                 catalog=self.repo.inventory()[0].identity), 'message_limit')
         state = self.request(3, 'ui.snapshot')[0]['result']['snapshot']
@@ -123,10 +123,11 @@ class UIBrowserTests(unittest.TestCase):
         self.assertEqual(messages[0]['error']['data']['capability'], 'not-established')
         self.assertEqual(len(self.event(3)), 2)
 
-    def test_request_budget(self):
+    def test_snapshot_channel_outlives_old_request_quota(self):
         self.client.hello()
-        self.session._requests = 4096
-        self.error(self.request(2, 'ui.snapshot'), 'request_limit')
+        for request_id in range(2,4098):
+            self.assertIn('result', self.request(request_id, 'ui.snapshot')[0])
+        self.error(self.request(4097, 'ui.snapshot'), 'sequence')
 
     def test_client_notifications_have_no_reply_or_effect_and_unknown_method_is_rpc_error(self):
         self.client.hello()

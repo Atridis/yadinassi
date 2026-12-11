@@ -150,7 +150,7 @@ class BSLXDTOFactory(_FileMethods):
         if _source_string_only:
             if type(reader._source) is not str or reader._tokens is not None or reader._position!=-1:
                 raise ValueError('source XML requires unread string reader')
-            staged=BSLXMLReader();staged.set_string(reader._source)
+            staged=BSLXMLReader(_bounded=True);staged.set_string(reader._source)
         else:staged=copy.copy(reader)
         while staged.read():pass
         reader.__dict__.update(staged.__dict__)
@@ -182,7 +182,7 @@ class BSLXDTOFactory(_FileMethods):
             if len(candidates)!=1:raise ValueError('XDTO: требуется имя корневого элемента')
             local_name=candidates[0]._name;uri=candidates[0]._uri
         local_name=text(local_name);uri=value._type._uri if uri is None else text(uri)
-        tmp=BSLXMLWriter();tmp.set_string(BSLXMLWriterSettings('', '1.0',False))
+        tmp=BSLXMLWriter(_bounded=True);tmp.set_string(BSLXMLWriterSettings('', '1.0',False))
         stack=[('node',value,local_name,uri,0)];count=0
         while stack:
             action,current,name,ns,depth=stack.pop();count+=1
@@ -212,7 +212,7 @@ class BSLXDTOFactory(_FileMethods):
             if (writer._stream is not None or writer._active is not True or writer._roots or writer._stack
                     or writer._attribute is not None or writer._cost!=0 or writer._nodes!=0):
                 raise ValueError('source XML requires empty active string writer')
-            staged=BSLXMLWriter();staged.set_string()
+            staged=BSLXMLWriter(_bounded=True);staged.set_string()
         else:
             staged=object.__new__(BSLXMLWriter);staged.__dict__=copy.deepcopy({k:v for k,v in writer.__dict__.items() if k!='_stream'});staged._stream=None
         staged.write_raw(result);stream=writer._stream;writer.__dict__.update(staged.__dict__);writer._stream=stream
@@ -247,7 +247,7 @@ class BSLXDTOFactory(_FileMethods):
             prop=obj._property(pair.key)
             if prop._upper==1:obj.set(prop,self._from_plain(prop._type,pair.value,depth+1))
             else:
-                if type(pair.value) is not BSLArray or len(pair.value.items)>MAX_LIST:raise ValueError('XDTO: ожидается ограниченный JSON массив')
+                if type(pair.value) is not BSLArray:raise ValueError('XDTO: ожидается JSON массив')
                 items=obj.get_list(prop)
                 for v in pair.value.items:items.add(self._from_plain(prop._type,v,depth+1))
         obj.validate();return obj

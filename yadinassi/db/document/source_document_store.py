@@ -2,14 +2,14 @@
 import json
 import sqlite3
 from uuid import UUID
-from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore, _MAX_RECORD_BYTES
+from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
 from yadinassi.db.metadata.source_constant_store import _json, _encode, _decode
 
 _HANDLED_DOCUMENT_WRITE = object()
 
 _DOCUMENT_DDL = (
  'CREATE TABLE source_document_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)',
- 'CREATE TABLE source_document_record(document_identity TEXT NOT NULL REFERENCES source_document_schema(identity), record_identity TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), payload TEXT NOT NULL CHECK(length(payload)<=65536), number TEXT NOT NULL, PRIMARY KEY(document_identity,record_identity), UNIQUE(document_identity,number))',
+ 'CREATE TABLE source_document_record(document_identity TEXT NOT NULL REFERENCES source_document_schema(identity), record_identity TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), payload TEXT NOT NULL, number TEXT NOT NULL, PRIMARY KEY(document_identity,record_identity), UNIQUE(document_identity,number))',
 )
 
 def _definitions(source,enums=None,refs=None):
@@ -23,8 +23,6 @@ def encode_record(definition, values):
         raise ValueError('all source document fields require explicit values')
     result = [[str(f.identity), json.loads(_encode(values[f.name.casefold()], f))] for f in definition.fields]
     raw = _json(result)
-    if len(raw.encode('utf-8')) > 65536:
-        raise ValueError('source document record byte bound')
     if not values['number']:
         raise ValueError('source document requires a nonempty explicit Number')
     if values['posted'] is not False:
@@ -33,8 +31,8 @@ def encode_record(definition, values):
 
 
 def decode_record(definition, raw):
-    if type(raw) is not str or len(raw.encode('utf-8')) > 65536:
-        raise ValueError('source document record byte bound')
+    if type(raw) is not str:
+        raise ValueError('source document payload integrity')
     try:
         rows = json.loads(raw)
         if type(rows) is not list or len(rows) != len(definition.fields):
@@ -71,16 +69,13 @@ class SourceDocumentStore(SourceCatalogStore):
 
     def verify_extra(self):
         super().verify_extra()
-        if self._connection.execute("SELECT count(*) FROM source_document_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>1024 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>65536").fetchone()[0]:
-            raise ValueError('source document schema byte bound')
-        if self._connection.execute("SELECT count(*) FROM source_document_record WHERE typeof(document_identity)!='text' OR length(CAST(document_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(number)!='text' OR length(CAST(number AS BLOB))>36 OR typeof(payload)!='text' OR length(CAST(payload AS BLOB))>65536 OR typeof(revision)!='integer' OR revision<1 OR revision>9007199254740992").fetchone()[0]:
+        if self._connection.execute("SELECT count(*) FROM source_document_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>1024 OR typeof(definition)!='text'").fetchone()[0]:
+            raise ValueError('source document schema storage integrity')
+        if self._connection.execute("SELECT count(*) FROM source_document_record WHERE typeof(document_identity)!='text' OR length(CAST(document_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(number)!='text' OR length(CAST(number AS BLOB))>36 OR typeof(payload)!='text' OR typeof(revision)!='integer' OR revision<1 OR revision>9007199254740992").fetchone()[0]:
             raise ValueError('source document record storage bounds')
-        rows = tuple(self._connection.execute('SELECT identity,name,definition FROM source_document_schema ORDER BY identity LIMIT 4097'))
+        rows = tuple(self._connection.execute('SELECT identity,name,definition FROM source_document_schema ORDER BY identity'))
         if rows != self._document_rows:
             raise ValueError('source document schema binding integrity')
-        counts = self._connection.execute('SELECT coalesce(max(length(CAST(payload AS BLOB))),0),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM source_document_record').fetchone()
-        if counts[0] > 65536 or counts[1] > _MAX_RECORD_BYTES:
-            raise ValueError('source document record bounds')
 
     def validate_records(self):
         super().validate_records()

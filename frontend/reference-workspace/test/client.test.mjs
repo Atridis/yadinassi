@@ -94,5 +94,5 @@ test('retired session identities cannot be resurrected and request counters cann
   client.state=workspace(); client.issued.set('o1',order());
   await assert.rejects(client.request('workspace.open',{revision:0,row:null,request:'open-2'})); assert.equal(client.terminal,true);
   let sent=0; const exhausted=new ReferenceClient(async request=>{sent++;return response(request);});
-  exhausted.id=2147483647; await assert.rejects(exhausted.request('workspace.hello',{})); assert.equal(sent,0);
+  exhausted.id=Number.MAX_SAFE_INTEGER; await assert.rejects(exhausted.request('workspace.hello',{})); assert.equal(sent,0);
 });

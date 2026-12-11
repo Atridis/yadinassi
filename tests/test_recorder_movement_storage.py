@@ -10,12 +10,15 @@ from yadinassi.db.sqlite.sqlite_recorder_movements import RecorderMovementPort,R
 
 class RecorderStorageTests(unittest.TestCase):
     def setUp(self):
+        self.setup_storage((FieldSchema(uuid4(),'Amount','number',(10,0,'Any')),))
+
+    def setup_storage(self, fields):
         self.c=sqlite3.connect(':memory:',isolation_level=None);self.addCleanup(self.c.close)
         self.c.execute('PRAGMA foreign_keys=ON')
         self.c.execute('CREATE TABLE document_schema(identity TEXT PRIMARY KEY)')
         self.c.execute('CREATE TABLE document_record(document_id TEXT,record_id TEXT,PRIMARY KEY(document_id,record_id))')
         self.db=uuid4();self.doc=uuid4();self.reg=uuid4()
-        self.schema=RecorderRegisterSchema(self.reg,(self.doc,),(FieldSchema(uuid4(),'Amount','number',(10,0,'Any')),))
+        self.schema=RecorderRegisterSchema(self.reg,(self.doc,),fields)
         from yadinassi.db.sqlite.sqlite_movement_layout import references
         self.table, self.columns = references('recorder', self.schema)
         for ddl in (*RECORDER_DDL,*recorder_movement_ddls((self.schema,))):self.c.execute(ddl)
@@ -40,6 +43,16 @@ class RecorderStorageTests(unittest.TestCase):
         schema=RecorderRegisterSchema(self.reg,documents,self.schema.fields)
         data=schema_data(schema,self.db)
         self.assertIn(str(documents[-1]),_json(data))
+
+    def test_large_single_movement_survives_write_read_and_scan(self):
+        fields=tuple(FieldSchema(uuid4(), f'Memo{i}', 'string', (65_536,)) for i in range(3))
+        self.setup_storage(fields)
+        row=RecorderMovementRow(1,True,('Ж'*65_536,)*3)
+        self.port.replace(self.request(rows=(row,)))
+        self.assertGreater(self.c.execute('SELECT payload_bytes FROM '+self.table).fetchone()[0], 1024*1024)
+        port=RecorderMovementPort(self.c,self.db,1,(self.schema,))
+        self.assertEqual(port.read(self.reg,self.key).rows,(row,))
+        self.assertEqual(port.scan(self.reg)[0][1].rows,(row,))
 
     def test_empty_partition_revision_prevents_aba(self):
         before=self.request(rows=());self.port.replace(before)

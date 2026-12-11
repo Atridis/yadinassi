@@ -1,7 +1,7 @@
 /** Bounded form-only renderer protocol. No runtime, BSL or storage dependency. */
 export const PROTOCOL = 'yadinassi-form-ui/1';
-export const LIMITS = Object.freeze({bytes: 131072, text: 8192, controls: 128, messages: 64,
-  counter: 2147483647, discardCommands: 64, controlIds: 1024, dateTicks: '3155378975990000'});
+export const LIMITS = Object.freeze({bytes: 131072, controls: 128, messages: 64,
+  counter: Number.MAX_SAFE_INTEGER, discardCommands: 64, controlIds: 1024, dateTicks: '3155378975990000'});
 export const ERROR_MESSAGES = Object.freeze({
   reference_refused: 'The reference selection was refused. Review the current value and choose again.',
   invalid_request: 'The host rejected this request. The displayed state is authoritative.',
@@ -27,7 +27,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const keys = (value, names) => record(value) && Object.keys(value).length === names.length &&
   names.every(name => Object.hasOwn(value, name));
 const integer = value => Number.isInteger(value) && value >= 0 && value <= LIMITS.counter;
-function validText(value, maximum = LIMITS.text) {
+function validText(value, maximum = LIMITS.bytes) {
   if (typeof value !== 'string' || value.length > maximum) return false;
   // TextEncoder substitutes lone surrogates. Reject them instead of silently changing data.
   for (let index = 0; index < value.length; index++) {
@@ -233,7 +233,7 @@ export function validateSnapshot(state) {
     }
   }
   const nested = state.items.some(item => item.kind === 'group');
-  const ancestors = new Map(), depths = new Map(), pageCounts = new Map();
+  const ancestors = new Map(), pageCounts = new Map();
   for (const item of state.items) {
     if (!nested) { if (Object.hasOwn(item, 'parent')) throw new FormError('transport'); continue; }
     if (!Object.hasOwn(item, 'parent') || !validText(item.parent)) throw new FormError('transport');
@@ -242,11 +242,9 @@ export function validateSnapshot(state) {
         (item.layoutKind === 'page') !== (parent?.layoutKind === 'pages')) throw new FormError('transport');
     if (parent && (!parent.visible && item.visible || !parent.enabled && item.enabled || parent.readOnly && !item.readOnly))
       throw new FormError('transport');
-    const depth = (depths.get(item.parent) || 0) + 1;
-    if (depth > 8) throw new FormError('transport');
     if (item.layoutKind === 'pages') pageCounts.set(item.name, 0);
     if (item.layoutKind === 'page') pageCounts.set(item.parent, pageCounts.get(item.parent) + 1);
-    ancestors.set(item.name, item); depths.set(item.name, depth);
+    ancestors.set(item.name, item);
   }
   if ([...pageCounts.values()].some(count => count === 0)) throw new FormError('transport');
   if ((state.discardCommands || []).some(name => !state.items.some(item => item.name === name && item.kind === 'button')))

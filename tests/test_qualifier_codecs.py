@@ -346,35 +346,9 @@ class QualifierCodecTests(unittest.TestCase):
                 self.assertIs(pair.key, kind)
                 self.assertIsNone(pair.value)
 
-    def test_resource_limits_include_opaque_enum_and_type_nodes(self):
-        values = [value for value, _ in opaque_items()]
-        values += [value for value, _, _ in ENUM_ITEMS] + list(TYPE_IDS)
-        for value in values:
-            payload = write(value)
-            with patch.object(serialization, '_MAX_TEXT', len(payload)):
-                self.assertEqual(write(value), payload)
-                read(payload)
-            with patch.object(serialization, '_MAX_TEXT', len(payload) - 1):
-                for operation, argument in ((write, value), (read, payload)):
-                    with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                        operation(argument)
-        allowed = array(BSLNumberQualifiers(), BSLDateFractions.DATE)
-        rejected = array(BSLNumberQualifiers(), BSLDateFractions.DATE, DATE_FRACTIONS)
-        allowed_payload, rejected_payload = write(allowed), write(rejected)
-        with patch.object(serialization, '_MAX_NODES', 3):
-            self.assertEqual(write(allowed), allowed_payload)
-            self.assertEqual(read(allowed_payload).items, [None, BSLDateFractions.DATE])
-            for operation, argument in ((write, rejected), (read, rejected_payload)):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    operation(argument)
-        allowed, rejected = array(array(DATE_FRACTIONS)), array(array(array(DATE_FRACTIONS)))
-        allowed_payload, rejected_payload = write(allowed), write(rejected)
-        with patch.object(serialization, '_MAX_DEPTH', 2):
-            self.assertEqual(write(allowed), allowed_payload)
-            read(allowed_payload)
-            for operation, argument in ((write, rejected), (read, rejected_payload)):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    operation(argument)
+    def test_large_array_with_qualifier_and_enum_round_trips(self):
+        original = array(*([BSLNumberQualifiers(), BSLDateFractions.DATE] * 5001))
+        self.assertEqual(read(write(original)).items, [None, BSLDateFractions.DATE] * 5001)
 
     def test_decimal_context_is_unchanged_on_codec_success_and_rejection(self):
         values = [value for value, _ in opaque_items()]

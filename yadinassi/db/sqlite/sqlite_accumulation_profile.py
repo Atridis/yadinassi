@@ -32,7 +32,7 @@ def _preflight_config(config):
     from .sqlite_documents import schema_data as document_data,parse_schema
     for document in config.documents:
         raw=_storage()._json(document_data(document))
-        if len(raw)>65536 or parse_schema(raw)!=document:raise BackendError('unsupported')
+        if parse_schema(raw)!=document:raise BackendError('unsupported')
     # Only compile; stored code is never executed by create/open. The canonical
     # source grant is not permission to run module initializers or async code.
     from yadinassi.db.document.document_posting_program import compile_handlers

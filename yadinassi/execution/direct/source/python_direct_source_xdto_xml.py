@@ -96,12 +96,13 @@ def _state(value):
         result.append((item,entries));pending.extend(v for _,v in entries)
     fields=_fields(value)
     if type(value) is _READER:
-        if set(fields)!={'_source','_tokens','_position','_attribute','_current','_settings','_version','_xml_encoding','_input_encoding'}:
+        if set(fields)!={'_source','_tokens','_position','_attribute','_current','_settings','_version','_xml_encoding','_input_encoding','_bounded'} or fields.get('_bounded') is not True:
             raise BoundaryViolation('source XML reader instance hooks changed')
     if type(value) is _WRITER:
-        initial={'_active','_stream','_indent_setting','_settings','_stack'}
+        initial={'_active','_stream','_indent_setting','_settings','_stack','_bounded'}
         if set(fields)!=initial and set(fields)!=initial|{'_roots','_cost','_nodes','_attribute'}:
             raise BoundaryViolation('source XML writer instance hooks changed')
+        if fields.get('_bounded') is not True:raise BoundaryViolation('source XML writer must remain bounded')
         if fields.get('_stream') is not None:raise BoundaryViolation('source XML stream capability forbidden')
     return tuple(result)
 
@@ -266,7 +267,7 @@ def captured_factory(boundary,function,*,require_value=False,argument_count=None
             if objects.owns(value):objects._check(boundary,value)
             elif type(value) is shared._VALUE:shared.get(boundary,value,'Value')
             else:raise BoundaryViolation('source XML value is not admitted')
-            candidate=_WRITER();candidate.set_string()
+            candidate=_WRITER(_bounded=True);candidate.set_string()
             _WRITE(factory,candidate,value,name,uri,_source_string_only=True)
             _hooks();snapshot=_state(candidate);check()
             handle.__dict__=dict(vars(candidate));_save(boundary,handle)
@@ -280,7 +281,7 @@ def captured_factory(boundary,function,*,require_value=False,argument_count=None
         # cap before it could publish a result beyond the source boundary.
         if shared.io.MAX_NODES>shared.values.MAX_NODES or shared.io.MAX_UNITS>shared.values.MAX_UNITS or shared.io.MAX_DEPTH>shared.values.MAX_DEPTH:
             raise ValueError('source XML allocation quota aliases differ')
-        candidate=_READER();candidate.set_string(handle._source)
+        candidate=_READER(_bounded=True);candidate.set_string(handle._source)
         previous=(factory._nodes,factory._units);old_seal=shared._SEALS[boundary.app]
         committed=False
         try:

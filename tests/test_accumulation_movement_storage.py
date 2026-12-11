@@ -252,12 +252,15 @@ class AccumulationStorageTests(unittest.TestCase):
         with self.assertRaises(BackendError):
             self.port.scan(self.reg)
 
-    def test_row_size_contract_applies_before_writes(self):
-        request = self.request()
-        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_ROW_BYTES', 1):
-            with self.assertRaises(BackendError):
-                self.port.replace(request)
-        self.assertEqual(self.port.read(self.reg, self.key).revision, 0)
+    def test_large_single_movement_survives_write_read_scan_and_new_port(self):
+        fields=tuple(FieldSchema(uuid4(), f'Memo{i}', 'string', (65_536,)) for i in range(3))
+        self.setup_storage(*fields)
+        row=replace(self.row, attributes=(False, *('Ж'*65_536 for _ in fields)))
+        self.port.replace(self.request(rows=(row,)))
+        self.assertGreater(self.c.execute('SELECT payload_bytes FROM '+self.table).fetchone()[0], 1024*1024)
+        reopened=AccumulationMovementPort(self.c,self.db,1,(self.schema,))
+        self.assertEqual(reopened.read(self.reg,self.key).rows,(row,))
+        self.assertEqual(reopened.scan(self.reg)[0][1].rows,(row,))
 
     def test_large_partition_is_not_limited_by_total_payload_bytes(self):
         self.setup_storage(FieldSchema(uuid4(), 'Memo', 'string', (4096,)))
@@ -288,11 +291,11 @@ class AccumulationStorageTests(unittest.TestCase):
         self.assertEqual({key: part.revision for key,part in self.port.scan(self.reg)},
                          {self.key:1,other:1})
 
-    def test_read_and_scan_enforce_per_row_payload_contract(self):
+    def test_read_and_scan_reject_invalid_payload_witness(self):
         self.port.replace(self.request())
-        with patch('yadinassi.db.sqlite.sqlite_accumulation_movements.MAX_ROW_BYTES',1):
-            with self.assertRaises(BackendError): self.port.read(self.reg,self.key)
-            with self.assertRaises(BackendError): self.port.scan(self.reg)
+        self.c.execute('UPDATE '+self.table+' SET payload_bytes=payload_bytes+1')
+        with self.assertRaises(BackendError): self.port.read(self.reg,self.key)
+        with self.assertRaises(BackendError): self.port.scan(self.reg)
 
     def test_decimal_round_trip_ignores_host_precision_and_traps(self):
         request = self.request()

@@ -488,13 +488,33 @@ class CatalogSectionTests(unittest.TestCase):
                       if part.section_id == self.notes.identity)
         self.assertEqual(actual, notes)
 
-    def test_more_than_16_sections_per_catalog_write_and_reopen(self):
-        definitions = tuple(TabularSectionSchema(uuid4(), 'Section%d' % i,
-                            self.notes.fields) for i in range(17))
+    def test_large_catalog_header_and_section_row_write_and_reopen(self):
+        fields = tuple(FieldSchema(uuid4(), f'Text{i}', 'string', (65536,)) for i in range(17))
+        section = TabularSectionSchema(uuid4(), 'Wide', fields)
+        product = replace(self.product, fields=fields, tabular_sections=(section,))
+        config = replace(self.config, catalogs=(self.category, product))
+        path = Path(self.directory.name) / 'large-row.sqlite'
+        contents = tuple('x' * 65536 for _ in fields)
+        parts = (TabularSectionRows(section.identity, (TabularRow(uuid4(), contents),)),)
+        self.assertGreater(sum(map(len, contents)), 1024 * 1024)
+        with closing(SQLiteCatalogBackend.create(path, config)) as backend:
+            draft = CatalogDraft(CatalogKey(backend.database_id, product.identity, uuid4()),
+                                 '1', 'Large', False, contents, parts)
+            with closing(backend.begin_write(uuid4())) as view:
+                view.create(draft)
+                view.commit()
+        with closing(SQLiteCatalogBackend(path)) as backend, closing(backend.begin_read()) as view:
+            card = view.read_catalog(draft.key)
+            self.assertEqual(card.values, contents)
+            self.assertEqual(card.tabular_sections, parts)
+
+    def test_large_catalog_section_schema_write_and_reopen(self):
+        definitions = tuple(TabularSectionSchema(uuid4(), 'S' * 115 + str(i),
+                            self.notes.fields) for i in range(340))
         config = replace(self.config, catalogs=(self.category,
                          replace(self.product, tabular_sections=definitions)))
         path = Path(self.directory.name) / 'per-catalog-sections.sqlite'
-        parts = tuple(TabularSectionRows(section.identity, (TabularRow(uuid4(), (section.name,)),))
+        parts = tuple(TabularSectionRows(section.identity, (TabularRow(uuid4(), ('stored',)),))
                       for section in definitions)
         with closing(SQLiteCatalogBackend.create(path, config)) as backend:
             draft = replace(self.draft(parts), key=CatalogKey(backend.database_id,
@@ -504,6 +524,10 @@ class CatalogSectionTests(unittest.TestCase):
             with closing(backend.begin_write(uuid4())) as view:
                 view.create(draft)
                 view.commit()
+        with closing(sqlite3.connect(path)) as connection:
+            size, = connection.execute('SELECT length(definition) FROM catalog_schema WHERE identity=?',
+                                       (str(self.product.identity),)).fetchone()
+            self.assertGreater(size, 65536)
         with closing(SQLiteCatalogBackend(path)) as backend, closing(backend.begin_read()) as view:
             self.assertEqual(view.catalog_schema(self.product.identity).tabular_sections, definitions)
             card = view.read_catalog(draft.key)
@@ -1033,7 +1057,7 @@ class LegacySectionCompatibilityTests(unittest.TestCase):
         from yadinassi.db.sqlite.sqlite_catalog_migration import _V1_DDL
         names = tuple(FieldSchema(uuid4(), 'f%d' % n + '😀'*120, 'string', (8,)) for n in range(64))
         legacy = CatalogSchema(uuid4(), 'Legacy', 8, 64, names)
-        data = _schema_data(legacy, enforce_serialized_limit=False)
+        data = _schema_data(legacy)
         raw = json.dumps(data, ensure_ascii=False, separators=(',', ':'))
         self.assertLess(len(raw), 65536)
         self.assertGreater(len(_json(data)), 65536)

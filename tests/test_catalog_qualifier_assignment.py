@@ -14,7 +14,7 @@ from yadinassi import Interpreter
 from yadinassi.db.catalog.catalog_backend import (BackendError, CatalogDraft, CatalogKey,
     CatalogSchema, FieldSchema, TabularRow, TabularSectionRows, TabularSectionSchema)
 from yadinassi.db.catalog.catalog_qualifiers import (normalize_string, normalize_number,
-    validate_string, _MAX_TEXT_CHARS, _MAX_DECIMAL_BYTES)
+    validate_string)
 from yadinassi.configuration.configuration_xml import ConfigurationImport, ConfigurationFile, import_configuration
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend, _View, _encode, _decode, _json
@@ -47,10 +47,13 @@ class ScalarQualifierTests(unittest.TestCase):
             with self.subTest(text=repr(text)), self.assertRaises(UnicodeError):
                 normalize_string(text, length)
 
-    def test_string_resource_limit_is_before_truncation(self):
-        self.assertEqual(normalize_string('a' * _MAX_TEXT_CHARS, 1), 'a')
-        with self.assertRaisesRegex(ValueError, 'resource limit'):
-            normalize_string('a' * (_MAX_TEXT_CHARS + 1), 1)
+    def test_long_input_is_truncated_to_field_width(self):
+        text = 'Я😀' + 'a' * 70_000
+        self.assertEqual(normalize_string(text, 3), 'Я😀')
+        with self.assertRaises(UnicodeError):
+            normalize_string(text + '\ud800', 3)
+        with self.assertRaisesRegex(ValueError, 'String length'):
+            validate_string(text, 3)
         for value in (None, True, 123, Decimal(1), b'abc'):
             with self.subTest(value=value), self.assertRaises(TypeError):
                 normalize_string(value, 3)
@@ -92,14 +95,12 @@ class ScalarQualifierTests(unittest.TestCase):
                 self.assertEqual(_encode(value, field, uuid4()), ['n', expected])
             self.assertFalse(any(context.flags.values()))
 
-    def test_number_exact_type_finiteness_resource_and_qualifier_limits(self):
+    def test_number_exact_type_finiteness_and_qualifier_limits(self):
         for value in (True, 1, 1.25, '1.25', None, Decimal('NaN'), Decimal('sNaN'), Decimal('Infinity')):
             with self.subTest(value=repr(value)), self.assertRaises((TypeError, ValueError)):
                 normalize_number(value, (5, 2, 'Any'))
-        oversized = Decimal('1' * 10000)
-        self.assertGreater(oversized.__sizeof__(), _MAX_DECIMAL_BYTES)
-        with self.assertRaisesRegex(ValueError, 'resource limit'):
-            normalize_number(oversized, (5, 2, 'Any'))
+        self.assertEqual(normalize_number(Decimal('1' * 10_000), (5, 2, 'Any')), Decimal('999.99'))
+        self.assertEqual(normalize_number(Decimal('1.235' + '0' * 10_000), (5, 2, 'Any')), Decimal('1.24'))
         for qualifiers in ((True, 2, 'Any'), (5, True, 'Any'), (39, 2, 'Any'),
                            (5, 6, 'Any'), (0, 0, 'Any'), (5, 2, 'Unknown'), [5, 2, 'Any']):
             with self.subTest(qualifiers=qualifiers), self.assertRaises(ValueError):
@@ -197,8 +198,8 @@ class RuntimeQualifierTests(unittest.TestCase):
         self.row.set_member('Text', 'old'); self.obj.write()
         for target, name, value in [(self.obj, 'Code', 'ab😀'), (self.obj, 'Description', 'ab😀'),
                 (self.obj, 'Text', 'ab😀'), (self.row, 'Text', 'ab😀'),
-                (self.row, 'Text', 'abc\ud800'), (self.obj, 'Text', 'x' * 65537),
-                (self.row, 'Amount', Decimal('1' * 10000)), (self.obj, 'Amount', True),
+                (self.row, 'Text', 'abc\ud800'), (self.obj, 'Text', 'x' * 65537 + '\ud800'),
+                (self.obj, 'Amount', True),
                 (self.row, 'Amount', Decimal('NaN'))]:
             before = (dict(self.obj._values), dict(self.row._values),
                       self.section._dirty, self.obj._revision, self.obj._operation_id)
@@ -400,10 +401,19 @@ class BackendQualifierTests(unittest.TestCase):
         finally: tx.close()
         self.assertEqual(self.read(draft.key), before)
 
-    def test_resource_and_type_failures_before_sql(self):
+    def test_write_large_inputs_still_honors_schema_width_and_precision(self):
+        draft = replace(self.draft(), code='123' + 'x' * 70_000,
+                        values=('Я😀' + 'x' * 70_000, Decimal('1' * 10_000), Decimal(0)))
+        self.create(draft)
+        card = self.read(draft.key)
+        self.assertEqual(card.code, '123')
+        self.assertEqual(card.values, ('Я😀', Decimal('999.99'), Decimal(0)))
+
+    def test_unicode_and_type_failures_before_sql(self):
         base = self.draft()
-        for draft in (replace(base, code='x' * 65537), replace(base, description='abc\ud800'),
-                replace(base, values=('ok', Decimal('1' * 10000), Decimal(0))),
+        for draft in (replace(base, code='x' * 65537 + '\ud800'),
+                replace(base, description='abc\ud800'),
+                replace(base, values=('ok', Decimal('NaN'), Decimal(0))),
                 replace(base, values=('ok', True, Decimal(0)))):
             tx = self.backend.begin_write(uuid4())
             try:

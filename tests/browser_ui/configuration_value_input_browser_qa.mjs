@@ -304,13 +304,13 @@ async function auditResponse(response,packet){
     if(input.kind==='input'){
       assert.equal(typeof input.text,'string');assert.ok(input.text.length<=4096);scalarWire(input.value);editorWire(input.editor,input.value.type);
     }else{
-      assert.ok(Array.isArray(input.choices)&&input.choices.length<=128);
+      assert.ok(Array.isArray(input.choices));
       assert.ok(Buffer.byteLength(JSON.stringify({choices:input.choices}))<=32768);
       const choices=new Set();
       for(const row of input.choices){
         exactKeys(row,'choice value presentation');assert.match(row.choice,/^[0-9a-f]{32}$/);
         assert.ok(!choices.has(row.choice));choices.add(row.choice);scalarWire(row.value);
-        assert.equal(typeof row.presentation,'string');assert.ok(row.presentation.length<=1024);
+        assert.equal(typeof row.presentation,'string');
       }
       assert.ok(input.initial===null||choices.has(input.initial),'choice_initial_binding');
     }

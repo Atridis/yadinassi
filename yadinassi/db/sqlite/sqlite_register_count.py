@@ -37,30 +37,21 @@ def _scalar_fields(schema, layout):
 @_boundary
 def count_register(reader, schema):
     """Return the count, or decline to the strict full-source reader."""
-    from .sqlite_registers import MAX_ROW
     layout=reader._layout(schema)
     proof=_scalar_fields(schema,layout)
     if proof is None:return None
     checks=proof
-    # The strict port bounds the compact tagged JSON key separately from
-    # physical row bytes. Printable ASCII quotes/backslashes can double; a
-    # Number needs at most precision plus its sign, radix and leading zero.
-    # Each field's 12-byte envelope covers its tag, quotes and separators.
-    key_bytes=2+sum(12+(2*field.qualifiers[0] if field.kind=='string'
-                          else field.qualifiers[0] if field.kind=='number' else 0)
-                    for field in schema.key_fields)
-    if key_bytes>MAX_ROW:return None
     # Validated NUMBER coefficients, Boolean 0/1 and ASCII TEXT are injective
     # under the logical key identity. Group the full dimension tuple, not the
     # individual fields, so an altered/dropped unique index cannot hide dupes.
-    # The row limit is a fixed provider constant. This statement has no user
+    # This statement has no user
     # values and no bind parameters, including on SQLite with a zero limit.
     statement=(
         'SELECT COALESCE(SUM(n),0),COUNT(*),'
         'COALESCE(MAX(invalid),0) FROM ('
         f'SELECT COUNT(*) AS n,'
         f'MAX(CASE WHEN typeof(revision)=\'integer\' '
-        f'AND revision>=1 AND ({layout.bytes})<={MAX_ROW} AND {checks} THEN 0 ELSE 1 END) AS invalid '
+        f'AND revision>=1 AND {checks} THEN 0 ELSE 1 END) AS invalid '
         f'FROM {layout.table} GROUP BY {layout.key_order})')
     connection=reader._connection
     getlimit=getattr(connection,'getlimit',None)

@@ -8,6 +8,7 @@ Only existing member setters mutate buffers; no persistence or handlers run here
 from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
+from sys import maxsize
 
 from yadinassi.db.catalog.catalog_backend import BackendError, CatalogSchema, FieldSchema, TabularSectionSchema
 from yadinassi.db.catalog.catalog_sections import BSLCatalogSection, BSLCatalogSectionRow
@@ -23,7 +24,7 @@ from .structures import BSLFixedStructure, BSLStructure, _key
 from yadinassi.types.type_descriptions import BSLTypeDescription, _canonical, _query_nullable_description
 from yadinassi.types.type_qualifiers import (BSLAllowedLength, BSLAllowedSign, BSLBinaryDataQualifiers,
                               BSLDateFractions, BSLDateQualifiers, BSLNumberQualifiers,
-                              BSLStringQualifiers, _MAX_LENGTH_UNITS, _MAX_NUMBER_DIGITS)
+                              BSLStringQualifiers)
 from yadinassi.types.values import BSLType
 from .plain_table_storage import Schema, TableStorage, StorageError, _owned_offsets
 from .value_tables import (BSLValueTable,
@@ -162,10 +163,10 @@ def _descriptor_state(description):
     for qualifier, cls in ((number, BSLNumberQualifiers), (string, BSLStringQualifiers),
                            (date, BSLDateQualifiers), (binary, BSLBinaryDataQualifiers)):
         _instance(qualifier, cls)
-    digits = _qualifier_count(number.digits, _MAX_NUMBER_DIGITS)
+    digits = _qualifier_count(number.digits, maxsize)
     fraction = _qualifier_count(number.fraction_digits, digits)
-    length = _qualifier_count(string.length, _MAX_LENGTH_UNITS)
-    binary_length = _qualifier_count(binary.length, _MAX_LENGTH_UNITS)
+    length = _qualifier_count(string.length, maxsize)
+    binary_length = _qualifier_count(binary.length, maxsize)
     if (not (number.allowed_sign is BSLAllowedSign.ANY or number.allowed_sign is BSLAllowedSign.NONNEGATIVE)
             or not (string.allowed_length is BSLAllowedLength.VARIABLE or string.allowed_length is BSLAllowedLength.FIXED)
             or (not length and string.allowed_length is not BSLAllowedLength.VARIABLE)

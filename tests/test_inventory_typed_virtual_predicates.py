@@ -206,8 +206,8 @@ class TypedVirtualRuntimeTests(unittest.TestCase):
     def test_query_parameters_keep_exact_values_and_numeric_bounds(self):
         self.assertEqual(self.report('Grade IN (&V)',V=array('A'+'x'*4096)),
                          ((Decimal(0),),))
-        for value in (Decimal('NaN'),Decimal('1e99')):
-            with self.assertRaises(ValueError):self.report('Grade IN (&V)',V=array(value))
+        self.assertEqual(self.report('Grade IN (&V)',V=array(Decimal('1e99'))), ((Decimal(0),),))
+        with self.assertRaises(ValueError): self.report('Grade IN (&V)',V=array(Decimal('NaN')))
 
     def test_unselected_raw_edit_is_detected_after_warm_read(self):
         self.report('Unit=&U');key=self.vm.execute('Second')._key

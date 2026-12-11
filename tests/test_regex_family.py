@@ -137,20 +137,19 @@ Try New ResultOfSearchByRegularExpression; Except Message("not-constructible"); 
             with self.assertRaises(TypeError): api.str_find('a', 'a', start=value)
         for value in (Decimal('1e100000'), Decimal('1e-100000'), Decimal('NaN')):
             with self.assertRaises(ValueError): api.str_find('a', 'a', start=value)
-        with self.assertRaises(RegexLimitError):
-            api.str_find('a', 'a', start=Decimal('1.' + '0'*500))
-        with mock.patch.object(limits, 'MAX_DECIMAL_BYTES', 0):
-            with self.assertRaises(RegexLimitError): api.str_find('a', 'a', start=Decimal(1))
-        with mock.patch.object(api.sys, 'implementation', SimpleNamespace(name='other')):
-            with self.assertRaises(RegexLimitError): api.str_find('a', 'a', start=Decimal(1))
+        self.assertEqual(api.str_find('a', 'a', start=Decimal('1.' + '0'*500))._value, 'a')
         self.assertEqual(api.str_find('ab', '.', start=Decimal('1.9'))._value, 'a')
         with self.assertRaises(TypeError): api.str_like('a', 'a', Decimal(1))
 
-    def test_pattern_text_depth_group_and_repeat_bounds(self):
-        for text, pattern in [('a', 'x'*(limits.MAX_PATTERN+1)), ('x'*(limits.MAX_TEXT+1), 'a'),
-                              ('a', '('*(limits.MAX_DEPTH+1)+'a'+')'*(limits.MAX_DEPTH+1)),
-                              ('a', '(a)'*(limits.MAX_GROUPS+1)), ('a', 'a{1025}')]:
-            with self.assertRaises(RegexLimitError): api.str_find(text, pattern)
+    def test_long_input_pattern_and_many_captures(self):
+        self.assertTrue(api.str_like('a', '['+'a'*4200+']'))
+        self.assertTrue(api.str_like('a'*33, '(a)'*33))
+        self.assertEqual(api.str_find('a'+'x'*66000, 'a')._value,'a')
+        self.assertEqual(api.str_find('a'*4100, 'a', occurrence=4100)._position,4100)
+
+    def test_depth_and_repeat_complexity_limits(self):
+        for pattern in ('('*(limits.MAX_DEPTH+1)+'a'+')'*(limits.MAX_DEPTH+1), 'a{1025}'):
+            with self.assertRaises(RegexLimitError): api.str_find('a', pattern)
 
     def test_compilation_budget_before_growth(self):
         with mock.patch.object(limits, 'MAX_CODE', 8):
@@ -169,8 +168,6 @@ Try New ResultOfSearchByRegularExpression; Except Message("not-constructible"); 
             with self.assertRaises(RegexLimitError): api.str_find_all('aaaa', 'a')
 
     def test_result_and_output_and_stack_limits(self):
-        with mock.patch.object(limits, 'MAX_MATCHES', 2):
-            with self.assertRaises(RegexLimitError): api.str_find_all('aaa', 'a')
         with mock.patch.object(limits, 'MAX_OBJECTS', 2):
             with self.assertRaises(RegexLimitError): api.str_find_all('aa', '(a)')
             with self.assertRaises(RegexLimitError): api.str_replace('aa', 'a', '$0$0')
@@ -180,7 +177,7 @@ Try New ResultOfSearchByRegularExpression; Except Message("not-constructible"); 
             with self.assertRaises(RegexLimitError): api.str_like('aaaa', 'a*')
 
     def test_limits_raise_catchable_error_not_partial_array(self):
-        with mock.patch.object(limits, 'MAX_MATCHES', 2):
+        with mock.patch.object(limits, 'MAX_OBJECTS', 2):
             self.assertEqual(self.output('R="unchanged";Try R=StrFindAllByRegularExpression("aaa","a");Except Message("limited");EndTry;Message(R);'), ['limited','unchanged'])
 
 

@@ -204,7 +204,7 @@ class QueryIndexMaintenanceTests(unittest.TestCase):
             apply(self.path,plan,maintenance=True)
         self.assertEqual(resolve(self.path,plan,maintenance=True),'uncertain')
 
-    def test_configuration_rebuild_schema_budget_failure_rolls_back_before_commit(self):
+    def test_configuration_rebuild_history_integrity_failure_rolls_back_before_commit(self):
         from yadinassi.db.sqlite.sqlite_migration_plan import prepare as upgrade_plan, apply as upgrade
         from yadinassi.db.sqlite.sqlite_configuration_update import prepare as update_plan, apply as update
         from test_configuration_evolution import append_field
@@ -212,8 +212,8 @@ class QueryIndexMaintenanceTests(unittest.TestCase):
         apply(self.path,prepare(self.path,maintenance=True),maintenance=True)
         plan=update_plan(self.path,import_configuration(append_field(self.files)),maintenance=True)
         before=_fingerprint(self.open())
-        with patch('yadinassi.db.sqlite.sqlite_query_indexes.check_index_bundle_budget',side_effect=BackendError('unsupported')) as guard:
-            with self.assertRaisesRegex(BackendError,'unsupported'): update(self.path,plan,maintenance=True)
+        with patch('yadinassi.db.sqlite.sqlite_configuration_history.validate',side_effect=BackendError('integrity')) as guard:
+            with self.assertRaisesRegex(BackendError,'integrity'): update(self.path,plan,maintenance=True)
         self.assertEqual(guard.call_count,1)
         self.assertEqual(_fingerprint(self.open()),before)
         backend=SQLiteCatalogBackend(self.path,read_only=True)

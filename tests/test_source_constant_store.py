@@ -107,16 +107,13 @@ class SourceConstantStoreTests(unittest.TestCase):
                 store.set('Amount', value)
         self.assertEqual(store.get('Amount'), Decimal('42'))
 
-    def test_numeric_text_bound_preserves_previous_value_without_transaction(self):
-        store = self.store(); store.set('Amount', Decimal('42'))
-        accepted = Decimal('1.' + '0' * 254)
+    def test_long_exact_numeric_text_keeps_qualifiers_without_codec_ceiling(self):
+        store = self.store()
+        accepted = Decimal('1.' + '0' * 300)
         store.set('Amount', accepted)
         self.assertEqual(store.get('Amount').as_tuple(), accepted.as_tuple())
-        statements = []
-        store._connection.set_trace_callback(statements.append)
-        with self.assertRaisesRegex(ValueError, 'Number text bound'):
-            store.set('Amount', Decimal('1.' + '0' * 255))
-        self.assertFalse(any(sql.upper().startswith('BEGIN') for sql in statements))
+        with self.assertRaises(ValueError):
+            store.set('Amount', Decimal('1.' + '0' * 299 + '1'))
         self.assertEqual(store.get('Amount').as_tuple(), accepted.as_tuple())
 
     def test_date_boundary_and_fractional_ticks_rejected(self):

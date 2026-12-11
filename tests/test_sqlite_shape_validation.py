@@ -43,17 +43,18 @@ class ExistingShapeValidationTests(unittest.TestCase):
         self.assertEqual(encode.call_count, len(config.catalogs))
         self.assertEqual(decode.call_count, len(config.catalogs))
 
-    def test_overlong_serialization_rejects_before_decode(self):
-        catalog = self.backend.accumulation_configuration.catalogs[0]
+    def test_large_serialization_is_validated_by_the_codec(self):
+        catalog, *others = self.backend.accumulation_configuration.catalogs
         fields = tuple(FieldSchema(UUID(int=i + 1), '😀' * 124 + f'{i:04d}', 'boolean', ())
                        for i in range(64))
         candidate = replace(catalog, fields=fields)
         storage, domain = profile._storage(), self.backend._enum_domain
-        data = storage._schema_data(candidate, enforce_serialized_limit=False, enum_domain=domain)
+        data = storage._schema_data(candidate, enum_domain=domain)
         self.assertGreater(len(storage._json(data)), 65536)
-        with patch.object(storage, '_schema', side_effect=AssertionError('decode over limit')):
+        profile._validate_catalogs((candidate, *others), domain)
+        with patch.object(storage, '_schema', return_value=None):
             with self.assertRaisesRegex(BackendError, '^invalid_input$'):
-                profile._validate_catalogs((candidate,), domain)
+                profile._validate_catalogs((candidate, *others), domain)
 
     def test_forged_config_and_domain_still_reject(self):
         config = self.backend.accumulation_configuration

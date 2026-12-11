@@ -6,7 +6,6 @@ import json
 import os
 import sqlite3
 import stat
-import sys
 from uuid import UUID, uuid4
 from pathlib import Path
 from functools import wraps, cmp_to_key
@@ -34,7 +33,7 @@ from .sqlite_hierarchy import HIERARCHY_DDL
 from . import sqlite_transaction_profile as transaction_profile
 from .sqlite_query_indexes import register_query_collations
 from .sqlite_read_handles import ReadHandle, reserve_owner, lifecycle
-from yadinassi.db.catalog.catalog_qualifiers import normalize_field, normalize_string, validate_string, bound_number
+from yadinassi.db.catalog.catalog_qualifiers import normalize_field, normalize_string, validate_string
 from .sqlite_catalog_layout import (REGISTRY_DDL, MIGRATION_MARKER_DDL, build_layout, save_layout, load_layout, quote_identifier,
                                     catalog_ddl, index_ddls)
 from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns, decode_number, number_storage
@@ -52,7 +51,6 @@ _APPLICATION_ID = 0x59414449
 _CANONICAL_UUID_GLOB = '-'.join('[0-9a-f]' * digits for digits in (8, 4, 4, 4, 12))
 _ZERO_RECORD_ID = '00000000-0000-0000-0000-000000000000'
 _SELECTION_PAGE_TARGET_BYTES = 16 * 1024 * 1024
-_MAX_ROW_BYTES = 1024 * 1024
 _OWNER_BATCH = 128
 _UNLOADED = object()
 _DEMO_SOURCE_ISSUES = {
@@ -327,7 +325,7 @@ def _fields_data(fields_schema, *, enum_domain=None):
     return fields
 
 
-def _schema_data(schema, *, enforce_serialized_limit=True, enum_domain=None):
+def _schema_data(schema, *, enum_domain=None):
     if type(schema) is not CatalogSchema or type(schema.tabular_sections) is not tuple:
         raise BackendError('invalid_input')
     _uuid(schema.identity)
@@ -358,12 +356,11 @@ def _schema_data(schema, *, enforce_serialized_limit=True, enum_domain=None):
     if sections or schema.numbering != 'explicit' or schema.hierarchy != 'none': result.append(sections)
     if schema.numbering != 'explicit' or schema.hierarchy != 'none': result.append(['numbering_v1', schema.numbering])
     if schema.hierarchy != 'none': result.append(['hierarchy_v1',schema.hierarchy])
-    if enforce_serialized_limit and len(_json(result)) > 65536: raise BackendError('invalid_input')
     return result
 
 
 def _schema(raw, *, allow_numbering=False, allow_hierarchy=False, enum_domain=None):
-    if type(raw) is not str or len(raw) > 65536: raise BackendError('integrity')
+    if type(raw) is not str: raise BackendError('integrity')
     data = json.loads(raw)
     if type(data) is not list or len(data) not in (5, 6, 7, 8): raise BackendError('integrity')
     def identity(value):
@@ -392,7 +389,7 @@ def _schema(raw, *, allow_numbering=False, allow_hierarchy=False, enum_domain=No
         if data[7] != ['hierarchy_v1','groups_v1']: raise BackendError('integrity')
         hierarchy = 'groups_v1'
     result = CatalogSchema(identity(data[0]), data[1], data[2], data[3], fields(data[4]), sections, numbering, hierarchy)
-    if _schema_data(result, enforce_serialized_limit=False, enum_domain=enum_domain) != data:
+    if _schema_data(result, enum_domain=enum_domain) != data:
         raise BackendError('integrity')
     return result
 
@@ -437,8 +434,6 @@ def _encode(value, field, database_id, *, enum_domain=None):
         digits, scale, sign = q
         if type(digits) is not int or type(scale) is not int or not 1 <= digits <= 38 or not 0 <= scale <= digits:
             raise BackendError('invalid_input')
-        try: bound_number(value)
-        except (ValueError, TypeError): raise BackendError('invalid_input') from None
         # An independent context avoids the caller's precision, rounding, traps,
         # exponent limits and flags. This remains strict: no value can change.
         context = decimal.Context(prec=80, rounding=decimal.ROUND_HALF_EVEN,
@@ -534,7 +529,7 @@ class SQLiteCatalogBackend:
             statements = list(_DDL)
             if self.storage_version >= 2:
                 statements = [x for x in statements if not x.startswith('CREATE TABLE catalog_record(')]
-                malformed = connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR typeof(name)!='text' OR typeof(definition)!='text' OR length(CAST(identity AS BLOB))>36 OR length(CAST(name AS BLOB))>512 OR length(CAST(definition AS BLOB))>262144 LIMIT 1").fetchone()
+                malformed = connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR typeof(name)!='text' OR typeof(definition)!='text' OR length(CAST(identity AS BLOB))>36 OR length(CAST(name AS BLOB))>512 LIMIT 1").fetchone()
                 if malformed: raise BackendError('integrity')
                 rows = connection.execute('SELECT identity,name,definition FROM catalog_schema').fetchall()
                 if not rows and self.storage_version not in (7, 8, 9, 10): raise BackendError('integrity')
@@ -603,10 +598,6 @@ class SQLiteCatalogBackend:
             if self.format_version == 12:
                 from .sqlite_configuration_history import DDL as update_ddl
                 expected.update({ddl.split('(')[0].split()[-1]: ddl for ddl in update_ddl})
-            # Bound all schema text before fetching it, including unexpected objects.
-            if connection.execute("SELECT 1 FROM sqlite_master WHERE length(CAST(name AS BLOB))>1024 OR length(CAST(COALESCE(sql,'') AS BLOB))>262144 LIMIT 1").fetchone(): raise BackendError('unsupported')
-            objects, schema_bytes = connection.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(name AS BLOB))+length(CAST(COALESCE(sql,'') AS BLOB))),0) FROM sqlite_master").fetchone()
-            if objects > 4096 or schema_bytes > 64 * 1024 * 1024: raise BackendError('unsupported')
             actual = {name: sql for name,sql in connection.execute("SELECT name,sql FROM sqlite_master WHERE type='table' AND lower(substr(name,1,7)) != 'sqlite_'")}
             if connection.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view') LIMIT 1").fetchone():
                 raise BackendError('unsupported')
@@ -878,9 +869,8 @@ class SQLiteCatalogBackend:
                               *register_index_ddls(registers)):
                 connection.execute(statement)
             if query_indexes:
-                from .sqlite_query_indexes import read_index_bundle_ddls, check_index_bundle_budget
+                from .sqlite_query_indexes import read_index_bundle_ddls
                 bundle=read_index_bundle_ddls(storage_version,schemas,layout,format_version=storage_version)
-                check_index_bundle_budget(connection,bundle)
                 for statement in bundle:
                     connection.execute(statement)
             for f in files:
@@ -1013,7 +1003,7 @@ class SQLiteCatalogBackend:
         # this same snapshot rather than trusting the cached admission schemas.
         if connection.execute('SELECT COUNT(*) FROM catalog_schema').fetchone()[0] != len(self._schema_snapshot):
             raise BackendError('schema_changed')
-        if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>65536 LIMIT 1").fetchone():
+        if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' LIMIT 1").fetchone():
             raise BackendError('integrity')
         persisted = tuple(connection.execute('SELECT identity,name,definition FROM catalog_schema ORDER BY identity'))
         if persisted != self._schema_snapshot:
@@ -1079,7 +1069,7 @@ class SQLiteCatalogBackend:
         # this same snapshot rather than trusting the cached admission schemas.
         if connection.execute('SELECT COUNT(*) FROM catalog_schema').fetchone()[0] != len(self._schema_snapshot):
             raise BackendError('schema_changed')
-        if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>65536 LIMIT 1").fetchone():
+        if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' LIMIT 1").fetchone():
             raise BackendError('integrity')
         persisted = tuple(connection.execute('SELECT identity,name,definition FROM catalog_schema ORDER BY identity'))
         if persisted != self._schema_snapshot:
@@ -1331,7 +1321,7 @@ class SQLiteCatalogBackend:
         if imported.activation_issues != self.activation_issues: raise BackendError('schema_changed')
         if tuple((f.path, f.kind) for f in imported.files) != tuple((e[0], e[1]) for e in entries): raise BackendError('integrity')
         expected = {(str(c.identity), c.name, _json(_schema_data(c))) for c in imported.catalogs}
-        if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))>36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>4096 LIMIT 1").fetchone():
+        if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))>36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' LIMIT 1").fetchone():
             raise BackendError('integrity')
         rows = connection.execute('SELECT identity,name,definition FROM catalog_schema LIMIT ?', (len(expected) + 1,)).fetchall()
         if len(rows) != len(expected) or set(rows) != expected: raise BackendError('schema_changed')
@@ -1372,7 +1362,7 @@ class SQLiteCatalogBackend:
             raise BackendError('integrity')
         # Stored schemas are identity-only stubs, not inferred runnable semantics.
         expected = {(str(c.identity), c.name, _json(_schema_data(c))) for c in imported.catalogs}
-        if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))>36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>4096 LIMIT 1").fetchone():
+        if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))>36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' LIMIT 1").fetchone():
             raise BackendError('integrity')
         rows = connection.execute('SELECT identity,name,definition FROM catalog_schema').fetchall()
         if len(rows) != len(expected) or set(rows) != expected: raise BackendError('integrity')
@@ -1673,13 +1663,13 @@ class SQLiteCatalogBackend:
 
     def _check_catalog_manifest(self, connection):
         # Compare the same exact persisted triples in one bounded statement.
-        # Check SQL storage types/size before copying a field into Python;
+        # Check types and bounded identifiers before copying fields into Python;
         # do not filter bad rows away or decode/reconstruct their definitions.
         remaining = set(self._schema_snapshot)
         rows = connection.execute(
             "SELECT CASE WHEN typeof(identity)='text' AND length(CAST(identity AS BLOB))<=36 THEN identity END,"
             "CASE WHEN typeof(name)='text' AND length(CAST(name AS BLOB))<=512 THEN name END,"
-            "CASE WHEN typeof(definition)='text' AND length(CAST(definition AS BLOB))<=262144 THEN definition END "
+            "CASE WHEN typeof(definition)='text' THEN definition END "
             "FROM catalog_schema LIMIT ?", (len(self._schema_snapshot) + 1,))
         try:
             for row in rows:
@@ -2242,7 +2232,7 @@ class _View:
         # Callers have already validated this schema in the same transaction.
         # Reuse it for every row without a per-card SELECT and JSON parse.
         if self._backend.storage_version == 1:
-            if type(row[5]) is not str or len(row[5]) > _MAX_ROW_BYTES: raise BackendError('integrity')
+            if type(row[5]) is not str: raise BackendError('integrity')
             encoded = json.loads(row[5])
         else:
             encoded = decode_typed_columns(row[5:], schema, enum_domain=self._catalog_domain)
@@ -2359,7 +2349,7 @@ class _View:
         schema = self.catalog_schema(catalog_id)
         if size > PAGE_SIZE:
             if self._backend.storage_version == 1:
-                # The legacy JSON cell may itself use the full row budget.
+                # Keep legacy JSON cells on the smaller page.
                 size = PAGE_SIZE
             else:
                 # Bound growth by the opened declaration, not a data scan.
@@ -2420,14 +2410,11 @@ class _View:
 
     def _scan_operand(self, kind, target, value):
         if kind == 'string':
-            if type(value) is not str or len(value) > 65536: raise BackendError('invalid_input')
+            if type(value) is not str: raise BackendError('invalid_input')
             try: value.encode('utf-8')
             except UnicodeEncodeError: raise BackendError('invalid_input') from None
         elif kind == 'number':
-            if sys.implementation.name != 'cpython' or decimal.Decimal.__sizeof__ is object.__sizeof__: raise BackendError('unsupported')
-            if type(value) is not decimal.Decimal or not value.is_finite() or value.__sizeof__() > 2048: raise BackendError('invalid_input')
-            parts = value.as_tuple()
-            if len(parts.digits) > 256 or abs(parts.exponent) > 1000: raise BackendError('invalid_input')
+            if type(value) is not decimal.Decimal or not value.is_finite(): raise BackendError('invalid_input')
         elif kind == 'boolean':
             if type(value) is not bool: raise BackendError('invalid_input')
         elif kind == 'datetime':
@@ -3165,7 +3152,6 @@ class _View:
             if type(value) is CatalogKey and value.record_id.int and not self._reference_exists(value):
                 raise BackendError('not_found')
         encoded = _json(values)
-        if len(encoded.encode('utf-8')) > _MAX_ROW_BYTES: raise BackendError('invalid_input')
         return draft, encoded, schema
 
     def _reference_exists(self, key):
@@ -3225,8 +3211,6 @@ class _View:
                 references.extend(value for value in row.values if type(value) is CatalogKey and value.record_id.int)
                 encoded_row = [identity, values]
                 columns = encode_typed_columns(values, definition, enum_domain=self._catalog_domain)
-                stored_size = 52 + sum(len(value.encode('utf-8')) if type(value) is str else (1 if type(value) is int else 0) for value in columns)
-                if stored_size > _MAX_ROW_BYTES: raise BackendError('invalid_input')
                 rows.append(encoded_row)
                 if encoded_rows is not None: encoded_rows.append((identity,columns))
             supplied[section.section_id] = rows

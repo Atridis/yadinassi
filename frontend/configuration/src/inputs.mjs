@@ -1,4 +1,4 @@
-import {FormError, validateScalar, validateSnapshot, typedInput, scalarEqual, scalarText} from '../../form/src/client.mjs';
+import {FormError, validateScalar, validateSnapshot, typedInput, scalarEqual, scalarText, LIMITS} from '../../form/src/client.mjs';
 
 export const INPUT_CAPABILITY = 'yadinassi-owned-input/1';
 const keys = (v,names) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).sort().join() === [...names].sort().join();
@@ -34,11 +34,10 @@ export function validateInputs(result, sessions, dialogOwners, dialogTickets) {
       if (!text(input.text,4096)) throw new FormError('transport');
       inputField(input);
     } else {
-      if (!Array.isArray(input.choices) || input.choices.length > 128 ||
-          new TextEncoder().encode(JSON.stringify({choices:input.choices})).length > 32768) throw new FormError('transport');
+      if (!Array.isArray(input.choices)) throw new FormError('transport');
       const choices = new Set();
       for (const row of input.choices) {
-        if (!keys(row,['choice','value','presentation']) || !token(row.choice) || choices.has(row.choice) || !text(row.presentation,1024)) throw new FormError('transport');
+        if (!keys(row,['choice','value','presentation']) || !token(row.choice) || choices.has(row.choice) || !text(row.presentation,LIMITS.bytes)) throw new FormError('transport');
         scalar(row.value); choices.add(row.choice);
       }
       if (input.initial !== null && !choices.has(input.initial)) throw new FormError('transport');

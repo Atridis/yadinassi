@@ -93,7 +93,7 @@ R=Q.Выполнить();Message(R.Пустой());S=R.Выбрать();Message(
 S=Q.Execute().Select();Message(S.Next());Message(S.Code);Message(S.Next());''')
         self.assertEqual(self.output, ['Да','3','Нет'])
         query = BSLQuery(self.vm._catalogs)
-        for value in (None, object(), Decimal('NaN'), Decimal('1e1000')):
+        for value in (None, object(), Decimal('NaN')):
             with self.assertRaises((ValueError, TypeError)): query.set_parameter('X', value)
 
     def test_continuation_keeps_page_size_and_top_truncates_only_last_page(self):
@@ -128,8 +128,10 @@ S=Q.Execute().Select();Message(S.Next());Message(S.Code);Message(S.Next());''')
                 query.execute()
             # A refused read never strands the one-active-view lease.
             view = self.context.backend.begin_read(); view.close()
-        with self.assertRaises(ValueError):
-            query.set_parameter('Large', Decimal('1'*20000))
+        large = Decimal('1'*20000)
+        query.set_member('Text', 'SELECT Code FROM Catalog.Products WHERE Amount > &Large')
+        query.set_parameter('Large', large)
+        self.assertEqual(query.execute()._rows, ())
 
     def test_date_boolean_and_reference_exact_predicates(self):
         self.vm.execute('''Q=New Query("SELECT Code FROM Catalog.Products WHERE Stamp>=&D AND Active=&A AND Ref<> &R ORDER BY Amount");

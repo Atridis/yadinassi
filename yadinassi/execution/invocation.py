@@ -17,9 +17,6 @@ from yadinassi.ui.protocol import (UIError, MAX_COUNTER, bounded_text, decode_li
                           decode_value, encode_line, encode_value)
 
 PROTOCOL = 'yadinassi-invocation/0'
-MAX_CALLS = 4096
-MAX_ENDPOINTS = 64
-MAX_ARGUMENTS = 32
 _REASONS = frozenset(('invalid_request', 'sequence', 'request_limit', 'busy',
                      'unknown_endpoint', 'invalid_arguments', 'server_error',
                      'result_unavailable'))
@@ -45,9 +42,9 @@ class InvocationBinding:
 
     def __post_init__(self):
         _identifier(self.name)
-        if type(self.endpoint) is not int or not 1 <= self.endpoint <= MAX_ENDPOINTS:
+        if type(self.endpoint) is not int or not 1 <= self.endpoint <= MAX_COUNTER:
             raise ValueError('invalid invocation endpoint')
-        if (type(self.parameters) is not tuple or len(self.parameters) > MAX_ARGUMENTS
+        if (type(self.parameters) is not tuple
                 or type(self.is_function) is not bool):
             raise ValueError('invalid invocation signature')
         names = [_identifier(value).casefold() for value in self.parameters]
@@ -149,7 +146,7 @@ class InvocationPort:
         exchange_started = False
         try:
             if self.uncertain: raise InvocationError('outcome_unknown')
-            if self._counter >= MAX_CALLS: raise InvocationError('request_limit')
+            if self._counter >= MAX_COUNTER: raise InvocationError('request_limit')
             if type(binding) is not InvocationBinding or type(values) not in (list, tuple) or len(values) != len(binding.parameters):
                 raise InvocationError('invalid_arguments')
             request_id = self._counter + 1
@@ -266,7 +263,7 @@ class InvocationServer:
     effects; only a finite diagnostic and explicit messages cross back.
     """
     def __init__(self, source, endpoints, *, database_context=None, interpreter_factory=None):
-        if type(endpoints) is not dict or not 1 <= len(endpoints) <= MAX_ENDPOINTS:
+        if type(endpoints) is not dict or not endpoints:
             raise ValueError('invalid endpoint inventory')
         from yadinassi.forms.form_program import admitted_program
         program = admitted_program(source, side='nocontext', label='<invocation-server>',
@@ -312,12 +309,11 @@ class InvocationServer:
         self.bindings = tuple(bindings)
         self._gate = Lock()
         self._last_id = 0
-        self._requests = 0
 
     @classmethod
     def from_handlers(cls, endpoints, *, message_scope):
         """Trusted host callbacks over the same closed scalar wire and no-replay gate."""
-        if type(endpoints) is not dict or not 1 <= len(endpoints) <= MAX_ENDPOINTS or not callable(message_scope):
+        if type(endpoints) is not dict or not endpoints or not callable(message_scope):
             raise ValueError('invalid endpoint inventory')
         result = object.__new__(cls)
         result._callbacks = {}
@@ -333,7 +329,6 @@ class InvocationServer:
         result._messages = []
         result._gate = Lock()
         result._last_id = 0
-        result._requests = 0
         return result
 
     def _message(self, message):
@@ -402,15 +397,13 @@ class InvocationServer:
                 if (type(request) is not dict or set(request) != {'protocol', 'id', 'endpoint', 'arguments'}
                         or request['protocol'] != PROTOCOL or type(request['id']) is not int
                         or not 1 <= request['id'] <= MAX_COUNTER or type(request['endpoint']) is not int
-                        or type(request['arguments']) is not list or len(request['arguments']) > MAX_ARGUMENTS):
+                        or type(request['arguments']) is not list):
                     raise ValueError('invalid request')
             except (UIError, TypeError, ValueError):
                 return self._reply(None, reason='invalid_request')
             request_id = request['id']
             if request_id <= self._last_id: return self._reply(request_id, reason='sequence')
-            if self._requests >= MAX_CALLS: return self._reply(request_id, reason='request_limit')
             self._last_id = request_id
-            self._requests += 1
             routine = self._routines.get(request['endpoint'])
             if routine is None: return self._reply(request_id, reason='unknown_endpoint')
             try:

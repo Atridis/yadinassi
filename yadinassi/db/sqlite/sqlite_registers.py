@@ -18,7 +18,6 @@ REGISTER_DDL = (
     'CREATE TABLE information_register_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)',
     'CREATE TABLE information_register_sequence(register_id TEXT PRIMARY KEY REFERENCES information_register_schema(identity), next_value INTEGER NOT NULL CHECK(next_value>0))',
 )
-MAX_ROW = 1024 * 1024
 _RESERVED = {'read','прочитать','write','записать','delete','удалить','clear','очистить',
     'selected','выбран','metadata','метаданные','next','следующий','period','период',
     'recorder','регистратор','active','активность','linenumber','номерстроки'}
@@ -52,12 +51,11 @@ def schema_data(schema):
     data = ['independent_register_v1',str(schema.identity),schema.name,len(schema.dimensions),len(schema.resources),fields]
     if type(schema.periodicity) is not str or schema.periodicity not in ('Nonperiodical','WithinSecond','Day','Month','Quarter','Year'): raise BackendError('invalid_input')
     if schema.periodic: data = ['periodic_register_v1', *data[1:], schema.periodicity]
-    if len(s._json(data))>65536: raise BackendError('invalid_input')
     return data
 
 
 def parse_schema(raw):
-    if type(raw) is not str or len(raw)>65536: raise BackendError('integrity')
+    if type(raw) is not str: raise BackendError('integrity')
     data=json.loads(raw)
     if (type(data) is not list or not ((len(data)==6 and data[0]=='independent_register_v1') or (len(data)==7 and data[0]=='periodic_register_v1'))
             or type(data[3]) is not int or type(data[4]) is not int
@@ -74,7 +72,7 @@ def parse_schema(raw):
 
 
 def load_schemas(connection, catalogs, documents=(), *, allow_empty=False):
-    malformed=connection.execute("SELECT 1 FROM information_register_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>262144 LIMIT 1").fetchone()
+    malformed=connection.execute("SELECT 1 FROM information_register_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' LIMIT 1").fetchone()
     if malformed: raise BackendError('integrity')
     rows=tuple(connection.execute('SELECT identity,name,definition FROM information_register_schema ORDER BY identity'))
     if not rows and not allow_empty: raise BackendError('integrity')
@@ -136,7 +134,6 @@ class RegisterView:
             if storage_period(key.dimensions[0],schema.periodicity) != key.dimensions[0]: raise BackendError('invalid_input')
         encoded=[_dimension(v,f,self.database_id) for f,v in zip(schema.key_fields,key.dimensions)]
         raw=_storage()._json(encoded)
-        if len(raw)>MAX_ROW: raise BackendError('invalid_input')
         return schema,raw,encode_typed_columns(encoded,self._layout(schema).dimensions)
     def _key(self,key):
         schema,raw,_=self._key_columns(key)
@@ -144,8 +141,8 @@ class RegisterView:
     def _preflight(self,schema):
         layout=self._layout(schema)
         invalid,=self._connection.execute(
-            f"SELECT COALESCE(MAX(typeof(revision)!='integer' OR revision<1 OR ({layout.bytes})>?),0)"
-            f" FROM {layout.table}",(MAX_ROW,)).fetchone()
+            f"SELECT COALESCE(MAX(typeof(revision)!='integer' OR revision<1),0)"
+            f" FROM {layout.table}").fetchone()
         if invalid: raise BackendError('integrity')
     def _record(self,schema,row):
         layout=self._layout(schema)
@@ -180,12 +177,12 @@ class RegisterView:
         layout = self._layout(schema)
         columns = (bounded_value_sql('revision',20),
                    *(bounded_attribute_sql(col,field) for col,field in zip(
-                       layout.keys+layout.values,schema.fields)), layout.bytes)
+                       layout.keys+layout.values,schema.fields)))
         rows = fetch_all(self._connection,
             f'SELECT {",".join(columns)} FROM {layout.table} WHERE {layout.where} LIMIT 2',keys)
         if not rows: return None
-        if len(rows)>1 or rows[0][-1]>MAX_ROW: raise BackendError('integrity')
-        return self._record(schema,rows[0][:-1])
+        if len(rows)>1: raise BackendError('integrity')
+        return self._record(schema,rows[0])
 
     def _ordered_rows(self,schema):
         layout=self._layout(schema)
@@ -374,9 +371,6 @@ class RegisterView:
                     or type(expected.token) is not str or not expected.token.isascii() or not expected.token.isdecimal()
                     or not 0<int(expected.token)<2**63): raise BackendError('invalid_input')
         if deleted and expected is None: raise BackendError('invalid_input')
-        intent=['register_write_v1',str(schema.identity),raw,values,None if expected is None else expected.token,deleted]
-        encoded=_storage()._json(intent)
-        if len(encoded)>MAX_ROW: raise BackendError('invalid_input')
         return schema,raw,values,keys
     def write(self,draft,expected=None): self._write(draft,expected,False)
     def delete(self,draft,expected): self._write(draft,expected,True)

@@ -49,7 +49,7 @@ test('metadata dates render ISO text and concrete hints in both fields and table
 
 test('business String qualifiers are not imposed through silently truncating maxlength', () => {
   const {document, view} = create(); view.render(model(state(0, {items: [code(), amount(), grid()]})));
-  assert.equal(find(document, 'Code').maxLength, LIMITS.text); assert.equal(find(document, 'Amount').maxLength, 144);
+  assert.equal(find(document, 'Code').maxLength, LIMITS.bytes); assert.equal(find(document, 'Amount').maxLength, 144);
   assert.match(document.root.textContent, /5 UTF-16 units/); assert.match(document.root.textContent, /host pads with spaces/);
   edit(find(document, 'Code'), 'TOO LONG'); assert.throws(() => view.changes(), {code: 'invalid_input'});
   view.render(model(state(1, {items: [code(), amount(), grid()]}))); assert.equal(find(document, 'Code').value, 'TOO LONG');

@@ -173,20 +173,12 @@ Procedure Inner() Export Try Raise "inner";Except Captured=ErrorDescription();En
         self.assertEqual(self.vm.execute('Side.F(7)'),7)
         self.assertEqual(self.events,['body'])
 
-    def test_nested_load_budgets_reject_without_partial_publication_and_recover(self):
-        from yadinassi.execution.direct import python_direct_imports as imports
-        self.module('// #Import Leaf.bsl\nMessage("side");Function F() Export Return Leaf.F();EndFunction')
-        (self.directory/'Leaf.bsl').write_text('Message("leaf");Function F() Export Return 42;EndFunction',encoding='utf-8')
-        for limit in ('_MAX_MODULES','_MAX_DEPTH'):
-            with self.subTest(limit=limit):
-                events=[];vm=Interpreter(output=events.append);self.addCleanup(vm.close)
-                with patch.object(imports,limit,2):
-                    with self.assertRaises(BSLError):vm.execute('// #Import Side.bsl\nMessage("main");',self.main)
-                self.assertEqual(events,[]);self.assertEqual(vm.imports,{})
-                self.assertEqual(vm._module_cache,{});self.assertEqual(vm._loading,[])
-                self.assertEqual(vm.execute('// #Import Side.bsl\nSide.F()',self.main),42)
-                self.assertEqual(events,['leaf','side'])
-                self.assertEqual(len(vm._module_cache),2)
+    def test_more_than_old_module_count_can_be_imported(self):
+        for i in range(257):
+            (self.directory / f'F{i}.bsl').write_text('Function F() Export Return 42;EndFunction', encoding='utf-8')
+        program = ''.join(f'// #Import F{i}.bsl\n' for i in range(257))+'F256.F()'
+        self.assertEqual(self.vm.execute(program,self.main),42)
+        self.assertEqual(len(self.vm._module_cache),257)
 
     def test_prepared_late_namespace_layout_change_refuses_before_effects(self):
         from yadinassi.execution.direct.python_direct import PythonDirectUnsupported

@@ -41,11 +41,8 @@ class ScalarSourceUnitTests(TestCase):
                 session._binding=replace(session._binding,**{digest:sha256(getattr(session,field)).hexdigest()})
                 with self.assertRaises(analysis.FormModuleAnalysisError):session.change_description('Bad',revision=0)
                 self.assertIs(session.snapshot(),before)
-    def test_limits_and_profile_are_part_of_pure_unit_key(self):
+    def test_profile_is_part_of_pure_unit_key(self):
         session=draftfixture.FormDraftSessionTests().make();first=session._direct_scalar_source
-        with patch.object(analysis,'MAX_AST_NODES',1):
-            with self.assertRaises(analysis.FormModuleAnalysisError):session.prepare_save(revision=0)
-        self.assertIs(session._direct_scalar_source,first)
         with patch.object(analysis,'PROFILE','changed-test-profile'):
             session.prepare_save(revision=0)
             self.assertIsNot(session._direct_scalar_source,first)

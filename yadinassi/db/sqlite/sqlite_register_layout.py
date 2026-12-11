@@ -22,7 +22,7 @@ def _key_expression(field, col):
 
 class RegisterLayout:
     __slots__ = ('table', 'keys', 'values', 'columns', 'where', 'key_order',
-                 'bytes', 'set_values', 'insert_params', 'dimensions', 'payload')
+                 'set_values', 'insert_params', 'dimensions', 'payload')
 
     def __init__(self, schema):
         self.table = quote_identifier(register_table(schema))
@@ -35,8 +35,6 @@ class RegisterLayout:
         self.where = ' AND '.join(f'{expr}={_key_expression(f,"?")}'
                                   for expr,f in zip(expressions,schema.key_fields))
         self.key_order = ','.join(expressions)
-        self.bytes = '+'.join(f'COALESCE(length(CAST({col} AS BLOB)),0)'
-                              for col in (*self.keys,*self.values))
         self.set_values = ','.join(f'{col}=?' for col in self.values)
         self.insert_params = ','.join('?' for _ in range(1 + len(self.keys) + len(self.values)))
 

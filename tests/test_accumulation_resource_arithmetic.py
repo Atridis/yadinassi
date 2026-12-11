@@ -154,17 +154,16 @@ class AccumulationResourceArithmeticTests(unittest.TestCase):
                 _sum_resource_vectors(replace(self.schema, resources=(resource,)), (), ())
             self.assertEqual(caught.exception.code, 'unsupported')
 
-    def test_field_and_decimal_budgets_refuse_without_mutating_inputs(self):
+    def test_resource_schema_and_exact_large_operand(self):
         row = (Decimal(1), Decimal(1))
         schema = _schema(*((38, 0, 'Any'),) * MAX_FIELDS)
         self.assertEqual(_sum_resource_vectors(schema, (), ()), (Decimal(0),) * MAX_FIELDS)
         self.reject(_schema(*((38, 0, 'Any'),) * (MAX_FIELDS + 1)), (), ())
-        # Numerically valid, but its oversized stored coefficient must not be
-        # silently reduced before the existing Decimal allocation budget check.
+        # Coefficient storage does not change the numeric value or qualifiers.
         oversized = Decimal('1.' + '0' * 10000)
         vectors, weights = (row, (oversized, Decimal(1))), (1, 1)
         before = oversized.as_tuple()
-        self.reject(self.schema, vectors, weights)
+        self.assertEqual(_sum_resource_vectors(self.schema, vectors, weights), (Decimal(2), Decimal(2)))
         self.assertEqual(oversized.as_tuple(), before)
         self.assertIs(vectors[0], row)
         self.assertIs(vectors[1][0], oversized)

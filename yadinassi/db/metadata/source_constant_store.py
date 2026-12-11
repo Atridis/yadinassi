@@ -20,8 +20,6 @@ from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND
 from yadinassi.db.sqlite.sqlite_catalog import _private_parent
 
 _PROFILE = 'source-scalar-constants-extensions-v3'
-_MAX_ENCODED_BYTES = 65536
-_MAX_NUMBER_TEXT = 256
 # Native fresh-DB observations, not inferred defaults of unrelated scalar types.
 _MEASURED_EMPTY_STRING_LENGTHS = frozenset({64})
 
@@ -84,7 +82,12 @@ def _encode(value, definition):
         encoded = ['value_storage', encode_storage(value)]
     elif kind == 'string':
         length = definition.qualifiers[0]
-        validate_string(value, length or 65536)
+        if length:
+            validate_string(value, length)
+        else:
+            if type(value) is not str:
+                raise TypeError('constant String required')
+            value.encode('utf-16-le')
         if definition.qualifiers[1:] == ('Fixed',) and len(value.encode('utf-16-le')) != length * 2:
             raise ValueError('constant Fixed String requires exact UTF-16 length')
         encoded = ['string', value]
@@ -96,10 +99,7 @@ def _encode(value, definition):
         bound_number(value)
         if normalize_number(value, definition.qualifiers) != value:
             raise ValueError('constant Number does not fit qualifiers')
-        text = str(value)
-        if len(text) > _MAX_NUMBER_TEXT:
-            raise ValueError('constant Number text bound')
-        encoded = ['number', text]
+        encoded = ['number', str(value)]
     elif kind == 'datetime':
         if type(value) is not BSLDate:
             raise TypeError('constant Date required')
@@ -114,14 +114,11 @@ def _encode(value, definition):
         encoded = ['datetime', str(value.ticks)]
     else:
         raise ValueError('unsupported constant type')
-    text = _json(encoded)
-    if len(text.encode('utf-8')) > _MAX_ENCODED_BYTES:
-        raise ValueError('constant value byte bound')
-    return text
+    return _json(encoded)
 
 
 def _decode(raw, definition):
-    if type(raw) is not str or len(raw.encode('utf-8')) > _MAX_ENCODED_BYTES:
+    if type(raw) is not str:
         raise ValueError('constant storage integrity')
     try:
         data = json.loads(raw)
@@ -168,7 +165,7 @@ def _decode(raw, definition):
             from yadinassi.formats.storage.source_storage_codec import decode_storage
             value = decode_storage(value)
         elif definition.kind == 'number':
-            if type(value) is not str or len(value) > _MAX_NUMBER_TEXT:
+            if type(value) is not str:
                 raise ValueError('constant storage integrity')
             value = Decimal(value)
         elif definition.kind == 'datetime':
@@ -702,7 +699,7 @@ class SourceConstantStore:
             self._connection.close()
 
 
-_DDL = ('CREATE TABLE source_binding(singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile TEXT NOT NULL, source_sha256 TEXT NOT NULL, configuration_uuid TEXT NOT NULL, schema_sha256 TEXT NOT NULL)', 'CREATE TABLE constant_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)', 'CREATE TABLE constant_value(identity TEXT PRIMARY KEY REFERENCES constant_schema(identity), value_json TEXT NOT NULL CHECK(length(value_json)<=65536))', 'CREATE TABLE source_file(path TEXT PRIMARY KEY, content BLOB NOT NULL)', 'CREATE TABLE source_extension_registry(identity TEXT PRIMARY KEY, source_archive BLOB NOT NULL)', 'CREATE TABLE source_extension_issues(identity TEXT PRIMARY KEY, description TEXT NOT NULL)')
+_DDL = ('CREATE TABLE source_binding(singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile TEXT NOT NULL, source_sha256 TEXT NOT NULL, configuration_uuid TEXT NOT NULL, schema_sha256 TEXT NOT NULL)', 'CREATE TABLE constant_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)', 'CREATE TABLE constant_value(identity TEXT PRIMARY KEY REFERENCES constant_schema(identity), value_json TEXT NOT NULL)', 'CREATE TABLE source_file(path TEXT PRIMARY KEY, content BLOB NOT NULL)', 'CREATE TABLE source_extension_registry(identity TEXT PRIMARY KEY, source_archive BLOB NOT NULL)', 'CREATE TABLE source_extension_issues(identity TEXT PRIMARY KEY, description TEXT NOT NULL)')
 
 
 def _schema(connection):

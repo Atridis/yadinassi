@@ -106,14 +106,14 @@ class ProjectedDocumentReadTests(unittest.TestCase):
         self.assertEqual(manager._read_member(ref,'Number'),'000000001')
         with self.assertRaisesRegex(BackendError,'integrity'): manager.find_by_number('000000002')
 
-    def test_unrelated_source_coarse_budget_tamper_still_refuses_point_read(self):
+    def test_unrelated_oversized_field_does_not_poison_point_read(self):
         self.seed(2); manager=self.manager(); ref=manager.find_by_number('000000001')
         table=data_table(self.schema); attr=attribute_column(self.schema.fields[0])
         self.sql(f'UPDATE "{table}" SET "{attr}"=? WHERE record_id=(SELECT record_id FROM document_record WHERE number=?)',
                  ('x'*(1024*1024+1),'000000002'))
         self.assertEqual(manager.find_by_number('000000001'),ref)
         with self.assertRaisesRegex(BackendError,'integrity'): manager.find_by_number('000000002')
-        with self.assertRaisesRegex(BackendError,'integrity'): manager._read_member(ref,'Number')
+        self.assertEqual(manager._read_member(ref,'Number'),'000000001')
 
     def test_find_number_keeps_binary_exactness_and_no_warm_card_decode(self):
         self.seed(2)

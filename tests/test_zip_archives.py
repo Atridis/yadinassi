@@ -104,7 +104,7 @@ class ZIPTests(unittest.TestCase):
     def test_writer_mask_parent_and_filename_validation_precedes_scan(self):
         masks = [str(self.src/'*'/'a.bin'), str(self.src/'..'/'*.bin'),
                  str(self.src/'bad:*.bin'), str(self.src/'bad|*.bin'),
-                 str(self.src/'*.bin '), str(self.src/('x'*module.MAX_NAME+'*')),
+                 str(self.src/'*.bin '),
                  r'\\server\share\*.bin', r'\\.\pipe\*']
         with mock.patch.object(module.os, 'scandir') as scan:
             for mask in masks:
@@ -135,10 +135,13 @@ class ZIPTests(unittest.TestCase):
         w=Writer();w.add(str(self.src/'*.bin'),Paths.RELATIVE,Recurse.NO)
         self.assertEqual(Reader(w.get_binary_data().open_stream_for_read()).get_member('Items').count(),1)
 
-    def test_empty_directory_entries_obey_total_entry_budget(self):
-        (self.src/'out').mkdir()
-        with mock.patch.object(module,'MAX_ENTRIES',2):
-            with self.assertRaises(ValueError):Writer().add(str(self.src/'*.bin'),Paths.RELATIVE,Recurse.RECURSIVE)
+    def test_recursive_writer_accepts_more_than_the_old_entry_count(self):
+        folder=self.src/'many'; folder.mkdir()
+        for i in range(1025):
+            (folder/f'{i}.bin').write_bytes(b'x')
+        writer=Writer(); writer.add(str(folder),Paths.RELATIVE,Recurse.RECURSIVE)
+        archive=Reader(writer.get_binary_data().open_stream_for_read())
+        self.assertEqual(archive.get_member('Items').count(),1025)
 
     def test_memory_stream_and_binary_data_workflow(self):
         stream=BSLMemoryStream();w=Writer(stream);w.add(str(self.src/'a.bin'));w.write()
@@ -518,9 +521,12 @@ class ZIPTests(unittest.TestCase):
         with self.assertRaises(ValueError):reader_bytes(bytes(raw))
         raw=bytearray(raw_zip([('a',b'x')]));end=raw.rfind(b'PK\x05\x06');struct.pack_into('<H',raw,end+4,1)
         with self.assertRaises(ValueError):reader_bytes(bytes(raw))
-    def test_central_directory_count_bounded_before_library(self):
-        raw=raw_zip([('a',b'x'),('b',b'y')])
-        with mock.patch.object(module,'MAX_ENTRIES',1),mock.patch.object(module.zipfile,'ZipFile') as constructor,self.assertRaises(ValueError):reader_bytes(raw)
+    def test_central_directory_must_match_declared_count_before_library(self):
+        raw=bytearray(raw_zip([('a',b'x'),('b',b'y')]))
+        end=raw.rfind(b'PK\x05\x06')
+        struct.pack_into('<HH',raw,end+8,1,1)
+        with mock.patch.object(module.zipfile,'ZipFile') as constructor,self.assertRaises(ValueError):
+            reader_bytes(bytes(raw))
         constructor.assert_not_called()
     @unittest.skipUnless(ANCHORED, 'Anchored extraction backend unavailable')
     def test_declared_and_actual_expansion_bounded(self):
@@ -539,8 +545,6 @@ class ZIPTests(unittest.TestCase):
         p=self.root/'archive.zip';p.write_bytes(b'original');w=Writer(str(p));w.add(str(self.src/'a.bin'))
         with mock.patch.object(module,'MAX_BYTES',20),self.assertRaises(ValueError):w.write()
         self.assertEqual(p.read_bytes(),b'original')
-    def test_recursive_scan_budget_and_symlinks_not_followed(self):
-        with mock.patch.object(module,'MAX_ENTRIES',1),self.assertRaises(ValueError):Writer().add(str(self.src/'*.bin'),Paths.RELATIVE,Recurse.RECURSIVE)
     def test_readonly_stream_cannot_be_archive_target(self):
         stream=BSLMemoryStream().get_readonly_stream()
         self.assertTrue(stream.get_member('CanWrite'))

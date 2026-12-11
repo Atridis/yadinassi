@@ -23,16 +23,10 @@ DOCUMENT_DDL = (
     'CREATE TABLE document_record(document_id TEXT NOT NULL REFERENCES document_schema(identity), record_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), number TEXT NOT NULL, date TEXT NOT NULL, deletion_mark INTEGER NOT NULL CHECK(deletion_mark IN(0,1)), PRIMARY KEY(document_id,record_id), UNIQUE(document_id,number))',
     'CREATE TABLE document_sequence(document_id TEXT PRIMARY KEY REFERENCES document_schema(identity), next_value INTEGER NOT NULL CHECK(next_value>0))',
 )
-_MAX_ROW = 1024 * 1024
 _DATE_FIELD = FieldSchema(UUID(int=1), 'Date', 'datetime', ('DateTime',))
 _RESERVED = {'number','номер','date','дата','posted','проведен','проведён','ref','ссылка',
              'deletionmark','пометкаудаления','write','записать','isnew','этоновый',
              'metadata','метаданные','getobject','получитьобъект','setnewobjectref','установитьссылкунового'}
-
-
-def _physical_size(columns, overhead):
-    return '+'.join((str(overhead), *('COALESCE(length(CAST('+column+' AS BLOB)),0)' for column in columns)))
-
 
 
 def _storage():
@@ -61,7 +55,7 @@ def schema_data(schema, *, enum_domain=None):
 
 
 def parse_schema(raw, *, enum_domain=None):
-    if type(raw) is not str or len(raw) > 65536: raise BackendError('integrity')
+    if type(raw) is not str: raise BackendError('integrity')
     data = json.loads(raw)
     if type(data) is not list or len(data) != 2 or data[0] != ('enum_document_v1' if enum_domain is not None else 'nonposting_document_v1'): raise BackendError('integrity')
     old = _storage()._schema(_storage()._json(data[1]), allow_numbering=True,enum_domain=enum_domain)
@@ -174,14 +168,6 @@ class DocumentView:
             "OR typeof(deletion_mark)!='integer' OR deletion_mark NOT IN(0,1) THEN 1 ELSE 0 END),0) "
             "FROM document_record WHERE document_id=?", args).fetchone()
         if invalid: raise BackendError('integrity')
-        tables = ([(data_table(schema),schema.fields,0)] if schema.fields else [])
-        tables.extend((section_table(schema,section),section.fields,52) for section in schema.tabular_sections)
-        for table, fields, overhead in tables:
-            units = [str(overhead)] + ['COALESCE(length(CAST('+quote_identifier(attribute_column(f))+' AS BLOB)),0)' for f in fields]
-            row_size = '+'.join(units)
-            largest, = self._connection.execute(
-                'SELECT COALESCE(MAX('+row_size+'),0) FROM '+quote_identifier(table)).fetchone()
-            if largest > _MAX_ROW: raise BackendError('integrity')
         if self._view._cache_validation_allowed():
             self._view._validated_sources[cache_key] = (count,)
         return count
@@ -205,7 +191,7 @@ class DocumentView:
                 continue
 
     def _section_candidates(self, schema, contents, *, writing=False):
-        if type(contents) is not (tuple if writing else list) or len(contents) > 16:
+        if type(contents) is not (tuple if writing else list):
             return
         definitions = {s.identity: s for s in schema.tabular_sections}
         for item in contents:
@@ -271,11 +257,9 @@ class DocumentView:
         s = _storage()
         if type(values) is not (tuple if writing else list) or len(values) != len(fields): raise BackendError('invalid_input' if writing else 'integrity')
         if writing:
-            result = []; size = 0
+            result = []
             for field,value in zip(fields,values):
                 encoded = s._encode(normalize_field(value,field),field,self.database_id,enum_domain=self._view._backend._enum_domain)
-                size += len(s._json(encoded)) + 1
-                if size > _MAX_ROW: raise BackendError('invalid_input')
                 result.append(encoded)
             self._require_references(values, True, presence)
             return result
@@ -285,11 +269,11 @@ class DocumentView:
         return decoded
 
     def _sections(self, schema, contents, *, writing=False, presence=None, sparse=False):
-        if type(contents) is not (tuple if writing else list) or len(contents) > 16: raise BackendError('invalid_input' if writing else 'integrity')
+        if type(contents) is not (tuple if writing else list): raise BackendError('invalid_input' if writing else 'integrity')
         if presence is None and (writing or self._view._backend.format_version in (15, 16)):
             presence = self._presence(self._section_candidates(schema, contents, writing=writing))
         definitions = {s.identity:s for s in schema.tabular_sections}
-        supplied = {}; size = 0
+        supplied = {}
         for item in contents:
             if writing:
                 if type(item) is not TabularSectionRows or type(item.rows) is not tuple: raise BackendError('invalid_input')
@@ -313,9 +297,6 @@ class DocumentView:
                 seen.add(row_id)
                 values = self._values(definitions[identity].fields, values, writing=writing, presence=presence)
                 encoded = [str(row_id),values] if writing else TabularRow(row_id,values)
-                if writing:
-                    size += len(_storage()._json(encoded)) + 1
-                    if size > _MAX_ROW: raise BackendError('invalid_input')
                 result.append(encoded)
             supplied[identity] = result
         if not writing and set(supplied) != set(definitions): raise BackendError('integrity')
@@ -342,7 +323,6 @@ class DocumentView:
             if attributes:
                 columns.append(bounded_value_sql('a.record_id',36))
                 columns.extend(bounded_attribute_sql(column,f) for column,f in zip(attribute_columns,attributes))
-            columns.append(_physical_size(attribute_columns,0))
         elif attributes:
             columns.append('a.record_id')
             columns.extend('a.'+quote_identifier(attribute_column(f)) for f in attributes)
@@ -378,7 +358,6 @@ class DocumentView:
                 columns = tuple(quote_identifier(attribute_column(f)) for f in section.fields)
                 projected[1] = bounded_value_sql('row_id',36)
                 projected.extend(bounded_attribute_sql(column,f) for column,f in zip(columns,section.fields))
-                projected.append(_physical_size(columns,52))
             else:
                 projected.extend(quote_identifier(attribute_column(f)) for f in section.fields)
             result = {owner:[] for owner in owners}
@@ -392,9 +371,6 @@ class DocumentView:
                     for owner, raw_id, position, *fields in cur:
                         target = result.get(owner)
                         if target is None: raise BackendError('integrity')
-                        if bounded:
-                            size = fields.pop()
-                            if size>_MAX_ROW: raise BackendError('integrity')
                         target.append((raw_id,position,fields))
                 finally:
                     cur.close()
@@ -566,8 +542,7 @@ class DocumentView:
         return self._bounded_cards(schema,rows), continuation
 
     def _bounded_cards(self, schema, rows):
-        if any(row[-1] > _MAX_ROW for row in rows): raise BackendError('integrity')
-        rows = self._full_rows(schema, tuple(row[:-1] for row in rows), bounded=True)
+        rows = self._full_rows(schema, rows, bounded=True)
         presence = self._record_presence(schema, rows)
         return tuple(self._card(schema,row,presence=presence) for row in rows)
 
@@ -946,17 +921,7 @@ class DocumentView:
         sections = None if contents is None else self._sections(schema,contents,writing=True,sparse=sparse)
         date = _storage()._encode(draft.date,_DATE_FIELD,self.database_id)[1]
         intent = ['document_write_v1',str(schema.identity),str(draft.key.record_id),number,date,draft.deletion_mark,values,sections,draft.auto_number,None if expected is None else expected.token]
-        dump = _storage()._json
-        if sparse:
-            intent[7] = None
-            envelope = len(dump(intent))-4  # replace JSON null with the exact section payload
-            intent[7] = sections
-            size = envelope+len(dump(sections))
-        else:
-            envelope = None
-            size = len(dump(intent))
-        if size > _MAX_ROW: raise BackendError('invalid_input')
-        return schema,intent,(size,envelope)
+        return schema,intent
 
     def create(self, draft): self._write(draft,None)
     def update(self, draft, expected):
@@ -1003,7 +968,7 @@ class DocumentView:
     def _write_admitted(self, draft, expected, admitted, *, protected=False):
         # Raw writes own their savepoint. A unit of work already covers
         # the entire stage, including outcome creation, in its savepoint.
-        schema,intent,(intent_size,envelope) = admitted
+        schema,intent = admitted
         _,document,record,number,date,mark,values,sections,auto,_ = intent
         self._preflight(schema)
         row = self._load_record(schema,draft.key)
@@ -1024,32 +989,20 @@ class DocumentView:
                 else: raise BackendError('number_exhausted')
                 self._connection.execute('UPDATE document_sequence SET next_value=? WHERE document_id=?',(next_value,document))
             if self._connection.execute('SELECT 1 FROM document_record WHERE document_id=? AND number=? AND record_id!=?',(document,number,record)).fetchone(): raise BackendError('duplicate_number')
-            dump = _storage()._json
-            changed_sections = sections
-            if envelope is not None:
-                # Charge the same resulting logical document, but persist
-                # only explicitly modified physical child tables.
-                merged = dict(stored[6]); merged.update(sections)
-                intent_size = envelope+len(dump(sorted(merged.items())))
-                if intent_size > _MAX_ROW: raise BackendError('invalid_input')
-            elif len(dump(values))+len(dump(sections if sections is not None else
-                                               stored[6] if stored is not None else [])) > _MAX_ROW:
-                raise BackendError('invalid_input')
             scalars = (revision,number,date,int(mark),document,record)
             if old is None:
                 self._connection.execute('INSERT INTO document_record(revision,number,date,deletion_mark,document_id,record_id) VALUES(?,?,?,?,?,?)',scalars)
             else:
                 self._connection.execute('UPDATE document_record SET revision=?,number=?,date=?,deletion_mark=? WHERE document_id=? AND record_id=?',scalars)
             self._write_attributes(schema,document,record,values,old is None)
-            if changed_sections:
-                self._write_parts(schema,document,record,changed_sections,
+            if sections:
+                self._write_parts(schema,document,record,sections,
                                   None if stored is None else dict(stored[6]))
             self._preflight(schema)
             # Allocate the result while rollback still covers this row
             # and its sequence. After RELEASE install only existing references.
             outcome = DocumentWriteOutcome(DocumentRevision(self.database_id,self.configuration_generation,schema.identity,draft.key.record_id,str(revision)),number)
         self._outcome = outcome
-        return intent_size
 
     def _confirm_commit(self):
         self._view._require(True)

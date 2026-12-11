@@ -5,20 +5,14 @@ calibrated on the bounded native packet. References escaping an assertion-local
 capture scope are refused rather than claiming unmeasured search parity. Named groups, lookbehind,
 Unicode properties and atomic/possessive/conditional groups remain closed.
 """
-MAX_PATTERN = 4096
-MAX_TEXT = 65536
 MAX_DEPTH = 32
-MAX_GROUPS = 32
 MAX_CODE = 2048
 MAX_REPEAT = 1024
 MAX_STATES = 4096
 MAX_WORK = 2_000_000
-MAX_MATCHES = 4096
 MAX_OBJECTS = 8192
 MAX_OUTPUT = 1_048_576
 MAX_LOOPS = 128
-MAX_DECIMAL_BYTES = 1024
-MAX_DECIMAL_DIGITS = 128
 
 
 class RegexLimitError(ValueError):
@@ -44,21 +38,16 @@ class Budget:
         self.output += output
 
 
-def checked_text(value, maximum, budget):
+def checked_text(value, budget):
     if type(value) is not str:
         raise TypeError('Регулярное выражение: ожидается строка')
-    if len(value) > maximum:
-        raise RegexLimitError('Регулярное выражение: слишком длинная строка')
     budget.tick(len(value))
-    units = len(value) + sum(ord(c) > 0xffff for c in value)
-    if units > maximum:
-        raise RegexLimitError('Регулярное выражение: слишком длинная строка')
     return value
 
 
 class Parser:
     def __init__(self, source, budget):
-        self.source = checked_text(source, MAX_PATTERN, budget)
+        self.source = checked_text(source, budget)
         self.i = 0
         self.groups = 0
         self.closed_groups = set()
@@ -171,8 +160,6 @@ class Parser:
             else:
                 self.groups += 1; group = self.groups
                 self.group_scopes[group] = self.assertion_scope
-                if group > MAX_GROUPS:
-                    raise RegexLimitError('Регулярное выражение: слишком много групп')
             previous_scope = self.assertion_scope
             if special is not None and special[0] == 'look':
                 self.assertion_serial += 1
@@ -199,7 +186,7 @@ class Parser:
             number = ord(c) - 48
             while self.peek().isascii() and self.peek().isdigit():
                 number = number * 10 + ord(self.take()) - 48
-                if number > MAX_GROUPS: self.error()
+                if number > self.groups: self.error()
             if number not in self.closed_groups: self.error()
             scope = self.group_scopes[number]
             if self.assertion_scope[:len(scope)] != scope:

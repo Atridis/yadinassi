@@ -12,8 +12,8 @@ from yadinassi import BSLError, Interpreter
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND
 from yadinassi.execution.invocation import (InvocationBinding, InvocationError,
-    InvocationPort, InvocationServer, MAX_CALLS, PROTOCOL)
-from yadinassi.ui.protocol import decode_line, encode_line
+    InvocationPort, InvocationServer, PROTOCOL)
+from yadinassi.ui.protocol import MAX_COUNTER, decode_line, encode_line
 from yadinassi.types.values import BSLArray, NULL
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,7 +145,7 @@ X=3; Message(Total(X,Change(X))); Message(X);''')
     def test_unsupported_inputs_reject_before_transport_and_next_valid_call_works(self):
         client, unused, port, seen, messages = self.setup_port()
         binding = InvocationBinding('Echo', 2, ('Value',))
-        for value in [BSLArray(), object(), BSLDate(1), Decimal('NaN'), 'x'*8193]:
+        for value in [BSLArray(), object(), BSLDate(1), Decimal('NaN'), 'x'*131072]:
             with self.subTest(value=type(value)):
                 with self.assertRaisesRegex(InvocationError, 'invalid_arguments'):
                     port.invoke(binding, [value])
@@ -232,7 +232,7 @@ X=3; Message(Total(X,Change(X))); Message(X);''')
                 with self.assertRaisesRegex(InvocationError, '^outcome_unknown$'):
                     port.invoke(binding, [Decimal(2), Decimal(3)])
                 self.assertEqual(len(seen), 1)
-                self.assertEqual(server._requests, 1)
+                self.assertEqual(server._last_id, 1)
                 self.assertEqual(messages, [])
 
     def test_cancellation_during_output_locks_port_without_repeating_delivery(self):
@@ -252,7 +252,7 @@ X=3; Message(Total(X,Change(X))); Message(X);''')
                 with self.assertRaisesRegex(InvocationError, '^outcome_unknown$'):
                     port.invoke(binding, [Decimal(2), Decimal(3)], output=output)
                 self.assertEqual(len(seen), 1)
-                self.assertEqual(server._requests, 1)
+                self.assertEqual(server._last_id, 1)
                 self.assertEqual(messages, ['server total'])
 
     def test_cancellation_before_exchange_does_not_poison_an_unsent_call(self):
@@ -308,9 +308,16 @@ Function LocalServer() Return Echo(Effect()); EndFunction''')
         self.assertEqual(seen, [])
 
     def test_binding_rejects_noncanonical_or_executable_descriptors(self):
-        for args in [('X; Message(1)',1,()), ('X',True,()), ('X',65,()), ('X',1,['a']),
-                     ('X',1,('a','A')), ('X',1,('a)',)), ('X',1,tuple('p'+str(n) for n in range(33)))]:
+        for args in [('X; Message(1)',1,()), ('X',True,()), ('X',MAX_COUNTER+1,()), ('X',1,['a']),
+                     ('X',1,('a','A')), ('X',1,('a)',))]:
             with self.subTest(args=args), self.assertRaises(ValueError): InvocationBinding(*args)
+
+    def test_endpoint_and_argument_count_are_not_capped_below_wire_contract(self):
+        names=tuple(f'P{i}' for i in range(40))
+        source='&AtServerNoContext\nFunction Main('+','.join('Val '+n for n in names)+') Return P39; EndFunction'
+        server=InvocationServer(source,{75:'Main'})
+        port=InvocationPort(server.exchange)
+        self.assertEqual(port.invoke(server.bindings[0],tuple(range(40))),39)
 
     def test_closed_client_stops_reply_delivery(self):
         source = ('&AtServerNoContext\n'
@@ -339,11 +346,11 @@ Function LocalServer() Return Echo(Effect()); EndFunction''')
                 self.assertFalse(port._gate.locked())
                 with self.assertRaisesRegex(InvocationError,'outcome_unknown'):
                     port.invoke(server.bindings[0],[])
-                self.assertEqual(server._requests,1)
+                self.assertEqual(server._last_id,1)
 
-    def test_client_request_limit_is_local_and_does_not_dispatch(self):
+    def test_wire_counter_exhaustion_does_not_dispatch(self):
         client, unused, port, seen, messages = self.setup_port()
-        port._counter=MAX_CALLS
+        port._counter=MAX_COUNTER
         with self.assertRaisesRegex(BSLError,'request_limit'): client.execute('Echo(1)')
         self.assertEqual(seen, [])
         self.assertFalse(port.uncertain)
@@ -422,7 +429,7 @@ class InvocationServerTests(unittest.TestCase):
                         {'protocol':'other'},{'arguments':{}},{'endpoint':True}]:
             with self.subTest(changes=changes): self.assertEqual(self.request(**changes)['reason'],'invalid_request')
         self.assertEqual(decode_line(self.server.exchange(b'{"id":1,"id":2}'))['reason'],'invalid_request')
-        self.assertEqual(self.server._requests,0)
+        self.assertEqual(self.server._last_id,0)
 
     def test_unknown_endpoint_and_invalid_arguments_are_not_dispatched(self):
         self.assertEqual(self.request(endpoint=64)['reason'],'unknown_endpoint')
@@ -469,10 +476,11 @@ Function ReadClient() Return Secret; EndFunction''',{1:'Outer',2:'ReadClient'})
         self.assertEqual(observed,[True])
         self.server._interpreter.cancel_pending()
 
-    def test_server_busy_and_request_limits_never_run_an_endpoint(self):
+    def test_busy_does_not_dispatch_and_channel_outlives_old_quota(self):
         self.server._gate.acquire()
         try: self.assertEqual(self.request()['reason'],'busy')
         finally: self.server._gate.release()
-        self.server._requests=MAX_CALLS
-        self.assertEqual(self.request()['reason'],'request_limit')
+        for request_id in range(1,4098):
+            self.assertEqual(self.request(id=request_id)['status'],'ok')
+        self.assertEqual(self.request(id=4097)['reason'],'sequence')
         self.assertEqual(self.server._messages,[])

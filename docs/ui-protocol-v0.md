@@ -46,15 +46,14 @@ native 1C collation. This route has no legacy database-format fallback.
 One UTF-8 JSON object per LF-delimited line. Escaped newlines inside strings are
 allowed; literal extra lines, CR/CRLF, BOM, duplicate keys, nonfinite JSON numbers
 and JSON floating-point numbers are rejected. Decimal values use tagged strings.
-Limits apply before dispatch: 131072 bytes per frame, 8192 bytes per string,
-8192 JSON nodes, depth 16, cumulative string bytes 131072. The bridge reads at
+The transport accepts up to 131072 bytes per NDJSON frame. There is no separate per-string, node-count or arbitrary nesting quota. The bridge reads at
 most frame-limit + 1 bytes; an oversized line ends that bridge with an error,
 rather than draining unbounded input. These are local limits, not 1C limits.
 
 This restricted JSON-RPC 2.0 profile admits only single-object requests, not
-batches. IDs must be positive integers <= 2147483647, strictly increasing in a
+batches. IDs must be positive JavaScript-safe integers (<= 9007199254740991), strictly increasing in a
 session. Accepted IDs are consumed even when the requested navigation fails;
-reusing an ID never repeats an action. At most 4096 admitted requests are allowed.
+reusing an ID never repeats an action. There is no separate lifetime request quota.
 Renderer notifications are ignored without a reply or action. There is no
 request queue, parallel execution or reentrancy. One host must serialize calls.
 
@@ -109,7 +108,7 @@ identity/name, offset, limit, total and summary rows (reference/code/description
 deletion mark). Card state additionally contains typed values, field names/kinds,
 qualifiers, target catalog IDs and `readOnly=true`.
 
-Default pages contain 8 rows; request limits are 1..64 and must also fit the frame
+Default pages contain 8 rows; positive page sizes must fit the frame
 budget. A larger page can be refused with `message_limit`; retry with a new ID
 and smaller page. Each admitted catalog has at most 1,000 records; overflow is
 refused, never silently truncated into a false total. Paging projects a bounded

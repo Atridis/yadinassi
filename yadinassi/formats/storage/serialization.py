@@ -48,17 +48,6 @@ from yadinassi.execution.direct.python_direct_plain_map import PlainFixedMap, Pl
 from yadinassi.types.values import BSLArray, BSLFixedArray, BSLNull, BSLType, NULL, equal
 
 
-_MAX_NUMBER_DIGITS = 4096
-_MAX_TEXT = 1024 * 1024
-_MAX_DEPTH = 64
-_MAX_NODES = 10000
-# Lexical tokens include metadata that is not a semantic value node. The
-# supported layouts need at most 23 metadata tokens per charged node (a
-# fully qualified table column plus its two column-map references); an empty
-# table needs 18, a list header 14, and a list item 19 before its child value.
-# Keep a separate bounded allowance, with headroom, so valid writer output
-# does not exhaust the parser solely on default picture/pattern metadata.
-_MAX_TOKENS_PER_NODE = 32
 FORMAT_ERROR = "Ошибка преобразования: Ошибка формата потока"
 # These are implementation resource budgets, not inferred native limits.
 _PLAIN_LIST_NEXT_ID = vars(PlainValueList)['_next_id']
@@ -205,8 +194,6 @@ def _number(value: Decimal) -> str:
         end -= 1
         exponent += 1
     digits = digits[:end]
-    if max(len(digits) + max(exponent, 0), -exponent) > _MAX_NUMBER_DIGITS:
-        raise _resource("ЗначениеВСтрокуВнутр")
     return '{"N",' + format(Decimal((sign, digits, exponent)), "f") + '}'
 
 
@@ -304,19 +291,15 @@ class _Writer:
     def __init__(self, *, direct=False):
         self.direct = direct
         self.parts = []
-        self.size = 0
-        self.nodes = 0
         self.active = set()
 
     def emit(self, text):
-        self.size += len(text)
-        if self.size > _MAX_TEXT:
-            raise _resource("ЗначениеВСтрокуВнутр")
         self.parts.append(text)
 
     def string(self, value):
-        if len(value) > _MAX_TEXT:
-            raise _resource("ЗначениеВСтрокуВнутр")
+        if value.isascii():
+            self.emit('"'+value.replace('"','""')+'"')
+            return
         self.emit('"')
         for char in value:
             code = ord(char)
@@ -339,17 +322,11 @@ class _Writer:
         if ((type(value) is BSLCatalogObject or type(value) is BSLCatalogReference or type(value) is BSLCatalogType or type(value) is BSLDocumentReference or type(value) is BSLDocumentType or type(value) is BSLInformationRegisterType or (type(value) is BSLDocumentLinesType or type(value) is BSLDocumentSectionType) or type(value) is BSLDocumentLines or type(value) is BSLDocumentLine)
                 or value is BSLType.CATALOGS_MANAGER or value is BSLType.DOCUMENTS_MANAGER or value is BSLType.INFORMATION_REGISTERS_MANAGER):
             raise ValueError("ЗначениеВСтрокуВнутр: сериализация типов и ссылок справочников пока не поддерживается")
-        self.nodes += 1
-        if self.nodes > _MAX_NODES or depth > _MAX_DEPTH:
-            raise _resource("ЗначениеВСтрокуВнутр")
         value_type = type(value)
         direct_items = direct_pair = None
         entry_count = None
         if value_type is int and (self.direct or native_numbers):
-            # Compiler-owned integers have the existing wire number type. A
-            # coarse bit bound rejects huge integers before Decimal allocation.
-            if value.bit_length() > 4 * _MAX_NUMBER_DIGITS:
-                raise _resource("ЗначениеВСтрокуВнутр")
+            # Compiler-owned integers use the same wire Number type.
             kind, value = BSLType.NUMBER, Decimal(value)
         elif value_type is PlainArray or (self.direct and value_type is list):
             kind, direct_items, entry_count = BSLType.ARRAY, list.__iter__(value), list.__len__(value)
@@ -461,8 +438,6 @@ class _Writer:
                 else:
                     items = direct_items if direct_items is not None else value.items if kind in _ARRAYS else value._items.values()
                     count = len(items) if entry_count is None else entry_count
-                    if count > _MAX_NODES:
-                        raise _resource("ЗначениеВСтрокуВнутр")
                     self.emit('{' + str(count))
                     if kind in _ARRAYS:
                         for item in items:
@@ -488,9 +463,6 @@ class _Writer:
                 or type(value._next_id) is not int or not 0 <= value._next_id <= 2 ** 32):
             raise ValueError("ЗначениеВСтрокуВнутр: недопустимое состояние списка значений")
         count = len(value.items)
-        self.nodes += count
-        if self.nodes > _MAX_NODES:
-            raise _resource("ЗначениеВСтрокуВнутр")
         seen = set()
         for item in value.items:
             if (type(item) is not BSLValueListItem or type(item._id) is not int
@@ -514,9 +486,6 @@ class _Writer:
         if type(next_id) is not int or not 0 <= next_id <= 2 ** 32:
             raise ValueError("ЗначениеВСтрокуВнутр: недопустимое состояние списка значений")
         count = list.__len__(value)
-        self.nodes += count
-        if self.nodes > _MAX_NODES:
-            raise _resource("ЗначениеВСтрокуВнутр")
         seen = set()
 
         def write_item(item, item_depth):
@@ -608,9 +577,6 @@ class _Writer:
             raise ValueError('ЗначениеВСтрокуВнутр: недопустимое состояние таблицы')
         columns, schema = collection._items, storage.schema
         nc, nr = len(columns), len(rows)
-        self.nodes += nc + nr
-        if self.nodes > _MAX_NODES or nc * nr > _MAX_NODES:
-            raise _resource("ЗначениеВСтрокуВнутр")
         names, keys, metadata = schema._names, schema._keys, schema._metadata
         if (type(names) is not list or type(keys) is not list or type(metadata) is not list
                 or not len(names) == len(keys) == len(metadata) == nc):
@@ -654,8 +620,6 @@ class _Writer:
             for column, cell in zip(columns, list.__iter__(row)):
                 self.emit(',\n')
                 if type(cell) is int:
-                    if cell.bit_length() > 4 * _MAX_NUMBER_DIGITS:
-                        raise _resource("ЗначениеВСтрокуВнутр")
                     cell = Decimal(cell)
                 if not _table_cell_matches(column.value_type, cell):
                     raise ValueError("ЗначениеВСтрокуВнутр: значение ячейки не соответствует типу колонки")
@@ -674,18 +638,11 @@ class _Writer:
                 or len(search.declarations) != len(collection.items)):
             raise ValueError("ЗначениеВСтрокуВнутр: недопустимая коллекция индексов")
         count = len(collection.items)
-        self.nodes += count
-        if self.nodes > _MAX_NODES:
-            raise _resource("ЗначениеВСтрокуВнутр")
         # Validate both live declarations before comparing any key. Never read
         # the lazy bucket cache; it is not part of the native stream.
-        declaration_nodes = self.nodes
         for signature in search.declarations:
             if type(signature) is not tuple or not 0 < len(signature) <= column_count:
                 raise ValueError("ЗначениеВСтрокуВнутр: недопустимый индекс таблицы")
-            declaration_nodes += len(signature)
-            if declaration_nodes > _MAX_NODES:
-                raise _resource("ЗначениеВСтрокуВнутр")
             if any(type(position) is not int for position in signature):
                 raise ValueError("ЗначениеВСтрокуВнутр: недопустимый индекс таблицы")
         definitions = _wire_index_definitions(table, collection, table.columns._items)
@@ -694,9 +651,6 @@ class _Writer:
         for signature in definitions:
             if type(signature) is not tuple or not 0 < len(signature) <= column_count:
                 raise ValueError("ЗначениеВСтрокуВнутр: недопустимый индекс таблицы")
-            self.nodes += len(signature)
-            if self.nodes > _MAX_NODES:
-                raise _resource("ЗначениеВСтрокуВнутр")
             previous = -1
             for position in signature:
                 if type(position) is not int or not previous < position < column_count:
@@ -716,18 +670,23 @@ class _Writer:
         self.emit('\n}')
 
 
-def value_to_string_internal(value: object) -> str:
-    writer = _Writer()
-    writer.value(value)
+def _serialize(value, *, direct=False):
+    writer = _Writer(direct=direct)
+    try:
+        writer.value(value)
+    except RecursionError:
+        raise ValueError("ЗначениеВСтрокуВнутр: превышена глубина рекурсии Python") from None
     return ''.join(writer.parts)
+
+
+def value_to_string_internal(value: object) -> str:
+    return _serialize(value)
 
 
 _DIRECT_VALUE_TO_STRING_ABI = value_to_string_internal
 
 def _direct_value_to_string_internal(value):
-    writer = _Writer(direct=True)
-    writer.value(value)
-    return ''.join(writer.parts)
+    return _serialize(value, direct=True)
 
 
 @dataclass(frozen=True)
@@ -736,12 +695,10 @@ class _Atom:
 
 
 class _Reader:
-    """Small bounded stream grammar; only explicitly listed BSL types exist."""
+    """Small stream grammar; only explicitly listed BSL types exist."""
     def __init__(self, text):
         self.text = text
         self.position = 0
-        self.tokens = 0
-        self.nodes = 0
 
     def fail(self):
         raise ValueError(FORMAT_ERROR)
@@ -778,9 +735,6 @@ class _Reader:
         self.fail()
 
     def token(self, depth=0):
-        self.tokens += 1
-        if self.tokens > _MAX_NODES * _MAX_TOKENS_PER_NODE or depth > _MAX_DEPTH * 3 + 3:
-            raise _resource("ЗначениеИзСтрокиВнутр")
         self.whitespace()
         if self.position >= len(self.text):
             self.fail()
@@ -815,21 +769,13 @@ class _Reader:
     def number(self, token):
         if type(token) is not _Atom or _NUMBER.fullmatch(token.text) is None:
             self.fail()
-        if len(token.text) > _MAX_NUMBER_DIGITS + 3:
-            raise _resource("ЗначениеИзСтрокиВнутр")
-        value = Decimal(token.text)
-        try:
-            _number(value)
-        except ValueError:
-            raise _resource("ЗначениеИзСтрокиВнутр") from None
-        return value
+        return Decimal(token.text)
 
     def qualifier_count(self, token):
         if type(token) is not _Atom or _COUNT.fullmatch(token.text) is None:
             self.fail()
-        # Supported qualifier constructors cap counts at one million; reject
-        # oversize spelling before integer/Decimal materialization.
-        if len(token.text) > 7:
+        from sys import maxsize
+        if len(token.text) > len(str(maxsize)):
             raise _resource("ЗначениеИзСтрокиВнутр")
         return Decimal(token.text)
 
@@ -891,8 +837,8 @@ class _Reader:
     def table_count(self, token):
         if type(token) is not _Atom or _COUNT.fullmatch(token.text) is None:
             self.fail()
-        if len(token.text) > 5 or int(token.text) > _MAX_NODES:
-            raise _resource("ЗначениеИзСтрокиВнутр")
+        if len(token.text) > len(str(len(self.text))) or int(token.text)>len(self.text):
+            self.fail()  # No collection can declare more entries than input characters.
         return int(token.text)
 
     def list_identifier(self, token):
@@ -933,9 +879,6 @@ class _Reader:
         count = self.table_count(entries[0])
         if len(entries) != count + 1:
             self.fail()
-        self.nodes += count
-        if self.nodes > _MAX_NODES:
-            raise _resource("ЗначениеИзСтрокиВнутр")
         result = BSLValueList()
         result._next_id = self.list_identifier(body[7]) + 1
         for entry in entries[1:]:
@@ -967,9 +910,6 @@ class _Reader:
         nr = self.table_count(rows[1])
         if len(rows) != nr + 2 or data[-2:] != [_Atom(str(nc - 1)), _Atom(str(nr - 1))]:
             self.fail()
-        self.nodes += nc + nr
-        if self.nodes > _MAX_NODES or nc * nr > _MAX_NODES:
-            raise _resource("ЗначениеИзСтрокиВнутр")
         result = BSLValueTable()
         for index, entry in enumerate(definitions[1:]):
             if (type(entry) is not list or len(entry) != 5
@@ -1014,9 +954,6 @@ class _Reader:
         count = self.table_count(body[1])
         if len(body) != count + 2:
             self.fail()
-        self.nodes += count
-        if self.nodes > _MAX_NODES:
-            raise _resource("ЗначениеИзСтрокиВнутр")
         column_count = len(table.columns.items)
         declarations = table._search.declarations
         for entry in body[2:]:
@@ -1025,9 +962,6 @@ class _Reader:
             size = self.table_count(entry[1])
             if len(entry) != size + 2 or not 0 < size <= column_count:
                 self.fail()
-            self.nodes += size
-            if self.nodes > _MAX_NODES:
-                raise _resource("ЗначениеИзСтрокиВнутр")
             selected = []
             previous = -1
             for token in entry[2:]:
@@ -1044,9 +978,6 @@ class _Reader:
             BSLCollectionIndexes._add_positions(table.indexes, signature)
 
     def value(self, group, depth=0):
-        self.nodes += 1
-        if self.nodes > _MAX_NODES or depth > _MAX_DEPTH:
-            raise _resource("ЗначениеИзСтрокиВнутр")
         if type(group) is not list or not group or type(group[0]) is not str:
             self.fail()
         tag = group[0]
@@ -1114,10 +1045,7 @@ class _Reader:
         count_text = body[0].text
         if _COUNT.fullmatch(count_text) is None:
             self.fail()
-        if len(count_text) > 5 or int(count_text) > _MAX_NODES:
-            raise _resource("ЗначениеИзСтрокиВнутр")
-        count = int(count_text)
-        if len(body) != count + 1:
+        if count_text != str(len(body) - 1):
             self.fail()
         if kind in _ARRAYS:
             items = [self.value(item, depth + 1) for item in body[1:]]
@@ -1151,8 +1079,9 @@ class _Reader:
 def value_from_string_internal(text: object) -> object:
     if type(text) is not str:
         raise TypeError("ЗначениеИзСтрокиВнутр: ожидается строка")
-    if len(text) > _MAX_TEXT:
-        raise _resource("ЗначениеИзСтрокиВнутр")
     reader = _Reader(text)
     # Native evidence accepts a complete first record followed by garbage.
-    return reader.value(reader.token())
+    try:
+        return reader.value(reader.token())
+    except RecursionError:
+        raise ValueError(FORMAT_ERROR) from None

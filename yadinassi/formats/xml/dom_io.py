@@ -4,7 +4,7 @@ from yadinassi.execution.direct.python_direct_xml_ownership import detached_even
 from yadinassi.streams.file_io import _FileMethods, _methods
 from .xml_io import BSLXMLReader, T
 from .xml_writer import BSLXMLWriter, BSLXMLWriterSettings, _XMLNS_URI
-from .dom_nodes import BSLDOMDocument, K, _node, _walk, MAX_NODES, MAX_UNITS, MAX_DEPTH
+from .dom_nodes import BSLDOMDocument, K, _node
 
 
 class BSLDOMBuilder(_FileMethods):
@@ -21,14 +21,13 @@ class BSLDOMBuilder(_FileMethods):
         reader._settings.ignore_comments = False
         reader._tokens = None
         saved = (reader._position, reader._attribute, reader._current)
-        doc = BSLDOMDocument._empty(); stack = [doc]; count = 0
+        doc = BSLDOMDocument._empty(); stack = [doc]
         try:
             # !todo ReadWithContext and a reader already positioned inside a
             # subtree require separate semantics; this operation reads a document.
             if reader._position >= 0: raise ValueError('DOM: чтение требуется с начала документа')
             while reader.read():
-                event = reader._current; kind = event['kind']; count += 1
-                if count > 2*MAX_NODES: raise ValueError('DOM: превышен предел чтения')
+                event = reader._current; kind = event['kind']
                 if kind is T.START:
                     node = doc.create_element(event['uri'], event['name'])
                     for prefix, uri in event['declarations']: node.set_namespace_mapping(prefix, uri)
@@ -65,12 +64,11 @@ class BSLDOMBuilder(_FileMethods):
 
 
 def _serialize(node, inherited_default=''):
-    # The existing writer owns XML escaping and a stricter 1M output cap.
+    # The existing writer owns XML escaping.
     writer = BSLXMLWriter(); writer.set_string(BSLXMLWriterSettings('', '1.0', False))
-    stack = [(node, False)]; count = 0
+    stack = [(node, False)]
     while stack:
-        current, end = stack.pop(); count += 1
-        if count > 2*MAX_NODES: raise ValueError('DOM: превышен предел записи')
+        current, end = stack.pop()
         if end: writer.write_end_element(); continue
         kind = current._kind
         if kind is K.ELEMENT:
@@ -114,9 +112,6 @@ class BSLDOMWriter(_FileMethods):
         node = _node(node)
         if type(writer) is not BSLXMLWriter: raise TypeError('DOM: ожидается ЗаписьXML')
         writer._require()
-        # Preflight entire DOM before serialization; only bounded in-memory data.
-        for _, depth in _walk(node):
-            if depth > MAX_DEPTH: raise ValueError('DOM: превышена глубина')
         text = _serialize(node, writer._scope().get('', ''))
         # The existing target is bounded too. Stage its in-memory state without
         # copying/closing its borrowed file descriptor; commit only on success.

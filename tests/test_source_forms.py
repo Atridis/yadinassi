@@ -183,8 +183,8 @@ class SourceNoContextTests(unittest.TestCase):
 
     def test_nocontext_failures_do_not_replay_on_next_command(self):
         c=self.controller('Raise "failure";')
-        self.assertIsNotNone(self.run_command(c)['error']);count=c.nocontext.server._requests
-        self.assertIsNotNone(self.run_command(c)['error']);self.assertEqual(c.nocontext.server._requests,count+1)
+        self.assertIsNotNone(self.run_command(c)['error']);count=c.nocontext.server._last_id
+        self.assertIsNotNone(self.run_command(c)['error']);self.assertEqual(c.nocontext.server._last_id,count+1)
 
     def test_nocontext_invocation_has_bounded_execution(self):
         c=self.controller('While True Do EndDo; Return "never";')

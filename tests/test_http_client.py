@@ -219,7 +219,11 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(connection.get_member('Timeout'),0)
         self.assertFalse(connection.get_member('UseOSAuthentication'))
         self.assertIsNone(connection.get_member('Proxy'))
-        with self.assertRaises(ValueError):Connection('localhost',timeout=61)
+        self.assertEqual(Connection('localhost',timeout=61).get_member('Timeout'),61)
+        self.assertEqual(Request('/'+'x'*9000).get_member('ResourceAddress'),'/'+'x'*9000)
+        self.assertEqual(Connection('localhost',user='x'*4097).get_member('User'),'x'*4097)
+        for timeout in (-1, Decimal('0.1'), Decimal('1e9999999')):
+            with self.assertRaises(ValueError): Connection('localhost',timeout=timeout)
         with self.assertRaises(ValueError):connection.set_member('Host','elsewhere')
         with mock.patch.dict('os.environ',{'HTTP_PROXY':'http://must-not-use.invalid:80','HTTPS_PROXY':'http://must-not-use.invalid:80'}):
             self.assertEqual(connection.get(Request('/')).get_body_as_string(),'/')

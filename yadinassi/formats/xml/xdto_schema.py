@@ -9,12 +9,11 @@ from yadinassi.types.values import BSLArray,BSLFixedArray
 
 MAX_SCHEMA_BYTES=262144
 MAX_SCHEMA_NODES=2048
-MAX_SCHEMAS=8
 
 
 def _xml_tree(source):
     if not (type(source) is str or type(source) is bytes) or len(source)>MAX_SCHEMA_BYTES:raise ValueError('XDTO: превышен размер XML')
-    reader=BSLXMLReader();reader._settings=BSLXMLReaderSettings(ignore_comments=True,ignore_whitespace=False,cdata_as_text=True)
+    reader=BSLXMLReader(_bounded=True);reader._settings=BSLXMLReaderSettings(ignore_comments=True,ignore_whitespace=False,cdata_as_text=True)
     reader._source=source;roots=[];stack=[];count=0
     while reader.read():
         e=reader._current;k=e['kind']
@@ -77,7 +76,7 @@ def load_schemas(factory,paths,packages=None):
     if type(paths) is str:paths=[paths]
     elif (type(paths) is BSLArray or type(paths) is BSLFixedArray):paths=paths.items
     else:raise TypeError('XDTO: ожидается путь или массив путей')
-    if not 1<=len(paths)<=MAX_SCHEMAS:raise ValueError('XDTO: неверное число схем')
+    if not paths:raise ValueError('XDTO: неверное число схем')
     schemas=[];total=0;namespaces=set();declarations=[];roots=[]
     for path in paths:
         with _open_regular(_stream_path(path)) as stream:

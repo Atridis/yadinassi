@@ -89,7 +89,7 @@ export function validateApplicationReply(reply, request, previous) {
   if (state.catalog !== null) {
     const catalog = state.catalog;
     if (!keys(catalog,['entry','version','rows',...(Object.hasOwn(catalog,'navigation')?['navigation']:[])]) || !state.entries.some(e => e.id === catalog.entry && ['catalog-object','document-object','posting-document'].includes(e.kind)) ||
-        !Number.isSafeInteger(catalog.version) || catalog.version < 0 || catalog.version > 2147483647 ||
+        !Number.isSafeInteger(catalog.version) || catalog.version < 0 || catalog.version > Number.MAX_SAFE_INTEGER ||
         !Array.isArray(catalog.rows) || catalog.rows.length > 256) throw new FormError('transport');
     const kind = state.entries.find(entry => entry.id === catalog.entry).kind;
     if (Object.hasOwn(catalog,'navigation')) {
@@ -97,7 +97,7 @@ export function validateApplicationReply(reply, request, previous) {
       const cursor=v=>typeof v==='string'&&/^records-page-[0-9a-f]{32}$/.test(v);
       if (!keys(n,['snapshot','page','pages','total','query','order','previous','next',...(Object.hasOwn(n,'filters')?['filters']:[])]) ||
           (Object.hasOwn(n,'filters')&&!recordFilters(n.filters,doc)) ||
-          typeof n.snapshot!=='string'||!/^records-[0-9a-f]{32}-[1-9][0-9]{0,9}$/.test(n.snapshot)||Number(n.snapshot.split('-').at(-1))>2147483647||
+          typeof n.snapshot!=='string'||!/^records-[0-9a-f]{32}-[1-9][0-9]{0,15}$/.test(n.snapshot)||Number(n.snapshot.split('-').at(-1))>Number.MAX_SAFE_INTEGER||
           !integer(n.page)||!integer(n.pages)||!Number.isSafeInteger(n.total)||n.total<0||
           n.pages!==Math.max(1,Math.ceil(n.total/50))||n.page>n.pages||!text(n.query,128)||
           !(doc?['date','number']:['code','description']).includes(n.order)||
@@ -265,7 +265,7 @@ export class ApplicationClient {
         }
       }
       if (method === 'application.reference' && (!keys(params,['session','revision','action']) ||
-          !Number.isInteger(params.revision) || params.revision < 0 || params.revision > 2147483647 ||
+          !Number.isInteger(params.revision) || params.revision < 0 || params.revision > Number.MAX_SAFE_INTEGER ||
           !referenceAction(params.action,this.state,params.session))) {
         const error = new FormError('reference_refused'); error.preDispatch = true; throw error;
       }

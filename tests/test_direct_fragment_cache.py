@@ -15,13 +15,13 @@ class FragmentUnitAdmissionTests(unittest.TestCase):
 
         cache = FragmentUnitCache()
         for i in range(16):
-            cache.remember((str(i), 'test profile'), i, 65536)
+            cache.remember((str(i), 'test profile'), i)
         a = (CollisionText('A'), 'test profile')
         b = (CollisionText('B'), 'test profile')
         self.assertEqual(hash(a), hash(b))
-        cache.remember(a, 'unit A', 65536)
+        cache.remember(a, 'unit A')
         self.assertNotIn(a, cache.units)
-        cache.remember(b, 'unit B', 65536)
+        cache.remember(b, 'unit B')
         self.assertNotIn(a, cache.units)
         self.assertEqual(cache.units[b], 'unit B')
         self.assertNotIn((b[0], 'another profile'), cache.units)
@@ -31,26 +31,28 @@ class FragmentUnitAdmissionTests(unittest.TestCase):
         cache = FragmentUnitCache()
         resident = tuple((str(i), 'test profile') for i in range(16))
         for key in resident:
-            cache.remember(key, object(), 65536)
+            cache.remember(key, object())
         for i in range(100):
-            cache.remember(('transient ' + str(i), 'test profile'), object(), 65536)
+            cache.remember(('transient ' + str(i), 'test profile'), object())
         self.assertEqual(tuple(cache.units), resident)
         self.assertLessEqual(len(cache._misses), 16)
         self.assertTrue(all(type(fingerprint) is int for fingerprint in cache._misses))
 
     def test_repeated_working_set_adapts_without_exceeding_caps(self):
-        cache = FragmentUnitCache()
+        class SmallCache(FragmentUnitCache):
+            _MAX_RETAINED_SOURCE = 48
+        cache = SmallCache()
         for i in range(16):
-            cache.remember((f'A{i:02}',), i, 48)
+            cache.remember((f'A{i:02}',), i)
         next_set = tuple((f'B{i:02}',) for i in range(16))
         for _ in range(2):
             for key in next_set:
-                cache.remember(key, object(), 48)
+                cache.remember(key, object())
                 self.assertLessEqual(len(cache.units), 16)
                 self.assertLessEqual(sum(len(k[0]) for k in cache.units), 48)
         self.assertEqual(tuple(cache.units), next_set)
         original = cache.units[next_set[-1]]
-        cache.remember(next_set[-1], object(), 48)
+        cache.remember(next_set[-1], object())
         self.assertIs(cache.units[next_set[-1]], original)
         self.assertEqual(cache._source_chars, 48)
 

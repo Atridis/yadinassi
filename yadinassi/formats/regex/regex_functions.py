@@ -5,7 +5,6 @@ Matching currently uses Unicode scalar characters with UTF-16 public offsets;
 the closed native acquisition must settle astral, flags and replacement details.
 """
 from decimal import Decimal, ROUND_DOWN
-import sys
 from . import regex_parser as limits
 from .regex_parser import Budget, Parser, checked_text
 from .regex_vm import Program, run
@@ -25,24 +24,15 @@ def _integer(value, minimum, maximum, budget):
     # Never route unbounded strings through shared number()/host regex coercion.
     if type(value) is int:
         budget.tick()
-        if value.bit_length() > 32 or not minimum <= value <= maximum:
+        if not minimum <= value or maximum is not None and value > maximum:
             raise ValueError('Регулярное выражение: неверное числовое значение')
         return value
     if type(value) is not Decimal:
         raise TypeError('Регулярное выражение: ожидается число')
-    # CPython Decimal.__sizeof__ includes its coefficient allocation. Bound that
-    # before as_tuple(), which would otherwise allocate a tuple of every digit.
-    if sys.implementation.name != 'cpython' or Decimal.__sizeof__ is object.__sizeof__:
-        raise limits.RegexLimitError('Регулярное выражение: неподдержанное представление числа')
-    if value.__sizeof__() > limits.MAX_DECIMAL_BYTES:
-        raise limits.RegexLimitError('Регулярное выражение: слишком большое число')
-    digits = value.as_tuple().digits
-    if len(digits) > limits.MAX_DECIMAL_DIGITS:
-        raise limits.RegexLimitError('Регулярное выражение: слишком большое число')
-    budget.tick(len(digits) + 1)
-    if not value.is_finite() or value < minimum or value >= maximum + 1:
+    budget.tick()
+    if not value.is_finite() or value < minimum or maximum is not None and value >= maximum + 1:
         raise ValueError('Регулярное выражение: неверное числовое значение')
-    return int(value.to_integral_value(rounding=ROUND_DOWN))
+    return value.to_integral_value(rounding=ROUND_DOWN) if maximum is None else int(value.to_integral_value(rounding=ROUND_DOWN))
 
 
 class BSLRegexGroup(BSLObject):
@@ -77,7 +67,7 @@ class BSLRegexResult(BSLRegexGroup):
 class Operation:
     def __init__(self, text, pattern, ignore, multiline):
         self.budget = Budget()
-        self.text = checked_text(text, limits.MAX_TEXT, self.budget)
+        self.text = checked_text(text, self.budget)
         node, groups = Parser(pattern, self.budget).parse()
         self.program = Program(node, groups, self.budget)
         self.ignore, self.multiline = _flag(ignore), _flag(multiline)
@@ -90,20 +80,15 @@ class Operation:
         return run(self.program, self.text, start, self.budget, self.ignore, self.multiline, full)
 
     def matches(self, start=0):
-        count = 0
         while start <= len(self.text):
             self.budget.tick()
             captures = self.match(start)
             if captures is None:
                 start += 1; continue
-            count += 1
-            if count > limits.MAX_MATCHES:
-                raise limits.RegexLimitError('Регулярное выражение: слишком много совпадений')
             yield captures
             start = captures[1] if captures[1] > start else start + 1
 
     def reverse_matches(self, end):
-        count = 0
         while end >= 0:
             found = None
             for start in range(min(end, len(self.text)), -1, -1):
@@ -112,9 +97,6 @@ class Operation:
                 if captures is not None and captures[1] <= end:
                     found = captures; break
             if found is None: return
-            count += 1
-            if count > limits.MAX_MATCHES:
-                raise limits.RegexLimitError('Регулярное выражение: слишком много совпадений')
             yield found
             end = found[0] if found[1] > found[0] else found[0] - 1
 
@@ -161,7 +143,8 @@ def str_find(text, pattern, direction=_OMITTED, start=_OMITTED, occurrence=_OMIT
     op = Operation(text, pattern, ignore, multiline)
     backward = direction is BSLSearchDirection.FROM_END
     position = op.source_position(start, len(op.text) if backward else 0, backward)
-    nth = 1 if occurrence is _OMITTED or occurrence is None else _integer(occurrence, 1, limits.MAX_MATCHES, op.budget)
+    nth = 1 if occurrence is _OMITTED or occurrence is None else _integer(occurrence, 1, None, op.budget)
+    if nth > len(op.text) + 1: return op.result(None)
     matches = op.reverse_matches(position) if backward else op.matches(position)
     for index, captures in enumerate(matches, 1):
         if index == nth: return op.result(captures)
@@ -179,7 +162,7 @@ def str_find_all(text, pattern, ignore=_OMITTED, multiline=_OMITTED):
 
 
 def _replacement(value, group_count, budget):
-    checked_text(value, limits.MAX_TEXT, budget)
+    checked_text(value, budget)
     tokens = []; literal = []; index = 0
     while index < len(value):
         budget.tick(); c = value[index]; index += 1

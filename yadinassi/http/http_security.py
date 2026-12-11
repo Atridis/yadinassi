@@ -18,7 +18,6 @@ from yadinassi.streams.file_io import _FileMethods, _methods, _open_regular, _fi
 from yadinassi.streams.binary_streams import _number, _stream_path
 
 MAX_CERTIFICATE_BYTES = 1024 * 1024
-MAX_CREDENTIAL_BYTES = 4096
 
 
 def server_name(value):
@@ -51,8 +50,9 @@ def credentials(user=None, password=None):
     user = '' if user is None else user
     password = '' if password is None else password
     for value in (user, password):
-        if type(value) is not str or len(value.encode('utf-8')) > MAX_CREDENTIAL_BYTES:
+        if type(value) is not str:
             raise ValueError('HTTP: недопустимые учетные данные')
+        value.encode('utf-8')
         if any(ord(c) < 32 or ord(c) == 127 for c in value):
             raise ValueError('HTTP: управляющие символы в учетных данных')
     if ':' in user or (password and not user):

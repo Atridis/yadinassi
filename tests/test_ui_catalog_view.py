@@ -58,7 +58,7 @@ class UICatalogViewTests(unittest.TestCase):
         self.assertEqual(view.page(1, 1)['rows'][0]['reference']['record'],
                          view.cards[1].reference.record)
         self.assertEqual(view.page(len(view.cards), 1)['rows'], [])
-        for offset, limit in ((-1, 1), (4, 1), (0, 0), (0, 65), (False, 1), (0, True)):
+        for offset, limit in ((-1, 1), (4, 1), (0, 0), (False, 1), (0, True)):
             with self.assertRaises(UIError): view.page(offset, limit)
         self.assertEqual(path.read_bytes(), before)
         empty, _, _, state = repository(self, empty=True)

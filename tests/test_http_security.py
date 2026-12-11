@@ -122,12 +122,13 @@ class SecurityObjectTests(unittest.TestCase):
             with self.assertRaises(ValueError): proxy.set(protocol, 'localhost')
         with self.assertRaises(ValueError): proxy.set_member('BypassProxyOnLocal', True)
 
-    def test_credentials_are_bounded_explicit_and_basic_is_utf8(self):
+    def test_credentials_use_explicit_valid_text_and_basic_is_utf8(self):
         self.assertEqual(api.credentials(), ('', ''))
         self.assertIsNone(api.basic_authorization('', ''))
         self.assertEqual(api.basic_authorization('demo', 'test'), 'Basic ZGVtbzp0ZXN0')
         self.assertEqual(api.basic_authorization('ю', 'я'), 'Basic 0Y460Y8=')
-        for args in [('bad:name', ''), ('', 'password'), ('a\r\nb', 'x'), ('u', '\x00'), (True, ''), ('u', 'x' * 4097)]:
+        self.assertEqual(api.credentials('u', 'x'*4097), ('u','x'*4097))
+        for args in [('bad:name', ''), ('', 'password'), ('a\r\nb', 'x'), ('u', '\x00'), (True, '')]:
             with self.subTest(args=args), self.assertRaises(ValueError): api.credentials(*args)
 
     def test_server_name_idna_ipv6_and_authority(self):

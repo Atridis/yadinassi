@@ -5,8 +5,6 @@ from .source_document_store import SourceDocumentStore
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
 from yadinassi.db.metadata.source_constant_store import _json, _encode, _decode
 
-_MAX_SECTION_BYTES=262144
-_MAX_DOCUMENT_BYTES=1048576
 _SECTION_DDL=(
  'CREATE TABLE source_document_section(document_identity TEXT NOT NULL, record_identity TEXT NOT NULL, section_identity TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(document_identity,record_identity,section_identity), FOREIGN KEY(document_identity,record_identity) REFERENCES source_document_record(document_identity,record_identity))',
 )
@@ -18,24 +16,19 @@ def _definitions(source,enums=None,refs=None):
 
 def encode_section(section,rows):
     if type(rows) is not tuple:raise ValueError('invalid section rows')
-    result=[];size=2
+    result=[]
     for row in rows:
         if type(row) is not dict or set(row)!={f.name.casefold() for f in section.fields}:
             raise ValueError('all section fields require explicit assignment')
         cells=[]
         for field in section.fields:
             raw_value=_encode(row[field.name.casefold()],field)
-            size+=len(raw_value.encode())+1
-            if size>_MAX_SECTION_BYTES:raise ValueError('section byte bound')
             cells.append(json.loads(raw_value))
-        size+=3
         result.append(cells)
-    raw=_json(result)
-    if len(raw.encode())>_MAX_SECTION_BYTES:raise ValueError('section byte bound')
-    return raw
+    return _json(result)
 
 def decode_section(section,raw):
-    if type(raw) is not str or len(raw.encode())>_MAX_SECTION_BYTES:raise ValueError('section byte bound')
+    if type(raw) is not str:raise ValueError('section payload integrity')
     try:
         rows=json.loads(raw)
         if type(rows) is not list:raise ValueError('invalid section rows')
@@ -64,16 +57,11 @@ class SourceDocumentSectionStore(SourceDocumentStore):
         result.document_definitions,result.document_errors,result._document_rows=_definitions(source,enum_namespace,reference_scope)
     def verify_extra(self):
         super().verify_extra()
-        if self._connection.execute("SELECT count(*) FROM source_document_section WHERE typeof(document_identity)!='text' OR length(CAST(document_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(section_identity)!='text' OR length(CAST(section_identity AS BLOB))!=36 OR typeof(payload)!='text' OR length(CAST(payload AS BLOB))>262144").fetchone()[0]:raise ValueError('section storage bounds')
-        count,total=self._connection.execute('SELECT count(*),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM source_document_section').fetchone()
-        if count>160000 or total>16777216:raise ValueError('section aggregate storage bound')
+        if self._connection.execute("SELECT 1 FROM source_document_section WHERE typeof(document_identity)!='text' OR length(CAST(document_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(section_identity)!='text' OR length(CAST(section_identity AS BLOB))!=36 OR typeof(payload)!='text' LIMIT 1").fetchone():raise ValueError('section storage integrity')
     def _sections(self,definition,identity):
-        count,total=self._connection.execute('SELECT count(*),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM source_document_section WHERE document_identity=? AND record_identity=?',(str(definition.identity),str(identity))).fetchone()
-        if count!=len(definition.sections) or total>_MAX_DOCUMENT_BYTES:raise ValueError('document section inventory/byte bound')
         rows=self._connection.execute('SELECT section_identity,payload FROM source_document_section WHERE document_identity=? AND record_identity=? ORDER BY section_identity',(str(definition.identity),str(identity))).fetchall()
         known={str(s.identity):s for s in definition.sections}
         if {r[0] for r in rows}!=set(known) or len(rows)!=len(known):raise ValueError('section inventory integrity')
-        if sum(len(raw.encode()) for _,raw in rows)>_MAX_DOCUMENT_BYTES:raise ValueError('document section byte bound')
         result={known[sid].name.casefold():decode_section(known[sid],raw) for sid,raw in rows}
         return result
     def validate_records(self):
@@ -114,7 +102,6 @@ class SourceDocumentSectionStore(SourceDocumentStore):
             definition=self.document(name)
             if type(sections) is not dict or set(sections)!={s.name.casefold() for s in definition.sections}:raise ValueError('document section inventory')
             encoded=[(str(s.identity),encode_section(s,sections[s.name.casefold()])) for s in definition.sections]
-            if sum(len(raw.encode()) for _,raw in encoded)>_MAX_DOCUMENT_BYTES:raise ValueError('document section aggregate bound')
             if owned:self.begin_transaction()
             new_revision=super().write_document(name,identity,revision,values,_handled=_handled)
             self._connection.execute('DELETE FROM source_document_section WHERE document_identity=? AND record_identity=?',(str(definition.identity),str(identity)))

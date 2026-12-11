@@ -45,19 +45,23 @@ class CatalogMetadataRuntimeTests(unittest.TestCase):
         self.addCleanup(runtime.close)
         return runtime, context
 
-    def test_metadata_reads_more_than_512_catalogs_after_reopen(self):
-        names = tuple(f'Catalog{i:03}' for i in range(512, -1, -1))
+    def test_metadata_reads_and_writes_with_more_than_4096_sqlite_schema_objects(self):
+        names = tuple(f'Catalog{i:04}' for i in range(1399, -1, -1))
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'metadata.sqlite'
             context = SQLiteDBContext.create(path, import_configuration(catalog_configuration(names)))
             context.close()
+            with closing(sqlite3.connect(path)) as db:
+                self.assertGreater(db.execute('SELECT count(*) FROM sqlite_schema').fetchone()[0], 4096)
             reopened = SQLiteDBContext(path)
             try:
                 runtime = Interpreter(database_context=reopened)
                 try:
-                    self.assertEqual(runtime.execute('Metadata.Catalogs.Count()'), 513)
+                    self.assertEqual(runtime.execute('Metadata.Catalogs.Count()'), len(names))
                     self.assertEqual(runtime.execute('Metadata.Catalogs[0].Name'), names[0])
-                    self.assertEqual(runtime.execute('Metadata.Catalogs[512].Name'), names[-1])
+                    self.assertEqual(runtime.execute('Metadata.Catalogs[1399].Name'), names[-1])
+                    runtime.execute('O = Catalogs.Catalog0000.CreateItem(); O.Code = "1"; O.Write();')
+                    self.assertEqual(runtime.execute('O.Ref.GetObject().Code'), '1')
                 finally:
                     runtime.close()
             finally:

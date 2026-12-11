@@ -82,7 +82,7 @@ def admit_type(factory,kind):
                     or type(prop._upper) is not int or type(prop._lower) is not int
                     or type(prop._nil) is not bool or type(prop._attribute) is not bool):
                 raise BoundaryViolation('source XDTO property ownership/shape changed')
-            if (prop._lower<0 or prop._lower>shared.values.MAX_LIST or prop._upper==0 or prop._upper < -1
+            if (prop._lower<0 or prop._upper==0 or prop._upper < -1
                     or (prop._upper!=-1 and prop._lower>prop._upper) or prop._name in names):
                 raise ValueError('source XDTO property bounds unavailable')
             names.add(prop._name)
@@ -200,8 +200,7 @@ def _list_fields(records,value,prop,parent,saved=None):
         raise BoundaryViolation('source XDTO list fields changed')
     live=parent._values.get(prop._name) is value
     if not live and items:raise BoundaryViolation('source XDTO orphan list contains values')
-    cap=min(shared.values.MAX_LIST,prop._upper if prop._upper>=0 else shared.values.MAX_LIST)
-    if len(items)>cap:raise BoundaryViolation('source XDTO list exceeds bounds')
+    if prop._upper>=0 and len(items)>prop._upper:raise BoundaryViolation('source XDTO list exceeds bounds')
     return entries,positions
 
 
@@ -309,8 +308,7 @@ def _validate_records(factory,records):
                 raise BoundaryViolation('source XDTO list ownership changed')
             live=parent._values.get(prop._name) is value
             if not live and value._items:raise BoundaryViolation('source XDTO orphan list contains values')
-            cap=min(shared.values.MAX_LIST,prop._upper if prop._upper>=0 else shared.values.MAX_LIST)
-            if len(value._items)>cap:raise BoundaryViolation('source XDTO list exceeds bounds')
+            if prop._upper>=0 and len(value._items)>prop._upper:raise BoundaryViolation('source XDTO list exceeds bounds')
             children=((prop,child) for child in value._items)
         else:
             parent=value
@@ -580,8 +578,7 @@ def resolve(boundary,value,name,*,require_value=False,argument_count=None,allow_
                 args=(*args[:-1],incoming)
             old=value._items[index] if operation=='set' else None
             if operation!='set':
-                cap=min(shared.values.MAX_LIST,prop._upper if prop._upper>=0 else shared.values.MAX_LIST)
-                if len(value._items)>=cap:raise ValueError('XDTO: превышен размер списка')
+                if prop._upper>=0 and len(value._items)>=prop._upper:raise ValueError('XDTO: превышен размер списка')
             nodes,units=_input(boundary,parent,prop,incoming,old,operation=='set')
             if operation!='set':nodes+=1
             changed.extend((old,incoming if type(incoming) is _OBJECT else None))
@@ -661,7 +658,7 @@ def stage_xml_result(boundary,factory,result):
             if len(seen)+len(pending)+len(value._values)>min(shared.io.MAX_NODES,shared.values.MAX_NODES):raise BoundaryViolation("source XML output entry limit")
             pending.extend(value._values.values())
         elif type(value) is _LIST:
-            if set(fields)!={'_owner','_prop','_items'} or type(value._items) is not list or len(value._items)>shared.values.MAX_LIST:
+            if set(fields)!={'_owner','_prop','_items'} or type(value._items) is not list:
                 raise BoundaryViolation('source XML list fields changed')
             if len(seen)+len(pending)+len(value._items)>min(shared.io.MAX_NODES,shared.values.MAX_NODES):raise BoundaryViolation("source XML output entry limit")
             pending.extend(value._items)

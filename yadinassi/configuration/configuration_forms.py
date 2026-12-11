@@ -260,7 +260,7 @@ class FormDefinition:
             # Legacy sessions provide the complete bounded list. A paged host
             # provides only its freshly read saved-row witness here; the host
             # acquires the complete summary snapshot after dispatch exits.
-            encode_line({'entry': 64, 'version': 2147483647, 'rows': [
+            encode_line({'entry': 64, 'version': (1 << 53) - 1, 'rows': [
                 {'key': 'record-4096', 'code': card.values[0],
                  'description': card.values[1], 'deletionMark': card.values[2]}
                 for card in result.listing.cards]})
@@ -485,11 +485,8 @@ def _definition(public_name, identity, raw, module, catalog_schema=None, documen
         commands.append((node.get('name'), _value(values, 'Title'), name(_value(values, 'Action'))))
     items = []; attr_names = {a.name.casefold() for a in attrs} | {t.name.casefold() for t in tables}; command_names = {c[0].casefold() for c in commands}
     layout = []; layout_names = set(); layout_ids = set(); has_groups = False
-    def parse_items(container, parent='', parent_kind='', depth=1):
+    def parse_items(container, parent='', parent_kind=''):
         nonlocal has_groups
-        from yadinassi.forms.form_layout import MAX_LAYOUT_DEPTH
-        if container is not None and len(container) and depth > MAX_LAYOUT_DEPTH:
-            raise ValueError('form layout depth limit')
         for node in _inventory(container, {L+k for k in ('InputField','LabelField','CheckBoxField','Button','Table','UsualGroup','Pages','Page')}, 128):
             kind = node.tag[len(L):]; item_name = node.get('name')
             key = item_name.casefold(); identity = int(node.get('id'))
@@ -511,7 +508,7 @@ def _definition(public_name, identity, raw, module, catalog_schema=None, documen
                 if kind == 'Pages' and (children is None or not len(children)):
                     raise ValueError('Pages requires at least one Page')
                 if children is not None:
-                    parse_items(children, item_name, kind, depth+1)
+                    parse_items(children, item_name, kind)
                 continue
             layout.append((item_name, parent, 'control', 'vertical', True))
             fields = ('Title','Visible','Enabled','ReadOnly','CommandName') if kind == 'Button' else ('Title','Visible','Enabled','ReadOnly','DataPath','Events')

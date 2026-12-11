@@ -440,35 +440,9 @@ class SearchDirectionCodecTests(unittest.TestCase):
             after = context.prec, context.rounding, dict(context.flags), dict(context.traps)
             self.assertEqual(after, before)
 
-    def test_resource_limits_cover_enum_and_namespace_nodes(self):
-        # Small patched budgets check exact boundaries without large allocations.
-        for value in [BEGIN, SEARCH_DIRECTIONS, BSLType.SEARCH_DIRECTIONS]:
-            payload = write(value)
-            with patch.object(serialization, '_MAX_TEXT', len(payload)):
-                self.assertEqual(write(value), payload)
-                read(payload)
-            with patch.object(serialization, '_MAX_TEXT', len(payload) - 1):
-                for operation, argument in [(write, value), (read, payload)]:
-                    with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                        operation(argument)
-        allowed = array(BEGIN, SEARCH_DIRECTIONS)
-        rejected = array(BEGIN, SEARCH_DIRECTIONS, END)
-        allowed_payload, rejected_payload = write(allowed), write(rejected)
-        with patch.object(serialization, '_MAX_NODES', 3):
-            self.assertEqual(write(allowed), allowed_payload)
-            self.assertEqual(read(allowed_payload).items, [BEGIN, None])
-            for operation, argument in [(write, rejected), (read, rejected_payload)]:
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    operation(argument)
-        allowed, rejected = array(array(BEGIN)), array(array(array(END)))
-        allowed_payload, rejected_payload = write(allowed), write(rejected)
-        with patch.object(serialization, '_MAX_DEPTH', 2):
-            self.assertEqual(write(allowed), allowed_payload)
-            read(allowed_payload)
-            for operation, argument in [(write, rejected), (read, rejected_payload)]:
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    operation(argument)
-
+    def test_large_array_with_search_enum_and_namespace_round_trips(self):
+        original = array(*([BEGIN, SEARCH_DIRECTIONS, END] * 3500))
+        self.assertEqual(read(write(original)).items, [BEGIN, None, END] * 3500)
 
 class SearchDirectionNativeEvidenceTests(unittest.TestCase):
     """Read committed owner observations without changing probe/golden files."""

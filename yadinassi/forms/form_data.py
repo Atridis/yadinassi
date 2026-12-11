@@ -11,9 +11,6 @@ from yadinassi.db.catalog.catalog_backend import FieldSchema
 from yadinassi.db.catalog.catalog_qualifiers import normalize_field
 from yadinassi.types.values import BSLObject
 
-MAX_FIELDS = 128
-MAX_TEXT = 65536
-MAX_TOTAL_TEXT = 262144
 
 
 def _name(value):
@@ -48,8 +45,8 @@ def _value(field, value):
     expected = {'string': str, 'boolean': bool}[kind]
     if type(value) is not expected:
         raise TypeError('FormData: exact scalar type required')
-    if kind == 'string' and ('\x00' in value or len(value) > MAX_TEXT):
-        raise ValueError('FormData: text limit or invalid text')
+    if kind == 'string' and '\x00' in value:
+        raise ValueError('FormData: invalid text')
     return normalize_field(value, field)
 
 
@@ -63,7 +60,7 @@ class ScalarFormData(BSLObject):
     """
     def __init__(self, fields, values, *, root='Object', bindings=()):
         _name(root)
-        if type(fields) is not tuple or not 1 <= len(fields) <= MAX_FIELDS:
+        if type(fields) is not tuple or not fields:
             raise ValueError('FormData: bounded fields required')
         self._fields = fields
         self._root = root
@@ -92,7 +89,7 @@ class ScalarFormData(BSLObject):
                 self._aliases[alias] = key
             self._schemas[key] = item
         self._bindings = {}
-        if type(bindings) is not tuple or len(bindings) > MAX_FIELDS:
+        if type(bindings) is not tuple:
             raise ValueError('FormData: bounded bindings required')
         for binding in bindings:
             if type(binding) is not ScalarFormBinding or type(binding.editable) is not bool:
@@ -112,10 +109,9 @@ class ScalarFormData(BSLObject):
         self._values = self._validate_pairs(values, initial=True)
         if len(self._values) != len(fields):
             raise ValueError('FormData: complete initial image required')
-        self._check_total(self._values)
 
     def _validate_pairs(self, pairs, *, initial=False):
-        if type(pairs) is not tuple or len(pairs) > MAX_FIELDS:
+        if type(pairs) is not tuple:
             raise ValueError('FormData: bounded patch required')
         changes = {}
         for pair in pairs:
@@ -130,11 +126,6 @@ class ScalarFormData(BSLObject):
             changes[key] = _value(field.schema, pair[1])
         return changes
 
-    @staticmethod
-    def _check_total(values):
-        if sum(len(v) for v in values.values() if type(v) is str) > MAX_TOTAL_TEXT:
-            raise ValueError('FormData: total text limit')
-
     def snapshot(self):
         return ScalarFormSnapshot(self._revision, tuple(
             (field.schema.name, self._values[field.schema.name.casefold()]) for field in self._fields))
@@ -144,7 +135,6 @@ class ScalarFormData(BSLObject):
             raise ValueError('FormData: stale revision')
         changes = self._validate_pairs(pairs)
         candidate = self._values | changes
-        self._check_total(candidate)
         self._values = candidate
         self._revision += 1
         return self.snapshot()

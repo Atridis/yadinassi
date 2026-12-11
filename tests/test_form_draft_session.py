@@ -80,7 +80,7 @@ class FormDraftSessionTests(unittest.TestCase):
             def __str__(self): raise AssertionError('string hook')
         session = self.make(); before = session.snapshot()
         invalid = ([], {}, (), b'abc', 1, True, None, Text('abc'), Hostile(),
-                   'x\x00y', 'x' * 65537, 'x' * 101 + '\ud800', 'a' * 99 + '\U0001f600')
+                   'x\x00y', 'x' * 101 + '\ud800', 'a' * 99 + '\U0001f600')
         with patch.object(sim, '_EventInterpreter', side_effect=AssertionError('executed')):
             for value in invalid:
                 with self.subTest(type=type(value).__name__), self.assertRaises((TypeError, ValueError)):

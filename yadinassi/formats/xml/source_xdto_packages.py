@@ -4,7 +4,7 @@ _DIRECT_SOURCE_XDTO_PRIMITIVES=WeakKeyDictionary()
 from yadinassi.configuration.configuration_xml import MD, _object, _props, _text
 from yadinassi.configuration.configuration_xdto import ConfigurationXDTOPackage
 from .xdto_io import BSLXDTOFactory
-from .xdto_packages import load_packages, MAX_PACKAGES, NS, _attrs, _uri
+from .xdto_packages import load_packages, NS, _attrs, _uri
 from .xdto_schema import _xml_tree, MAX_SCHEMA_BYTES
 from .xdto_values import XS
 
@@ -70,8 +70,6 @@ class SourceXDTOPackages:
                 raise ValueError('source XDTO: cyclic package imports')
             if uri not in inventory:
                 raise ValueError('source XDTO: imported namespace is not declared: ' + uri)
-            if len(active) + len(pending) + len(self._loaded) >= MAX_PACKAGES:
-                raise ValueError('source XDTO: loaded package count exceeds supported limit')
             if uri in ambiguous:
                 raise ValueError('source XDTO: ambiguous package namespace: ' + uri)
             item = inventory[uri]

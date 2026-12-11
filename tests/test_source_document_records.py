@@ -1,9 +1,12 @@
 """Explicit nonposting source documents, storage and language contract."""
 import tempfile
+import sqlite3
+from contextlib import closing
 import unittest
 from pathlib import Path
 from uuid import uuid4
 import test_source_catalog_definitions as fixture
+from test_source_catalog_records import wide_attributes, wide_values
 from yadinassi.configuration.configuration_source import import_source
 from yadinassi.configuration.configuration_source_runtime import SourceApplication
 from yadinassi.db.document.source_document_definitions import source_document_definitions
@@ -42,6 +45,20 @@ class SourceDocumentRecordTests(unittest.TestCase):
     def test_write_reopen(self):
         source=package();store=self.store(source);identity=uuid4();values=self.values();store.write_document('Invoice',identity,0,values);store.close()
         reopened=SourceDocumentStore.reopen(self.path,source);self.addCleanup(reopened.close);self.assertEqual(reopened.read_documents('Invoice')[0][2],values)
+    def test_large_header_writes_and_reopens(self):
+        source = package(children=wide_attributes())
+        store = self.store(source)
+        identity = uuid4()
+        values = self.values(**wide_values())
+        store.write_document('Invoice', identity, 0, values)
+        store.close()
+        with closing(sqlite3.connect(self.path)) as connection:
+            length, = connection.execute('SELECT length(payload) FROM source_document_record').fetchone()
+        self.assertGreater(length, 65536)
+        reopened = SourceDocumentStore.reopen(self.path, source)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.read_documents('Invoice', identity)[0][2], values)
+
     def test_number_unique(self):
         store=self.store();store.write_document('Invoice',uuid4(),0,self.values())
         with self.assertRaises(ValueError):store.write_document('Invoice',uuid4(),0,self.values())

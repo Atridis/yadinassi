@@ -70,14 +70,14 @@ class DirectPairCodecTests(unittest.TestCase):
         with self.assertRaises(BSLError):vm.execute('ValueToStringInternal(P)')
         self.assertEqual(seen,[])
 
-    def test_nested_cycles_and_resource_budgets_recover(self):
+    def test_nested_pairs_round_trip_and_cycle_failure_recovers(self):
         vm=Interpreter();p=Pair('x',None);object.__setattr__(p,'value',p);vm.variables['p']=p
         with self.assertRaisesRegex(BSLError,'циклические'):vm.execute('ValueToStringInternal(P)')
         chain=Pair('x',Decimal(1))
         for _ in range(8):chain=Pair('x',chain)
         vm.variables['p']=chain
-        for limit in ('_MAX_DEPTH','_MAX_NODES','_MAX_TEXT'):
-            with patch.object(serialization,limit,3),self.assertRaises(BSLError):vm.execute('ValueToStringInternal(P)')
+        payload = vm.execute('ValueToStringInternal(P)')
+        self.assertEqual(serialization.value_to_string_internal(serialization.value_from_string_internal(payload)), payload)
         vm.variables['p']=Pair('x',Decimal(1));self.assertIn('"N",1',vm.execute('ValueToStringInternal(P)'))
 
     def test_cycle_through_list_aliases_undefined_and_public_rebinding(self):

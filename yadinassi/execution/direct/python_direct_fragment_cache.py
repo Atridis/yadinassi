@@ -12,13 +12,15 @@ class FragmentUnitCache:
 
     __slots__ = ('units', '_source_chars', '_misses')
     _MAX_UNITS = 16
+    _MAX_RETAINED_SOURCE = 65536  # Cache admission only; never rejects execution.
 
     def __init__(self):
         self.units = {}
         self._source_chars = 0
         self._misses = {}
 
-    def remember(self, key, unit, source_limit):
+    def remember(self, key, unit):
+        source_limit = self._MAX_RETAINED_SOURCE
         units, misses = self.units, self._misses
         size = len(key[0])
         # Double publication must not count identical source twice.
@@ -31,12 +33,6 @@ class FragmentUnitCache:
                 misses[fingerprint] = None
                 if len(misses) > self._MAX_UNITS:
                     del misses[next(iter(misses))]
-                # A trusted host can lower the admission budget between calls.
-                while units and total > source_limit:
-                    victim = next(iter(units))
-                    total -= len(victim[0])
-                    del units[victim]
-                self._source_chars = total
                 return
             del misses[fingerprint]
             while units and (len(units) >= self._MAX_UNITS or total + size > source_limit):

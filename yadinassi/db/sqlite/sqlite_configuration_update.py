@@ -120,7 +120,7 @@ def apply(path, plan, *, maintenance=False):
     from .sqlite_catalog_layout import quote_identifier as q, catalog_ddl
     from .sqlite_typed_rows import encode_typed_columns
     from .sqlite_query_indexes import (catalog_query_index_ddls, read_index_bundle_ddls,
-                                       admit_query_indexes, _index_name, check_index_bundle_budget)
+                                       admit_query_indexes, _index_name)
     from .sqlite_transaction_profile import profile_index_ddls
     from .sqlite_configuration_history import DDL, encode_files, digest, validate
     from types import SimpleNamespace
@@ -202,7 +202,6 @@ def apply(path, plan, *, maintenance=False):
             validator._validated_sources.clear()
             validator._validate_scan_scalars(schema.identity,schema)
         validate(db,candidate)
-        check_index_bundle_budget(db,())
         db.execute('PRAGMA user_version=12')
         committing=True;db.execute('COMMIT');db.close();db=None
     except BaseException:

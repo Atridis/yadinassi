@@ -4,6 +4,7 @@ No recursive host traversal, UI, codecs, transport, or database integration.
 Limits apply to the whole tree, not independently to each child collection.
 """
 from operator import is_
+from sys import maxsize
 from weakref import WeakKeyDictionary, ref
 
 from decimal import Context, Decimal, DecimalException, InvalidOperation, MAX_EMAX, MIN_EMIN, Overflow, ROUND_DOWN, ROUND_HALF_EVEN, Rounded, localcontext
@@ -12,7 +13,7 @@ from yadinassi.types.values import BSLArray, BSLObject, BSLType, HostFunction, N
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.types.unique_identifiers import BSLUUID, _ZERO as _ZERO_UUID
 from .structures import BSLStructure, _key
-from yadinassi.types.type_descriptions import BSLTypeDescription, _boolean_value, _number_value, _MAX_NUMBER_DIGITS
+from yadinassi.types.type_descriptions import BSLTypeDescription, _boolean_value, _number_value
 from .value_tables import (BSLValueTableColumn, BSLValueTableColumnCollection,
                            _default, _adjust, _method, _text)
 from yadinassi.numeric.numbers import exact_sum
@@ -860,7 +861,7 @@ class BSLValueTreeRowCollection(BSLObject):
         """
         from yadinassi.types.type_qualifiers import (BSLNumberQualifiers, BSLStringQualifiers,
             BSLDateQualifiers, BSLBinaryDataQualifiers, BSLAllowedSign,
-            BSLAllowedLength, BSLDateFractions, _MAX_LENGTH_UNITS)
+            BSLAllowedLength, BSLDateFractions)
         from yadinassi.temporal.dates import BSLDate
         fields = {"types", "number_qualifiers", "string_qualifiers", "date_qualifiers", "binary_data_qualifiers"}
         def count(value, maximum):
@@ -887,8 +888,8 @@ class BSLValueTreeRowCollection(BSLObject):
                     or type(b.allowed_length) is not BSLAllowedLength
                     or type(d.date_fractions) is not BSLDateFractions):
                 raise ValueError("Неверные квалификаторы вставки дерева")
-            count(n.digits, _MAX_NUMBER_DIGITS); count(n.fraction_digits, n.digits)
-            count(q.length, _MAX_LENGTH_UNITS); count(b.length, _MAX_LENGTH_UNITS)
+            count(n.digits, maxsize); count(n.fraction_digits, n.digits)
+            count(q.length, maxsize); count(b.length, maxsize)
             default = column.default
             if type(default) is BSLUUID:
                 # Only the canonical zero UUID default of a UUID column.

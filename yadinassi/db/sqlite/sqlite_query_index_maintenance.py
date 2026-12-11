@@ -13,7 +13,7 @@ from uuid import UUID
 
 from yadinassi.db.catalog.catalog_backend import BackendError
 from .sqlite_query_indexes import (admit_query_indexes, canonical_index_ddls,
-                                   read_index_bundle_ddls, check_index_bundle_budget)
+                                   read_index_bundle_ddls)
 from .sqlite_catalog_layout import quote_identifier
 from .sqlite_migration_plan import _open
 
@@ -130,7 +130,6 @@ def prepare(path, *, maintenance=False):
         try:
             db = view._connection
             if admit_query_indexes(db, baseline, additions): raise BackendError('conflict')
-            check_index_bundle_budget(db,additions)
             for schema in backend._schemas:
                 view._validate_scan_scalars(schema.identity, schema)
             if backend.storage_version >= 7:
@@ -167,7 +166,6 @@ def apply(path, plan, *, maintenance=False):
                 or db.execute('PRAGMA schema_version').fetchone() != (plan.schema_version,)
                 or _fingerprint(db) != plan.source_hash):
             raise BackendError('conflict')
-        check_index_bundle_budget(db,current.additions)
         for ddl in current.additions: db.execute(ddl)
         if not admit_query_indexes(db, plan.baseline, plan.additions): raise BackendError('integrity')
         if _fingerprint(db, exclude=plan.additions) != plan.source_hash: raise BackendError('integrity')

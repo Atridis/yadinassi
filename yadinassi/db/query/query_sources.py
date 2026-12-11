@@ -34,8 +34,6 @@ def _external_column(column):
     if kind is BSLType.STRING:
         q = description.string_qualifiers
         length = int(q.length)
-        if not 0 <= length <= 65536:
-            raise ValueError('External query String qualifier limit exceeded')
         qualifiers = (length, 'Fixed') if q.allowed_length is BSLAllowedLength.FIXED else (length,)
         name = 'string'
     elif kind is BSLType.NUMBER:
@@ -61,8 +59,7 @@ def _check_number(value, qualifiers):
     digits, scale, sign = qualifiers
     context = Context(prec=80, rounding=ROUND_HALF_EVEN, Emin=-999999,
                       Emax=999999, capitals=1, clamp=0, flags=[], traps=[InvalidOperation])
-    if (abs(value.adjusted()) > 38 or len(value.as_tuple().digits) > 38
-            or value.copy_abs() >= Decimal((0, (1,), digits - scale))
+    if (value.copy_abs() >= Decimal((0, (1,), digits - scale))
             or (sign == 'Nonnegative' and value < 0)
             or context.quantize(value, Decimal((0, (1,), -scale))) != value):
         raise ValueError('Query Number is outside output qualifiers')
@@ -85,7 +82,6 @@ def _external_value(value, column, nullable):
     if column.kind == 'number':
         _check_number(value, column.qualifiers)
     elif column.kind == 'string':
-        if len(value) > 65536: raise ValueError('External query String resource limit exceeded')
         units = len(value.encode('utf-16-le')) // 2
         length = column.qualifiers[0]
         if length and (units > length or (column.qualifiers[1:] == ('Fixed',) and units != length)):

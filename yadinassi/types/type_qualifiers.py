@@ -6,14 +6,13 @@ fractional counts and negative FractionDigits are not established and remain
 explicitly unsupported. Boolean/Null and arbitrary host coercions are likewise
 excluded. Numeric strings use the existing Number conversion policy.
 
-The budgets below are local Yadinassi resource guards, not native upper bounds.
-In particular, the native checkpoint accepts NumberQualifiers(39). Namespace
-iteration has not been measured and is deliberately not implemented here.
+Namespace iteration has not been measured and is deliberately not implemented here.
 """
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from enum import Enum
+from sys import maxsize
 
 from .values import BSLObject, number
 
@@ -105,28 +104,15 @@ ALLOWED_LENGTHS = BSLAllowedLengths()
 DATE_FRACTIONS = BSLDateFractionsNamespace()
 
 
-# Resource budgets protect later qualified adjustment as well as construction.
-# They do not claim anything about the maximum values accepted by native 1C.
-_MAX_NUMBER_DIGITS = 4096
-_MAX_LENGTH_UNITS = 1_000_000
-_MAX_ARGUMENT_DIGITS = 4096
-
-
-def _count(value: object, *, name: str, limit: int,
-           negative_to_zero: bool = True) -> Decimal:
+def _count(value: object, *, name: str, negative_to_zero: bool = True) -> Decimal:
     # Tuple membership compares classes with == and can invoke an untrusted
     # host metaclass. The BSL boundary admits only these exact identities.
     if not any(type(value) is kind for kind in (Decimal, int, str)):
         raise TypeError(f"{name}: поддерживаются числовые и строковые аргументы")
-    if ((type(value) is str and len(value) > _MAX_ARGUMENT_DIGITS)
-            or (type(value) is int and value.bit_length() > 4 * _MAX_ARGUMENT_DIGITS)):
-        raise ValueError(f"{name}: превышен предел ресурсов Yadinassi")
     try:
         value = number(value)
     except (ValueError, InvalidOperation):
         raise ValueError(f"{name}: ожидается конечное число") from None
-    if len(value.as_tuple().digits) > _MAX_ARGUMENT_DIGITS:
-        raise ValueError(f"{name}: превышен предел ресурсов Yadinassi")
     # Unlike int(value), this neither expands a huge positive exponent nor
     # rounds through the caller's Decimal precision/traps/flags.
     integral = value.to_integral_value(rounding=ROUND_DOWN)
@@ -134,9 +120,8 @@ def _count(value: object, *, name: str, limit: int,
         if value != integral or not negative_to_zero:
             raise ValueError(f"{name}: отрицательное значение пока не поддерживается в Yadinassi")
         return Decimal(0)
-    if integral > limit:
-        raise ValueError(f"{name}: превышен предел ресурсов Yadinassi ({limit})")
-    # Only a proven bounded integer is materialized; properties are Numbers.
+    if integral > maxsize:
+        raise ValueError(f"{name}: размер не представим как индекс Python")
     return Decimal(int(integral))
 
 
@@ -151,9 +136,9 @@ class BSLNumberQualifiers(BSLObject):
                  allowed_sign: object = BSLAllowedSign.ANY):
         if type(allowed_sign) is not BSLAllowedSign:
             raise TypeError("КвалификаторыЧисла: ожидается значение ДопустимыйЗнак")
-        digits = _count(digits, name="Разрядность", limit=_MAX_NUMBER_DIGITS)
+        digits = _count(digits, name="Разрядность")
         fraction_digits = _count(fraction_digits, name="РазрядностьДробнойЧасти",
-                                 limit=_MAX_NUMBER_DIGITS, negative_to_zero=False)
+                                 negative_to_zero=False)
         object.__setattr__(self, "digits", digits)
         object.__setattr__(self, "fraction_digits", min(digits, fraction_digits))
         object.__setattr__(self, "allowed_sign", allowed_sign)
@@ -184,7 +169,7 @@ class _LengthQualifiers(BSLObject):
                  allowed_length: object = BSLAllowedLength.VARIABLE):
         if type(allowed_length) is not BSLAllowedLength:
             raise TypeError("Квалификаторы длины: ожидается значение ДопустимаяДлина")
-        length = _count(length, name="Длина", limit=_MAX_LENGTH_UNITS)
+        length = _count(length, name="Длина")
         object.__setattr__(self, "length", length)
         object.__setattr__(self, "allowed_length",
                            allowed_length if length else BSLAllowedLength.VARIABLE)

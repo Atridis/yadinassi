@@ -118,10 +118,10 @@ class SourceScalarXDTOSecurity(unittest.TestCase):
                 setattr(factory,field,replacement)
                 with self.assertRaises(basic.DENIED):app.interpreter.execute('XDTOFactory.Type("x","y");')
 
-    def test_lowered_package_cap_does_not_publish(self):
+    def test_lowered_descriptor_cap_does_not_publish(self):
         from yadinassi.formats.xml import xdto_packages
         app=self.app();factory=app.xdto.factory;before=factory._types
-        with patch.object(xdto_packages,'MAX_PACKAGES',1):
+        with patch.object(xdto_packages,'MAX_TYPES',1):
             with self.assertRaises(basic.DENIED):app.interpreter.execute('XDTOFactory.Type("urn:owned:records","Code");')
         self.assertIs(factory._types,before);self.assertEqual(app.xdto._loaded,set())
 

@@ -4,6 +4,7 @@
 В navigation нет идентификаторов базы/записей; capabilities строк выдаёт broker.
 """
 from dataclasses import dataclass
+from yadinassi.ui.protocol import MAX_COUNTER
 from datetime import datetime, date
 from hashlib import sha256
 import secrets
@@ -16,7 +17,6 @@ from yadinassi.db.document.document_backend import (DocumentSchema, DocumentKey,
     DocumentValuePage, DocumentValueRow)
 
 PAGE_SIZE = 50
-MAX_GENERATION = 2147483647
 
 
 DEFAULT_FILTERS = ('all', 'all', '', '', False)
@@ -99,8 +99,8 @@ def validate_navigation(navigation, *, document, row_count):
             or not 1 <= n['page'] <= n['pages']
             or row_count != min(PAGE_SIZE,max(0,n['total']-(n['page']-1)*PAGE_SIZE))
             or type(n['snapshot']) is not str
-            or re.fullmatch(r'records-[0-9a-f]{32}-[1-9][0-9]{0,9}',n['snapshot']) is None
-            or int(n['snapshot'].rsplit('-',1)[1]) > MAX_GENERATION):
+            or re.fullmatch(r'records-[0-9a-f]{32}-[1-9][0-9]{0,15}',n['snapshot']) is None
+            or int(n['snapshot'].rsplit('-',1)[1]) > MAX_COUNTER):
         raise BackendError('invalid_input')
     _text(n['query'],128)
     if type(n['order']) is not str or n['order'] not in (('date','number') if document else ('code','description')):
@@ -302,7 +302,7 @@ class RecordPages:
             if snapshot.document: return (b,a,row.key.record_id.int) if order=='date' else (a.casefold(),b,row.key.record_id.int)
             return (a.casefold(),b.casefold(),row.key.record_id.int) if order=='code' else (b.casefold(),a.casefold(),row.key.record_id.int)
         rows = tuple(sorted(rows,key=sort,reverse=descending))
-        if self._generation >= MAX_GENERATION: raise BackendError('unsupported')
+        if self._generation >= MAX_COUNTER: raise BackendError('unsupported')
         self._generation += 1
         self._snapshot,self._entry,self._query,self._order = snapshot,entry,query,order
         self._rows = rows

@@ -6,6 +6,7 @@ buffers stay here for the lifetime of the server process. No read view survives
 an action; no Save looks up an object by its editable code.
 """
 from copy import copy
+from yadinassi.ui.protocol import MAX_COUNTER
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -137,8 +138,8 @@ class OrdersWorkbenchSession:
         for item in packet['items']:
             if item[1] == 'table' and item[6].casefold() in replacements:
                 item[10] = None
-        encode_line({'protocol': 'yadinassi-form/1', 'id': 2147483647, 'status': 'ok',
-            'accepted': True, 'revision': 2147483647, 'sequence': 2147483647,
+        encode_line({'protocol': 'yadinassi-form/1', 'id': MAX_COUNTER, 'status': 'ok',
+            'accepted': True, 'revision': MAX_COUNTER, 'sequence': MAX_COUNTER,
             'messages': [], 'state': packet, 'value': {'type': 'Undefined'}})
         # The decoder also serves a client before bootstrap, when inventory may
         # initially be empty. Here the server schema is always already fixed.

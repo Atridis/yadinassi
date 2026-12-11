@@ -2,8 +2,8 @@
 const __formClient = (() => {
 /** Bounded form-only renderer protocol. No runtime, BSL or storage dependency. */
 const PROTOCOL = 'yadinassi-form-ui/1';
-const LIMITS = Object.freeze({bytes: 131072, text: 8192, controls: 128, messages: 64,
-  counter: 2147483647, discardCommands: 64, controlIds: 1024, dateTicks: '3155378975990000'});
+const LIMITS = Object.freeze({bytes: 131072, controls: 128, messages: 64,
+  counter: Number.MAX_SAFE_INTEGER, discardCommands: 64, controlIds: 1024, dateTicks: '3155378975990000'});
 const ERROR_MESSAGES = Object.freeze({
   reference_refused: 'The reference selection was refused. Review the current value and choose again.',
   invalid_request: 'The host rejected this request. The displayed state is authoritative.',
@@ -29,7 +29,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const keys = (value, names) => record(value) && Object.keys(value).length === names.length &&
   names.every(name => Object.hasOwn(value, name));
 const integer = value => Number.isInteger(value) && value >= 0 && value <= LIMITS.counter;
-function validText(value, maximum = LIMITS.text) {
+function validText(value, maximum = LIMITS.bytes) {
   if (typeof value !== 'string' || value.length > maximum) return false;
   // TextEncoder substitutes lone surrogates. Reject them instead of silently changing data.
   for (let index = 0; index < value.length; index++) {
@@ -235,7 +235,7 @@ function validateSnapshot(state) {
     }
   }
   const nested = state.items.some(item => item.kind === 'group');
-  const ancestors = new Map(), depths = new Map(), pageCounts = new Map();
+  const ancestors = new Map(), pageCounts = new Map();
   for (const item of state.items) {
     if (!nested) { if (Object.hasOwn(item, 'parent')) throw new FormError('transport'); continue; }
     if (!Object.hasOwn(item, 'parent') || !validText(item.parent)) throw new FormError('transport');
@@ -244,11 +244,9 @@ function validateSnapshot(state) {
         (item.layoutKind === 'page') !== (parent?.layoutKind === 'pages')) throw new FormError('transport');
     if (parent && (!parent.visible && item.visible || !parent.enabled && item.enabled || parent.readOnly && !item.readOnly))
       throw new FormError('transport');
-    const depth = (depths.get(item.parent) || 0) + 1;
-    if (depth > 8) throw new FormError('transport');
     if (item.layoutKind === 'pages') pageCounts.set(item.name, 0);
     if (item.layoutKind === 'page') pageCounts.set(item.parent, pageCounts.get(item.parent) + 1);
-    ancestors.set(item.name, item); depths.set(item.name, depth);
+    ancestors.set(item.name, item);
   }
   if ([...pageCounts.values()].some(count => count === 0)) throw new FormError('transport');
   if ((state.discardCommands || []).some(name => !state.items.some(item => item.name === name && item.kind === 'button')))
@@ -1065,7 +1063,7 @@ function createFormView(document, root, handlers) {
         const draft = cellDrafts.get(cell.key), text = draft ? draft.value : value.type === 'Boolean' ? value.value : scalarText(value, field.editor);
         if (input.type === 'checkbox') input.checked = text === true;
         else if (input.value !== text) input.value = text;
-        input.maxLength = value.type === 'Number' ? 144 : LIMITS.text;
+        input.maxLength = value.type === 'Number' ? 144 : LIMITS.bytes;
         input.inputMode = value.type === 'Number' ? 'decimal' : 'text';
       });
     });
@@ -1145,7 +1143,7 @@ function createFormView(document, root, handlers) {
         const value = draft ? draft.value : item.value.type === 'Boolean' ? item.value.value : scalarText(item.value, item.editor);
         if (input.type === 'checkbox') input.checked = value === true;
         else if (input.value !== value) input.value = value;
-        input.maxLength = item.value.type === 'Number' ? 144 : LIMITS.text;
+        input.maxLength = item.value.type === 'Number' ? 144 : LIMITS.bytes;
         input.inputMode = item.value.type === 'Number' ? 'decimal' : 'text';
         hint.textContent = inputHint(item);
         hint.hidden = !hint.textContent;
@@ -1713,7 +1711,7 @@ function createReportPanel(document, host, request, blocked, command=null, optio
 return {validReportRequest, validRecorderRequest, validReportAction, validateReports, validateReportReply, reportCellText, createReportPanel};
 })();
 const __configurationInputs = (() => {
-const {FormError, validateScalar, validateSnapshot, typedInput, scalarEqual, scalarText} = __formClient;
+const {FormError, validateScalar, validateSnapshot, typedInput, scalarEqual, scalarText, LIMITS} = __formClient;
 
 const INPUT_CAPABILITY = 'yadinassi-owned-input/1';
 const keys = (v,names) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).sort().join() === [...names].sort().join();
@@ -1749,11 +1747,10 @@ function validateInputs(result, sessions, dialogOwners, dialogTickets) {
       if (!text(input.text,4096)) throw new FormError('transport');
       inputField(input);
     } else {
-      if (!Array.isArray(input.choices) || input.choices.length > 128 ||
-          new TextEncoder().encode(JSON.stringify({choices:input.choices})).length > 32768) throw new FormError('transport');
+      if (!Array.isArray(input.choices)) throw new FormError('transport');
       const choices = new Set();
       for (const row of input.choices) {
-        if (!keys(row,['choice','value','presentation']) || !token(row.choice) || choices.has(row.choice) || !text(row.presentation,1024)) throw new FormError('transport');
+        if (!keys(row,['choice','value','presentation']) || !token(row.choice) || choices.has(row.choice) || !text(row.presentation,LIMITS.bytes)) throw new FormError('transport');
         scalar(row.value); choices.add(row.choice);
       }
       if (input.initial !== null && !choices.has(input.initial)) throw new FormError('transport');
@@ -1873,7 +1870,7 @@ function validateApplicationReply(reply, request, previous) {
   if (state.catalog !== null) {
     const catalog = state.catalog;
     if (!keys(catalog,['entry','version','rows',...(Object.hasOwn(catalog,'navigation')?['navigation']:[])]) || !state.entries.some(e => e.id === catalog.entry && ['catalog-object','document-object','posting-document'].includes(e.kind)) ||
-        !Number.isSafeInteger(catalog.version) || catalog.version < 0 || catalog.version > 2147483647 ||
+        !Number.isSafeInteger(catalog.version) || catalog.version < 0 || catalog.version > Number.MAX_SAFE_INTEGER ||
         !Array.isArray(catalog.rows) || catalog.rows.length > 256) throw new FormError('transport');
     const kind = state.entries.find(entry => entry.id === catalog.entry).kind;
     if (Object.hasOwn(catalog,'navigation')) {
@@ -1881,7 +1878,7 @@ function validateApplicationReply(reply, request, previous) {
       const cursor=v=>typeof v==='string'&&/^records-page-[0-9a-f]{32}$/.test(v);
       if (!keys(n,['snapshot','page','pages','total','query','order','previous','next',...(Object.hasOwn(n,'filters')?['filters']:[])]) ||
           (Object.hasOwn(n,'filters')&&!recordFilters(n.filters,doc)) ||
-          typeof n.snapshot!=='string'||!/^records-[0-9a-f]{32}-[1-9][0-9]{0,9}$/.test(n.snapshot)||Number(n.snapshot.split('-').at(-1))>2147483647||
+          typeof n.snapshot!=='string'||!/^records-[0-9a-f]{32}-[1-9][0-9]{0,15}$/.test(n.snapshot)||Number(n.snapshot.split('-').at(-1))>Number.MAX_SAFE_INTEGER||
           !integer(n.page)||!integer(n.pages)||!Number.isSafeInteger(n.total)||n.total<0||
           n.pages!==Math.max(1,Math.ceil(n.total/50))||n.page>n.pages||!text(n.query,128)||
           !(doc?['date','number']:['code','description']).includes(n.order)||
@@ -2049,7 +2046,7 @@ class ApplicationClient {
         }
       }
       if (method === 'application.reference' && (!keys(params,['session','revision','action']) ||
-          !Number.isInteger(params.revision) || params.revision < 0 || params.revision > 2147483647 ||
+          !Number.isInteger(params.revision) || params.revision < 0 || params.revision > Number.MAX_SAFE_INTEGER ||
           !referenceAction(params.action,this.state,params.session))) {
         const error = new FormError('reference_refused'); error.preDispatch = true; throw error;
       }

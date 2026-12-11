@@ -109,7 +109,7 @@ def bind_scalar_predicate(plan, condition, standard=(), *, allow_or=True, refere
             try: value.encode('utf-8')
             except UnicodeEncodeError: return None
         elif column.kind == 'number' and type(value) is Decimal and (column.custom is not None or column.field == 'line_number'):
-            if not value.is_finite() or (field_pairs and not total_number(plan,value)): return None
+            if not value.is_finite(): return None
         elif column.kind == 'boolean' and type(value) is bool and node.operator in ('eq','ne'):
             pass
         elif column.kind == 'datetime' and type(value) is BSLDate:

@@ -6,10 +6,9 @@ from yadinassi.db.metadata.source_constant_store import SourceConstantStore, _js
 
 _RECORD_DDL = (
  'CREATE TABLE source_catalog_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)',
- 'CREATE TABLE source_catalog_record(catalog_identity TEXT NOT NULL REFERENCES source_catalog_schema(identity), record_identity TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), payload TEXT NOT NULL CHECK(length(payload)<=65536), code TEXT NOT NULL, PRIMARY KEY(catalog_identity,record_identity), UNIQUE(catalog_identity,code))',
+ 'CREATE TABLE source_catalog_record(catalog_identity TEXT NOT NULL REFERENCES source_catalog_schema(identity), record_identity TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), payload TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(catalog_identity,record_identity), UNIQUE(catalog_identity,code))',
 )
 _HANDLED_CATALOG_WRITE = object()
-_MAX_RECORD_BYTES = 16 * 1024 * 1024
 
 
 def _definitions(source, enums=None, refs=None):
@@ -24,16 +23,14 @@ def encode_record(definition, values):
         raise ValueError('all source catalog fields require explicit values')
     result = [[str(f.identity), json.loads(_encode(values[f.name.casefold()], f))] for f in definition.fields]
     raw = _json(result)
-    if len(raw.encode('utf-8')) > 65536:
-        raise ValueError('source catalog record byte bound')
     if not values['code']:
         raise ValueError('source catalog requires a nonempty explicit Code')
     return raw
 
 
 def decode_record(definition, raw):
-    if type(raw) is not str or len(raw.encode('utf-8')) > 65536:
-        raise ValueError('source catalog record byte bound')
+    if type(raw) is not str:
+        raise ValueError('source catalog payload integrity')
     try:
         rows = json.loads(raw)
         if type(rows) is not list or len(rows) != len(definition.fields):
@@ -92,16 +89,13 @@ class SourceCatalogStore(SourceConstantStore):
         result.catalog_definitions, result.catalog_errors, result._catalog_rows = _definitions(source, enum_namespace, reference_scope)
 
     def verify_extra(self):
-        if self._connection.execute("SELECT count(*) FROM source_catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>1024 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>65536").fetchone()[0]:
-            raise ValueError('source catalog schema byte bound')
-        if self._connection.execute("SELECT count(*) FROM source_catalog_record WHERE typeof(catalog_identity)!='text' OR length(CAST(catalog_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(code)!='text' OR length(CAST(code AS BLOB))>256 OR typeof(payload)!='text' OR length(CAST(payload AS BLOB))>65536 OR typeof(revision)!='integer' OR revision<1 OR revision>9007199254740992").fetchone()[0]:
+        if self._connection.execute("SELECT count(*) FROM source_catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>1024 OR typeof(definition)!='text'").fetchone()[0]:
+            raise ValueError('source catalog schema storage integrity')
+        if self._connection.execute("SELECT count(*) FROM source_catalog_record WHERE typeof(catalog_identity)!='text' OR length(CAST(catalog_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(code)!='text' OR length(CAST(code AS BLOB))>256 OR typeof(payload)!='text' OR typeof(revision)!='integer' OR revision<1 OR revision>9007199254740992").fetchone()[0]:
             raise ValueError('source catalog record storage bounds')
-        rows = tuple(self._connection.execute('SELECT identity,name,definition FROM source_catalog_schema ORDER BY identity LIMIT 4097'))
+        rows = tuple(self._connection.execute('SELECT identity,name,definition FROM source_catalog_schema ORDER BY identity'))
         if rows != self._catalog_rows:
             raise ValueError('source catalog schema binding integrity')
-        counts = self._connection.execute('SELECT coalesce(max(length(CAST(payload AS BLOB))),0),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM source_catalog_record').fetchone()
-        if counts[0] > 65536 or counts[1] > _MAX_RECORD_BYTES:
-            raise ValueError('source catalog record bounds')
 
     @classmethod
     def reopen(cls, path, source, *, enum_namespace=None, reference_scope=None):

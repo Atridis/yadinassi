@@ -9,15 +9,15 @@
     "package-lock.json": "33747f75a1c0c7ad808932f1a4530ac0b9ed273f3fe7918413c8240ba49dbb92",
     "build.mjs": "6430f09ead3755026a919a36dd9191e8aa45b2d25c1c3588515e21adfc13df98",
     "src/app.jsx": "f13b3a8074b9e1f4067247300965047af35bf8ea2ea3635396278d966173711d",
-    "src/client.mjs": "3ad0cb4045c7ce4c99e2c80a37c90b9f847181d2bfcd2e3c1b787d4e5e221a41",
+    "src/client.mjs": "ce8b178d718260544fef00015d85aaa8cba9ede3caab0a841f7b3bc190d2ce21",
     "src/presentation.mjs": "f4719e9805340ae254e58597ea79c8a4636f86646d66df7e2d216ba2913d6280",
     "src/index.html": "1f46712f7d084402c9458b1b812042ee3f04655ab232acc145e47fd732ceb4f1",
     "src/style.css": "b541aa00663de8c4566b4136683715e752f3f680fad03f687710dfcb283b347a",
     "../form/src/attachment.mjs": "b702e5a14c093557aeb7e410242a07bc482ffcd396c0303f0bb6d9ec74b2d62f",
-    "../form/src/client.mjs": "60d621a7a78df2ee17e0a754e00d417c40357050e5d47003140ecd38208f2eee"
+    "../form/src/client.mjs": "fe75bb65b6c1733fa63f9f2184688db4efb1b2469acfa61fec59aaa14fc48f5c"
   },
   "outputs": {
-    "app.js": "1fb9212fb0356efbef75b2145c6e1d2d7b154b8c17b216fcc14a39257c3a589f",
+    "app.js": "9f39846ca7b8fce094ae6476c68291eecc086461462e4469671fb9b6aa0eafb1",
     "index.html": "1f46712f7d084402c9458b1b812042ee3f04655ab232acc145e47fd732ceb4f1",
     "style.css": "b541aa00663de8c4566b4136683715e752f3f680fad03f687710dfcb283b347a",
     "LICENSE.txt": "1fe6958409c8c257a70c587a18b6f7f412b179b456630790d30b2ec9a8e4b7d4"

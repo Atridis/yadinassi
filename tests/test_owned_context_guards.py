@@ -24,7 +24,7 @@ class OwnedContextGuardTests(unittest.TestCase):
 
     def test_event_admission_and_object_guards_preserve_authority(self):
         self.run_direct_cases([
-            'tests.test_form_event_simulation.FormEventSimulationTests.test_admission_budget_rejects_without_changing_warm_draft',
+            'tests.test_form_event_simulation.FormEventSimulationTests.test_warm_draft_rejects_foreign_source_without_losing_state',
             'tests.test_compiled_contexts.StrictContextTests.test_event_adapter_is_not_a_general_module_dispatch',
             'tests.test_catalog_object_preparation.CatalogObjectPreparationTests.test_denies_write_io_globals_and_dynamic_execution',
         ])

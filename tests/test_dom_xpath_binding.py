@@ -55,9 +55,10 @@ class XPathBindingTests(unittest.TestCase):
     def test_malformed_expressions(self):
         for path in ('',' ','///','/root/','//item[','//item]','//item[[@x]]','//item[@x="a]'):
             with self.subTest(path=path),self.assertRaises(ValueError):parse(path)
-    def test_expression_step_and_predicate_limits(self):
-        for path in ('a'*4097,'/'.join(['x']*129),'x'+('[1]'*17)):
-            with self.subTest(path=path[:20]),self.assertRaises(ValueError):parse(path)
+    def test_long_paths_and_predicate_lists_parse(self):
+        self.assertEqual(len(parse('/'.join(['x']*129))[1]),129)
+        self.assertEqual(len(parse('x'+'[1]'*17)[1][0][1][2]),17)
+        self.assertEqual(parse('a'*4097)[1][0][1][1],'a'*4097)
     def test_shared_work_budget(self):
         d=self.doc()
         with patch('yadinassi.formats.xml.dom_xpath_engine.MAX_WORK',2),self.assertRaises(ValueError):self.nodes(d,'//item')

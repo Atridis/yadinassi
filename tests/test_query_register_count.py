@@ -104,18 +104,31 @@ class RegisterCountTests(unittest.TestCase):
             self.assertEqual(self.query(COUNT+' WHERE Enabled=TRUE').execute()._rows, ((Decimal(1),),))
         self.assertEqual(residual.call_count,2)
 
-    def test_compact_escaped_dimension_key_keeps_its_separate_budget(self):
+    def test_count_keeps_escaped_dimension_keys_without_payload_quota(self):
         layout = RegisterLayout(self.schema)
         key = '"\\' * 10
         self.sql(f'INSERT INTO {layout.table}({layout.columns}) VALUES({layout.insert_params})',
                  (1,key,1,(1<<127).to_bytes(16,'big')))
         self.assertEqual(self.query().execute()._rows, ((Decimal(1),),))
-        with patch('yadinassi.db.sqlite.sqlite_registers.MAX_ROW',45), patch(
-                'yadinassi.db.sqlite.sqlite_register_count.fetch_one',
-                side_effect=AssertionError('unproved key bound')):
-            with self.assertRaises(BackendError) as failure:
-                self.query().execute()
-        self.assertEqual(failure.exception.code,'invalid_input')
+
+    def test_large_register_payload_is_not_rejected_by_update_read_or_count(self):
+        cfg = configuration(catalogs=False, documents=False)
+        schema, = cfg.information_registers
+        fields = tuple(FieldSchema(uuid4(), f'Memo{i}', 'string', (65536,)) for i in range(3))
+        cfg = replace(cfg, information_registers=(replace(schema, attributes=fields),))
+        path = self.path.with_name('large.sqlite')
+        ctx = SQLiteDBContext.create(path, cfg)
+        self.addCleanup(ctx.close)
+        vm = Interpreter(database_context=ctx)
+        self.addCleanup(vm.close)
+        payload = 'Ж' * 65536
+        vm.variables['memo'] = payload
+        vm.execute('R=InformationRegisters.Orders.CreateRecordManager();R.Item="Item";R.Amount=1;'
+                   'R.Memo0=Memo;R.Memo1=Memo;R.Memo2=Memo;R.Write();')
+        for text, expected in ((COUNT, ((Decimal(1),),)),
+                               ('SELECT Memo2 FROM InformationRegister.Orders', ((payload,),))):
+            q = BSLQuery(vm._catalogs, text, vm._documents, vm._information_registers)
+            self.assertEqual(q.execute()._rows, expected)
 
     def test_no_bind_parameters_and_sqlite_errors_keep_storage_boundary(self):
         self.seed()

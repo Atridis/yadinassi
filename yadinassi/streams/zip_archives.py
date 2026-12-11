@@ -27,8 +27,6 @@ from .binary_streams import (BSLStream, BSLMemoryStream, BSLFileStream, _Enum,
 from .file_io import _FileMethods, _methods, _text, MAX_BYTES, BSLBinaryData
 from yadinassi.temporal.dates import _date_from_datetime as from_datetime
 
-MAX_ENTRIES = 1024
-MAX_NAME = 4096
 _STREAMS = (BSLStream, BSLMemoryStream, BSLFileStream)
 
 
@@ -95,7 +93,7 @@ def _password(value):
 
 def _name(value):
     value = _text(value).replace('\\', '/')
-    if not value or len(value) > MAX_NAME or value.startswith('/') or '\0' in value:
+    if not value or value.startswith('/') or '\0' in value:
         raise ValueError('ZIP: небезопасное имя элемента')
     parts = value.rstrip('/').split('/')
     for part in parts:
@@ -120,7 +118,6 @@ def _darwin_system_path(path):
 def _host_path(value):
     require_external_access('access ZIP filesystem path')
     value = _stream_path(value)
-    if len(value) > MAX_NAME: raise ValueError('ZIP: слишком длинный путь')
     path = _darwin_system_path(Path(os.path.abspath(value)))
     # Reject symlink/reparse traversal, including ancestors. No network/device
     # path reaches even stat/open through this API.
@@ -217,7 +214,7 @@ def _preflight_zip(raw):
     end = raw.rfind(b'PK\x05\x06', max(0, len(raw) - 65557))
     if end < 0 or end + 22 > len(raw): raise ValueError('ZIP: поврежденный архив')
     disk, start_disk, disk_count, count, size, offset, comment = struct.unpack_from('<4H2IH', raw, end + 4)
-    if disk or start_disk or disk_count != count or count > MAX_ENTRIES or end + 22 + comment != len(raw):
+    if disk or start_disk or disk_count != count or end + 22 + comment != len(raw):
         raise ValueError('ZIP: multipart/число элементов не поддерживается')
     if offset + size != end: raise ValueError('ZIP: ZIP64/нестандартный каталог не поддерживается')
     cursor = offset; observed = 0
@@ -226,20 +223,18 @@ def _preflight_zip(raw):
         name, extra, note, start = struct.unpack_from('<4H', raw, cursor + 28)
         if start: raise ValueError('ZIP: multipart не поддерживается')
         cursor += 46 + name + extra + note; observed += 1
-        if cursor > end or observed > MAX_ENTRIES: raise ValueError('ZIP: превышен предел каталога')
+        if cursor > end or observed > count: raise ValueError('ZIP: превышен предел каталога')
     if observed != count: raise ValueError('ZIP: неверное число элементов')
 
 
 def _scan_files(base, pattern, recursive):
     require_external_access('enumerate ZIP source files')
-    pending = [base]; visited = 0; matches = []
+    pending = [base]; matches = []
     while pending:
         folder = pending.pop(); _host_path(str(folder))
         with os.scandir(folder) as iterator:
             children = []
             for entry in iterator:
-                visited += 1
-                if visited > MAX_ENTRIES: raise ValueError('ZIP: превышен предел обхода')
                 child = _host_path(entry.path); children.append((entry.name, child, entry.is_dir(follow_symlinks=False)))
         # Native41262403464: recursive file masks retain genuinely empty
         # descendant directories; nonempty parent directories remain implicit.
@@ -296,9 +291,11 @@ class BSLZipFileEntries(_FileMethods):
     def __iter__(self): return iter(self._entries)
     def __getitem__(self, index): return self.get(index)
     def get(self, index):
-        index = _number(index, MAX_ENTRIES)
-        if index >= len(self._entries): raise IndexError('ZIP: индекс за границами')
-        return self._entries[index]
+        if type(index) not in (int, Decimal) or type(index) is Decimal and (
+                not index.is_finite() or index != index.to_integral_value()):
+            raise ValueError('ZIP: ожидается целый индекс')
+        if index < 0 or index >= len(self._entries): raise IndexError('ZIP: индекс за границами')
+        return self._entries[int(index)]
     def set(self, index, value): raise TypeError("ZIP: коллекция доступна только для чтения")
     def count(self): return Decimal(self._count())
     def _count(self): return len(self._entries)
@@ -349,7 +346,7 @@ class BSLZipFileReader(_FileMethods):
             _preflight_zip(raw)
             archive = zipfile.ZipFile(io.BytesIO(raw), 'r')
             infos = archive.infolist()
-            if len(infos) > MAX_ENTRIES or len(raw) > MAX_BYTES: raise ValueError('ZIP: превышен предел ресурсов')
+            if len(raw) > MAX_BYTES: raise ValueError('ZIP: превышен предел ресурсов')
             total = 0; names = []
             for info in infos:
                 names.append(_name(info.orig_filename))
@@ -476,7 +473,6 @@ class BSLZipFileWriter(_FileMethods):
         mode = _enum(mode, BSLZIPStorePathMode.FLAT)
         recursive = _enum(recursive, BSLZIPSubDirProcessingMode.NO)
         filename = _stream_path(filename)
-        if len(filename) > MAX_NAME: raise ValueError('ZIP: слишком длинный путь')
         pattern_path = Path(filename)
         pattern = pattern_path.name
         if '*' in filename or '?' in filename:
@@ -519,7 +515,6 @@ class BSLZipFileWriter(_FileMethods):
             else: name = path.as_posix().lstrip('/').replace(':', '')
             if directory: name += '/'
             pending.append((_name(name), data, info.st_mtime))
-        if len(pending) + len(self._entries) > MAX_ENTRIES: raise ValueError('ZIP: слишком много элементов')
         _unique_names([name for name, _, _ in self._entries + pending])
         self._entries.extend(pending)
     def _bytes(self):

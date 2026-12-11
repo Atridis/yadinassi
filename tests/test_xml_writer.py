@@ -3,7 +3,7 @@ import codecs
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import Mock
 import xml.etree.ElementTree as ET
 from yadinassi.formats.xml.xml_writer import BSLXMLWriter as Writer, BSLXMLWriterSettings as Settings
 from yadinassi.formats.xml import xml_writer as module
@@ -79,20 +79,42 @@ class XMLWriterTests(unittest.TestCase):
     def test_nonregular_file_error(self):
         with tempfile.TemporaryDirectory(prefix='xml-writer-test-') as tmp:
             with self.assertRaises(ValueError):Writer().open_file(tmp)
-    def test_depth_node_and_escaping_budgets(self):
-        w=self.writer()
-        with patch.object(module,'MAX_DEPTH',2):
-            w.write_start_element('r');w.write_start_element('c')
-            with self.assertRaises(ValueError):w.write_start_element('x')
-        w.write_end_element();w.write_end_element();ET.fromstring(w.close())
-        w=self.writer();w.write_start_element('r')
-        with patch.object(module,'MAX_TEXT',32):
-            with self.assertRaises(ValueError):w.write_text('&'*10)
-        w.write_text('ok');w.write_end_element();self.assertEqual(ET.fromstring(w.close()).text,'ok')
-        w=self.writer()
-        with patch.object(module,'MAX_NODES',1):
-            w.write_start_element('r')
-            with self.assertRaises(ValueError):w.write_comment('x')
+    def test_string_writer_accepts_large_text_and_many_nodes(self):
+        content = '&' * 1_000_001
+        w = self.writer()
+        w.write_start_element('root')
+        w.write_attribute('a', content)
+        w.write_text(content)
+        for _ in range(100_001):
+            w.write_start_element('x')
+            w.write_end_element()
+        w.write_end_element()
+        parsed = ET.fromstring(w.close())
+        self.assertEqual(parsed.attrib['a'], content)
+        self.assertEqual(parsed.text, content)
+        self.assertEqual(len(parsed), 100_001)
+
+    def test_render_does_not_depend_on_python_call_depth(self):
+        from sys import getrecursionlimit
+
+        depth = getrecursionlimit() + 5
+        w = self.writer()
+        for _ in range(depth):
+            w.write_start_element('e')
+        w.write_text('inside')
+        for _ in range(depth):
+            w.write_end_element()
+        self.assertEqual(w.close(), '<e>' * depth + 'inside' + '</e>' * depth)
+
+    def test_indent_is_not_truncated_or_rejected(self):
+        spaces = ' ' * 257
+        w = self.writer(Settings(indent_chars=spaces))
+        w.write_start_element('root')
+        w.write_start_element('x')
+        w.write_end_element()
+        w.write_end_element()
+        self.assertEqual(w.close(), '<root>\n' + spaces + '<x/>\n</root>')
+
     def test_namespace_rejections_and_no_external_entity_api(self):
         w=self.writer();w.write_start_element('root')
         for prefix,uri in [('xml','urn:bad'),('p','http://www.w3.org/XML/1998/namespace'),('xmlns','urn:x'),('p','')]:

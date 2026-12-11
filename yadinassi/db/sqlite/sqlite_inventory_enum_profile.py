@@ -42,7 +42,7 @@ def _preflight_config(config):
     s=_storage()
     for catalog in config.catalogs:
         raw=s._json(s._schema_data(catalog,enum_domain=domain))
-        if len(raw)>262144 or s._schema(raw,allow_numbering=True,enum_domain=domain)!=catalog:
+        if s._schema(raw,allow_numbering=True,enum_domain=domain)!=catalog:
             raise BackendError('unsupported')
     layout=s.build_layout(config.catalogs,reserved_names=tuple(d.split('(')[0].split()[-1] for d in (*s.DOCUMENT_DDL,*DDL)))
     s.build_section_layout(config.catalogs,layout)
@@ -51,7 +51,7 @@ def _preflight_config(config):
         preflight_catalog_sections(config, domain)
     for document in config.documents:
         raw=_storage()._json(document_data(document,enum_domain=domain))
-        if len(raw)>65536 or parse_schema(raw,enum_domain=domain)!=document:raise BackendError('unsupported')
+        if parse_schema(raw,enum_domain=domain)!=document:raise BackendError('unsupported')
     # Only compile; stored code is never executed by create/open. The canonical
     # source grant is not permission to run module initializers or async code.
     from yadinassi.db.document.document_posting_program import compile_handlers

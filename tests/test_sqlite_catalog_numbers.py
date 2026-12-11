@@ -71,6 +71,19 @@ class CatalogNumbersTests(unittest.TestCase):
         self.vm.execute('P=Catalogs.Products.FindByCode("0").GetObject();P.Wide=0.00000000001;P.Write();')
         self.assertEqual(self.vm.execute('Catalogs.Products.FindByCode("0").Wide'),Decimal('0.00000000001'))
 
+    def test_extreme_query_operands_use_sql_without_coercing_values(self):
+        self.seed((Decimal('-0.00000000001'), Decimal(0), Decimal('0.00000000001')))
+        for predicate, operand, expected in (
+                ('Wide > &Key', Decimal('-1E-999999999'), (('1',), ('2',))),
+                ('Wide < &Key', Decimal('1E+999999999'), (('0',), ('1',), ('2',))),
+                ('Code = &Key', '0' + 'x' * 70_000, ())):
+            q = BSLQuery(self.vm._catalogs,
+                         f'SELECT TOP 4 Code FROM Catalog.Products WHERE {predicate} ORDER BY Code')
+            q.set_parameter('Key', operand)
+            with self.subTest(predicate=predicate), patch.object(
+                    _Plan, 'load', side_effect=AssertionError('materialized input')):
+                self.assertEqual(q.execute()._rows, expected)
+
     def test_wide_comparisons_and_paging_match_exact_decimal(self):
         values = (self.low, self.high, Decimal('-0.00000000001'), Decimal(0), Decimal('0.00000000001'))
         self.seed(values)
@@ -78,7 +91,9 @@ class CatalogNumbersTests(unittest.TestCase):
         with closing(self.backend.begin_read()) as view:
             for op, expected_cmp in (('eq',eq),('ne',ne),('lt',lt),('le',le),('gt',gt),('ge',ge)):
                 for operand in (Decimal('-1E+50'),self.low, Decimal('-0.000000000005'),
-                                Decimal(0),Decimal('0.000000000005'),self.high, Decimal('1E+50')):
+                                Decimal(0),Decimal('0.000000000005'),self.high, Decimal('1E+50'),
+                                Decimal('-1E+999999999'), Decimal('1E+999999999'),
+                                Decimal('-1E-999999999'), Decimal('1E-999999999')):
                     with self.subTest(op=op,operand=operand):
                         request = CatalogScanRequest(CatalogComparison(field,op,operand),(CatalogOrder(field),),page_size=2)
                         result = []

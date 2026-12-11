@@ -19,9 +19,6 @@ from yadinassi.ui.protocol import encode_line, decode_line
 from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
 from yadinassi.types.values import BSLType
 
-MAX_CHOICES = 128
-MAX_SELECTION_BYTES = 32768
-MAX_PRESENTATION = 1024
 INPUT_CAPABILITY = 'yadinassi-owned-input/1'
 _TOKEN = re.compile(r'[0-9a-f]{32}\Z')
 _SCALARS = {BSLType.STRING: str, BSLType.NUMBER: Decimal,
@@ -129,14 +126,12 @@ def _list_witness(source):
     """
     if type(source) is not BSLValueList or type(source.items) is not list:
         raise TypeError('exact ValueList required')
-    if len(source.items) > MAX_CHOICES:
-        raise ValueError('selection item limit')
     if (type(source.value_type) is not BSLTypeDescription
             or source.value_type != BSLTypeDescription()
             or type(source._revision) is not int or source._revision < 0
             or type(source._by_id) is not dict or len(source._by_id) != len(source.items)):
         raise ValueError('unsupported ValueList shape or type constraints')
-    rows, identities, size = [], set(), 0
+    rows, identities = [], set()
     for item in source.items:
         if (type(item) is not BSLValueListItem or id(item) in identities
                 or type(item._owner_ref) is not ReferenceType
@@ -147,10 +142,7 @@ def _list_witness(source):
             raise ValueError('selection item ownership mismatch')
         identities.add(id(item))
         value = encode_line(_scalar_packet(item.value))
-        presentation = dialog_text(item.presentation, MAX_PRESENTATION)
-        size += len(value) + len(presentation.encode('utf-8'))
-        if size > MAX_SELECTION_BYTES:
-            raise ValueError('selection byte limit')
+        presentation = dialog_text(item.presentation, None)
         rows.append((item, item._id, value, presentation, item.check))
     return source._revision, tuple(rows)
 
@@ -179,8 +171,6 @@ class ValueListSelection:
             choices.append((token, item))
             rows.append({'choice': token, 'value': decode_line(value), 'presentation': presentation})
         image = encode_line({'choices': rows})
-        if len(image) > MAX_SELECTION_BYTES:
-            raise ValueError('selection byte limit')
         result = object.__new__(cls)
         result._source, result._witness = source, witness
         result._choices, result._image, result._state = tuple(choices), image, 'pending'

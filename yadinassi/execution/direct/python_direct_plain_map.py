@@ -16,15 +16,16 @@ from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.direct_method_names import DirectMethodNames
 from yadinassi.types.values import BSLFixedArray, BSLNull, BSLObject, BSLType
 from yadinassi.types.unique_identifiers import BSLUUID, _CANONICAL as _UUID_TEXT_PATTERN
-from yadinassi.types.type_descriptions import BSLTypeDescription, _ORDER, _MAX_NUMBER_DIGITS
+from yadinassi.types.type_descriptions import BSLTypeDescription, _ORDER
 from yadinassi.types.type_qualifiers import (
     BSLAllowedLength, BSLAllowedSign, BSLBinaryDataQualifiers, BSLDateFractions,
-    BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers, _MAX_LENGTH_UNITS,
+    BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
 )
 from yadinassi.execution.codegen.direct_collections import _reject_opaque_date_key
 from collections.abc import ItemsView, KeysView
 from decimal import Decimal
 from reprlib import recursive_repr
+from sys import maxsize
 from .python_direct_numbers import public_number
 
 _KEY_TYPES=(Decimal,str,int,float,type(None),BSLSearchDirection,BSLRoundMode,BSLNull,BSLType)
@@ -80,8 +81,7 @@ def _map_state(value, expected, *fields):
 
 
 def _map_count(value, limit):
-    if (type(value) is not Decimal or value.__sizeof__() > 128
-            or not value.is_finite() or value.is_signed() or value > limit
+    if (type(value) is not Decimal or not value.is_finite() or value.is_signed() or value > limit
             or value.as_tuple().exponent != 0):
         raise TypeError('Map key has a malformed TypeDescription qualifier')
     return int(value)
@@ -100,9 +100,9 @@ def _scalar_map_key(value):
     length, length_mode = _map_state(string, BSLStringQualifiers, 'length', 'allowed_length')
     fractions, = _map_state(date, BSLDateQualifiers, 'date_fractions')
     b_length, b_mode = _map_state(binary, BSLBinaryDataQualifiers, 'length', 'allowed_length')
-    digits = _map_count(digits, _MAX_NUMBER_DIGITS)
+    digits = _map_count(digits, maxsize)
     fraction = _map_count(fraction, digits)
-    length = _map_count(length, _MAX_LENGTH_UNITS)
+    length = _map_count(length, maxsize)
     _map_count(b_length, 0)
     if (id(sign) not in _MAP_SIGN or id(length_mode) not in _MAP_LENGTH or id(fractions) not in _MAP_DATE
             or (not length and length_mode is not BSLAllowedLength.VARIABLE)

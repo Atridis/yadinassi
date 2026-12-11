@@ -48,7 +48,7 @@ def _index_name(ddl):
 
 
 def canonical_index_ddls(ddls):
-    if type(ddls) is not tuple or len(ddls) > 4096:
+    if type(ddls) is not tuple:
         raise BackendError('invalid_input')
     named = [(_index_name(ddl), ddl) for ddl in ddls]
     if len({name for name, _ in named}) != len(named):
@@ -108,11 +108,3 @@ def admit_query_indexes(connection, baseline_ddls, optional_ddls):
     if actual == declarations(baseline): return False
     if optional_ddls and actual == declarations(complete): return True
     raise BackendError('unsupported')
-
-
-def check_index_bundle_budget(connection, additions):
-    """Refuse an installation that the bounded schema admission cannot reopen."""
-    additions=canonical_index_ddls(additions)
-    count,size=connection.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(name AS BLOB))+length(CAST(COALESCE(sql,'') AS BLOB))),0) FROM sqlite_master").fetchone()
-    if (count+len(additions)>4096 or size+sum(len(_index_name(ddl).encode())+len(ddl.encode()) for ddl in additions)>64*1024*1024):
-        raise BackendError('unsupported')

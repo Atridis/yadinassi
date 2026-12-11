@@ -31,7 +31,7 @@ Procedure WriteShared() Export Execute("Shared=9;");EndProcedure''')
             helper=('Function Run() Export Return '+expression+';EndFunction' if expression.startswith('Eval') else
                     'Function Run() Export Execute("Helpers.Run();");Return 1;EndFunction')
             app,_=self.app('',helper);app.start()
-            with self.assertRaisesRegex(Exception,'предел вложенности'):
+            with self.assertRaisesRegex(Exception,'maximum recursion depth exceeded'):
                 app.interpreter.execute('Helpers.Run();')
             self.assertEqual(_ACTIVE.get(),())
             self.assertEqual(app.interpreter.execute('Eval("3");'),Decimal(3))

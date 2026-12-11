@@ -16,7 +16,6 @@ from yadinassi.db.document.document_movements import (RecorderMovementRow, Recor
 from . import sqlite_movement_layout as movement
 from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns
 
-MAX_ROW_BYTES=1024*1024
 RECORDER_DDL=(
     'CREATE TABLE recorder_register_schema(register_id TEXT PRIMARY KEY, definition TEXT NOT NULL)',
     'CREATE TABLE recorder_register_document(register_id TEXT NOT NULL REFERENCES recorder_register_schema(register_id), document_id TEXT NOT NULL REFERENCES document_schema(identity), PRIMARY KEY(register_id,document_id))',
@@ -73,7 +72,7 @@ def schema_data(schema,database_id):
 def decode_movement_row(schema, database_id, raw):
     line, active, byte_count, *physical = raw
     if (type(line) is not int or line < 1 or type(active) is not int
-            or active not in (0,1) or type(byte_count) is not int or not 0 <= byte_count <= MAX_ROW_BYTES):
+            or active not in (0,1) or type(byte_count) is not int or byte_count < 0):
         raise BackendError('integrity')
     try:
         data = decode_typed_columns(physical, schema)
@@ -105,10 +104,8 @@ class RecorderMovementPort:
         schema=self.schemas.get(register_id)
         if schema is None:raise BackendError('unsupported')
         validate_replacement(schema,RecorderReplacement(register_id,recorder,(),'0'*64),self.database_id)
-        if self.connection.execute('SELECT 1 FROM recorder_register_schema WHERE register_id=? AND (typeof(definition)!=\'text\' OR length(CAST(definition AS BLOB))>65536)',(str(register_id),)).fetchone():raise BackendError('integrity')
         row=self.connection.execute('SELECT definition FROM recorder_register_schema WHERE register_id=?',(str(register_id),)).fetchone()
         if row!=(self.definitions[register_id],):raise BackendError('integrity')
-        if self.connection.execute('SELECT COUNT(*) FROM recorder_register_document WHERE register_id=?',(str(register_id),)).fetchone()[0]>256:raise BackendError('integrity')
         allowed=tuple(r[0] for r in self.connection.execute('SELECT document_id FROM recorder_register_document WHERE register_id=? ORDER BY document_id',(str(register_id),)))
         if allowed!=tuple(sorted(str(v) for v in schema.recorder_documents)):raise BackendError('integrity')
         return schema
@@ -119,9 +116,6 @@ class RecorderMovementPort:
             data = [_storage()._encode(movement.canonical_number(value, field), field, self.database_id)
                     for value, field in zip(row.values, schema.fields)]
             raw = _json(data)
-            n = len(raw.encode())
-            if n > MAX_ROW_BYTES:
-                raise BackendError('unsupported')
             result.append([row.line_number, row.active, raw, encode_typed_columns(data, schema)])
         return result
 
@@ -158,8 +152,6 @@ class RecorderMovementPort:
         self._require(register_id,DocumentKey(self.database_id,schema.recorder_documents[0],UUID(int=1)), _query_view=_query_view)
         args = (str(register_id),)
         table, columns = movement.references('recorder', schema)
-        movement.check_row_bytes(self.connection, table, columns,
-                                 ' WHERE register_id=?', args, max_row_bytes=MAX_ROW_BYTES)
         if self.connection.execute('PRAGMA foreign_key_check').fetchone():raise BackendError('integrity')
         # Cursor acquisition is nested so even a failure opening the second
         # stream cannot retain the first cursor on the borrowed connection.
@@ -189,8 +181,6 @@ class RecorderMovementPort:
         if type(revision) is not int or not 0<=revision<2**63:raise BackendError('integrity')
         table, columns = movement.references('recorder', schema)
         where = ' WHERE register_id=? AND document_id=? AND record_id=?'
-        movement.check_row_bytes(self.connection, table, columns, where, key,
-                                 max_row_bytes=MAX_ROW_BYTES, oversize_code='integrity')
         projection = ','.join(('line_number','active','payload_bytes',*columns))
         with closing(self.connection.execute('SELECT ' + projection + ' FROM ' + table + where + ' ORDER BY line_number',key)) as source:
             return self._decoded_partition(schema,recorder,revision,source)

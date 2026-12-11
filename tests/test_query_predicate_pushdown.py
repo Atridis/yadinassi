@@ -199,13 +199,12 @@ class InnerPredicatePushdownTests(unittest.TestCase):
                 'JOIN Catalog.Products AS Q ON P.Ref=Q.Ref '
                 'WHERE P.Amount<100000000000000000000000000000000000000 AND P.Code="absent"')
 
-    def test_overflow_decimal_parameter_keeps_runtime_failure_order(self):
+    def test_wide_finite_decimal_parameter_keeps_filter_semantics(self):
         query=BSLQuery(self.vm._catalogs,'SELECT P.Code FROM Catalog.Products AS P '
             'JOIN Catalog.Products AS Q ON P.Ref=Q.Ref '
             'WHERE P.Amount<&Limit AND P.Code="absent"')
         query.set_parameter('Limit',Decimal('1e38'))
-        with self.assertRaisesRegex(ValueError,'range exceeded'):
-            query.execute()
+        self.assertEqual(query.execute()._rows, ())
 
     def test_late_bind_error_still_fails_before_any_scan(self):
         with patch.object(_View, 'scan_catalog_values', side_effect=AssertionError('scan')):

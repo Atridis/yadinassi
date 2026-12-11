@@ -1,14 +1,10 @@
 """Actual DL14 BSL under distinct synthetic lifetimes; none is a native oracle."""
-from contextlib import contextmanager
-from decimal import Decimal
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
 from yadinassi import Interpreter
 from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
 from yadinassi.collections.value_trees import BSLValueTreeColumnCollection as Columns, BSLValueTreeColumn as Column
-from yadinassi.types.values import HostFunction
 from scripts import native_1c_tree_columns_delete_contract as wire
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -36,32 +32,35 @@ def replace_once(source, old, new):
     return source.replace(old, new, 1)
 
 
-@contextmanager
-def model(mode):
-    method=Columns.get_method;member=Column.get_member
-    def selected(receiver,name):
-        if name.casefold() not in ('delete','удалить'):return method(receiver,name)
-        if mode=='missing':raise ValueError('Метод не найден')
-        def action(*args):
-            if len(args)!=1:raise TypeError('Неверное количество параметров')
-            column=receiver.resolve(args[0])
-            if mode=='noop':return
-            last=len(receiver.items)==1
-            if last and mode=='clear':
-                receiver.clear();return
-            receiver.items.remove(column)
-            for row in receiver.table._all_rows:del row.cells[column]
-            column._deleted=True
-            if mode=='renamed':column.name='X';column.title='Q';column.width=Decimal(8)
-            if last and mode=='partial':raise ValueError('Метод не найден original-action-private')
-        return HostFunction(name,action,returns_value=mode=='expression')
-    def value(receiver,name):
-        if mode in ('retained','renamed') and receiver._deleted:
-            if name.casefold() in ('name','имя'):return receiver.name
-            if name.casefold() in ('title','заголовок'):return receiver.title
-            if name.casefold() in ('width','ширина'):return receiver.width
-        return member(receiver,name)
-    with patch.object(Columns,'get_method',selected),patch.object(Column,'get_member',value):yield
+def alternate_lifetimes():
+    # Delete a non-last column in the real BSL runtime. The extra column is
+    # added after Before so the two probes start with the same tree.
+    source = replace_once(
+        SOURCE, DELETE_ACTION,
+        '            Если Case = 3 Или Case >= 11 Тогда T.Columns.Add("Secondary"); КонецЕсли;\n'
+        + DELETE_ACTION,
+    )
+    source = replace_once(
+        source, 'Функция CCSnapshot(Знач T, Знач Refs, Знач Registry)',
+        'Функция CCSnapshot(Знач T, Знач Refs, Знач Registry, Знач MetadataProbe = Неопределено)',
+    )
+    source = replace_once(
+        source, 'Out = Out + CCQuery(C,"id","I",Registry) + CCQuery(C,"name","W",Registry);',
+        'Out = Out + CCQuery(C,"id","I",Registry);\n'
+        '    Если MetadataProbe <> Неопределено Тогда C = MetadataProbe; КонецЕсли;\n'
+        '    Out = Out + CCQuery(C,"name","W",Registry);',
+    )
+    return source
+
+
+def with_column_metadata(source, expression):
+    # Feed synthetic values through the real observer without modifying a
+    # protected tree class or treating a Structure as a column identity.
+    return replace_once(
+        source, 'Stage = "O"; After = CCSnapshot(T, Refs, Registry);',
+        f'Stage = "O"; Observed = Неопределено; Если Case = 3 Тогда Observed = {expression}; КонецЕсли; '
+        'After = CCSnapshot(T, Refs, Registry, Observed);',
+    )
 
 
 class DeleteMeasurementTests(unittest.TestCase):
@@ -99,9 +98,14 @@ class DeleteMeasurementTests(unittest.TestCase):
         self.assertEqual([r['status'] for r in records[6:10]],['O','O','A','O'])
 
     def test_lifetimes_and_retained_metadata_are_independent_observations(self):
-        outputs={}
-        for mode in ('preserve','clear','retained','renamed'):
-            with model(mode):outputs[mode]=wire.require_available(emit())
+        alternative = alternate_lifetimes()
+        outputs = {'clear': wire.require_available(emit())}
+        for mode, fields in (
+                ('preserve', 'Новый Структура'),
+                ('retained', 'Новый Структура("Name,Title,Width", "Key", "P", 9)'),
+                ('renamed', 'Новый Структура("Name,Title,Width", "X", "Q", 8)')):
+            outputs[mode] = wire.require_available(emit(with_column_metadata(alternative, fields)))
+        self.assertEqual(outputs['preserve'][2]['snapshots'][0], outputs['clear'][2]['snapshots'][0])
         preserved=outputs['preserve'][2]['snapshots'][1];cleared=outputs['clear'][2]['snapshots'][1]
         self.assertEqual(len(preserved['nodes']),3);self.assertEqual(len(cleared['nodes']),0)
         self.assertEqual(outputs['retained'][2]['snapshots'][1]['queries'][15:18],(('W','a'),('W','d'),('N',9)))

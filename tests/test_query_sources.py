@@ -287,6 +287,11 @@ Message(A[2].IsEmpty());M.Close();''')
         self.assertIs(result.columns.items[0].value_type.string_qualifiers.allowed_length, BSLAllowedLength.VARIABLE)
         self.assertIs(result.columns.items[1].value_type.date_qualifiers.date_fractions, BSLDateFractions.DATE_TIME)
 
+    def test_external_unlimited_string_above_old_limit(self):
+        value = 'я' * 70_000
+        source = table([('S', string(0))], [(value,)])
+        self.assertEqual(self.rows('SELECT S FROM &T', [('T',source)]), ((value,),))
+
     def test_unloaded_nullable_scalar_table_is_valid_source_without_codec_bypass(self):
         source = self.query('SELECT CASE WHEN Amount>20 THEN Amount END AS N FROM Catalog.Products').execute().unload()
         result = self.query('SELECT N FROM &T UNION SELECT N FROM &T ORDER BY N', [('T',source)]).execute()

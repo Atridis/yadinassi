@@ -4,9 +4,7 @@ The implementation does not consult host locale or Decimal context. It deliberat
 rejects unmeasured grammars and excessive numeric/text inputs instead of guessing.
 """
 from decimal import Decimal
-import sys
 
-_MAX_UNITS = 4096
 _MAX_DIGITS = 9
 _MAX_INTEGER = 10 ** _MAX_DIGITS - 1
 
@@ -24,13 +22,10 @@ def _unsupported():
     raise ValueError('ЧислоПрописью: формат вне поддержанного подмножества Yadinassi')
 
 
-def _bounded(text):
-    if type(text) is not str:
+def _text(value):
+    if type(value) is not str:
         raise TypeError('ЧислоПрописью: ожидается строка')
-    if len(text) > _MAX_UNITS or len(text) + sum(ord(c) > 0xffff for c in text) > _MAX_UNITS:
-        raise ValueError('ЧислоПрописью: превышен предел текста Yadinassi')
-    return text
-
+    return value
 
 def _spec(value):
     kind = type(value)
@@ -38,7 +33,7 @@ def _spec(value):
         # Native observed numeric second argument; broader finite values are a
         # bounded local generalization, not additional native evidence.
         value = ''
-    value = _bounded(value)
+    value = _text(value)
     locale, fraction_words = 'ru', False
     seen = set()
     for part in value.split(';'):
@@ -68,12 +63,10 @@ def _spec(value):
 
 
 def _subject(value, locale):
-    value = _bounded(value)
+    value = _text(value)
     if not value:
         return (('', '', ''), 'м', ('', '', ''), 'ж', 2) if locale == 'ru' else (('', ''), ('', ''), 2)
     parts = [s.strip() for s in value.split(',')]
-    if any(len(s) > 128 for s in parts):
-        _unsupported()
     if locale == 'ru':
         if len(parts) not in (4, 9) or parts[3].casefold() not in ('м', 'ж'):
             _unsupported()
@@ -142,13 +135,18 @@ def _parts(value):
         return value < 0, abs(value), 0
     if kind is not Decimal or not value.is_finite():
         raise TypeError('ЧислоПрописью: ожидается конечное число')
-    # Check the coefficient allocation before as_tuple can expand it.
-    if (sys.implementation.name != 'cpython' or Decimal.__sizeof__ is object.__sizeof__
-            or Decimal.__sizeof__(value) > 512):
+    if value.copy_abs() >= Decimal(10**_MAX_DIGITS):
         _unsupported()
     sign, digits, exponent = value.as_tuple()
-    if len(digits) > _MAX_DIGITS + 2 or exponent < -2 or exponent > _MAX_DIGITS:
-        # !todo Rounding and more than two fractional positions need witnesses.
+    end = len(digits)
+    while end > 1 and digits[end-1] == 0:
+        end -= 1
+    exponent += len(digits)-end
+    digits = digits[:end]
+    if not value:
+        return False, 0, 0
+    if exponent < -2:
+        # More than two fractional positions need a native formatting witness.
         _unsupported()
     text = ''.join(str(d) for d in digits)
     point = len(text) + exponent
@@ -190,7 +188,7 @@ def number_in_words(value, specification='', subject=''):
     # exact scale words suppress the otherwise empty whole-unit slot.
     separator = ' ' if not noun and integer >= 1000 and integer % 1000 == 0 else ' ' + noun + ' '
     result = words + separator + minor + ' ' + fractional_noun
-    return _bounded(result)
+    return result
 
 
 BUILTINS = (("ЧислоПрописью", number_in_words, "NumberInWords"),)

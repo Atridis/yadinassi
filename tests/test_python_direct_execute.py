@@ -83,7 +83,7 @@ X=1;Execute("SetX(X);");''');self.assertEqual(v.variables['x'],9)
             v.execute('Saved=1;Try Execute(code);Except Caught=True;EndTry;')
             self.assertEqual(v.variables['saved'],1);self.assertTrue(v.variables['caught'])
         v=Interpreter();v.variables['code']='Execute(code);'
-        with self.assertRaisesRegex(BSLError,'предел вложенности'):v.execute('Execute(code);')
+        with self.assertRaises(BSLError):v.execute('Execute(code);')
         v.execute('Saved=1;Execute("Saved=2;");');self.assertEqual(v.variables['saved'],2)
 
     def test_aliases_and_builtin_omissions_in_fragment(self):
@@ -185,16 +185,11 @@ class ExecutePreparationReuseTests(unittest.TestCase):
         self.assertEqual(parse.call_count,4)
         self.assertEqual(vm.variables['x'],1)
 
-    def test_limits_rechecked_after_cache_hit(self):
-        vm=Interpreter(allow_extensions=True)
-        with patch('yadinassi.runtime.EXECUTE_MAX_SOURCE',65536):
-            def shrink():
-                import yadinassi.runtime as runtime
-                runtime.EXECUTE_MAX_SOURCE=1
-            vm.register_function('Shrink',shrink)
-            with self.assertRaisesRegex(BSLError,'предел текста'):
-                vm.execute('X=0;Execute("X=X+1;");Shrink();Execute("X=X+1;");')
-        self.assertEqual(vm.variables['x'],1)
+    def test_large_source_executes_even_when_it_is_not_cached(self):
+        vm=Interpreter();self.addCleanup(vm.close)
+        vm.variables['code']='X=X+1;'+' '*70000
+        vm.execute('X=1;Execute(Code);Execute(Code);')
+        self.assertEqual(vm.variables['x'],3)
 
     def test_cached_unit_does_not_keep_scope_or_vm_alive(self):
         import weakref,gc

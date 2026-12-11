@@ -206,8 +206,8 @@ def dispatch_posting(definition, server, owned, action, command=None):
 
 def refresh_posting_frame(definition, server, owned, frame):
     """Trusted read barrier for a known commit. Never invokes a form routine."""
-    from yadinassi.forms.form_replication import PROTOCOL, MAX_CALLS
-    from yadinassi.ui.protocol import decode_line
+    from yadinassi.forms.form_replication import PROTOCOL
+    from yadinassi.ui.protocol import MAX_COUNTER, decode_line
     if not owned.pending_refresh or owned.pending_commit:
         raise ValueError('known commit awaiting refresh required')
     if not server._gate.acquire(blocking=False): raise ValueError('posting refresh busy')
@@ -215,15 +215,15 @@ def refresh_posting_frame(definition, server, owned, frame):
         binding = next(b for b in server.bindings if b.name == 'YadinassiPostingSync')
         if (set(frame) != set('protocol id operation revision sequence endpoint arguments delta'.split())
                 or frame['protocol'] != PROTOCOL or frame['operation'] != 'call'
-                or type(frame['id']) is not int or frame['id'] <= server._last_id
+                or type(frame['id']) is not int or not server._last_id < frame['id'] <= MAX_COUNTER
                 or type(frame['revision']) is not int or frame['revision'] != server.session.revision
                 or type(frame['sequence']) is not int or frame['sequence'] != server._sequence + 1
                 or frame['endpoint'] != binding.endpoint or frame['arguments'] != []
                 or frame['delta'] != {'attributes': [], 'items': [], 'title': None, 'cells': [], 'selections': []}
-                or server._requests >= MAX_CALLS or server.session._busy or server.session.state != 'open'):
+                or server.session._busy or server.session.state != 'open'):
             raise ValueError('invalid posting refresh barrier')
         state = dispatch_posting(definition, server, owned, 'refresh')
-        server._last_id = frame['id']; server._requests += 1; server._sequence += 1
+        server._last_id = frame['id']; server._sequence += 1
         server.session.revision += 1
         return {'form': decode_line(server._reply(frame['id'], accepted=True)), 'posting': state}
     finally:

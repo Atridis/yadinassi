@@ -9,7 +9,6 @@ from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.errors import BSLRuntimeError, IncompleteInput
 from yadinassi.types.values import BSLType
 from yadinassi.syntax.parser import parse_expression
-from yadinassi.runtime import EVAL_MAX_DEPTH, EVAL_MAX_SOURCE
 from yadinassi.formats.storage.serialization import value_to_string_internal, value_from_string_internal
 
 
@@ -208,29 +207,25 @@ class EvalTests(unittest.TestCase):
             self.assertEqual(self.vm.execute('shared'), Decimal(900))
 
     def test_source_resource_boundary_and_recovery(self):
-        self.assertEqual(self.evaluate('1' + ' ' * (EVAL_MAX_SOURCE - 1)), Decimal(1))
-        with self.assertRaisesRegex(BSLRuntimeError, 'предел текста'):
-            self.evaluate('1' + ' ' * EVAL_MAX_SOURCE)
+        self.assertEqual(self.evaluate('1' + ' ' * 70000), Decimal(1))
         self.assertEqual(self.vm._eval_depth, [0])
         self.assertEqual(self.evaluate('1'), Decimal(1))
 
     def test_recursive_eval_resource_guard_and_recovery(self):
         self.vm.execute('text = "Eval(text)";')
-        with self.assertRaisesRegex(BSLRuntimeError, 'предел вложенности'):
+        with self.assertRaises(BSLRuntimeError):
             self.vm.execute('Eval(text)')
         self.assertEqual(self.vm._eval_depth, [0])
         self.assertEqual(self.evaluate('1'), Decimal(1))
 
-    def test_exact_nesting_budget(self):
+    def test_eval_nesting_exceeds_old_budget(self):
         self.vm.execute('''
             Function Recurse(n)
                 If n = 0 Then Return 0; EndIf;
                 Return Eval("Recurse(n - 1)");
             EndFunction
         ''')
-        self.assertEqual(self.evaluate(f'Recurse({EVAL_MAX_DEPTH - 1})'), Decimal(0))
-        with self.assertRaisesRegex(BSLRuntimeError, 'предел вложенности'):
-            self.evaluate(f'Recurse({EVAL_MAX_DEPTH})')
+        self.assertEqual(self.evaluate('Recurse(24)'), Decimal(0))
         self.assertEqual(self.vm._eval_depth, [0])
 
     def test_deep_parse_and_deep_ast_errors_are_recoverable(self):

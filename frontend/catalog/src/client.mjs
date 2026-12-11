@@ -1,6 +1,6 @@
 /** Independent renderer client. No runtime/SQL/BSL dependency or automatic write retry. */
 export const PROTOCOL='yadinassi-editor/0';
-const MAX=2147483647;
+const MAX=Number.MAX_SAFE_INTEGER;
 const counter=value=>Number.isInteger(value)&&value>=0&&value<=MAX;
 export function validateSnapshot(snapshot) {
   if (!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot)||snapshot.protocol!==PROTOCOL||

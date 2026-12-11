@@ -33,8 +33,6 @@ class SourceReferences:
             folder, cls, _ = _FAMILIES[entry.family]
             meta = SourceMetadataObject(metadata, entry)
             self.managers[key] = (entry, cls(entry.identity, entry.name, self.snapshot), meta)
-        if len(self.managers) > 4096:
-            raise ValueError('source reference type count bound')
 
     def definition(self, family, name):
         try:

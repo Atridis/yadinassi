@@ -72,9 +72,9 @@ class PublicIndexedLookupTests(unittest.TestCase):
         manager=self.vm._catalogs.get_index('Products')
         self.assertFalse(manager.find_by_code('1').is_empty())
         self.assertTrue(manager.find_by_code('x'*(manager._schema.code_length+1)).is_empty())
-        for invalid in ('x'*65537, chr(0xD800)):
-            with self.assertRaisesRegex(BackendError,'invalid_input'):
-                manager.find_by_code(invalid)
+        self.assertTrue(manager.find_by_code('x'*65537).is_empty())
+        with self.assertRaisesRegex(BackendError,'invalid_input'):
+            manager.find_by_code(chr(0xD800))
         with closing(sqlite3.connect(self.context.path)) as db,db:
             db.execute('UPDATE catalog_schema SET definition=? WHERE identity=?',
                        ('[]',str(manager._schema.identity)))

@@ -199,8 +199,7 @@ class MetadataReferenceDescriptionTests(unittest.TestCase):
         source = array(self.catalog); source.items = Hostile(source.items)
         with self.assertRaises(TypeError): BSLTypeDescription(source)
         source.items = [self.catalog]
-        with patch('yadinassi.types.type_descriptions._MAX_TYPE_ARGUMENT', 0), self.assertRaises(ValueError):
-            BSLTypeDescription(source)
+        self.assertEqual(BSLTypeDescription(source).types, (self.catalog,))
 
     def test_malformed_reference_type_state_rejected_before_hash_or_comparison(self):
         class Hostile:

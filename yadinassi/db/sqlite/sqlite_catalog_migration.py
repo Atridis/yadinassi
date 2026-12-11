@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.db.catalog.catalog_qualifiers import validate_string
 from .sqlite_catalog import (_APPLICATION_ID,
-                             _MAX_ROW_BYTES, _decode,
+                             _decode,
                              _private_parent, _schema)
 from .sqlite_catalog_layout import (REGISTRY_DDL, MIGRATION_MARKER_DDL, build_layout, save_layout, load_layout,
                                     quote_identifier, catalog_ddl, index_ddls)
@@ -96,7 +96,7 @@ def _copy_records(db, database_id, schemas, layout):
     # All target tables now exist; deferred FKs permit forward/cyclic references.
     for identity, schema in schemas.items():
         count, = db.execute('SELECT COUNT(*) FROM catalog_record WHERE catalog_id=?', (identity,)).fetchone()
-        bad = db.execute("SELECT 1 FROM catalog_record WHERE catalog_id=? AND (typeof(record_id)!='text' OR length(CAST(record_id AS BLOB))>36 OR typeof(revision)!='integer' OR typeof(code)!='text' OR length(CAST(code AS BLOB))>? OR typeof(description)!='text' OR length(CAST(description AS BLOB))>? OR typeof(deletion_mark)!='integer' OR typeof(values_json)!='text' OR length(CAST(values_json AS BLOB))>?) LIMIT 1", (identity,schema.code_length*4,schema.description_length*4,_MAX_ROW_BYTES*4)).fetchone()
+        bad = db.execute("SELECT 1 FROM catalog_record WHERE catalog_id=? AND (typeof(record_id)!='text' OR length(CAST(record_id AS BLOB))>36 OR typeof(revision)!='integer' OR typeof(code)!='text' OR length(CAST(code AS BLOB))>? OR typeof(description)!='text' OR length(CAST(description AS BLOB))>? OR typeof(deletion_mark)!='integer' OR typeof(values_json)!='text') LIMIT 1", (identity,schema.code_length*4,schema.description_length*4)).fetchone()
         if bad: raise BackendError('integrity')
         table = quote_identifier(layout.table_name(schema.identity))
         fields = ','.join(quote_identifier(layout.field_name(schema.identity, f.identity)) for f in schema.fields)
@@ -105,7 +105,7 @@ def _copy_records(db, database_id, schemas, layout):
         read_count = 0
         for rid, revision, code, description, deletion, raw in db.execute('SELECT record_id,revision,code,description,deletion_mark,values_json FROM catalog_record WHERE catalog_id=?', (identity,)):
             _canonical_uuid(rid)
-            if type(revision) is not int or not 1 <= revision < 2**63 or type(code) is not str or len(code) > schema.code_length or type(description) is not str or len(description) > schema.description_length or type(deletion) is not int or deletion not in (0, 1) or type(raw) is not str or len(raw) > _MAX_ROW_BYTES or len(raw.encode('utf-8')) > _MAX_ROW_BYTES*4:
+            if type(revision) is not int or not 1 <= revision < 2**63 or type(code) is not str or len(code) > schema.code_length or type(description) is not str or len(description) > schema.description_length or type(deletion) is not int or deletion not in (0, 1) or type(raw) is not str:
                 raise BackendError('integrity')
             # Match the strict target read contract before the source table can
             # be dropped. Migration never applies assignment truncation.
@@ -137,7 +137,6 @@ def _verify_records(db, schemas, layout):
                      f'length(CAST(code AS BLOB))>{schema.code_length * 4}',
                      "typeof(description)!='text'", f'length(CAST(description AS BLOB))>{schema.description_length * 4}',
                      "typeof(deletion_mark)!='integer'"]
-        sizes = []
         for field in schema.fields:
             column = quote_identifier(layout.field_name(schema.identity, field.identity))
             if field.kind == 'boolean': malformed.append(f"typeof({column})!='integer'")
@@ -149,8 +148,6 @@ def _verify_records(db, schemas, layout):
             else:
                 limit = field.qualifiers[0] * 4 if field.kind == 'string' else 14
                 malformed.append(f"(typeof({column})!='text' OR length(CAST({column} AS BLOB))>{limit})")
-            sizes.append(f'COALESCE(length(CAST({column} AS BLOB)),0)')
-        if sizes: malformed.append('(' + '+'.join(sizes) + f')>{_MAX_ROW_BYTES*4}')
         if db.execute(f'SELECT 1 FROM {table} WHERE ' + ' OR '.join(malformed) + ' LIMIT 1').fetchone():
             raise BackendError('integrity')
         source = db.execute('SELECT record_id,revision,code,description,deletion_mark,values_json FROM catalog_record WHERE catalog_id=? ORDER BY record_id', (identity,))
@@ -181,7 +178,7 @@ def _source_hash(db):
     """Hash the exact owned v1 data without materializing entire tables."""
     digest = hashlib.sha256(b'yadinassi-sqlite-v1-plan\0')
     # SQL predicates run before Python receives arbitrary-length values.
-    malformed = db.execute("SELECT 1 FROM catalog_record WHERE typeof(catalog_id)!='text' OR length(CAST(catalog_id AS BLOB))>36 OR typeof(record_id)!='text' OR length(CAST(record_id AS BLOB))>36 OR typeof(revision)!='integer' OR typeof(code)!='text' OR length(CAST(code AS BLOB))>4096 OR typeof(description)!='text' OR length(CAST(description AS BLOB))>4096 OR typeof(deletion_mark)!='integer' OR typeof(values_json)!='text' OR length(CAST(values_json AS BLOB))>? LIMIT 1", (_MAX_ROW_BYTES*4,)).fetchone()
+    malformed = db.execute("SELECT 1 FROM catalog_record WHERE typeof(catalog_id)!='text' OR length(CAST(catalog_id AS BLOB))>36 OR typeof(record_id)!='text' OR length(CAST(record_id AS BLOB))>36 OR typeof(revision)!='integer' OR typeof(code)!='text' OR length(CAST(code AS BLOB))>4096 OR typeof(description)!='text' OR length(CAST(description AS BLOB))>4096 OR typeof(deletion_mark)!='integer' OR typeof(values_json)!='text' LIMIT 1").fetchone()
     if malformed: raise BackendError('integrity')
     tables = (('database_info', 'singleton'), ('configuration_file', 'path'),
               ('catalog_schema', 'identity'), ('catalog_record', 'catalog_id,record_id'))

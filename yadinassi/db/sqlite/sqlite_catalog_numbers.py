@@ -1,5 +1,5 @@
 """Exact catalog SQL operators over metadata-scaled numeric fields."""
-from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_EVEN
+from decimal import Context, Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_EVEN
 
 from yadinassi.db.catalog.catalog_backend import BackendError
 from .sqlite_typed_rows import encode_number, raw_number_coefficient
@@ -14,8 +14,21 @@ def comparison(column, field, operator, operand):
     precision, scale, sign = field.qualifiers
     maximum = 10**precision - 1
     minimum = 0 if sign == 'Nonnegative' else -maximum
-    numerator, denominator = operand.as_integer_ratio()
-    floor, fraction = divmod(numerator * 10**scale, denominator)
+    upper = Decimal((0, (9,) * precision, -scale))
+    lower = 0 if minimum == 0 else upper.copy_negate()
+    if operand < lower:
+        floor, fraction = minimum - 1, True
+    elif operand > upper:
+        floor, fraction = maximum + 1, True
+    else:
+        # The result, unlike the operand's integer ratio, has only field-sized
+        # precision even for very small values. Do not use ambient rounding.
+        context = Context(prec=precision, rounding=ROUND_FLOOR, Emin=-999999,
+                          Emax=999999, capitals=1, clamp=0, flags=[],
+                          traps=[InvalidOperation])
+        rounded = context.quantize(operand, Decimal((0, (1,), -scale)))
+        floor = int(context.scaleb(rounded, scale))
+        fraction = rounded != operand
     if operator in ('eq', 'ne'):
         if fraction or not minimum <= floor <= maximum:
             return ('0' if operator == 'eq' else '1'), ()

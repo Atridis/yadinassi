@@ -25,8 +25,6 @@ from .http_security import (BSLOpenSSLSecureConnection, BSLInternetProxy,
                             server_name, authority, credentials, basic_authorization)
 
 MAX_BODY = 8 * 1024 * 1024
-MAX_TARGET = 8192
-MAX_TIMEOUT = 60
 DEFAULT_SOCKET_SECONDS = 30
 _TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
 
@@ -40,9 +38,9 @@ class BSLByteOrderMarkUse(_Enum):
 BYTE_ORDER_MARK_USE = _Namespace(BSLByteOrderMarkUse)
 
 
-def _text(value, cap=MAX_TARGET):
+def _text(value, cap=None):
     if type(value) is not str: raise TypeError('HTTP: ожидается Строка')
-    if len(value) > cap: raise ValueError('HTTP: превышен предел строки')
+    if cap is not None and len(value) > cap: raise ValueError('HTTP: превышен предел строки')
     return value
 
 
@@ -421,7 +419,18 @@ class BSLHTTPConnection(_FileMethods):
             raise ValueError('HTTP: аутентификация ОС не поддерживается')
         self._host = host
         self._port = (443 if secure_connection is not None else 80) if port is None else _number(port,65535,1)
-        self._timeout = 0 if timeout is None else _number(timeout,MAX_TIMEOUT)
+        if timeout is None:
+            self._timeout = 0
+        elif (type(timeout) not in (int, Decimal)
+              or type(timeout) is Decimal and (not timeout.is_finite() or timeout != timeout.to_integral_value())
+              or timeout < 0):
+            raise ValueError('HTTP: ожидается неотрицательное целое число секунд')
+        else:
+            # The socket uses a floating-point timeout, not a BSL integer.
+            # Refuse values the socket cannot represent without expanding a
+            # compact Decimal coefficient into an enormous Python int first.
+            import threading
+            self._timeout = _number(timeout, int(threading.TIMEOUT_MAX))
         self._user, self._password = user, password
         self._proxy, self._secure = proxy, secure_connection
 
@@ -448,7 +457,6 @@ class BSLHTTPConnection(_FileMethods):
         # Preserve valid percent escapes; encode stray '%' rather than guess.
         target = re.sub(r'%(?![0-9a-fA-F]{2})','%25',target)
         target = quote(target,safe="/%?=&;:+,$@!~*'()-._")
-        if len(target)>MAX_TARGET: raise ValueError('HTTP: превышен предел адреса')
         body = request._bytes(); pairs = _headers(request._headers); headers = {}
         for key,value in pairs:
             lower = key.lower()

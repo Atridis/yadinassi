@@ -1,4 +1,4 @@
-"""Bounded XML 1.0 document reader; no DTD, external entities or network I/O.
+"""XML 1.0 document reader; no DTD, external entities or network I/O.
 
 The token snapshot owns no open file descriptors. Native calibration is pending.
 !todo Streaming/lazy malformed-input timing, XML 1.1, DTD, XSD, DOM and XDTO
@@ -178,7 +178,8 @@ class BSLXMLReader(_FileMethods):
         ('attribute_prefix', True, 'AttributePrefix ПрефиксАтрибута'),
         ('attribute_namespace_uri', True, 'AttributeNamespaceURI URIПространстваИменАтрибута'),
         ('attribute_value', True, 'AttributeValue ЗначениеАтрибута'))
-    def __init__(self, *, _source_context=None):
+    def __init__(self, *, _source_context=None, _bounded=False):
+        self._bounded = _bounded or _source_context is not None
         self.close()
         if _source_context is not None:
             from yadinassi.execution.direct.source.python_direct_source_xdto_xml import enroll_source_codec
@@ -207,12 +208,11 @@ class BSLXMLReader(_FileMethods):
                 settings.use_whitespace)
         self._source = source
     def set_string(self, text, settings=None, schemas=None):
-        text = _text(text)
-        if len(text.encode('utf-8')) > MAX_XML_BYTES: raise ValueError('XML: превышен предел размера')
+        if type(text) is not str: raise TypeError('XML: ожидается Строка')
+        if self._bounded and len(text.encode('utf-8')) > MAX_XML_BYTES: raise ValueError('XML: превышен предел размера')
         self._set_source(text, settings, schemas)
     def open_file(self, filename, settings=None, schemas=None, encoding=None):
         data = _read_bytes(filename)
-        if len(data) > MAX_XML_BYTES: raise ValueError('XML: превышен предел размера')
         source = data if encoding in (None, '') else _decode(data, encoding, 'utf-8')
         self._set_source(source, settings, schemas)
         self._input_encoding = encoding or ''
@@ -220,7 +220,7 @@ class BSLXMLReader(_FileMethods):
         from yadinassi.streams.file_io import _encoding
         from yadinassi.streams.text_streams import read_snapshot
         # Prepare settings before consuming bytes or replacing a current source.
-        candidate = BSLXMLReader()
+        candidate = BSLXMLReader(_bounded=self._bounded)
         candidate._set_source(b'', settings, schemas)
         automatic = encoding is None or encoding == ''
         codec = None if automatic else _encoding(encoding)
@@ -246,7 +246,7 @@ class BSLXMLReader(_FileMethods):
         parser.ExternalEntityRefHandler = forbidden
         parser.SkippedEntityHandler = forbidden
         def add(event):
-            if len(tokens) >= MAX_XML_NODES: raise ValueError('XML: превышен предел узлов')
+            if self._bounded and len(tokens) >= MAX_XML_NODES: raise ValueError('XML: превышен предел узлов')
             if stack:
                 event['context'] = stack[-1]['context']
                 event['depth'] = len(stack)
@@ -257,18 +257,20 @@ class BSLXMLReader(_FileMethods):
             tokens.append(event)
         def start(name, attrs):
             nonlocal bindings, attribute_nodes
-            if len(stack) >= MAX_XML_DEPTH: raise ValueError('XML: превышена глубина')
+            if self._bounded and len(stack) >= MAX_XML_DEPTH: raise ValueError('XML: превышена глубина')
             context = dict(stack[-1]['context']) if stack else {'xml': _XML_URI}
             context.update(pending)
-            bindings += len(context)
-            if bindings > MAX_NAMESPACE_BINDINGS: raise ValueError('XML: превышен предел пространств имен')
+            if self._bounded:
+                bindings += len(context)
+                if bindings > MAX_NAMESPACE_BINDINGS: raise ValueError('XML: превышен предел пространств имен')
             e = _event(T.START, name)
             e['context'] = context; e['declarations'] = list(pending); pending.clear()
             e['space'] = stack[-1]['space'] if stack else settings.space
             e['lang'] = stack[-1]['lang'] if stack else settings.lang
             for i in range(0, len(attrs), 2):
-                attribute_nodes += 1
-                if attribute_nodes > MAX_XML_NODES: raise ValueError('XML: превышен предел атрибутов')
+                if self._bounded:
+                    attribute_nodes += 1
+                    if attribute_nodes > MAX_XML_NODES: raise ValueError('XML: превышен предел атрибутов')
                 attr = _event(T.ATTRIBUTE, attrs[i], attrs[i+1])
                 e['attrs'].append(attr)
                 if attr['uri'] == _XML_URI and attr['local'] == 'space':

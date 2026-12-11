@@ -7,7 +7,7 @@ from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
 from yadinassi.syntax.preprocessor import validate_compilation_profile
 from .form_model import text
-from yadinassi.execution.invocation import InvocationBinding, MAX_ENDPOINTS
+from yadinassi.execution.invocation import InvocationBinding
 
 _SEAL = object()
 
@@ -158,8 +158,6 @@ def compile_form_module(source, *, object_fields=(), object_sections=(), compila
             # Same-server calls use the ordinary interpreter NoContext route;
             # only client calls use InvocationPort. No server body enters client.
             sides['server'].append(node)
-    if any(len(x) > MAX_ENDPOINTS for x in (handlers, endpoints, calls)):
-        raise ValueError('form endpoint limit')
     digest = sha256(source.encode('utf-8')).hexdigest()
     return FormProgram(*(FormSideProgram(side, sides[side], digest, compilation_profile=compilation_profile, _seal=_SEAL)
         for side in ('client', 'server', 'nocontext')),

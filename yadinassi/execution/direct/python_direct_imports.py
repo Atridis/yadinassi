@@ -16,8 +16,6 @@ _SEALS=WeakKeyDictionary()
 _PUBLIC=WeakKeyDictionary()
 _LOADER_ABI=_DIRECT_IMPORT_LOADER_ABI
 _CLASS_ABI=_DIRECT_IMPORT_RECEIVER_ABI
-_MAX_MODULES=256
-_MAX_DEPTH=64
 
 
 def _receiver_hooks(classes):
@@ -148,8 +146,6 @@ def loading_child(parent,child,path):
     _hooks(parent)
     root=parent._family_owner
     if parent is not root and not owned_child(parent):raise BoundaryViolation('foreign import parent')
-    if len(root._module_cache)+len(root._loading)>=_MAX_MODULES or len(root._loading)>=_MAX_DEPTH:
-        raise ValueError('Импорт: превышен предел числа модулей или глубины')
     grant=(ref(parent),ref(root),path,True,
            _contract(child))
     _GRANTS[child]=grant
@@ -169,7 +165,9 @@ def loading_child(parent,child,path):
 def check_async_owner(child,root,*,published):
     # A task must not retain its transient caller lease. Its owning module
     # does retain the genuine import-grant chain for its entire lifetime.
-    for _ in range(_MAX_DEPTH):
+    seen=set()
+    while id(child) not in seen:
+        seen.add(id(child))
         grant=_GRANTS.get(child)
         if grant is None or grant[1]() is not root or not owned_child(child):
             break
@@ -185,14 +183,19 @@ def check_async_owner(child,root,*,published):
 
 def _tree(vm):
     rows=[];seen=set()
-    def walk(members,depth):
-        if type(members) is not dict or depth>_MAX_DEPTH:raise BoundaryViolation('invalid import namespace')
+    stack=[]
+    def enter(members):
+        if type(members) is not dict:raise BoundaryViolation('invalid import namespace')
         if id(members) in seen:raise BoundaryViolation('cyclic import namespace')
         seen.add(id(members));rows.append(('members',id(members),len(members)))
-        for name,item in members.items():
+        stack.append((id(members),iter(members.items())))
+    enter(vm.imports)
+    while stack:
+        members_id, entries = stack[-1]
+        for name,item in entries:
             if type(name) is not str:raise BoundaryViolation('invalid import name')
             if type(item) is _Namespace:
-                rows.append((name,id(item),id(item.path)));walk(item.members,depth+1)
+                rows.append((name,id(item),id(item.path)));enter(item.members);break
             elif type(item) is _Module:
                 child=item.interpreter
                 if type(child) is not Interpreter or child._self_module is not item or item.ready is not True or not owned_child(child):
@@ -206,9 +209,9 @@ def _tree(vm):
                         raise BoundaryViolation('imported routine declaration changed')
                 rows.append((name,id(item),id(child),id(item.path),tuple(public[0].items()),public[1]))
             else:raise BoundaryViolation('foreign import binding')
-        seen.remove(id(members))
-    try:walk(vm.imports,0)
-    finally:del walk
+        else:
+            seen.remove(members_id)
+            stack.pop()
     return tuple(rows)
 
 

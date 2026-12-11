@@ -167,8 +167,8 @@ test('string preflight uses UTF-16 units without truncating, padding or splittin
 
 test('String length zero is unqualified and the separate UTF-8 transport limit still applies', () => {
   assert.equal(typedInput(string(0), 'x'.repeat(8192)).value.length, 8192);
-  invalid(() => typedInput(string(0), 'x'.repeat(8193)));
-  invalid(() => typedInput(string(65536), '😀'.repeat(2049)));
+  invalid(() => typedInput(string(0), 'x'.repeat(131073)));
+  invalid(() => typedInput(string(65536), '😀'.repeat(32769)));
   assert.equal(typedInput(string(65536), '😀'.repeat(2048)).value.length, 4096);
 });
 

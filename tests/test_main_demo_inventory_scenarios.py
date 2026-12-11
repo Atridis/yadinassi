@@ -1,5 +1,6 @@
 """Shared inventory scenarios on the canonical demo, not another configuration."""
 from datetime import datetime
+from unittest.mock import patch
 from yadinassi.configuration.demos.inventory_application_reports import InventoryReports, UNAVAILABLE
 import test_main_demo_runtime as runtime_fixture
 SEED = runtime_fixture.SEED
@@ -10,7 +11,6 @@ L.Product=Карточка.Ссылка;L.Quantity=5;L.Amount=10;L.Unit=Enums.Un
 
 # Reuse setup without inheriting the other class's test methods.
 import unittest
-from unittest.mock import patch
 class MainDemoInventoryScenarios(unittest.TestCase):
     setUp = runtime_fixture.MainDemoRuntimeTests.setUp
 
@@ -57,10 +57,9 @@ class MainDemoInventoryScenarios(unittest.TestCase):
         self.assertEqual(self.vm.variables['d'].get_member('Lines').count(), 0)
         self.assertTrue(self.vm.variables['d'].get_member('Posted'))
 
-    def test_partial_document_write_validates_full_storage_payload(self):
+    def test_partial_document_write_does_not_include_unchanged_parts(self):
         from contextlib import closing
         from uuid import uuid4
-        from yadinassi.db.catalog.catalog_backend import BackendError
         from yadinassi.db.sqlite.sqlite_documents import DocumentView
         from yadinassi.db.transaction_backend import TransactionRequest
 
@@ -73,12 +72,9 @@ class MainDemoInventoryScenarios(unittest.TestCase):
         partial = document._draft(changes=True)
         with closing(backend.begin_unit_of_work(uuid4())) as unit:
             view = DocumentView(unit._view)
-            full_size = view._intent(full, expected)[2][0]
-            self.assertLess(view._intent(partial, expected)[2][0], full_size)
+            self.assertTrue(view._intent(full, expected)[1][7])
+            self.assertFalse(view._intent(partial, expected)[1][7])
             request = TransactionRequest('document_update', partial, expected)
-            with patch('yadinassi.db.sqlite.sqlite_documents._MAX_ROW', full_size-1):
-                with self.assertRaisesRegex(BackendError, 'invalid_input'):
-                    unit.stage(request)
             self.assertEqual(unit.read_document(document._key).number, 'r1')
             self.assertEqual(unit.requests, ())
             unit.stage(request)

@@ -409,33 +409,9 @@ class SortDirectionCodecTests(unittest.TestCase):
                 read('{"#",' + DIRECTION_ID + ',1.0}')
             self.assertEqual((context.prec, context.rounding, dict(context.flags), dict(context.traps)), before)
 
-    def test_resource_limits_cover_enum_and_type_nodes(self):
-        for value in (ASC, DESC, BSLType.SORT_DIRECTION):
-            payload = write(value)
-            with patch.object(serialization, '_MAX_TEXT', len(payload)):
-                self.assertEqual(write(value), payload)
-                self.assertIs(read(payload), value)
-            with patch.object(serialization, '_MAX_TEXT', len(payload) - 1):
-                for operation, argument in ((write, value), (read, payload)):
-                    with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                        operation(argument)
-        allowed, rejected = array(ASC, DESC), array(ASC, DESC, BSLType.SORT_DIRECTION)
-        allowed_payload, rejected_payload = write(allowed), write(rejected)
-        with patch.object(serialization, '_MAX_NODES', 3):
-            self.assertEqual(write(allowed), allowed_payload)
-            self.assertEqual(read(allowed_payload).items, [ASC, DESC])
-            for operation, argument in ((write, rejected), (read, rejected_payload)):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    operation(argument)
-        allowed, rejected = array(array(ASC)), array(array(array(DESC)))
-        allowed_payload, rejected_payload = write(allowed), write(rejected)
-        with patch.object(serialization, '_MAX_DEPTH', 2):
-            self.assertEqual(write(allowed), allowed_payload)
-            read(allowed_payload)
-            for operation, argument in ((write, rejected), (read, rejected_payload)):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    operation(argument)
-
+    def test_large_array_with_sort_enum_and_type_round_trips(self):
+        values = [ASC, DESC, BSLType.SORT_DIRECTION] * 3500
+        self.assertEqual(read(write(array(*values))).items, values)
 
 class SortDirectionNativeEvidenceTests(unittest.TestCase):
     """Compare the exact committed owner probe functions to genuine records."""

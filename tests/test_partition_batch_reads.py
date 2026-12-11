@@ -81,6 +81,7 @@ class BatchContract:
 
 class RecorderBatchTests(BatchContract, unittest.TestCase):
     setUp = recorder_fixture.RecorderStorageTests.setUp
+    setup_storage = recorder_fixture.RecorderStorageTests.setup_storage
     request = recorder_fixture.RecorderStorageTests.request
 
 

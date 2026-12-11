@@ -72,7 +72,7 @@ DIALOG_RETURN_CODES = _ReturnCodes()
 
 
 def dialog_text(value, limit):
-    if type(value) is not str or len(value) > limit:
+    if type(value) is not str or (limit is not None and len(value) > limit):
         raise ValueError('bounded plain dialog text required')
     # Admit Unicode, not host control strings or invalid surrogate sequences.
     value.encode('utf-8')

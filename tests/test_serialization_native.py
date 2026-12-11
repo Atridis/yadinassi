@@ -599,28 +599,28 @@ class SafeSubsetTests(unittest.TestCase):
                 # A failed walk must not poison subsequent independent writes.
                 self.assertEqual(write(Decimal(1)), '{"N",1}')
 
-    def test_input_depth_nodes_and_numbers_have_explicit_work_budgets(self):
-        deep = '{"N",1}'
-        for _ in range(1000):
-            deep = '{"#",' + ARRAY_GUID + ',{1,' + deep + '}}'
+    def test_reader_accepts_large_valid_payload_and_still_rejects_invalid_format(self):
         many = '{"#",' + ARRAY_GUID + ',{10001,' + ','.join(['{"U"}'] * 10001) + '}}'
-        payloads = [" " * (1024 * 1024 + 1), deep, many,
-                    '{"N",' + '1' * 4097 + '}',
-                    '{"N",0.' + '0' * 4096 + '1}']
-        for payload in payloads:
-            with self.subTest(length=len(payload), prefix=payload[:40]):
-                with self.assertRaisesRegex(ValueError, "предел ресурсов Yadinassi"):
-                    read(payload)
+        self.assertEqual(read(many).items, [None] * 10001)
+        for token in ('1' * 4097, '0.' + '0' * 4096 + '1'):
+            with self.subTest(length=len(token)):
+                self.assertEqual(read('{"N",' + token + '}'), Decimal(token))
+        with self.assertRaises(ValueError):
+            read(' ' * (1024 * 1024 + 1))
 
-    def test_writer_depth_nodes_and_size_have_explicit_work_budgets(self):
-        deep = Decimal(1)
+    def test_large_stream_round_trip_and_recursion_failure(self):
+        for value in (array(*([None] * 10001)), "x" * (1024 * 1024 + 1)):
+            payload = write(value)
+            self.assertEqual(write(read(payload)), payload)
+        nested = Decimal(1)
+        for _ in range(100):
+            nested = array(nested)
+        self.assertEqual(write(read(write(nested))), write(nested))
         for _ in range(1000):
-            deep = array(deep)
-        for value in (deep, array(*([None] * 10001)), "x" * (1024 * 1024 + 1)):
-            with self.subTest(kind=type(value).__name__):
-                with self.assertRaisesRegex(ValueError, "предел ресурсов Yadinassi"):
-                    write(value)
-
+            nested = array(nested)
+        with self.assertRaisesRegex(ValueError, 'рекурсии Python'):
+            write(nested)
+        self.assertEqual(write(Decimal(1)), '{"N",1}')
 
 class NativeFixtureTransportTests(unittest.TestCase):
     """Checkout simulation and synthetic escaping checks, not new native output."""

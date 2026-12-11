@@ -205,13 +205,11 @@ class InternalSerializationTests(unittest.TestCase):
             self.assertEqual(value_to_string_internal(value), '{"N",1234567890123456789012345678901234567890.123456789}')
             self.assertFalse(any(context.flags.values()))
 
-    def test_number_resource_boundary_before_fixed_point_expansion(self):
-        for value in [Decimal('1E-4096'), Decimal('1E+4095')]:
-            self.assertTrue(value_to_string_internal(value).startswith('{"N",'))
-        for value in [Decimal('1E-4097'), Decimal('1E+4096'), Decimal('1E+999999999')]:
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    value_to_string_internal(value)
+    def test_number_serialization_above_old_digit_ceiling(self):
+        for text in ('1E-4097','1E+4096','1E+12000'):
+            with self.subTest(text=text):
+                value=Decimal(text)
+                self.assertEqual(value_from_string_internal(value_to_string_internal(value)),value)
         # Insignificant zeros and the sign/exponent of zero do not enlarge payloads.
         self.assertEqual(value_to_string_internal(Decimal('-0E+999999999')), '{"N",0}')
         self.assertEqual(value_to_string_internal(Decimal('1.' + '0' * 5000)), '{"N",1}')
@@ -358,12 +356,13 @@ class InternalDeserializationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, serialization.FORMAT_ERROR):
                     value_from_string_internal(text)
 
-    def test_resource_limits_precede_regex_and_decimal_construction(self):
-        for text in ['x' * (serialization._MAX_TEXT + 1), '{"N",' + '1' * 4097 + '}',
-                     '{"N",0.' + '0' * 4096 + '1}']:
-            with self.subTest(length=len(text)):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    value_from_string_internal(text)
+    def test_reader_accepts_long_fixed_point_literals(self):
+        for text in ('1'*4097, '0.'+'0'*4096+'1'):
+            self.assertEqual(value_from_string_internal('{"N",'+text+'}'), Decimal(text))
+
+    def test_internal_string_roundtrip_above_old_output_quota(self):
+        value = 'x' * (1024*1024 + 5)
+        self.assertEqual(value_from_string_internal(value_to_string_internal(value)), value)
 
     def test_only_exact_strings_are_accepted_without_host_hooks(self):
         class HostString(str):

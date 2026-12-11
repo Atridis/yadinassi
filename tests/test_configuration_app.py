@@ -270,7 +270,9 @@ EndFunction
 
     def test_bounded_scalar_parameters_reject_handles(self):
         self.assertEqual(_parameters(BSLStructure('Message', 'hello')), {'Message': 'hello'})
-        for params in ({'Value': BSLStructure()}, {'A': 1, 'a': 2}, {'Bad-Key': None}, {'K'+str(i): None for i in range(33)}):
+        many={'K'+str(i): None for i in range(33)}
+        self.assertEqual(_parameters(many),many)
+        for params in ({'Value': BSLStructure()}, {'A': 1, 'a': 2}, {'Bad-Key': None}):
             with self.assertRaises((TypeError, ValueError)): _parameters(params)
 
     def test_directory_loader_matches_exact_digest(self):

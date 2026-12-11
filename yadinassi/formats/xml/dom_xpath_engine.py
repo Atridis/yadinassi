@@ -4,12 +4,10 @@ Not a general XPath library: no extension functions, scalar evaluation, external
 resources, variables or expression language. Every traversal shares one budget.
 """
 import re
-from .dom_nodes import K, MAX_NODES, MAX_DEPTH, MAX_WORK
+from .dom_nodes import K
 from .xml_writer import _name, _XMLNS_URI
 
-MAX_EXPRESSION = 4096
-MAX_STEPS = 128
-MAX_PREDICATES = 16
+MAX_WORK = 200000
 
 
 def _qname(text):
@@ -47,12 +45,11 @@ def _step(text):
             m = re.fullmatch(r'@([^\s=]+)\s*(?:=\s*([\'"])(.*?)\2)?', p, re.S)
             if not m: raise ValueError('XPath: unsupported predicate')
             predicates.append(('attribute', _qname(m[1]), m[3]))
-        if len(predicates) > MAX_PREDICATES: raise ValueError('XPath: predicate limit')
     return axis, name, tuple(predicates)
 
 
 def parse(expression):
-    if type(expression) is not str or not expression or len(expression) > MAX_EXPRESSION:
+    if type(expression) is not str or not expression:
         raise ValueError('XPath: invalid expression length')
     expression = expression.strip()
     if expression == '/': return True, ()
@@ -75,7 +72,6 @@ def parse(expression):
             part = expression[start:i].strip()
             if not part: raise ValueError('XPath: empty step')
             steps.append((descendant, _step(part)))
-            if len(steps) > MAX_STEPS: raise ValueError('XPath: step limit')
             if i == len(expression): break
             descendant = i + 1 < len(expression) and expression[i+1] == '/'
             i += 1 if descendant else 0
@@ -96,7 +92,6 @@ def _descendants(node, budget):
     pending = [(node, 0)]
     while pending:
         node, depth = pending.pop(); budget.charge()
-        if depth > MAX_DEPTH: raise ValueError('XPath: depth limit')
         yield node
         pending.extend((x, depth + 1) for x in reversed(node._children))
 
@@ -160,6 +155,5 @@ def evaluate(document, expression, context, namespaces):
                     budget.charge()
                     if id(node) not in seen:
                         seen.add(id(node)); output.append(node)
-                        if len(output) > MAX_NODES: raise ValueError('XPath: result limit')
         current = output
     return tuple(current)

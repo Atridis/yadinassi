@@ -252,17 +252,13 @@ class CatalogSectionEditorTests(unittest.TestCase):
         self.assertEqual(self.app.editor.snapshot()['sections'][0]['rows'][0]['id'], row)
 
 
-    def test_node_budget_rejects_row_before_adoption(self):
+    def test_frame_budget_rejects_row_before_adoption(self):
         from yadinassi.ui.protocol import encode_line
         before = self.editor.snapshot()
-        def nodes(value):
-            if isinstance(value, dict): return 1 + sum(nodes(k) + nodes(v) for k, v in value.items())
-            if isinstance(value, (tuple, list)): return 1 + sum(nodes(v) for v in value)
-            return 1
         candidate = self.editor.sections.changed('addRow', 'Склады')
         prospective = self.editor.snapshot(sections=candidate)
-        # The bare editor still fits. Only complete-envelope preflight rejects.
-        with patch('yadinassi.ui.protocol.MAX_NODES', nodes(prospective) + 20):
+        # Bare editor fits; complete response must still fit the transport.
+        with patch('yadinassi.ui.protocol.MAX_LINE_BYTES', len(encode_line(prospective)) + 4):
             encode_line(prospective)
             with self.assertRaises(UIError): self.event('addRow')
         self.assertEqual(self.editor.snapshot(), before)

@@ -69,7 +69,7 @@ class StrictContextTests(unittest.TestCase):
     def test_event_allowlist_budget_and_recovery(self):
         self.run_existing([
             'test_form_event_simulation.FormEventSimulationTests.test_client_trims_original_handler',
-            'test_form_event_simulation.FormEventSimulationTests.test_admission_budget_rejects_without_changing_warm_draft',
+            'test_form_event_simulation.FormEventSimulationTests.test_warm_draft_rejects_foreign_source_without_losing_state',
         ],('_EventInterpreter',))
 
     def test_event_adapter_is_not_a_general_module_dispatch(self):

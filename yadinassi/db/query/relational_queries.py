@@ -422,6 +422,11 @@ class _Plan:
             right = self.parameters[right.name.casefold()]
         # Validate comparison types before reading, even for an empty source.
         def kind(e):
+            if type(e) is Decimal:
+                if not e.is_finite():
+                    raise ValueError('Query comparison requires a finite Number')
+                # A bare number is compared as-is, not assigned a result type.
+                return 'number'
             return self.describe(e).kind
         if node.operator in ('is_null', 'is_not_null'):
             return syntax.Comparison(left, node.operator, None)
@@ -459,9 +464,6 @@ class _Plan:
         if field_pairs and type(node.value) is _BoundField:
             from .query_ordered_predicates import bind_field_comparison
             return bind_field_comparison(node,source)
-        if field_pairs and type(node.value) is Decimal:
-            from .query_ordered_predicates import total_number
-            if not total_number(self,node.value): return None
         if type(node.value) not in (str, bool, Decimal, BSLDate, BSLCatalogReference):
             return None
         try:
@@ -834,7 +836,9 @@ class _Plan:
         if node.operator in ('is_null', 'is_not_null'):
             result = self.value(node.field, row, group) is NULL
             return not result if node.operator == 'is_not_null' else result
-        return _compare(self.value(node.field, row, group), self.value(node.value, row, group), node.operator)
+        def operand(expression):
+            return expression if type(expression) is Decimal else self.value(expression, row, group)
+        return _compare(operand(node.field), operand(node.value), node.operator)
 
     def prepare_hierarchies(self,view):
         from yadinassi.db.catalog.catalog_backend import CatalogScanRequest, CatalogValuePage, CatalogValueRow, CatalogKey

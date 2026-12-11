@@ -40,11 +40,18 @@ class _Compact:
     def scalar(self):
         # Native grammar parses quoted delimiters/UTF-16 escapes correctly.
         reader = _Reader(self.text[self.pos:])
-        result = reader.value(reader.token())
+        tree = reader.token()
+        # This is the observer's fixture admission, not a product codec limit.
+        pending = [tree]
+        while pending:
+            node = pending.pop()
+            self.nodes += 1
+            if self.nodes > 10000:
+                raise ValueError("Observation aggregate scalar node limit")
+            if type(node) is list:
+                pending.extend(node)
+        result = reader.value(tree)
         self.pos += reader.position
-        self.nodes += reader.nodes
-        if self.nodes > 10000:
-            raise ValueError("Observation aggregate scalar node limit")
         return result
 
     def value(self, depth=0):

@@ -21,8 +21,6 @@ from yadinassi.db.document.document_backend import DocumentKey
 from . import sqlite_movement_layout as movement
 from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns
 
-MAX_ROW_BYTES = 1024 * 1024
-MAX_SCHEMA_BYTES = 65536
 _PERIOD_FIELD = FieldSchema(UUID(int=1), 'Period', 'datetime', ('DateTime',))
 
 ACCUMULATION_DDL = (
@@ -64,8 +62,6 @@ def schema_data(schema, *, enum_domain=None):
         tag = 'accumulation_enum_reference_v1'
     data = [tag, str(schema.identity), schema.name,
             schema.kind.value, sorted(str(v) for v in schema.recorder_documents), *groups]
-    if len(_json(data).encode('utf-8')) > MAX_SCHEMA_BYTES:
-        raise BackendError('unsupported')
     return data
 
 
@@ -88,7 +84,7 @@ def decode_movement_row(schema, database_id, raw, *, enum_domain=None):
     if (type(line) is not int or line < 1 or type(period) is not str
             or len(period) != 14 or type(active) is not int or active not in (0, 1)
             or type(direction) is not str or type(byte_count) is not int
-            or not 0 <= byte_count <= MAX_ROW_BYTES):
+            or byte_count < 0):
         raise BackendError('integrity')
     try:
         flat = decode_typed_columns(physical, schema, enum_domain=enum_domain)
@@ -167,11 +163,6 @@ class AccumulationMovementPort:
         if self.connection.execute('PRAGMA foreign_keys').fetchone() != (1,):
             raise BackendError('unsupported')
         key = (str(register_id),)
-        if self.connection.execute(
-                "SELECT 1 FROM accumulation_register_schema WHERE register_id=? AND "
-                "(typeof(definition)!='text' OR length(CAST(definition AS BLOB))>?)",
-                (*key, MAX_SCHEMA_BYTES)).fetchone():
-            raise BackendError('integrity')
         definition = self.connection.execute(
             'SELECT definition FROM accumulation_register_schema WHERE register_id=?', key).fetchone()
         if definition != (self.definitions[register_id],):
@@ -200,9 +191,6 @@ class AccumulationMovementPort:
                     for value, field in zip(row.dimensions + row.resources + row.attributes, schema.fields)]
             period = _storage()._encode(row.period, _PERIOD_FIELD, self.database_id)[1]
             raw = _json(_grouped(schema, flat))
-            row_size = len(raw.encode('utf-8')) + len(period) + len(row.direction.value) + 64
-            if row_size > MAX_ROW_BYTES:
-                raise BackendError('unsupported')
             physical = encode_typed_columns(flat, schema, enum_domain=self._enum_domain)
             result.append([row.line_number, period, row.active, row.direction.value, raw, physical])
         return result
@@ -240,8 +228,6 @@ class AccumulationMovementPort:
             raise BackendError('integrity')
         table, columns = movement.references('accumulation', schema)
         where = ' WHERE register_id=? AND document_id=? AND record_id=?'
-        movement.check_row_bytes(self.connection, table, (*columns, 'period', 'direction'),
-                                 where, key, max_row_bytes=MAX_ROW_BYTES)
         from contextlib import closing
         projection = ','.join(('line_number','period','active','direction','payload_bytes',*columns))
         with closing(self.connection.execute('SELECT ' + projection + ' FROM ' + table + where
@@ -282,8 +268,6 @@ class AccumulationMovementPort:
         self._require(register_id, DocumentKey(self.database_id, schema.recorder_documents[0], UUID(int=1)), _query_view=_query_view)
         args = (str(register_id),)
         table, columns = movement.references('accumulation', schema)
-        movement.check_row_bytes(self.connection, table, (*columns, 'period', 'direction'),
-                                 ' WHERE register_id=?', args, max_row_bytes=MAX_ROW_BYTES)
         for relation in ('accumulation_register_document', 'accumulation_partition', table):
             if self.connection.execute('PRAGMA foreign_key_check(' + relation + ')').fetchone():
                 raise BackendError('integrity')

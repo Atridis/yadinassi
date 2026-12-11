@@ -106,7 +106,7 @@ def preflight_configuration(configuration):
     from yadinassi.db.document.document_posting_program import compile_handlers
     for document in config.documents:
         raw = _storage()._json(document_data(document))
-        if len(raw) > 65536 or parse_schema(raw) != document:
+        if parse_schema(raw) != document:
             raise BackendError('unsupported')
     compile_handlers(config)
     return config

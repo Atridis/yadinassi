@@ -64,15 +64,9 @@ class DirectStringsParityTests(unittest.TestCase):
         for value in (a,mixed,m,s):
             with self.assertRaisesRegex(ValueError,'циклические'):encode(value)
 
-    def test_shared_limits_and_unknown_subclasses(self):
-        canonical=BSLArray();canonical.items=[Decimal(1),Decimal(2)]
-        for value in ([Decimal(1),Decimal(2)],canonical):
-            with patch.object(serialization,'_MAX_NODES',2):
-                with self.assertRaises(ValueError):encode(value)
-            with patch.object(serialization,'_MAX_DEPTH',0):
-                with self.assertRaises(ValueError):encode(value)
-            with patch.object(serialization,'_MAX_TEXT',5):
-                with self.assertRaises(ValueError):encode(value)
+    def test_large_arrays_and_unknown_subclasses(self):
+        canonical=BSLArray();canonical.items=[Decimal(1)] * 10001
+        self.assertEqual(encode(canonical.items), encode(canonical))
         class Child(list):
             def __iter__(self):raise AssertionError('subclass hook')
         for value in ({},Child(),object()):

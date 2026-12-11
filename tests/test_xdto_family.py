@@ -38,6 +38,25 @@ def json_reader(source):
     reader=BSLJSONReader();reader.set_string(source);return reader
 
 
+class WiderXDTOTests(unittest.TestCase):
+    def test_many_small_schema_files_and_unbounded_list_follow_metadata(self):
+        with tempfile.TemporaryDirectory(prefix='xdto-many-') as root:
+            paths=[]
+            for i in range(9):
+                path=Path(root)/f'X{i}.xsd'
+                schema=SCHEMA.replace('urn:test',f'urn:test:{i}').replace('maxOccurs="3"', 'maxOccurs="unbounded"')
+                path.write_text(schema, encoding='utf-8')
+                paths.append(str(path))
+            from yadinassi.types.values import BSLArray
+            specs=BSLArray();specs.items=paths
+            x=create_xdto_factory(specs)
+            v=x.create(x.type('urn:test:8','Box'))
+            tags=v.get_member('tags')
+            for _ in range(4100):
+                tags.add('x')
+            self.assertEqual(tags.count(),4100)
+
+
 class XDTOFamilyTests(unittest.TestCase):
     def setUp(self):
         self.f=factory();self.kind=self.f.type('urn:test','Box');self.obj=self.f.create(self.kind)

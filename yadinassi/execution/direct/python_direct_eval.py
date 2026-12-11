@@ -38,7 +38,6 @@ def evaluate(value,context,parent,bindings,visible):
 
 def _evaluate(value,context,parent,bindings,visible,profile):
     if getattr(context,'_verify_dynamic_context',context._verify_context):context._check()
-    from yadinassi.runtime import EVAL_MAX_SOURCE,EVAL_MAX_DEPTH
     from yadinassi.types.values import to_string
     from yadinassi.types.errors import BSLError,BSLRuntimeError
     from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
@@ -48,10 +47,8 @@ def _evaluate(value,context,parent,bindings,visible,profile):
     elif type(value) is int:text=str(value)
     elif type(value) is Decimal and value.is_finite():text=to_string(value)
     else:raise TypeError('Вычислить: ожидается строка или конечное число')
-    if len(text)>EVAL_MAX_SOURCE:raise ValueError('Вычислить: превышен предел текста Yadinassi (65536 символов)')
     depth=getattr(context,'_eval_depth',None)
     if depth is None:depth=context._eval_depth=[0]
-    if depth[0]>=EVAL_MAX_DEPTH:raise ValueError('Вычислить: превышен предел вложенности Yadinassi (16)')
     level=depth[0]
     depth[0]+=1;scope=None
     try:
@@ -69,7 +66,7 @@ def _evaluate(value,context,parent,bindings,visible,profile):
         else:
             from .python_direct_value_tree import CONSTRUCTOR_NAMES
             constructor_names+=CONSTRUCTOR_NAMES
-        key=(text,_contract(vm),constructor_names,external_names,profile is not None,EVAL_MAX_SOURCE,EVAL_MAX_DEPTH)
+        key=(text,_contract(vm),constructor_names,external_names,profile is not None)
         if profile is not None:
             from .source.python_direct_source_fragments import prepared_cache
             cache=prepared_cache(context,'eval')
@@ -99,7 +96,7 @@ def _evaluate(value,context,parent,bindings,visible,profile):
                 raise UnsupportedNakedSyntax(str(error)) from None
             # Retain compilation only, never AST, mutable Program, bindings or authority.
             unit=(routines,constructors,calls,plan.function,plan.constants,plan.source_name,plan.source_text)
-            cache.remember(key,unit,EVAL_MAX_SOURCE)
+            cache.remember(key,unit)
         else:
             _admit_bindings(vm,*unit[:3])
         function,constants,source_name,source_text=unit[3:]

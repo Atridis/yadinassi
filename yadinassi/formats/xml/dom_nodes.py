@@ -1,7 +1,6 @@
-"""Bounded ordinary XML DOM; no DTD/entities, XPath, HTML or external resources.
+"""Ordinary XML DOM; no DTD/entities, XPath, HTML or external resources.
 
-All allocations belong to a document ledger (including detached nodes). Mutations
-validate ownership, hierarchy and resource limits before changing the graph.
+Mutations validate document ownership and hierarchy before changing the graph.
 !todo DTD defaults/IDs, user data, XPath, traversal filters and XML1.1 are excluded.
 """
 from decimal import Decimal
@@ -9,12 +8,14 @@ from enum import Enum
 from yadinassi.types.values import BSLObject
 from yadinassi.streams.file_io import _FileMethods, _methods
 from yadinassi.execution.direct.python_direct_xml_ownership import detached_event_slot
-from .xml_writer import _text, _name, _XML_URI, _XMLNS_URI
+from .xml_writer import _text as _xml_text, _name as _xml_name, _XML_URI, _XMLNS_URI
 
-MAX_NODES = 10000
-MAX_UNITS = 4 * 1024 * 1024
-MAX_DEPTH = 128
-MAX_WORK = 200000
+def _text(value):
+    return _xml_text(value, bounded=False)
+
+
+def _name(value, qualified=True):
+    return _xml_name(value, qualified, bounded=False)
 
 
 def _flag(value):
@@ -23,10 +24,12 @@ def _flag(value):
 
 
 def _index(value):
-    if (type(value) is not int and type(value) is not Decimal) or not 0 <= value <= MAX_UNITS:
+    if (type(value) is not int and type(value) is not Decimal
+            or type(value) is Decimal and not value.is_finite() or value < 0):
         raise ValueError('DOM: неверный индекс')
-    if int(value) != value: raise ValueError('DOM: индекс должен быть целым')
-    return int(value)
+    if type(value) is Decimal and value != value.to_integral_value():
+        raise ValueError('DOM: индекс должен быть целым')
+    return value
 
 
 def _named(args):
@@ -76,10 +79,9 @@ def _node(value):
 
 
 def _walk(root, *, include_root=True):
-    stack = [(root, 0)]; work = 0
+    stack = [(root, 0)]
     while stack:
-        node, depth = stack.pop(); work += 1
-        if work > MAX_WORK or depth > MAX_DEPTH: raise ValueError('DOM: превышен предел обхода')
+        node, depth = stack.pop()
         if include_root or node is not root: yield node, depth
         stack.extend((child, depth + 1) for child in reversed(node._children))
 
@@ -93,7 +95,7 @@ class BSLDOMNodeList(_FileMethods):
     def _count(self): return len(self._items())
     def item(self, index):
         index = _index(index); items = self._items()
-        return items[index] if index < len(items) else None
+        return items[int(index)] if index < len(items) else None
     def __iter__(self): return iter(tuple(self._items()))
     def __getitem__(self, index): return self.item(index)
 
@@ -203,13 +205,7 @@ class _DOMNode(_FileMethods):
             if self._kind in _DATA_KINDS: return self._set_data(value)
             if self._kind not in (K.ELEMENT, K.FRAGMENT): raise ValueError('DOM: свойство недоступно для записи')
             value = _text(value); doc = self._doc()
-            if value:
-                current=self;depth=0
-                while current is not None:
-                    depth+=1;current=current._parent
-                    if depth>MAX_DEPTH:raise ValueError('DOM: превышена глубина')
-            doc._reserve(1 if value else 0, len(value))
-            new = _make(doc, K.TEXT, data=value, charge=False) if value else None
+            new = _make(doc, K.TEXT, data=value) if value else None
             for child in self._children: child._parent = None
             self._children = [] if new is None else [new]
             if new is not None: new._parent = self
@@ -218,26 +214,21 @@ class _DOMNode(_FileMethods):
             value = _text(value)
             if not self._local: raise ValueError('DOM: узел без пространства имен')
             named = _named((self._uri, (value + ':' if value else '') + self._local))
-            self._doc()._reserve(0, len(named[0])); self._name, self._uri, self._local, self._prefix = named
+            self._name, self._uri, self._local, self._prefix = named
             return
         return super().set_member(name, value)
     def _set_data(self, value):
         value = _text(value)
         if self._kind is K.ATTRIBUTE and self._uri == _XMLNS_URI:
             _binding(self._local if self._prefix else '',value)
-        self._doc()._reserve(0, len(value)); self._data = value
+        self._data = value
         if self._kind is K.ATTRIBUTE and self._uri == _XMLNS_URI and self._owner_element is not None:
             self._owner_element._ns[self._local if self._prefix else ''] = value
     def text_content(self):
         if self._kind in _DATA_KINDS: return self._data
         if self._kind is K.DOCUMENT: return None
-        chunks = []; size = 0
-        for n, _ in _walk(self, include_root=False):
-            if n._kind in (K.TEXT, K.CDATA):
-                size += len(n._data)
-                if size > MAX_UNITS: raise ValueError('DOM: превышен предел текста')
-                chunks.append(n._data)
-        return ''.join(chunks)
+        return ''.join(n._data for n,_ in _walk(self, include_root=False)
+                       if n._kind in (K.TEXT, K.CDATA))
     def has_child_nodes(self): return bool(self._children)
     def has_attributes(self): return bool(self._attrs)
     def is_same_node(self, other): return self is _node(other)
@@ -263,15 +254,13 @@ class _DOMNode(_FileMethods):
         incoming = list(new._children) if new._kind is K.FRAGMENT else [new]
         if any(n._kind not in (K.ELEMENT,K.TEXT,K.CDATA,K.COMMENT,K.PI) for n in incoming): raise ValueError('DOM: недопустимый тип дочернего узла')
         identities = {id(n) for n in incoming}
-        ancestor = self; depth = 0
+        ancestor = self
         while ancestor is not None:
             if ancestor is new or id(ancestor) in identities: raise ValueError('DOM: цикл узлов')
-            depth += 1
-            if depth > MAX_DEPTH: raise ValueError('DOM: превышена глубина')
             ancestor = ancestor._parent
-        for node in incoming:
-            for _, subdepth in _walk(node):
-                if depth + subdepth > MAX_DEPTH: raise ValueError('DOM: превышена глубина')
+        if old is None and self._kind is not K.DOCUMENT and new._kind is not K.FRAGMENT and new._parent is None:
+            self._children.append(new); new._parent = self
+            return new
         pending = [n for n in self._children if id(n) not in identities]
         index = pending.index(old) if old is not None else len(pending)
         if replace: pending.pop(index)
@@ -297,19 +286,17 @@ class _DOMNode(_FileMethods):
             target = BSLDOMDocument._empty(); _copy_into(self, target, deep, target); return target
         return _copy_into(self, self._doc(), deep, attributes=deep or self._kind is not K.ELEMENT)
     def normalize(self):
-        plans = []; extra = 0
+        plans = []
         for node, _ in _walk(self):
             rows = []; group = []; merges = []
             for child in node._children + [None]:
                 if child is not None and child._kind is K.TEXT: group.append(child); continue
                 if group:
-                    size=sum(len(c._data) for c in group);extra+=size
-                    if extra>MAX_UNITS:raise ValueError('DOM: превышен предел нормализации')
+                    size=sum(len(c._data) for c in group)
                     if size:rows.append(group[0])
                     merges.append((group,size));group=[]
                 if child is not None:rows.append(child)
             if merges:plans.append((node,rows,merges))
-        self._doc()._reserve(0,extra)
         for node,rows,merges in plans:
             for group,size in merges:
                 group[0]._data=''.join(c._data for c in group)
@@ -321,7 +308,6 @@ class _DOMNode(_FileMethods):
         result = {'xml': _XML_URI}; chain = []
         while current is not None:
             chain.append(current)
-            if len(chain) > MAX_DEPTH + 1: raise ValueError('DOM: превышена глубина')
             current = current._parent
         for n in reversed(chain):
             result.update(n._ns)
@@ -374,8 +360,8 @@ class BSLDOMElement(_DOMNode):
         if len(args) not in (2,3): raise TypeError('DOM: неверные параметры атрибута')
         value = _text(args[-1]); key = args[:-1]; attr = self.get_attribute_node(*key)
         if attr is not None: attr._set_data(value); return
-        named = _named(key); self._doc()._reserve(1,len(value)+sum(map(len,named)))
-        attr = _make(self._doc(),K.ATTRIBUTE,*named,data=value,charge=False); self.set_attribute_node(attr)
+        named = _named(key)
+        attr = _make(self._doc(),K.ATTRIBUTE,*named,data=value); self.set_attribute_node(attr)
     def remove_attribute(self, *args):
         attr = self.get_attribute_node(*args)
         if attr is not None: self.remove_attribute_node(attr)
@@ -407,8 +393,7 @@ class BSLDOMElement(_DOMNode):
         _binding(prefix,uri)
         if prefix in self._ns:return None
         name='xmlns:'+prefix if prefix else 'xmlns'
-        self._doc()._reserve(1,len(name)+len(uri)+len(_XMLNS_URI)+len(prefix))
-        attr=_make(self._doc(),K.ATTRIBUTE,name,_XMLNS_URI,prefix or 'xmlns','xmlns' if prefix else '',uri,charge=False)
+        attr=_make(self._doc(),K.ATTRIBUTE,name,_XMLNS_URI,prefix or 'xmlns','xmlns' if prefix else '',uri)
         self._attrs.append(attr);attr._owner_element=self;self._ns[prefix]=uri
         return attr
     def unset_namespace_mapping(self,prefix):
@@ -455,8 +440,10 @@ class _CharacterData(_DOMNode):
         return super().set_member(name,value)
     def _range(self,offset,count):
         offset,count=_index(offset),_index(count);raw=self._data.encode('utf-16-le')
-        if offset*2>len(raw):raise ValueError('DOM: смещение вне данных')
-        return raw,offset*2,min(len(raw),(offset+count)*2)
+        units = len(raw)//2
+        if offset>units:raise ValueError('DOM: смещение вне данных')
+        offset = int(offset)
+        return raw,offset*2,(offset+int(min(count,units-offset)))*2
     def substring_data(self,offset,count):
         raw,a,b=self._range(offset,count)
         # !todo Unpaired UTF16 boundaries are rejected, not silently repaired.
@@ -466,8 +453,6 @@ class _CharacterData(_DOMNode):
     def delete_data(self,offset,count): self.replace_data(offset,count,'')
     def replace_data(self,offset,count,value):
         value=_text(value);raw,a,b=self._range(offset,count)
-        size=len(raw)-(b-a)+len(value.encode('utf-16-le'))
-        if size>2*MAX_UNITS:raise ValueError('DOM: превышен предел текста')
         self._set_data((raw[:a]+value.encode('utf-16-le')+raw[b:]).decode('utf-16-le'))
 
     _bsl_proc_appenddata = detached_event_slot(append_data)
@@ -490,8 +475,8 @@ class BSLDOMText(_CharacterData):
         return super().get_member(name)
     def split_text(self,offset):
         raw,a,_=self._range(offset,0);left=raw[:a].decode('utf-16-le');right=raw[a:].decode('utf-16-le')
-        doc=self._doc();doc._reserve(1,len(left)+len(right))
-        new=_make(doc,K.TEXT,data=right,charge=False)
+        doc=self._doc()
+        new=_make(doc,K.TEXT,data=right)
         if self._parent is not None:
             rows=self._parent._children;rows.insert(rows.index(self)+1,new);new._parent=self._parent
         self._data=left;return None
@@ -522,14 +507,11 @@ class BSLDOMDocument(_DOMNode):
         ('create_document_fragment',True,'CreateDocumentFragment СоздатьФрагментДокумента'),
         ('import_node',True,'ImportNode ИмпортироватьУзел'),('get_elements',True,'GetElementByTagName ПолучитьЭлементыПоИмени')))
     def __init__(self,uri,name):
-        super().__init__(None,K.DOCUMENT,'#document');self._allocated=1;self._units=0
+        super().__init__(None,K.DOCUMENT,'#document')
         self.append_child(self.create_element(uri,name))
     @classmethod
     def _empty(cls):
-        doc=object.__new__(cls);_DOMNode.__init__(doc,None,K.DOCUMENT,'#document');doc._allocated=1;doc._units=0;return doc
-    def _reserve(self,nodes,units):
-        if self._allocated+nodes>MAX_NODES or self._units+units>MAX_UNITS:raise ValueError('DOM: превышен предел ресурсов документа')
-        self._allocated+=nodes;self._units+=units
+        doc=object.__new__(cls);_DOMNode.__init__(doc,None,K.DOCUMENT,'#document');return doc
     def document_element(self):return next((n for n in self._children if n._kind is K.ELEMENT),None)
     def get_member(self,name):
         if name.casefold() in ('documentelement','элементдокумента'):return self.document_element()
@@ -574,22 +556,19 @@ _DATA_KINDS=(K.TEXT,K.CDATA,K.COMMENT,K.PI,K.ATTRIBUTE)
 _DEFAULT_NAMES={K.TEXT:'#text',K.CDATA:'#cdata-section',K.COMMENT:'#comment',K.FRAGMENT:'#document-fragment'}
 
 
-def _make(doc,kind,name='',uri='',local='',prefix='',data='',*,charge=True):
-    if charge:doc._reserve(1,sum(map(len,(name,uri,local,prefix,data))))
+def _make(doc,kind,name='',uri='',local='',prefix='',data=''):
     node=object.__new__(_CLASS_BY_KIND[kind]);_DOMNode.__init__(node,doc,kind,name or _DEFAULT_NAMES.get(kind,''),uri,local,prefix,data)
     return node
 
 
 def _copy_into(source,doc,deep,existing=None,*,attributes=True):
     rows=list(_walk(source)) if deep else [(source,0)]
-    allnodes=[n for n,_ in rows]+[a for n,_ in rows for a in (n._attrs if attributes else ())]
-    doc._reserve(len(allnodes)-(1 if existing is not None else 0),sum(sum(map(len,(n._name,n._uri,n._local,n._prefix,n._data)))+sum(len(k)+len(v) for k,v in n._ns.items()) for n in allnodes))
     copies={}
     for n,_ in rows:
-        copy=existing if n is source and existing is not None else _make(doc,n._kind,n._name,n._uri,n._local,n._prefix,n._data,charge=False)
+        copy=existing if n is source and existing is not None else _make(doc,n._kind,n._name,n._uri,n._local,n._prefix,n._data)
         copy._ns=dict(n._ns);copies[id(n)]=copy
         for a in (n._attrs if attributes else ()):
-            attr=_make(doc,K.ATTRIBUTE,a._name,a._uri,a._local,a._prefix,a._data,charge=False);attr._owner_element=copy;copy._attrs.append(attr)
+            attr=_make(doc,K.ATTRIBUTE,a._name,a._uri,a._local,a._prefix,a._data);attr._owner_element=copy;copy._attrs.append(attr)
         if n is not source:
             parent=copies[id(n._parent)];parent._children.append(copy);copy._parent=parent
     return copies[id(source)]

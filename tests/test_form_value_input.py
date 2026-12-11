@@ -8,7 +8,7 @@ import weakref
 
 from yadinassi.temporal.dates import BSLDate, MAX_TICKS, TICKS_PER_SECOND
 from yadinassi.forms.form_value_input import (ScalarInputSpec, ValueListSelection,
-    MAX_CHOICES, MAX_SELECTION_BYTES, scalar_descriptor, OwnedInput)
+    scalar_descriptor, OwnedInput)
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.type_qualifiers import (BSLNumberQualifiers, BSLStringQualifiers,
     BSLDateQualifiers, BSLAllowedSign, BSLAllowedLength, BSLDateFractions)
@@ -162,7 +162,7 @@ class ScalarInputTests(unittest.TestCase):
         with self.assertRaises(ValueError): spec.decode(encode_value('abcde'))
 
     def test_string_wire_budget_surrogate_and_nul_refused(self):
-        for value in ('x' * 8193, '😀' * 2049, '\ud800', 'bad\x00text'):
+        for value in ('x' * 131073, '😀' * 32769, '\ud800', 'bad\x00text'):
             with self.subTest(length=len(value)):
                 with self.assertRaises((TypeError, ValueError)): ScalarInputSpec.capture(TD('String'), value)
 
@@ -382,25 +382,18 @@ class ValueListSelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError): selection.take('0'*32)
         self.assertEqual(selection.state, 'pending'); selection.cancel()
 
-    def test_item_budget_is_bounded_before_publication(self):
-        source = choices(*(['x']*MAX_CHOICES))
-        selection = ValueListSelection.capture(source)
-        self.assertEqual(len(selection.public()['choices']), MAX_CHOICES)
-        source.add('overflow')
-        with self.assertRaises(ValueError): ValueListSelection.capture(source)
+    def test_large_selection_keeps_original_items_and_full_labels(self):
+        source = choices(*(['x'*200]*132))
+        source.items[0].presentation='p'*1300
+        selection=ValueListSelection.capture(source)
+        rows=selection.public()['choices']
+        self.assertEqual(len(rows),132)
+        self.assertGreater(len(selection._image),32768)
+        self.assertEqual(rows[0]['presentation'], 'p'*1300)
+        self.assertIs(selection.take(rows[-1]['choice']),source.items[-1])
 
-    def test_total_encoded_budget_includes_tokens_and_json_escaping(self):
-        source = choices(*(['x'*1024]*32))
-        with self.assertRaises(ValueError): ValueListSelection.capture(source)
-        source = choices(*(['"'*500]*32))
-        with self.assertRaises(ValueError): ValueListSelection.capture(source)
-        source, selection, _ = self.pending('small')
-        with patch('yadinassi.forms.form_value_input.MAX_SELECTION_BYTES', 1):
-            with self.assertRaises(ValueError): ValueListSelection.capture(source)
-        self.assertLess(len(selection._image), MAX_SELECTION_BYTES)
-
-    def test_unsafe_overlong_or_nonstring_presentations_are_refused(self):
-        for presentation in ('x'*1025, 'bad\x00text', '\ud800', object()):
+    def test_unsafe_or_nonstring_presentations_are_refused(self):
+        for presentation in ('bad\x00text', '\ud800', object()):
             source = choices('x'); source.items[0].presentation = presentation
             with self.assertRaises((TypeError, ValueError)): ValueListSelection.capture(source)
 

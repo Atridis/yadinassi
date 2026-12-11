@@ -14,10 +14,6 @@ from .binary_streams import (BSLStream, BSLMemoryStream, BSLFileStream,
     BSLBinaryDataBuffer, BSLByteOrder, BSLFileOpenMode, BSLFileAccess,
     _number, _order, binary_data_stream)
 
-MAX_PARTS = 4096
-MAX_MARKERS = 64
-MAX_MARKER_BYTES = 4096
-MAX_SCAN = 64 * 1024 * 1024
 _SCAN_BLOCK = 256
 _STREAMS = (BSLStream, BSLMemoryStream, BSLFileStream)
 _MISSING = object()
@@ -93,8 +89,8 @@ class _DataIO(_FileMethods):
         self._codec = _encoding(self._encoding_value)
         self._order = BSLByteOrder.LITTLE if order is None else order
         _order(self._order)
-        self._splitter = ('\n' if writing else None) if splitter is None else _string(splitter, MAX_MARKER_BYTES)
-        self._convert = '\r\n' if convert is None else _string(convert, MAX_MARKER_BYTES)
+        self._splitter = ('\n' if writing else None) if splitter is None else _string(splitter)
+        self._convert = '\r\n' if convert is None else _string(convert)
         self._closed = True
         self._owned = False
     def _open(self):
@@ -125,12 +121,12 @@ class _DataIO(_FileMethods):
         if key in ('byteorder', 'порядокбайтов') and type(self) is BSLDataReader:
             self._order = _order(value); return
         if key in ('linesplitter', 'разделительстрок'):
-            self._splitter = _string(value, MAX_MARKER_BYTES); return
+            self._splitter = _string(value); return
         if key in ('convertedlinedelimiter', 'convertiblesplitteroflines', 'конвертируемыйразделительстрок'):
             # Native DF24 rejects reader assignment for custom and CRLF values.
             # !todo Other platform versions/constructor combinations need evidence.
             if type(self) is BSLDataReader: raise ValueError('Изменение разделителя чтения не поддерживается')
-            self._convert = _string(value, MAX_MARKER_BYTES); return
+            self._convert = _string(value); return
         return super().set_member(name, value)
 
 
@@ -226,46 +222,36 @@ class BSLDataReader(_DataIO):
         codec = self._codec_for(encoding)
         from yadinassi.execution.direct.python_direct_plain_array import PlainArray
         if type(value) is list or type(value) is PlainArray:
-            # Copy only up to the first over-limit item; do not use a host iterator.
-            values = list.__getitem__(value, slice(MAX_MARKERS + 1))
-            if len(values) > MAX_MARKERS: raise ValueError('Слишком много маркеров')
+            values = list.__iter__(value)
         elif type(value) in (BSLArray, BSLFixedArray):
-            if len(value.items) > MAX_MARKERS: raise ValueError('Слишком много маркеров')
-            values = list(value)
+            values = iter(value)
         else: values = [value]
-        if not values: raise ValueError('Требуется маркер')
         markers = []
         for item in values:
             if type(item) is BSLBinaryDataBuffer:
-                if len(item._view) > MAX_MARKER_BYTES: raise ValueError('Маркер слишком велик')
                 raw = bytes(item._view)
-            else: raw = _encoded(_string(item, MAX_MARKER_BYTES), codec)
-            if not raw or len(raw) > MAX_MARKER_BYTES: raise ValueError('Пустой или слишком большой маркер')
+            else: raw = _encoded(_string(item), codec)
+            if not raw: raise ValueError('Пустой маркер')
             markers.append(raw)
+        if not markers: raise ValueError('Требуется маркер')
         return markers
     @staticmethod
-    def _find(data, start, markers, budget, alignment=1, offset=0):
-        cost = (len(data) - start) * len(markers)
-        if cost > budget: raise ValueError('Данные: превышен предел поиска')
+    def _find(data, start, markers, alignment=1, offset=0):
         best = None
         for index, marker in enumerate(markers):
             position = data.find(marker, start)
             while position >= 0 and (offset + position) % alignment:
                 position = data.find(marker, position + 1)
             if position >= 0 and (best is None or position < best[0] or (position == best[0] and len(marker) > best[2])): best = (position, index, len(marker))
-        return best, budget - cost
+        return best
     def _scan(self, markers, prefix=0, alignment=1):
         available = max(0, self._available() - prefix)
-        # Retain the established conservative admission charge, even when an
-        # early delimiter lets the physical scan stop before the remaining tail.
-        if available * len(markers) > MAX_SCAN:
-            raise ValueError('Данные: превышен предел поиска')
         overlap = max(map(len, markers)) - 1
         block = max(_SCAN_BLOCK, overlap + 1)
         output = bytearray(); offset = 0
         while offset < available:
             data = self._peek(block + overlap, prefix + offset)
-            found, _ = self._find(data, 0, markers, len(data) * len(markers), alignment, offset)
+            found = self._find(data, 0, markers, alignment, offset)
             if found is not None and found[0] < block:
                 end, index, size = found
                 output.extend(data[:end])
@@ -286,17 +272,15 @@ class BSLDataReader(_DataIO):
     def skip_to(self, marker, encoding=None): return Decimal(self._skip_to(marker, encoding))
     def _skip_to(self, marker, encoding=None): return self.read_to(marker, encoding)._marker
     def split_parts(self, size):
-        size = _number(size, MAX_BYTES, 1); count = self._available()
-        if (count + size - 1) // size > MAX_PARTS: raise ValueError('Слишком много частей')
+        size = _number(size, MAX_BYTES, 1)
         data = self._peek(); result = BSLArray()
         for start in range(0, len(data), size): result.add(BSLReadDataResult._create(data[start:start+size]))
         self._consume(len(data)); self._completed = True; return result
     def split(self, separator=None, encoding=None):
         markers = self._markers(self._splitter or '\n' if separator is None else separator, encoding)
-        data = self._peek(); start = 0; budget = MAX_SCAN; result = BSLArray()
+        data = self._peek(); start = 0; result = BSLArray()
         while start <= len(data):
-            if len(result.items) >= MAX_PARTS: raise ValueError('Слишком много частей')
-            found, budget = self._find(data, start, markers, budget)
+            found = self._find(data, start, markers)
             end, index = (len(data), -1) if found is None else found[:2]
             result.add(BSLReadDataResult._create(data[start:end], index))
             if found is None: break
@@ -346,7 +330,7 @@ class BSLDataReader(_DataIO):
     def read_line(self, encoding=None, splitter=None):
         self._open()
         codec, prefix = self._text_context(encoding)
-        splitter = self._splitter if splitter is None else _string(splitter, MAX_MARKER_BYTES)
+        splitter = self._splitter if splitter is None else _string(splitter)
         markers = ('\r\n', '\r', '\n') if splitter is None else (splitter,)
         if not all(markers): raise ValueError('Пустой разделитель строки')
         raw_markers = [_encoded(marker, codec) for marker in markers]
@@ -433,7 +417,7 @@ class BSLDataWriter(_DataIO):
         text = _converted(_string(text), '\n', self._convert)
         data = _encoded(text, self._codec_for(encoding)); self._open()._write_bytes(data)
     def write_line(self, text, encoding=None, splitter=None):
-        text = _string(text); splitter = self._splitter if splitter is None else _string(splitter, MAX_MARKER_BYTES)
+        text = _string(text); splitter = self._splitter if splitter is None else _string(splitter)
         if len(text) + len(splitter) > MAX_BYTES: raise ValueError('Данные: превышен предел ресурсов')
         data = _encoded(text + splitter, self._codec_for(encoding)); self._open()._write_bytes(data)
     _bsl_proc_writeline = _bsl_proc_writeline_splitter = write_line
