@@ -128,8 +128,11 @@ class ScanOptimizationTests(unittest.TestCase):
         selected = view.scan_catalog(self.product.identity, CatalogScanRequest(
             CatalogComparison('code', 'eq', '10'), page_size=1))
         self.assertEqual(selected.cards[0].tabular_sections, drafts[-1].tabular_sections)
-        with self.assertRaisesRegex(BackendError, 'unsupported'):
-            view.scan_catalog(self.product.identity, CatalogScanRequest(page_size=1))
+        full = view.scan_catalog(self.product.identity, CatalogScanRequest(page_size=1))
+        self.assertIsNotNone(full.continuation)
+        self.assertEqual(len(full.cards), 1)
+        expected = next(draft for draft in drafts if draft.key == full.cards[0].key)
+        self.assertEqual(full.cards[0].tabular_sections, expected.tabular_sections)
         scalar = view.scan_catalog_values(self.product.identity,
             CatalogScanRequest(page_size=1), ('code',))
         self.assertEqual(len(scalar.rows), 1)

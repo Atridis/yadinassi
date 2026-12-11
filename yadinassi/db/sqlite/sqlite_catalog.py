@@ -51,9 +51,8 @@ from yadinassi.db.catalog.catalog_backend import (BackendError, Capabilities, Ca
 _APPLICATION_ID = 0x59414449
 _CANONICAL_UUID_GLOB = '-'.join('[0-9a-f]' * digits for digits in (8, 4, 4, 4, 12))
 _ZERO_RECORD_ID = '00000000-0000-0000-0000-000000000000'
-_MAX_CONFIG_BYTES = 16 * 1024 * 1024
+_SELECTION_PAGE_TARGET_BYTES = 16 * 1024 * 1024
 _MAX_ROW_BYTES = 1024 * 1024
-_MAX_SECTIONS = 16
 _OWNER_BATCH = 128
 _UNLOADED = object()
 _DEMO_SOURCE_ISSUES = {
@@ -344,7 +343,6 @@ def _schema_data(schema, *, enforce_serialized_limit=True, enum_domain=None):
     fields = _fields_data(schema.fields, enum_domain=enum_domain)
     if schema.hierarchy != 'none' and any(f.name.casefold() in ('parent','isfolder','родитель','этогруппа') for f in schema.fields): raise BackendError('invalid_input')
     result = [str(schema.identity), schema.name, schema.code_length, schema.description_length, fields]
-    if len(schema.tabular_sections) > _MAX_SECTIONS: raise BackendError('invalid_input')
     names = {'code', 'description', 'deletionmark', 'ref'} | ({'parent','isfolder','родитель','этогруппа'} if schema.hierarchy != 'none' else set()) | {f.name.casefold() for f in schema.fields}
     ids = {schema.identity} | {f.identity for f in schema.fields}
     sections = []
@@ -379,7 +377,7 @@ def _schema(raw, *, allow_numbering=False, allow_hierarchy=False, enum_domain=No
         return tuple(FieldSchema(identity(f[0]), f[1], f[2], tuple(f[3]), identity(f[4]) if f[4] is not None else None, identity(f[5]) if enum_domain is not None and f[5] is not None else None) for f in items)
     sections = ()
     if len(data) >= 6:
-        if type(data[5]) is not list or not (0 if len(data) >= 7 else 1) <= len(data[5]) <= _MAX_SECTIONS: raise BackendError('integrity')
+        if type(data[5]) is not list or (len(data) == 6 and not data[5]): raise BackendError('integrity')
         if any(type(s) is not list or len(s) != 3 for s in data[5]): raise BackendError('integrity')
         sections = tuple(TabularSectionSchema(identity(s[0]), s[1], fields(s[2])) for s in data[5])
     numbering = 'explicit'
@@ -2369,7 +2367,7 @@ class _View:
                 text = schema.code_length+schema.description_length+sum(
                     field.qualifiers[0] for field in schema.fields if field.kind=='string')
                 row_bytes = 128+128*len(schema.fields)+4*text
-                size = min(size,max(PAGE_SIZE,_MAX_CONFIG_BYTES//row_bytes))
+                size = min(size,max(PAGE_SIZE,_SELECTION_PAGE_TARGET_BYTES//row_bytes))
         table, columns, where, args = self._source(schema)
         if after is not None:
             require_continuation(after,2)
@@ -2929,17 +2927,11 @@ class _View:
         return CatalogPage(items,token) if fields is None else CatalogValuePage(items,token)
 
     def _preflight_section_scan(self, schema, section):
-        """Bound and validate the complete chosen source before fetching rows.
-
-        The source is one section, never a flatten of owner cards. No predicate
-        or TOP can conceal corrupt rows or reduce this pre-materialization
-        budget. Other section payloads and owner attributes are not loaded.
-        """
+        """Validate the chosen physical section, including rows outside the filter."""
         table, fields = self._section_source(schema, section)
         invalid = ["typeof(owner_id)!='text'", "length(CAST(owner_id AS BLOB))!=36",
                    "typeof(row_id)!='text'", "length(CAST(row_id AS BLOB))!=36",
                    "typeof(row_number)!='integer'", 'row_number<1']
-        lengths = ['36', '36', '16']
         for field, column in zip(section.fields, fields):
             expected = (number_storage(field).lower() if field.kind == 'number'
                             else 'integer' if field.kind == 'boolean' else 'text')
@@ -2948,20 +2940,9 @@ class _View:
                            if nullable else f'typeof({column})!=\'{expected}\'')
             limit = field.qualifiers[0] * 4 if field.kind == 'string' else (36 if nullable else 64)
             invalid.append('length(CAST(%s AS BLOB))>%d' % (column, limit))
-            lengths.append('COALESCE(length(CAST(%s AS BLOB)),0)' % column)
         if self._connection.execute('SELECT 1 FROM %s WHERE %s LIMIT 1' %
                                     (table, ' OR '.join(invalid))).fetchone():
             raise BackendError('integrity')
-        size = '+'.join(lengths)
-        count, total = self._connection.execute(
-            'SELECT COUNT(*),COALESCE(SUM(%s),0) FROM %s' % (size, table)).fetchone()
-        if (type(count) is not int or type(total) is not int
-                or total > _MAX_CONFIG_BYTES):
-            raise BackendError('unsupported')
-        if self._connection.execute(
-                'SELECT 1 FROM %s GROUP BY owner_id HAVING SUM(%s)>? LIMIT 1' %
-                (table, size), (_MAX_ROW_BYTES,)).fetchone():
-            raise BackendError('unsupported')
         if self._connection.execute(
                 'SELECT 1 FROM %s GROUP BY owner_id HAVING MIN(row_number)!=1 '
                 'OR MAX(row_number)!=COUNT(*) OR COUNT(DISTINCT row_number)!=COUNT(*) LIMIT 1' % table).fetchone():
@@ -2981,14 +2962,13 @@ class _View:
                     '(SELECT 1 FROM %s AS t WHERE t.record_id=s.%s) LIMIT 1' %
                     (table, column, target, column)).fetchone():
                 raise BackendError('integrity')
-        return table, fields, count
+        return table, fields
 
     def _section_scan_records(self, schema, section):
-        table, fields, count = self._preflight_section_scan(schema, section)
+        table, fields = self._preflight_section_scan(schema, section)
         columns = 'owner_id,row_id,row_number' + (',' + ','.join(fields) if fields else '')
         rows = self._connection.execute(
-            'SELECT %s FROM %s ORDER BY owner_id,row_number' % (columns, table)).fetchall()
-        if len(rows) != count: raise BackendError('integrity')
+            'SELECT %s FROM %s ORDER BY owner_id,row_number' % (columns, table))
         records = []
         seen = set()
         positions = {}
@@ -3198,7 +3178,7 @@ class _View:
         if sections is None: return None
         sparse = type(sections) is _TabularSectionChanges
         if sparse: sections = sections.sections
-        if type(sections) is not tuple or len(sections) > _MAX_SECTIONS: raise BackendError('invalid_input')
+        if type(sections) is not tuple: raise BackendError('invalid_input')
         if self._backend.storage_version not in (3, 4, 6, 7, 8, 9, 10) and sections: raise BackendError('unsupported')
         references = []
         try:

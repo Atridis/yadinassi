@@ -519,13 +519,19 @@ class OwnedResultCodecTests(unittest.TestCase):
             with self.subTest(value=type(value).__name__),self.assertRaises((TypeError,ValueError)):
                 freeze_result(value)
 
-    def test_field_and_encoded_byte_limits(self):
+    def test_more_than_32_fields_and_64_kib_round_trip(self):
         value=BSLStructure()
-        for n in range(33): value.insert('F'+str(n),None)
-        with self.assertRaisesRegex(ValueError,'field limit'): freeze_result(value)
+        for n in range(33): value.insert('F'+str(n),n)
+        for n in range(17): value.set('F'+str(n),'x'*4096)
+        frozen=freeze_result(value)
+        self.assertGreater(len(frozen),65536)
+        restored=result_value(frozen)
+        self.assertEqual([restored.get('F'+str(n)) for n in range(33)],
+                         ['x'*4096]*17+list(range(17,33)))
+        # The shared packet codec's real frame limit is unchanged.
         for n in range(33): value.set('F'+str(n),'x'*4096)
-        value._items.pop('f32')
-        with self.assertRaises(ValueError): freeze_result(value)
+        with self.assertRaisesRegex(ValueError, 'message_limit'):
+            freeze_result(value)
 
 
 # User-facing lifecycle scenarios live on examples/demo in

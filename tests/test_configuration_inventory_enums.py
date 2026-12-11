@@ -372,7 +372,7 @@ class InventoryEnumSourceTests(unittest.TestCase):
                 nodes.append(item)
         edit(self.files, PRODUCT, change); self.refused()
 
-    def test_document_section_count_remains_bounded(self):
+    def test_document_import_preserves_more_than_16_sections(self):
         def change(root):
             nodes = children(root)
             for i in range(16):
@@ -380,7 +380,13 @@ class InventoryEnumSourceTests(unittest.TestCase):
                 props = ET.SubElement(section, MD+'Properties')
                 ET.SubElement(props, MD+'Name').text = 'Extra'+str(i)
                 ET.SubElement(section, MD+'ChildObjects')
-        edit(self.files, DOC, change); self.refused()
+        edit(self.files, DOC, change)
+        expected = {'Extra'+str(i) for i in range(16)}
+        document = next(d for d in self.load().documents
+                        if expected & {p.name for p in d.tabular_sections})
+        actual = {p.name for p in document.tabular_sections}
+        self.assertGreater(len(actual), 16)
+        self.assertLessEqual(expected, actual)
 
     def test_empty_enum_declaration_keeps_typed_target_without_values(self):
         edit(self.files, UNIT, lambda root: children(root).clear())

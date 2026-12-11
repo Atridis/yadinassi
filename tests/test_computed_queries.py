@@ -207,10 +207,10 @@ R=Q.Execute();S=R.Select();S.Next();Message(S.Total);Message(S.Mean);T=R.Unload(
 
 
 class ComputedParserTests(unittest.TestCase):
-    def test_expression_depth_is_bounded(self):
+    def test_deep_parentheses_unary_calls_and_left_associative_expressions_parse(self):
         for expression in ('('*40+'Amount'+')'*40,'-'*80+'Amount','ISNULL('*40+'Amount'+',0)'*40,'+'.join(['Amount']*100)):
-            with self.subTest(expression=expression),self.assertRaises(ValueError):
-                parse_query('SELECT '+expression+' AS N FROM Catalog.Products')
+            with self.subTest(expression=expression):
+                self.assertIsNotNone(parse_query('SELECT '+expression+' AS N FROM Catalog.Products'))
 
     def test_malformed_expressions_fail_closed(self):
         for expression in ('Amount+', 'CASE END', 'CASE WHEN Amount>0 THEN 1 ELSE 2',

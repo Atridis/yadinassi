@@ -248,7 +248,7 @@ def _document(raw, name, declarations, used, *, targets=None):
                 sections.append(TabularSectionSchema(section_id, section_name, tuple(row_fields)))
             else:
                 _fail('unsupported document child')
-        if len(fields) > 64 or len(sections) > 16:
+        if len(fields) > 64:
             _fail('document field bound')
         return (DocumentSchema(identity, name, length, tuple(fields), tuple(sections),
                                'decimal_v1' if auto == 'true' else 'explicit'), recorders)

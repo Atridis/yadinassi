@@ -101,15 +101,21 @@ class DocumentFormReplicaTests(unittest.TestCase):
         self.assertFalse(reopened.form._data['dirty'])
         self.assertEqual(reopened.form._data['status'],'Rows loaded: 1')
 
-    def test_profile_rejects_declaration_and_column_overflow(self):
+    def test_profile_preserves_declaration_with_more_than_four_sections_and_eight_columns(self):
         from dataclasses import replace
+        from uuid import uuid4
         from yadinassi.configuration.configuration_forms import _definition
-        schema=replace(self.schema,tabular_sections=self.schema.tabular_sections*5)
-        prefix='Documents/Orders/Forms/Card/Ext/Form'
-        with self.assertRaises(ValueError):
-            _definition('Document.Orders.Form.Card',self.definition.identity,self.files[prefix+'.xml'],self.files[prefix+'/Module.bsl'],document_schema=schema)
         section=self.schema.tabular_sections[0]
-        fields=tuple(replace(section.fields[0],name='Field'+str(i)) for i in range(9))
-        schema=replace(self.schema,tabular_sections=(replace(section,fields=fields),))
-        with self.assertRaises(ValueError):
-            _definition('Document.Orders.Form.Card',self.definition.identity,self.files[prefix+'.xml'],self.files[prefix+'/Module.bsl'],document_schema=schema)
+        fields=section.fields+tuple(
+            replace(section.fields[0],identity=uuid4(),name='Field'+str(i))
+            for i in range(9-len(section.fields)))
+        sections=(replace(section,fields=fields),)+tuple(
+            replace(section,identity=uuid4(),name='Other'+str(i)) for i in range(4))
+        schema=replace(self.schema,tabular_sections=sections)
+        prefix='Documents/Orders/Forms/Card/Ext/Form'
+        definition=_definition('Document.Orders.Form.Card',self.definition.identity,
+            self.files[prefix+'.xml'],self.files[prefix+'/Module.bsl'],document_schema=schema)
+        self.assertEqual([name for name, _ in definition.object_sections],
+                         [section.name for section in sections])
+        self.assertEqual([column.name for column in definition.tables[0].columns],
+                         [field.name for field in fields])

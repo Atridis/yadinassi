@@ -182,20 +182,28 @@ class FormTablePackageTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises((ValueError, TypeError)):
                 load_server(self.directory)
 
-    def test_case_insensitive_schema_namespace_and_inventory_limits(self):
+    def test_case_insensitive_schema_namespace(self):
         original = (self.directory / 'server.json').read_text()
         changes = [
             lambda x: x['tables'].append(x['tables'][0]),
             lambda x: x['tables'][0].update(name='cOdE'),
             lambda x: x['tables'][0]['columns'].append(dict(x['tables'][0]['columns'][0], name='description')),
-            lambda x: x['tables'][0].update(columns=[dict(x['tables'][0]['columns'][0], name='C' + str(i)) for i in range(9)]),
-            lambda x: x.update(tables=[dict(x['tables'][0], name='T' + str(i)) for i in range(5)]),
         ]
         for change in changes:
             (self.directory / 'server.json').write_text(original)
             self.edit(change)
             with self.subTest(change=change), self.assertRaises((ValueError, TypeError)):
                 load_server(self.directory)
+
+    def test_package_accepts_more_than_four_tables_and_eight_columns(self):
+        self.edit(lambda x: x.update(tables=[
+            dict(x['tables'][0], name='T'+str(i), columns=[
+                dict(x['tables'][0]['columns'][0], name='C'+str(j)) for j in range(9)])
+            for i in range(5)]))
+        tables = load_server(self.directory).tables
+        self.assertEqual([table.name for table in tables], ['T'+str(i) for i in range(5)])
+        for table in tables:
+            self.assertEqual([column.name for column in table.columns], ['C'+str(i) for i in range(9)])
 
 
 class FormTableControllerTests(IntakeHelpers, unittest.TestCase):

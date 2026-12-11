@@ -26,7 +26,7 @@ EXPORTS = {
     ),
     "numbers": (
         "integer_part", "round_number", "minimum", "maximum",
-        "number_from_binary_string", "number_from_hex_string", "BUILTINS",
+        "number_from_binary_string", "number_from_hex_string", "exact_sum", "BUILTINS",
     ),
     "round_modes": ("BSLRoundMode", "BSLRoundModes", "ROUND_MODES"),
 }

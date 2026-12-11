@@ -48,7 +48,7 @@ def validate_replacement(schema, request, database_id):
         raise BackendError('invalid_input')
     if (type(schema.identity) is not UUID or not schema.identity.int
             or type(schema.recorder_documents) is not tuple
-            or not 1 <= len(schema.recorder_documents) <= 256
+            or not schema.recorder_documents
             or any(type(v) is not UUID or not v.int for v in schema.recorder_documents)
             or len(set(schema.recorder_documents)) != len(schema.recorder_documents)
             or type(schema.fields) is not tuple or not 1 <= len(schema.fields) <= 64

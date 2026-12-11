@@ -161,7 +161,6 @@ def source_document_definitions(source, enum_namespace=None, reference_scope=Non
                         section_fields.append(parse_field(field,field_names))
                     if not 1<=len(section_fields)<=64:raise ValueError('section field count bound')
                     sections.append(SourceDocumentSectionDefinition(sid,sn,tuple(section_fields)))
-                    if len(sections)>16:raise ValueError('section count bound')
                 else:raise ValueError('document tabular sections/child kind unsupported')
             program, blockers = (), ()
             if module_path is not None:

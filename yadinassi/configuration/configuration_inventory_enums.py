@@ -13,7 +13,7 @@ from . import INVENTORY_ENUM as PROFILE
 from . import configuration_accumulation as scalar
 from . import configuration_xml as xml
 from yadinassi.db.registers.accumulation_movements import (AccumulationRegisterSchema, MAX_DIMENSIONS,
-                                    MAX_FIELDS, MAX_RECORDERS)
+                                    MAX_FIELDS)
 from yadinassi.db.catalog.catalog_backend import BackendError, CatalogSchema, FieldSchema, TabularSectionSchema
 from .configuration_diagnostics import location, metadata_name
 from .configuration_enumerations import read_enumerations
@@ -141,7 +141,7 @@ def _document(raw, name, declarations, used, *, targets, enum_targets):
                 sections.append(TabularSectionSchema(section_id, section_name, tuple(row_fields)))
             else:
                 scalar._fail('unsupported document child')
-        if len(fields) > 64 or len(sections) > 16:
+        if len(fields) > 64:
             scalar._fail('document field bound')
         return (DocumentSchema(identity, name, length, tuple(fields), tuple(sections),
                                'decimal_v1' if auto == 'true' else 'explicit'), recorders)
@@ -171,7 +171,7 @@ def _register(raw, name, owners, used, *, targets, enum_targets):
         # This source-only construction is deliberately not fed to the old
         # scalar/catalog-reference validator. Format16 storage admission owns
         # the distinct value_profile; no old validator is widened here.
-        if (not 1 <= len(owners) <= MAX_RECORDERS or len(set(owners)) != len(owners)
+        if (not owners or len(set(owners)) != len(owners)
                 or len(schema.dimensions) > MAX_DIMENSIONS or not schema.resources
                 or len(schema.fields) > MAX_FIELDS):
             scalar._fail('unsupported accumulation schema bounds')

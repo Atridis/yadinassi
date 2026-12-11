@@ -554,7 +554,6 @@ def _document_schema(raw, name, targets, used, issues, *, recorder_profile=False
                                for f in (() if rows is None else rows))
             if len(row_fields) > 64: _fail('section field count')
             sections.append(TabularSectionSchema(sid, sn, row_fields))
-            if len(sections) > 16: _fail('tabular section count')
         else:
             _fail('document child object unsupported')
     if len(fields) > 64: _fail('field count')
@@ -729,7 +728,6 @@ def import_configuration(files, *, numbering_policy='explicit', module_runtime=N
                                          for f in (() if rows is None else rows))
                         if len(row_fields)>64:_fail('section field count')
                         sections.append(TabularSectionSchema(sid,sn,row_fields))
-                        if len(sections)>16:_fail('tabular section count')
                     else:_fail('catalog child object unsupported')
                 if len(fields)>64:_fail('field count')
                 numbering = 'decimal_v1' if auto_numbering == 'true' else 'explicit'

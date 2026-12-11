@@ -165,6 +165,13 @@ class AccumulationIntentTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(BackendError):
                 validate_schema(replace(self.schema, **changes))
 
+    def test_schema_accepts_more_than_256_distinct_recorders(self):
+        documents = (self.doc,) + tuple(uuid4() for _ in range(256))
+        schema = replace(self.schema, recorder_documents=documents)
+        recorder = replace(self.request.recorder, document_id=documents[-1])
+        request = replace(self.request, recorder=recorder)
+        self.assertIs(self.check(request, schema), request)
+
     def test_zero_dimensions_are_a_host_storage_shape_not_a_query_claim(self):
         schema = replace(self.schema, dimensions=())
         request = replace(self.request, rows=(replace(self.row, dimensions=()),))

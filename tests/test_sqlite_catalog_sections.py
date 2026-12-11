@@ -488,13 +488,26 @@ class CatalogSectionTests(unittest.TestCase):
                       if part.section_id == self.notes.identity)
         self.assertEqual(actual, notes)
 
-    def test_per_catalog_section_count_limit_rejects_before_creating_file(self):
-        too_many = tuple(TabularSectionSchema(uuid4(), 'Section%d' % i) for i in range(17))
-        config = replace(self.config, catalogs=(self.category, replace(self.product, tabular_sections=too_many)))
-        path = Path(self.directory.name) / 'per-catalog-limit.sqlite'
-        with self.assertRaises(BackendError):
-            SQLiteCatalogBackend.create(path, config)
-        self.assertFalse(path.exists())
+    def test_more_than_16_sections_per_catalog_write_and_reopen(self):
+        definitions = tuple(TabularSectionSchema(uuid4(), 'Section%d' % i,
+                            self.notes.fields) for i in range(17))
+        config = replace(self.config, catalogs=(self.category,
+                         replace(self.product, tabular_sections=definitions)))
+        path = Path(self.directory.name) / 'per-catalog-sections.sqlite'
+        parts = tuple(TabularSectionRows(section.identity, (TabularRow(uuid4(), (section.name,)),))
+                      for section in definitions)
+        with closing(SQLiteCatalogBackend.create(path, config)) as backend:
+            draft = replace(self.draft(parts), key=CatalogKey(backend.database_id,
+                            self.product.identity, uuid4()),
+                            values=self.values()[:-1]+(CatalogKey(backend.database_id,
+                            self.category.identity, UUID(int=0)),))
+            with closing(backend.begin_write(uuid4())) as view:
+                view.create(draft)
+                view.commit()
+        with closing(SQLiteCatalogBackend(path)) as backend, closing(backend.begin_read()) as view:
+            self.assertEqual(view.catalog_schema(self.product.identity).tabular_sections, definitions)
+            card = view.read_catalog(draft.key)
+            self.assertEqual(card.tabular_sections, parts)
 
     def test_aggregate_sections_above_prior_limit_reopen(self):
         catalogs = tuple(CatalogSchema(uuid4(), 'Catalog%d' % i, 8, 64,

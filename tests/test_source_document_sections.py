@@ -26,6 +26,24 @@ class SourceDocumentSectionTests(unittest.TestCase):
     def test_bundle_reopen(self):
         source=package();s=self.store(source);rid=uuid4();s.write_document_bundle('Invoice',rid,0,self.values(),{'lines':({'flag':True},)});s.close()
         other=SourceDocumentSectionStore.reopen(self.path,source);self.addCleanup(other.close);self.assertEqual(other.read_document_bundle('Invoice',rid)[3],{'lines':({'flag':True},)})
+    def test_more_than_16_sections_write_and_reopen(self):
+        names = [f'Lines{i}' for i in range(17)]
+        parts = ''.join(SECTION.replace('00000000-0000-0000-0000-000000000099',str(uuid4()))
+                       .replace('<Name>Lines</Name>',f'<Name>{name}</Name>')
+                        for name in names)
+        # The source forms a unique field identity in every table.
+        import re
+        parts = re.sub(r'(<Attribute uuid=")[^"]+', lambda m: m[1]+str(uuid4()), parts)
+        source=package(children=parts)
+        definition,errors=source_document_definitions(source,allow_sections=True)
+        self.assertFalse(errors)
+        self.assertEqual([part.name for part in definition['invoice'].sections],names)
+        store=self.store(source);rid=uuid4()
+        expected={name.lower():({'flag':i%2==0},) for i,name in enumerate(names)}
+        store.write_document_bundle('Invoice',rid,0,self.values(),expected);store.close()
+        other=SourceDocumentSectionStore.reopen(self.path,source);self.addCleanup(other.close)
+        self.assertEqual(other.read_document_bundle('Invoice',rid)[3],expected)
+
     def test_scalar_write_cannot_drop_sections(self):
         s=self.store()
         with self.assertRaises(ValueError):s.write_document('Invoice',uuid4(),0,self.values())

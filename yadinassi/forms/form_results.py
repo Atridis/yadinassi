@@ -3,9 +3,6 @@ from dataclasses import dataclass
 from yadinassi.execution.invocation import _encode_scalar, _decode_scalar
 from yadinassi.ui.protocol import encode_line, decode_line
 
-MAX_RESULT_BYTES = 65536
-
-
 def freeze_result(value):
     """Detach the result at Close(), before later BSL can mutate its source."""
     from .direct_form_parameters import structure_items
@@ -19,10 +16,7 @@ def freeze_result(value):
         packet = {'kind': 'structure', 'items': items}
     else:
         packet = {'kind': 'scalar', 'value': _encode_scalar(value)}
-    raw = encode_line(packet)
-    if len(raw) > MAX_RESULT_BYTES:
-        raise ValueError('owned form result byte limit')
-    return raw
+    return encode_line(packet)
 
 
 def result_value(raw):

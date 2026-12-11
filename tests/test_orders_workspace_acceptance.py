@@ -52,20 +52,22 @@ class WorkspaceAcceptanceTests(unittest.TestCase):
         self.assertEqual(self.rpc('discard', {'session': sid})['error'], 'discard_refused')
         self.assertIn(sid, self.controller.sessions)
 
-    def test_oversized_record_open_cleanup_keeps_existing_form(self):
+    def test_record_with_more_than_32_lines_opens_alongside_existing_form(self):
         context = SQLiteDBContext(self.path)
         try:
-            seed(context, 'O003', 'Oversized', 33)
+            seed(context, 'O003', 'Large order', 33)
         finally:
             context.close()
         first = self.open()['session']
         self.rpc('list', {'code': 'O003'})
         result = self.open()
-        self.assertEqual(result['error'], 'open_failed')
-        self.assertEqual(list(self.controller.sessions), [first])
-        self.assertEqual(list(self.broker.sessions), [first])
-        self.rpc('list', {'code': 'O002'})
-        self.assertEqual(self.open()['session'], 'form-3')
+        self.assertIsNone(result['error'])
+        second=result['session']
+        self.assertEqual(set(self.controller.sessions), {first, second})
+        self.assertEqual(set(self.broker.sessions), {first, second})
+        items=result['form']['result']['state']['items']
+        lines=next(item for item in items if item['name']=='LinesTable')
+        self.assertEqual(len(lines['rows']), 33)
 
     def test_partial_client_open_failure_cleans_child_context(self):
         first = self.open()['session']

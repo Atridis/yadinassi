@@ -35,6 +35,12 @@ class RecorderStorageTests(unittest.TestCase):
         self.assertEqual(self.port.read(self.reg,self.key).snapshot,out.snapshot)
         self.port.replace(self.request(rows=()))
         self.assertEqual(self.port.read(self.reg,self.key).revision,out.revision+1)
+    def test_schema_serializes_more_than_256_document_types(self):
+        documents=(self.doc,)+tuple(uuid4() for _ in range(256))
+        schema=RecorderRegisterSchema(self.reg,documents,self.schema.fields)
+        data=schema_data(schema,self.db)
+        self.assertIn(str(documents[-1]),_json(data))
+
     def test_empty_partition_revision_prevents_aba(self):
         before=self.request(rows=());self.port.replace(before)
         after=self.port.read(self.reg,self.key)

@@ -18,7 +18,6 @@ from yadinassi.db.document.document_backend import DocumentKey
 
 MAX_FIELDS = 64
 MAX_DIMENSIONS = 16
-MAX_RECORDERS = 256
 
 
 class AccumulationRegisterKind(Enum):
@@ -109,7 +108,7 @@ def validate_schema(schema, *, enum_domain=None):
     _uuid(schema.identity)
     if (type(schema.name) is not str or not schema.name or len(schema.name) > 128
             or type(schema.recorder_documents) is not tuple
-            or not 1 <= len(schema.recorder_documents) <= MAX_RECORDERS
+            or not schema.recorder_documents
             or any(type(v) is not UUID or not v.int for v in schema.recorder_documents)
             or len(set(schema.recorder_documents)) != len(schema.recorder_documents)
             or any(type(v) is not tuple for v in

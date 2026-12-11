@@ -115,16 +115,14 @@ class ConfigurationTabularSectionsTests(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(ValueError, 'section field count'): import_configuration(files)
 
-    def test_sections_per_catalog_limit(self):
-        for count in (16, 17):
-            files = configuration_files_with_sections()
-            source = re.sub(r'<TabularSection .*?</TabularSection>', '', files[PATH].decode())
-            before, after = source.rsplit('</ChildObjects>', 1)
-            files[PATH] = (before + ''.join(empty_section(f'Part{i}') for i in range(count)) + '</ChildObjects>' + after).encode()
-            if count == 16:
-                self.assertEqual(len(import_configuration(files).catalogs[1].tabular_sections), count)
-            else:
-                with self.assertRaisesRegex(ValueError, 'tabular section count'): import_configuration(files)
+    def test_more_than_16_sections_per_catalog_import(self):
+        files = configuration_files_with_sections()
+        source = re.sub(r'<TabularSection .*?</TabularSection>', '', files[PATH].decode())
+        before, after = source.rsplit('</ChildObjects>', 1)
+        names = [f'Part{i}' for i in range(17)]
+        files[PATH] = (before + ''.join(map(empty_section,names)) + '</ChildObjects>' + after).encode()
+        parts = import_configuration(files).catalogs[1].tabular_sections
+        self.assertEqual([part.name for part in parts], names)
 
     def test_sections_per_database_above_previous_limit(self):
         for count in (512, 513):
