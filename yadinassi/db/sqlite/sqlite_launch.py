@@ -63,9 +63,6 @@ def _files(connection, storage):
 def _catalogs(connection, backend, storage):
     if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(identity)!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>262144 LIMIT 1").fetchone():
         raise BackendError('integrity')
-    count, total = connection.execute('SELECT COUNT(*),COALESCE(SUM(length(CAST(definition AS BLOB))),0) FROM catalog_schema').fetchone()
-    if count > 512 or total > storage._MAX_CONFIG_BYTES:
-        raise BackendError('integrity')
     schemas = []
     for identity, name, definition in connection.execute('SELECT identity,name,definition FROM catalog_schema ORDER BY identity'):
         schema = storage._schema(definition,

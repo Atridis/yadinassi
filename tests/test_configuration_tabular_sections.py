@@ -126,7 +126,7 @@ class ConfigurationTabularSectionsTests(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(ValueError, 'tabular section count'): import_configuration(files)
 
-    def test_sections_per_database_limit(self):
+    def test_sections_per_database_above_previous_limit(self):
         for count in (512, 513):
             files = configuration_files_with_sections()
             template = files['Catalogs/Categories.xml'].decode()
@@ -140,10 +140,7 @@ class ConfigurationTabularSectionsTests(unittest.TestCase):
                 files[f'Catalogs/{name}.xml'] = source.encode()
             files['Configuration.xml'] = re.sub(rb'<ChildObjects>.*</ChildObjects>', ('<ChildObjects>' + ''.join(names) + '</ChildObjects>').encode(), files['Configuration.xml'])
             del files[PATH], files['Catalogs/Categories.xml'], files['Catalogs/Products/Ext/ObjectModule.bsl']
-            if count == 512:
-                self.assertEqual(sum(len(c.tabular_sections) for c in import_configuration(files).catalogs), count)
-            else:
-                with self.assertRaisesRegex(ValueError, 'tabular section count'): import_configuration(files)
+            self.assertEqual(sum(len(c.tabular_sections) for c in import_configuration(files).catalogs), count)
 
     def test_unknown_child_objects_rejected(self):
         for addition in ('<TabularSection/>', '<Command/>', '<Form/>'):

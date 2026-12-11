@@ -31,8 +31,7 @@ const client=new EditorClient(transport);
 const text=value=>value?.type==='String'?value.value:value?.type==='Boolean'?(value.value?'Yes':'No'):value?.value??'';
 const sectionReason=reason=>({
   'section-profile-unsupported':'Only sections with one catalog reference column are editable.',
-  'reference-options-unavailable':'Reference choices are unavailable or exceed the supported limit.',
-  'section-row-limit':'This record exceeds the 32-row editing limit.'
+  'reference-options-unavailable':'Reference choices are unavailable or exceed the supported limit.'
 }[reason]||reason||'Unsupported section.');
 
 function App(){
@@ -288,9 +287,9 @@ function App(){
                     value={draft.rows[rowDraftKey(section.name,row.id)]??row.field.inputText}
                     disabled={inputBlocked||client.uncertain||editor.editingLocked||editor.sourceStale||row.field.readOnly}
                     onChange={e=>changeRow(section.name,row.id,e.currentTarget.value)}>
-                    {!row.field.choices.some(choice=>choice.value===row.field.inputText)&&
+                    {!section.choices.some(choice=>choice.value===row.field.inputText)&&
                       <option value={row.field.inputText}>Unavailable reference · {row.field.inputText}</option>}
-                    {row.field.choices.map(choice=><option key={choice.value} value={choice.value}>{choice.label}</option>)}
+                    {section.choices.map(choice=><option key={choice.value} value={choice.value}>{choice.label}</option>)}
                   </select>{row.field.lazyChoice&&<button data-editor-action="reference-choice" type="button"
                     aria-label={'Choose '+(section.title||section.name)+' row '+row.number}
                     disabled={inputBlocked||client.uncertain||editor.editingLocked||editor.sourceStale||row.field.readOnly}

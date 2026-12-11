@@ -22,7 +22,7 @@ def catalog_query_index_ddls(schemas, layout):
     SQLite appends rowid to nonunique indexes, preserving the reader's physical
     tie-break for accepted textual UUID aliases. No user-provided DDL or fields.
     """
-    if type(schemas) is not tuple or len(schemas) > 512:
+    if type(schemas) is not tuple:
         raise BackendError('invalid_input')
     identities = set()
     for schema in schemas:

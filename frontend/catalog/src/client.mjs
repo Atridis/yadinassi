@@ -102,7 +102,7 @@ function draftChanges(editor,draft){
     for(const row of section.rows){
       const key=rowDraftKey(section.name,row.id);
       if(Object.hasOwn(draft.rows||{},key)&&draft.rows[key]!==row.field.inputText)
-        changes.push({event:'changeRow',field:row.field,readOnly:section.readOnly,value:draft.rows[key],
+        changes.push({event:'changeRow',field:{...row.field,choices:section.choices},readOnly:section.readOnly,value:draft.rows[key],
           values:{section:section.name,row:row.id}});
     }
   }

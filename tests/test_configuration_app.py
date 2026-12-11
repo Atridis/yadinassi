@@ -215,11 +215,19 @@ EndFunction
         self.event(app, two, 'close')
         self.assertEqual(self.rpc(app, 'close')['state']['kind'], 'closed')
 
-    def test_capacity_and_independent_forms(self):
+    def test_nine_live_forms_have_independent_client_and_server_sessions(self):
         broker, app = self.setup_app()
-        for index in range(8): self.assertIsNone(self.open(app, token=str(index))['error'])
-        self.assertEqual(self.open(app, token='last')['error'], 'capacity')
-        self.assertEqual(broker.allocated, 8)
+        sessions = []
+        for index in range(9):
+            opened = self.open(app, token=str(index))
+            self.assertIsNone(opened['error'])
+            sessions.append(opened['session'])
+        self.assertEqual(len(set(sessions)), 9)
+        self.assertEqual(set(app.sessions), set(sessions))
+        self.assertEqual(set(broker.sessions), set(sessions))
+        self.event(app, sessions[0], 'close')
+        self.assertEqual(set(app.sessions), set(sessions[1:]))
+        self.assertEqual(set(broker.sessions), set(sessions[1:]))
 
     def test_failed_open_drops_child_intents_and_closes_allocated_session(self):
         files = sources()

@@ -182,6 +182,8 @@ class SQLiteHierarchyTests(unittest.TestCase):
         table=self.backend._layout.table_name(self.schema.identity)
         ids=[str(uuid4()) for _ in range(10000)]
         with closing(self.backend._connect()) as db, db:
+            # The backend connection is in autocommit mode.
+            db.execute('BEGIN IMMEDIATE')
             db.executemany(f'INSERT INTO "{table}"(record_id,revision,code,description,deletion_mark) '
                            "VALUES(?,1,?,'item',0)",((key,str(i)) for i,key in enumerate(ids)))
             db.executemany('INSERT INTO catalog_hierarchy(catalog_id,record_id,parent_id,is_folder) '

@@ -36,27 +36,23 @@ def _validate_catalogs(catalogs, domain):
     """Validate codec, bounds and references without constructing a new layout."""
     s = _storage()
     if (type(domain) is not EnumValueDomain or type(catalogs) is not tuple
-            or not 0 < len(catalogs) <= 512
+            or not catalogs
             or any(type(c) is not CatalogSchema for c in catalogs)):
         raise BackendError('invalid_input')
-    identities = set(); names = set(); total = 0; sections_count = 0
+    identities = set(); names = set()
     for catalog in catalogs:
         raw = s._json(s._schema_data(catalog, enforce_serialized_limit=False, enum_domain=domain))
         # Apply the encoder's same character limit to the JSON we already need.
         if len(raw) > 65536:
             raise BackendError('invalid_input')
-        total += len(raw.encode('utf-8'))
         if (s._schema(raw, allow_numbering=True, enum_domain=domain) != catalog
                 or catalog.hierarchy != 'none' or catalog.identity in identities
                 or catalog.name.casefold() in names):
             raise BackendError('invalid_input')
         identities.add(catalog.identity); names.add(catalog.name.casefold())
-        sections_count += len(catalog.tabular_sections)
         # The main-demo grant needs CatalogRef/scalar sections, not enum cells.
         if any(f.kind == 'enum_ref' for sec in catalog.tabular_sections for f in sec.fields):
             raise BackendError('unsupported')
-    if total > s._MAX_CONFIG_BYTES or sections_count > s._MAX_DATABASE_SECTIONS:
-        raise BackendError('unsupported')
     for catalog in catalogs:
         if any(f.target_catalog_id not in identities for f in s._all_fields(catalog)
                if f.kind == 'catalog_ref'):

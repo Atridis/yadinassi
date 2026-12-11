@@ -249,12 +249,12 @@ class AccumulationProfileTests(unittest.TestCase):
         oversized=replace(self.config,files=tuple((str(n),b'x'*(1024*1024)) for n in range(9)))
         with self.assertRaises(BackendError):_preflight_config(oversized)
         self.assertFalse(self.path.exists())
-    def test_host_storage_preflight_rejects_aggregate_sections(self):
+    def test_host_storage_preflight_accepts_aggregate_sections(self):
         from yadinassi.db.catalog.catalog_backend import TabularSectionSchema
         from yadinassi.db.sqlite.sqlite_accumulation_profile import _preflight_config
         docs=tuple(replace(self.config.documents[0],identity=uuid4(),name='Doc'+str(n),
             tabular_sections=tuple(TabularSectionSchema(uuid4(),'Section'+str(i)) for i in range(16))) for n in range(33))
-        with self.assertRaises(BackendError):_preflight_config(replace(self.config,documents=docs))
+        _preflight_config(replace(self.config, documents=docs))
         self.assertFalse(self.path.exists())
 
     def test_live_owner_refuses_changed_application_header(self):

@@ -18,7 +18,6 @@ from .order_workbench import OrdersWorkbenchSession
 from .protocol import encode_line, decode_line, encode_value, MAX_LINE_BYTES, MAX_COUNTER
 
 PROTOCOL = 'yadinassi-orders-workspace/1'
-MAX_FORMS = 4
 PACKAGES = {'intake': 'order-intake', 'editor': 'order-editor'}
 
 
@@ -71,8 +70,6 @@ class OrdersBroker:
             return result
         if operation == 'create':
             keys(payload, 'revision row')
-            if len(self.sessions) >= MAX_FORMS:
-                return {'error': 'capacity'}
             if type(payload['revision']) is not int or payload['revision'] != self.revision:
                 return {'error': 'stale_list'}
             row = payload['row']

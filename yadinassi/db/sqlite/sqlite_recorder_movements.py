@@ -91,7 +91,7 @@ class RecorderMovementPort:
     def __init__(self,connection,database_id,generation,schemas):
         if type(connection) is not sqlite3.Connection or type(database_id) is not UUID or not database_id.int:
             raise BackendError('invalid_input')
-        if type(generation) is not int or not 1<=generation<2**63 or type(schemas) is not tuple or not 1<=len(schemas)<=512:
+        if type(generation) is not int or not 1<=generation<2**63 or type(schemas) is not tuple or not schemas:
             raise BackendError('invalid_input')
         if connection.execute('PRAGMA foreign_keys').fetchone()!=(1,):raise BackendError('unsupported')
         self.connection=connection;self.database_id=database_id;self.generation=generation

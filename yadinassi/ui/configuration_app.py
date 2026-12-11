@@ -32,7 +32,6 @@ from .local_app import LocalTransportError, LocalUIServer, _Handler
 from .protocol import decode_line, encode_line, MAX_LINE_BYTES, MAX_COUNTER, UIError
 
 PROTOCOL = 'yadinassi-configuration-app/3'
-MAX_FORMS = 8
 MAX_PARAMETERS = 32
 
 
@@ -502,8 +501,6 @@ class ConfigurationBroker:
             if type(payload['parameters']) is not dict:
                 raise ValueError('invalid form parameters')
             values = _parameters({key: _decode_scalar(value) for key, value in payload['parameters'].items()})
-            if len(self.sessions) >= MAX_FORMS:
-                return {'error': 'capacity'}
             record = payload['record']
             definition = self.definitions[entry]
             reference = None
@@ -1099,8 +1096,6 @@ class ConfigurationController:
         if any(value is not None for value in (uniqueness, window, navigation)):
             raise ValueError('OpenForm window/uniqueness/navigation options are unsupported')
         entry, values = self._entry(name), _parameters(parameters)
-        if len(self.sessions) + len(self.pending) >= MAX_FORMS:
-            raise ValueError('form capacity exhausted')
         owned = None
         if len(arguments) == 7:
             from yadinassi.forms.form_results import OwnedFormResult, freeze_result
@@ -1481,8 +1476,6 @@ class ConfigurationController:
                     or not interpreter._context_stack or interpreter._context_stack[-1] != 'client'):
                 raise ValueError('OpenForm requires an active client form event')
             entry, values = self._entry(name), _parameters(parameters)
-            if len(self.sessions) + len(self.pending) >= MAX_FORMS:
-                raise ValueError('form capacity exhausted')
             self.pending.append((entry, values, None))
         for alias in ('OpenForm', 'ОткрытьФорму'):
             key = alias.casefold()
@@ -1505,8 +1498,6 @@ class ConfigurationController:
     def _open(self, entry, parameters, record=None, *, owned=None):
         if owned is None and self._owned_only_entry(entry):
             return None, None, 'open_failed'
-        if len(self.sessions) >= MAX_FORMS:
-            return None, None, 'capacity'
         result = self._call('create', payload={'entry': entry,
             'parameters': {key: _encode_scalar(value) for key, value in parameters.items()}, 'record': record})
         if result.get('error'):

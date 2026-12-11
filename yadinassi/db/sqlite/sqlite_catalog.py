@@ -54,7 +54,6 @@ _ZERO_RECORD_ID = '00000000-0000-0000-0000-000000000000'
 _MAX_CONFIG_BYTES = 16 * 1024 * 1024
 _MAX_ROW_BYTES = 1024 * 1024
 _MAX_SECTIONS = 16
-_MAX_DATABASE_SECTIONS = 512
 _OWNER_BATCH = 128
 _UNLOADED = object()
 _DEMO_SOURCE_ISSUES = {
@@ -539,16 +538,13 @@ class SQLiteCatalogBackend:
                 statements = [x for x in statements if not x.startswith('CREATE TABLE catalog_record(')]
                 malformed = connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR typeof(name)!='text' OR typeof(definition)!='text' OR length(CAST(identity AS BLOB))>36 OR length(CAST(name AS BLOB))>512 OR length(CAST(definition AS BLOB))>262144 LIMIT 1").fetchone()
                 if malformed: raise BackendError('integrity')
-                count, total = connection.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(identity AS BLOB))+length(CAST(name AS BLOB))+length(CAST(definition AS BLOB))),0) FROM catalog_schema").fetchone()
-                if not (0 if self.storage_version in (7, 8, 9, 10) else 1) <= count <= 512 or total > _MAX_CONFIG_BYTES: raise BackendError('integrity')
-                rows = connection.execute('SELECT identity,name,definition FROM catalog_schema LIMIT 513').fetchall()
-                if not (0 if self.storage_version in (7, 8, 9, 10) else 1) <= len(rows) <= 512: raise BackendError('integrity')
+                rows = connection.execute('SELECT identity,name,definition FROM catalog_schema').fetchall()
+                if not rows and self.storage_version not in (7, 8, 9, 10): raise BackendError('integrity')
                 schemas = tuple(_schema(definition, allow_numbering=self.storage_version in (4, 6, 7, 8, 9, 10), allow_hierarchy=self.storage_version == 10, enum_domain=self._enum_domain) for _,_,definition in rows)
                 if any((identity,name) != (str(schema.identity),schema.name) for (identity,name,_),schema in zip(rows,schemas)):
                     raise BackendError('integrity')
                 if len({schema.identity for schema in schemas}) != len(schemas): raise BackendError('integrity')
-                section_count = sum(len(s.tabular_sections) for s in schemas)
-                if section_count > _MAX_DATABASE_SECTIONS or (self.storage_version in (2, 5) and section_count):
+                if self.storage_version in (2, 5) and any(s.tabular_sections for s in schemas):
                     raise BackendError('unsupported')
                 if self.storage_version not in (4, 6, 7, 8, 9, 10) and any(s.numbering != 'explicit' for s in schemas):
                     raise BackendError('unsupported')
@@ -567,7 +563,6 @@ class SQLiteCatalogBackend:
             self._document_schemas = (); self._document_snapshot = ()
             if self.storage_version in (7, 8, 9, 10):
                 self._document_schemas, self._document_snapshot = load_document_schemas(connection, schemas, allow_empty=self.storage_version in (8, 9, 10), enum_domain=self._enum_domain)
-                if len(schemas) + len(self._document_schemas) > 512: raise BackendError('integrity')
             self._register_schemas = (); self._register_snapshot = ()
             if self.storage_version in (8, 9, 10):
                 self._register_schemas, self._register_snapshot = load_register_schemas(connection, schemas, self._document_schemas, allow_empty=self.storage_version == 10)
@@ -734,7 +729,7 @@ class SQLiteCatalogBackend:
         expected = {str(s.identity): 10 ** s.code_length for s in schemas if s.numbering == 'decimal_v1'}
         if connection.execute("SELECT 1 FROM catalog_sequence WHERE typeof(catalog_id)!='text' OR length(CAST(catalog_id AS BLOB))!=36 OR typeof(next_value)!='integer' LIMIT 1").fetchone():
             raise BackendError('integrity')
-        rows = connection.execute('SELECT catalog_id,next_value FROM catalog_sequence LIMIT 513').fetchall()
+        rows = connection.execute('SELECT catalog_id,next_value FROM catalog_sequence').fetchall()
         if (len(rows) != len(expected) or any(type(c) is not str or c not in expected
                 or type(n) is not int or not 1 <= n <= expected[c] for c,n in rows)
                 or len({c for c,n in rows}) != len(rows)):
@@ -1381,7 +1376,7 @@ class SQLiteCatalogBackend:
         expected = {(str(c.identity), c.name, _json(_schema_data(c))) for c in imported.catalogs}
         if connection.execute("SELECT 1 FROM catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))>36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>4096 LIMIT 1").fetchone():
             raise BackendError('integrity')
-        rows = connection.execute('SELECT identity,name,definition FROM catalog_schema LIMIT 513').fetchall()
+        rows = connection.execute('SELECT identity,name,definition FROM catalog_schema').fetchall()
         if len(rows) != len(expected) or set(rows) != expected: raise BackendError('integrity')
         layout = load_layout(connection, imported.catalogs)
         if layout._tables != self._layout._tables or layout._fields != self._layout._fields:
@@ -2149,7 +2144,6 @@ class _View:
         if self._query_language:
             return self._backend._schemas
         rows = self._connection.execute('SELECT definition FROM catalog_schema ORDER BY name,identity').fetchall()
-        if len(rows) > 512: raise BackendError('integrity')
         schemas = tuple(_schema(row[0], allow_numbering=self._backend.storage_version in (4, 6, 7, 8, 9, 10), allow_hierarchy=self._backend.storage_version == 10, enum_domain=self._backend._enum_domain) for row in rows)
         if self._backend.storage_version not in (3, 4, 6, 7, 8, 9, 10) and any(s.tabular_sections for s in schemas):
             raise BackendError('unsupported')
@@ -2165,7 +2159,7 @@ class _View:
         self._require()
         from yadinassi.configuration.configuration_xml import _object, _props, _text, MD, _XML_WHITESPACE
         row = self._connection.execute("SELECT content,sha256 FROM configuration_file WHERE path='Configuration.xml'").fetchone()
-        if (row is None or type(row[0]) is not bytes or len(row[0]) > 1024*1024
+        if (row is None or type(row[0]) is not bytes
                 or hashlib.sha256(row[0]).hexdigest() != row[1]): raise BackendError('integrity')
         config, _ = _object(row[0], 'Configuration')
         name = _text(_props(config),'Name')
@@ -2176,7 +2170,7 @@ class _View:
         orders = {}
         for family in ('Catalog','Document','InformationRegister'):
             names = tuple((node.text or '').strip(_XML_WHITESPACE) for node in children if node.tag == '{'+MD+'}'+family)
-            if len(names) > 512 or len({n.casefold() for n in names}) != len(names): raise BackendError('integrity')
+            if len({n.casefold() for n in names}) != len(names): raise BackendError('integrity')
             # Demo profiles admit only a documented subset of their source tree.
             if family == 'Catalog' and self._backend.storage_version == 6:
                 admitted = {s.name.casefold() for s in self._backend._schemas}
@@ -3535,11 +3529,9 @@ def _preflight_create(configuration, *, activate=True, query_indexes=False, _sou
         if configuration != import_document_forms_configuration({f.path: f.content for f in configuration.files}):
             raise BackendError('unsupported')
     schemas = tuple(configuration.catalogs)
-    if not 1 <= len(schemas) + len(documents) + len(registers) <= 512: raise BackendError('invalid_input')
+    if not (schemas or documents or registers): raise BackendError('invalid_input')
     definitions = [_schema_data(s) for s in schemas]
     section_count = sum(len(s.tabular_sections) for s in schemas)
-    if section_count > _MAX_DATABASE_SECTIONS or sum(len(_json(d)) for d in definitions) > _MAX_CONFIG_BYTES:
-        raise BackendError('invalid_input')
     storage_version = (10 if any(s.hierarchy != 'none' for s in schemas) else 9 if any(r.periodic for r in registers) else 8 if registers else 7 if documents else 6 if _source_profile is not None else
                        5 if INERT_SOURCE_ISSUE in configuration.activation_issues else
                        4 if any(s.numbering != 'explicit' for s in schemas) else
@@ -3560,11 +3552,8 @@ def _preflight_create(configuration, *, activate=True, query_indexes=False, _sou
                 all_ids.add(item.identity)
         if len({d.name.casefold() for d in documents}) != len(documents): raise BackendError('invalid_input')
         if any(f.target_catalog_id not in identities for d in documents for f in _all_fields(d) if f.kind == 'catalog_ref'): raise BackendError('invalid_input')
-        if section_count + sum(len(d.tabular_sections) for d in documents) > _MAX_DATABASE_SECTIONS: raise BackendError('invalid_input')
-        if sum(len(_json(d)) for d in (*definitions,*document_definitions)) > _MAX_CONFIG_BYTES: raise BackendError('invalid_input')
     if registers:
         validate_register_configuration(registers, schemas, documents)
-        if sum(len(_json(d)) for d in (*definitions,*document_definitions,*register_definitions)) > _MAX_CONFIG_BYTES: raise BackendError('invalid_input')
     files = tuple(configuration.files)
     if not files:
         raise BackendError('invalid_input')

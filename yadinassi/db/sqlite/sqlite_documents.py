@@ -24,7 +24,6 @@ DOCUMENT_DDL = (
     'CREATE TABLE document_sequence(document_id TEXT PRIMARY KEY REFERENCES document_schema(identity), next_value INTEGER NOT NULL CHECK(next_value>0))',
 )
 _MAX_ROW = 1024 * 1024
-_MAX_TOTAL = 16 * 1024 * 1024
 _DATE_FIELD = FieldSchema(UUID(int=1), 'Date', 'datetime', ('DateTime',))
 _RESERVED = {'number','номер','date','дата','posted','проведен','проведён','ref','ссылка',
              'deletionmark','пометкаудаления','write','записать','isnew','этоновый',
@@ -73,9 +72,9 @@ def parse_schema(raw, *, enum_domain=None):
 
 def load_schemas(connection, catalogs, *, allow_empty=False, enum_domain=None):
     invalid = connection.execute("SELECT 1 FROM document_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>262144 LIMIT 1").fetchone()
-    count, size = connection.execute('SELECT COUNT(*),COALESCE(SUM(length(CAST(definition AS BLOB))),0) FROM document_schema').fetchone()
-    if invalid or not (0 if allow_empty else 1) <= count <= 512 or size > _MAX_TOTAL: raise BackendError('integrity')
+    if invalid: raise BackendError('integrity')
     rows = tuple(connection.execute('SELECT identity,name,definition FROM document_schema ORDER BY identity'))
+    if not rows and not allow_empty: raise BackendError('integrity')
     schemas = tuple(parse_schema(row[2],enum_domain=enum_domain) for row in rows)
     if any(row[:2] != (str(s.identity),s.name) for row,s in zip(rows,schemas)):
         raise BackendError('integrity')
@@ -86,7 +85,6 @@ def load_schemas(connection, catalogs, *, allow_empty=False, enum_domain=None):
             if item.identity in identities: raise BackendError('integrity')
             identities.add(item.identity)
     if len({s.name.casefold() for s in schemas}) != len(schemas): raise BackendError('integrity')
-    if sum(len(s.tabular_sections) for s in (*catalogs,*schemas)) > 512: raise BackendError('unsupported')
     if any(f.target_catalog_id not in catalog_ids for s in schemas for f in (*s.fields, *(f for section in s.tabular_sections for f in section.fields)) if f.kind == 'catalog_ref'):
         raise BackendError('integrity')
     expected = {str(s.identity): 10 ** s.number_length for s in schemas if s.numbering == 'decimal_v1'}

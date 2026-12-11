@@ -180,14 +180,3 @@ class ConfigurationProfileImportTests(unittest.TestCase):
                 vm.execute('O=Documents.Order.CreateDocument();O.Number="1";O.Date=Date(2024,1,1);O.Write(DocumentWriteMode.Posting);Q=New Query("SELECT AmountBalance FROM AccumulationRegister.Rows.Balance(&At)");Q.SetParameter("At",Date(2024,1,2));S=Q.Execute().Select();S.Next();Message(S.AmountBalance);Q=New Query("SELECT AmountTurnover FROM AccumulationRegister.Rows.Turnovers(&Start,&Finish)");Q.SetParameter("Start",Date(2024,1,1));Q.SetParameter("Finish",Date(2024,1,1));S=Q.Execute().Select();S.Next();Message(S.AmountTurnover);')
                 self.assertEqual(values,['7,25','7,25'])
             finally:vm.close()
-
-    def test_deterministic_storage_budget_checked_before_file_creation(self):
-        from yadinassi.db.sqlite import sqlite_catalog
-        with patch.object(sqlite_catalog, '_MAX_CONFIG_BYTES', 1):
-            with self.assertRaises(ValueError): prepare_files(configuration_files())
-        from yadinassi.db.sqlite import sqlite_documents
-        for profile, files, _ in self.sources()[1:]:
-            with self.subTest(profile=profile), patch.object(sqlite_documents, '_MAX_TOTAL', 1):
-                with self.assertRaises(ImportRefusal) as caught: prepare_files(files, profile=profile)
-                self.assertEqual(caught.exception.diagnostic.stage, 'storage')
-        self.assertEqual(list(self.root.iterdir()), [])

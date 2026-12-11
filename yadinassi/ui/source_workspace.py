@@ -7,7 +7,6 @@ from yadinassi.forms.source_forms import SourceFormController
 from .local_app import _Handler
 
 PROTOCOL = 'yadinassi-source-workspace/1'
-MAX_OPEN_FORMS = 8
 
 
 class SourceWorkspace:
@@ -23,7 +22,6 @@ class SourceWorkspace:
         self.next_generation = 0
         self.open_forms = {}
         self.pending_navigation = []
-        self.navigation_total = 0
         self.navigation_event = None
         self.selected = None
         self.error = None
@@ -66,8 +64,6 @@ class SourceWorkspace:
                 raise ValueError('OpenForm requires active client workspace startup')
             if type(name) is not str or not name or len(name) > 1024:
                 raise ValueError('declared source form name required')
-            if len(pending) >= MAX_OPEN_FORMS:
-                raise ValueError('source startup form capacity exhausted')
             from .configuration_app import _parameters
             pending.append((name, _parameters(parameters)))
         application.interpreter._register_platform_function('OpenForm', open_form, 'ОткрытьФорму', returns_value=False)
@@ -81,7 +77,6 @@ class SourceWorkspace:
                     if name not in workspace.forms:
                         raise ValueError('declared source form required')
                     workspace._new_form(name, parameters)
-                    workspace.navigation_total += 1
                 except (BSLError, ValueError, TypeError, RecursionError) as error:
                     workspace.error = 'Startup OpenForm '+name+': '+str(error)[:2048]
                     break
@@ -110,9 +105,6 @@ class SourceWorkspace:
             raise ValueError('inactive source form navigation')
         if type(name) is not str or name not in self.forms:
             raise ValueError('declared source form required for OpenForm')
-        if (sum(self._live(form) for _, form in self.open_forms.values()) + len(self.pending_navigation) >= MAX_OPEN_FORMS
-                or self.navigation_total + len(self.pending_navigation) >= 256):
-            raise ValueError('source form navigation capacity exhausted')
         from .configuration_app import _parameters
         values = _parameters(parameters)
         self.pending_navigation.append((name, values))
@@ -131,7 +123,6 @@ class SourceWorkspace:
         if result.get('result', {}).get('error') is not None:
             return  # No deferred opens survive a failed handler; never replay them later.
         for name, parameters in requests:
-            self.navigation_total += 1
             try:
                 self._new_form(name, parameters)
             except (BSLError, ValueError, TypeError, RecursionError) as error:
@@ -187,7 +178,7 @@ class SourceWorkspace:
                 'form_diagnostics': list(self.form.diagnostics) if self.form else [],
                 'open_forms': [{'generation': generation, 'name': name, 'active': self._live(form)}
                                for generation, (name, form) in self.open_forms.items()],
-                'form_limit': MAX_OPEN_FORMS, 'any_active': self._any_active(),
+                'any_active': self._any_active(),
                 'objects': objects, 'omitted_objects': object_omitted,
                 'object_query': self.object_query, 'object_family': self.object_family,
                 'object_families': self.object_families, 'omitted_families': self.omitted_families, 'object_detail': self.object_detail(),
@@ -218,8 +209,6 @@ class SourceWorkspace:
                              if name == params['name'] and self._live(form)), None)
             if existing is not None:
                 self._select(existing)
-            elif sum(self._live(form) for _, form in self.open_forms.values()) >= MAX_OPEN_FORMS:
-                self.error = 'Достигнут предел открытых форм: 8. Закройте одну из форм.'
             else:
                 try:
                     self._new_form(params['name'])

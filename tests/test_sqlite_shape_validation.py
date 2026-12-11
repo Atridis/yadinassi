@@ -55,12 +55,6 @@ class ExistingShapeValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(BackendError, '^invalid_input$'):
                 profile._validate_catalogs((candidate,), domain)
 
-    def test_catalog_serialized_aggregate_bound_is_retained(self):
-        config, domain = self.backend.accumulation_configuration, self.backend._enum_domain
-        with patch.object(profile._storage(), '_MAX_CONFIG_BYTES', 1):
-            with self.assertRaisesRegex(BackendError, '^unsupported$'):
-                profile._validate_catalogs(config.catalogs, domain)
-
     def test_forged_config_and_domain_still_reject(self):
         config = self.backend.accumulation_configuration
         with closing(self.backend.begin_read()) as view:

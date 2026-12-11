@@ -94,5 +94,5 @@ def additive_delta(source, target):
     for path in old_files.keys() | new_files.keys():
         if old_files.get(path) != new_files.get(path) and path not in permitted:
             raise BackendError('unsupported')
-    if not additions or len(additions) > 512: raise BackendError('unsupported')
+    if not additions: raise BackendError('unsupported')
     return ConfigurationDelta(source, target, tuple(sorted(additions, key=lambda a: a.schema.identity.hex)))

@@ -90,14 +90,6 @@ class CatalogSectionEditorTests(unittest.TestCase):
             with self.assertRaises(UIError): self.event('addRow')
         self.assertEqual(self.editor.snapshot(), before)
 
-    def test_row_limit_rejects_without_losing_existing_rows(self):
-        with patch('yadinassi.ui.catalog_editor.MAX_SECTION_ROWS', 2):
-            self.event('addRow')
-            before = self.editor.snapshot()
-            self.assertFalse(self.section()['canAdd'])
-            with self.assertRaises(UIError): self.event('addRow')
-            self.assertEqual(self.editor.snapshot(), before)
-
     def test_repeated_save_does_not_rewrite_rows(self):
         self.event('addRow'); self.save(); before = self.stored()
         with patch.object(_View, 'update', side_effect=AssertionError('duplicate write')): self.save()
@@ -205,21 +197,24 @@ class CatalogSectionEditorTests(unittest.TestCase):
             'event':'addRow','section':name,'baseRevision':0}}
         self.assertIs(validate_request(request), request)
 
-    def test_existing_overlimit_sections_remain_readonly_and_preserved(self):
-        self.vm.execute('Карточка.Склады.Добавить(); Карточка.Записать();')
+    def test_more_than_32_existing_rows_can_be_edited_and_saved(self):
+        self.vm.execute('For I = 1 To 32 Do Карточка.Склады.Добавить(); EndDo; Карточка.Записать();')
         self.app.event('closeCard')
-        with patch('yadinassi.ui.catalog_editor.MAX_SECTION_ROWS', 1):
-            self.app.open(self.reference); self.editor = self.app.editor
-            section = self.section()
-            self.assertTrue(section['readOnly'])
-            self.assertEqual(section['rowCount'], 2)
-            self.assertEqual(section['rows'], [])
-            with self.assertRaises(UIError): self.event('addRow')
-            field = next(f for f in self.editor.snapshot()['fields'] if f['name']=='Description')
-            self.app.event('change', control=field['control'], value='changed')
-            self.save()
-            self.assertEqual(self.editor.save_state, 'saved')
-            self.assertEqual(len(self.stored().tabular_sections[0].rows), 2)
+        self.app.open(self.reference)
+        self.editor = self.app.editor
+        section = self.section()
+        self.assertFalse(section['readOnly'])
+        self.assertEqual(section['rowCount'], 33)
+        self.assertTrue(section['canAdd'])
+        self.assertIn(self.choice.record, {choice['value'] for choice in section['choices']})
+        self.assertFalse(any('choices' in row['field'] for row in section['rows']))
+        self.event('addRow')
+        row = self.section()['rows'][-1]
+        self.event('changeRow', row=row['id'], value=self.choice)
+        self.save()
+        self.assertEqual(self.editor.save_state, 'saved')
+        self.assertEqual(len(self.stored().tabular_sections[0].rows), 34)
+        self.assertEqual(self.section()['rows'][-1]['id'], row['id'])
 
     def test_unsupported_sections_are_preserved_on_scalar_save(self):
         from pathlib import Path

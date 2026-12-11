@@ -45,6 +45,24 @@ class CatalogMetadataRuntimeTests(unittest.TestCase):
         self.addCleanup(runtime.close)
         return runtime, context
 
+    def test_metadata_reads_more_than_512_catalogs_after_reopen(self):
+        names = tuple(f'Catalog{i:03}' for i in range(512, -1, -1))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'metadata.sqlite'
+            context = SQLiteDBContext.create(path, import_configuration(catalog_configuration(names)))
+            context.close()
+            reopened = SQLiteDBContext(path)
+            try:
+                runtime = Interpreter(database_context=reopened)
+                try:
+                    self.assertEqual(runtime.execute('Metadata.Catalogs.Count()'), 513)
+                    self.assertEqual(runtime.execute('Metadata.Catalogs[0].Name'), names[0])
+                    self.assertEqual(runtime.execute('Metadata.Catalogs[512].Name'), names[-1])
+                finally:
+                    runtime.close()
+            finally:
+                reopened.close()
+
     def test_lookup_is_lazy_even_without_database(self):
         runtime = Interpreter()
         self.addCleanup(runtime.close)

@@ -19,7 +19,6 @@ REGISTER_DDL = (
     'CREATE TABLE information_register_sequence(register_id TEXT PRIMARY KEY REFERENCES information_register_schema(identity), next_value INTEGER NOT NULL CHECK(next_value>0))',
 )
 MAX_ROW = 1024 * 1024
-MAX_TOTAL = 16 * 1024 * 1024
 _RESERVED = {'read','прочитать','write','записать','delete','удалить','clear','очистить',
     'selected','выбран','metadata','метаданные','next','следующий','period','период',
     'recorder','регистратор','active','активность','linenumber','номерстроки'}
@@ -76,9 +75,9 @@ def parse_schema(raw):
 
 def load_schemas(connection, catalogs, documents=(), *, allow_empty=False):
     malformed=connection.execute("SELECT 1 FROM information_register_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>512 OR typeof(definition)!='text' OR length(CAST(definition AS BLOB))>262144 LIMIT 1").fetchone()
-    count,size=connection.execute('SELECT COUNT(*),COALESCE(SUM(length(CAST(definition AS BLOB))),0) FROM information_register_schema').fetchone()
-    if malformed or not (0 if allow_empty else 1)<=count<=512 or size>MAX_TOTAL: raise BackendError('integrity')
+    if malformed: raise BackendError('integrity')
     rows=tuple(connection.execute('SELECT identity,name,definition FROM information_register_schema ORDER BY identity'))
+    if not rows and not allow_empty: raise BackendError('integrity')
     schemas=tuple(parse_schema(row[2]) for row in rows)
     if any(row[:2]!=(str(s.identity),s.name) for row,s in zip(rows,schemas)): raise BackendError('integrity')
     if schemas: validate_configuration(schemas,catalogs,documents,error='integrity')
@@ -91,7 +90,7 @@ def load_schemas(connection, catalogs, documents=(), *, allow_empty=False):
 
 
 def validate_configuration(registers,catalogs,documents=(),*,error='invalid_input'):
-    if type(registers) is not tuple or not registers or len(registers)+len(catalogs)+len(documents)>512:
+    if type(registers) is not tuple or not registers:
         raise BackendError(error)
     seen=set(); names=set(); catalog_ids={s.identity for s in catalogs}
     for schema in (*catalogs,*documents,*registers):
@@ -99,13 +98,11 @@ def validate_configuration(registers,catalogs,documents=(),*,error='invalid_inpu
                      *(f for sec in getattr(schema,'tabular_sections',()) for f in sec.fields)):
             if item.identity in seen: raise BackendError(error)
             seen.add(item.identity)
-    total=0
     for schema in registers:
-        data=schema_data(schema);total+=len(_storage()._json(data))
+        schema_data(schema)
         if schema.name.casefold() in names: raise BackendError(error)
         names.add(schema.name.casefold())
         if any(f.kind=='catalog_ref' and f.target_catalog_id not in catalog_ids for f in schema.fields): raise BackendError(error)
-    if total>MAX_TOTAL: raise BackendError(error)
 
 
 class RegisterView:

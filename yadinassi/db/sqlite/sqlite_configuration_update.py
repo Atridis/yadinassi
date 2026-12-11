@@ -297,19 +297,19 @@ def load_plan(raw):
         target=import_configuration(decode_files(v['target_files']),numbering_policy=v['numbering'],module_runtime=v['module_runtime'])
         from yadinassi.configuration.configuration_evolution import canonical
         canonical(target)
-        for key,width,maximum in (('table_mapping',2,512),('field_mapping',3,32768)):
+        for key,width in (('table_mapping',2),('field_mapping',3)):
             items=v[key]
-            if type(items) is not list or len(items)>maximum:raise ValueError()
+            if type(items) is not list:raise ValueError()
             for item in items:
                 if type(item) is not list or len(item)!=width or any(type(x) is not str for x in item):raise ValueError()
                 for x in item[:-1]:identity(x)
                 if not item[-1] or len(item[-1].encode('utf-8'))>1024:raise ValueError()
             if len({tuple(x[:-1]) for x in items})!=len(items):raise ValueError()
         added=v['added_catalogs'];appended=v['appended_fields']
-        if type(added) is not list or len(added)>512 or type(appended) is not list or len(appended)>512:raise ValueError()
+        if type(added) is not list or type(appended) is not list:raise ValueError()
         additions=[]
         for item in appended:
-            if type(item) is not list or len(item)!=2 or type(item[1]) is not list or len(item[1])>64:raise ValueError()
+            if type(item) is not list or len(item)!=2 or type(item[1]) is not list:raise ValueError()
             additions.append((identity(item[0]),tuple(identity(f) for f in item[1])))
         plan=ConfigurationUpdatePlan(identity(v['operation_id']),identity(v['database_id']),v['source_generation'],v['base_profile'],v['source_hash'],target,
             tuple(tuple(x) for x in v['table_mapping']),tuple(tuple(x) for x in v['field_mapping']),tuple(identity(x) for x in added),tuple(additions),v['plan_hash'])

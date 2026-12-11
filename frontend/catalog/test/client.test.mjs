@@ -86,12 +86,14 @@ const target='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const key=id=>rowDraftKey('Items',id);
 function row(id,number,record=empty){
   return {id,number,field:{name:'Product',kind:'catalog_ref',readOnly:false,inputText:record,
-    value:{type:'CatalogRef',catalog:target,record},choices:[{value:empty,label:'Empty reference'},{value:selected,label:'Product'}]}};
+    value:{type:'CatalogRef',catalog:target,record}}};
 }
 function editor(){
   return {editorId:'editor-1',editingLocked:false,sourceStale:false,
     fields:[{control:'InputDescription',kind:'string',inputText:'Record',enabled:true,readOnly:false}],
-    sections:[{name:'Items',title:'Items',readOnly:false,canAdd:true,rows:[row(first,1),row(second,2)]}]};
+    sections:[{name:'Items',title:'Items',readOnly:false,canAdd:true,
+      choices:[{value:empty,label:'Empty reference'},{value:selected,label:'Product'}],
+      rows:[row(first,1),row(second,2)]}]};
 }
 const snapshot=(editor,revision=0)=>({protocol:PROTOCOL,formId:'catalog-editor',revision,state:{kind:'editor',editor},capabilities:{}});
 function changedDraft(current){

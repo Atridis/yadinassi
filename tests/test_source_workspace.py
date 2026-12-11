@@ -137,11 +137,16 @@ class SourceWorkspaceTests(unittest.TestCase):
         w.form.exchange(form_request());w.form.exchange(form_request('event',event='close',revision=w.form.client.session.revision))
         state=w.exchange(request('close'))['result']['state'];self.assertEqual(state['kind'],'workspace');self.assertTrue(state['any_active'])
 
-    def test_open_limit_does_not_discard_any_live_form(self):
-        w=self.workspace(self.many_forms(9))
-        for name in w.forms[:8]:w.exchange(request('open',name=name))
-        before=dict(w.open_forms);state=w.exchange(request('open',name=w.forms[8]))['result']['state']
-        self.assertIn('предел',state['error']);self.assertEqual(w.open_forms,before)
+    def test_opening_ninth_distinct_form_keeps_all_previous_forms_live(self):
+        w = self.workspace(self.many_forms(9))
+        for name in w.forms[:8]:
+            w.exchange(request('open', name=name))
+        before = dict(w.open_forms)
+        state = w.exchange(request('open', name=w.forms[8]))['result']['state']
+        self.assertIsNone(state['error'])
+        self.assertEqual(len(w.open_forms), 9)
+        self.assertEqual({key: w.open_forms[key] for key in before}, before)
+        self.assertTrue(all(w._live(form) for _, form in w.open_forms.values()))
 
     def test_closed_slot_pruned_and_never_reuses_identity(self):
         w=self.workspace(self.many_forms());w.exchange(request('open',name='CommonForm.Main'))
@@ -273,9 +278,24 @@ class SourceWorkspaceTests(unittest.TestCase):
         w=self.navigation_workspace('OpenForm("CommonForm.Other1");',side='AtServer');reply=self.invoke_navigation(w)
         self.assertIsNotNone(reply['result']['result']['error']);self.assertEqual(len(w.open_forms),1)
 
-    def test_navigation_capacity_does_not_discard_open_forms(self):
-        w=self.navigation_workspace();w.navigation_total=256;reply=self.invoke_navigation(w)
-        self.assertIsNotNone(reply['result']['result']['error']);self.assertEqual(len(w.open_forms),1)
+    def test_navigation_does_not_expire_after_256_child_forms(self):
+        w = self.navigation_workspace()
+        w.exchange(request('open', name='CommonForm.Main'))
+        w.exchange(request('form', generation=1, request=form_request()))
+        parent = w.form
+        for index in range(257):
+            reply = w.exchange(request('form', generation=1, request=form_request(
+                'event', event='command', revision=parent.client.session.revision, control='GoButton')))
+            self.assertIsNone(reply['result']['result']['error'], f'opening child {index + 1}')
+            child = w.generation
+            w.exchange(request('form', generation=child, request=form_request()))
+            w.exchange(request('form', generation=child, request=form_request(
+                'event', event='close', revision=w.form.client.session.revision)))
+            w.exchange(request('select', generation=1))
+        self.assertIs(w.form, parent)
+        self.assertFalse(parent.client.session.closed)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            w.exchange(request('form', generation=child, request=form_request()))
 
     def test_idle_or_hidden_navigation_callback_refused(self):
         w=self.navigation_workspace();w.exchange(request('open',name='CommonForm.Main'));interpreter=w.form.client.session.interpreter
@@ -349,12 +369,12 @@ EndProcedure''')
         w.exchange(request('open',name='CommonForm.Main'))
         self.assertEqual(w.selected,'CommonForm.Main')
 
-    def test_startup_queue_is_bounded(self):
-        app=self.app('For I = 1 To 9 Do OpenForm("CommonForm.Main"); EndDo;')
-        with patch('yadinassi.ui.source_workspace.SourceFormController') as create:
-            with self.assertRaises(Exception):SourceWorkspace.start(app)
-            create.assert_not_called()
-        self.assertEqual(app.state,'failed')
+    def test_startup_can_open_nine_live_forms(self):
+        app = self.app('For I = 1 To 9 Do OpenForm("CommonForm.Main"); EndDo;')
+        w = SourceWorkspace.start(app)
+        self.assertEqual(list(w.open_forms), list(range(1, 10)))
+        self.assertEqual(w.generation, 9)
+        self.assertTrue(all(w._live(form) for _, form in w.open_forms.values()))
 
     def test_startup_capability_does_not_survive_start(self):
         app=self.app('');SourceWorkspace.start(app)

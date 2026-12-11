@@ -488,18 +488,23 @@ class CatalogSectionTests(unittest.TestCase):
                       if part.section_id == self.notes.identity)
         self.assertEqual(actual, notes)
 
-    def test_section_count_limits_reject_before_creating_file(self):
+    def test_per_catalog_section_count_limit_rejects_before_creating_file(self):
         too_many = tuple(TabularSectionSchema(uuid4(), 'Section%d' % i) for i in range(17))
-        configs = (replace(self.config, catalogs=(self.category, replace(self.product, tabular_sections=too_many))),
-                   replace(self.config, catalogs=tuple(CatalogSchema(
-                       uuid4(), 'Catalog%d' % i, 8, 64,
-                       tabular_sections=tuple(TabularSectionSchema(uuid4(), 'Section%d' % j)
-                                              for j in range(16))) for i in range(33))))
-        for index, config in enumerate(configs):
-            path = Path(self.directory.name) / ('limit%d.sqlite' % index)
-            with self.assertRaises(BackendError):
-                SQLiteCatalogBackend.create(path, config)
-            self.assertFalse(path.exists())
+        config = replace(self.config, catalogs=(self.category, replace(self.product, tabular_sections=too_many)))
+        path = Path(self.directory.name) / 'per-catalog-limit.sqlite'
+        with self.assertRaises(BackendError):
+            SQLiteCatalogBackend.create(path, config)
+        self.assertFalse(path.exists())
+
+    def test_aggregate_sections_above_prior_limit_reopen(self):
+        catalogs = tuple(CatalogSchema(uuid4(), 'Catalog%d' % i, 8, 64,
+                         tabular_sections=tuple(TabularSectionSchema(uuid4(), 'Section%d' % j)
+                                                for j in range(16))) for i in range(33))
+        path = Path(self.directory.name) / 'many-sections.sqlite'
+        backend = SQLiteCatalogBackend.create(path, replace(self.config, catalogs=catalogs))
+        backend.close()
+        with closing(SQLiteCatalogBackend(path)) as reopened, closing(reopened.begin_read()) as view:
+            self.assertEqual(sum(len(schema.tabular_sections) for schema in view.catalogs()), 528)
 
     def test_corrupt_persisted_row_identity_is_not_returned(self):
         draft = self.draft((self.section(self.row()),))

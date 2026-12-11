@@ -24,7 +24,6 @@ from .protocol import encode_line, decode_line, encode_value, decode_value, MAX_
 from .reference_orders import ReferenceOrdersSession, CatalogChoiceSession, APPLY_CHOICE_ENDPOINT
 
 PROTOCOL = 'yadinassi-reference-orders/1'
-MAX_FORMS = 2
 PACKAGES = {'order': 'reference-order', 'choice': 'catalog-choice'}
 _APPLY = InvocationBinding('ApplyChoice', APPLY_CHOICE_ENDPOINT, (), False)
 _EMPTY_DELTA = {'attributes': [], 'items': [], 'title': None, 'cells': [], 'selections': []}
@@ -52,8 +51,6 @@ class ReferenceOrdersBroker:
         self.choices = {}
 
     def _create(self, kind, *, record=None, owner=None, ticket=None):
-        if len(self.sessions) >= MAX_FORMS:
-            raise ValueError('workspace capacity')
         self.allocated += 1
         sid = 'form-' + str(self.allocated)
         context = SQLiteDBContext(self.database)
@@ -300,7 +297,7 @@ class ReferenceWorkspaceController:
 
     def _register(self, descriptor):
         sid, kind, owner = (descriptor[k] for k in ('session', 'kind', 'owner'))
-        if sid in self.issued or len(self.sessions) >= MAX_FORMS:
+        if sid in self.issued:
             self._unknown()
             raise LocalTransportError('unavailable')
         def exchange(raw):

@@ -945,7 +945,7 @@ class CatalogEditorApplication:
                              and s.name == 'Номенклатура' for s in self._inventory())),
                      'messages': [{'text': m.text, 'field': m.field} for m in self.list_messages]}}
         return {'capabilities': {'canCreate': writable, 'canEdit': writable, 'canWrite': writable,
-                'referenceEditing': True, 'referenceChoiceLimit': 64, 'lazyReferenceChoice': True, 'referenceRowEditing': True, 'sectionRowLimit': 32, 'actual1CForms': False, 'autoform': True,
+                'referenceEditing': True, 'referenceChoiceLimit': 64, 'lazyReferenceChoice': True, 'referenceRowEditing': True, 'actual1CForms': False, 'autoform': True,
                 'standardFormWrite': False, 'remoteService': False,
                 'importedNameValidation': bool(self._active_forms)}, 'state': state}
 
@@ -954,9 +954,6 @@ class CatalogEditorApplication:
         if not self.closed:
             self.closed = True
             self.context.close()
-
-
-MAX_SECTION_ROWS = 32
 
 
 class ReferenceSections:
@@ -979,18 +976,17 @@ class ReferenceSections:
     def snapshot(self, obj=None, replacement=None):
         obj = self.owner.object if obj is None else obj
         sections = obj._sections if replacement is None else replacement
-        total = sum(len(section._rows) for section in sections.values())
         result = []
         for schema in self.owner.schema.tabular_sections:
             section = sections[schema.name.casefold()]
             choices = self.options.get(schema.name)
             reason = ('section-profile-unsupported' if len(schema.fields) != 1 or schema.fields[0].kind != 'catalog_ref'
-                      else 'reference-options-unavailable' if choices is None
-                      else 'section-row-limit' if total > MAX_SECTION_ROWS else None)
+                      else 'reference-options-unavailable' if choices is None else None)
             item = {'name': schema.name, 'title': schema.name, 'readOnly': reason is not None,
                     'reason': reason, 'rowCount': len(section._rows), 'rows': [],
-                    'canAdd': reason is None and total < MAX_SECTION_ROWS}
+                    'canAdd': reason is None}
             if reason is None:
+                item['choices'] = [{'value': key, 'label': label} for key, label in choices.items()]
                 field = schema.fields[0]
                 for index, row in enumerate(section._rows):
                     value = row.get_member(field.name)
@@ -998,7 +994,7 @@ class ReferenceSections:
                     item['rows'].append({'id': str(row._identity), 'number': index + 1,
                         'field': {'name': field.name, 'kind': 'catalog_ref',
                             'value': encode_value(CatalogRef(str(field.target_catalog_id), record)),
-                            'inputText': record, 'choices': [{'value': key, 'label': label} for key, label in choices.items()],
+                            'inputText': record,
                             'readOnly': record not in choices, 'lazyChoice': record in choices}})
             result.append(item)
         return result
@@ -1012,8 +1008,6 @@ class ReferenceSections:
         original = owner.object._sections[name.casefold()]
         candidate = BSLCatalogSection(owner.object, schema, original._stored_rows().rows)
         if event == 'addRow':
-            if not state['canAdd']:
-                raise UIError('invalid_value')
             candidate.add()
         else:
             current = next((r for r in candidate._rows if str(r._identity) == row), None)

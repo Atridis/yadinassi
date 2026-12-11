@@ -29,24 +29,19 @@ def _stored_uuid(value):
 
 def _preflight_config(config):
     # Refuse deterministic storage-shape/budget failures before file allocation.
-    from .sqlite_documents import schema_data as document_data,parse_schema,_MAX_TOTAL
-    if not config.catalogs or len(config.catalogs)+len(config.documents)+len(config.registers)>512:
+    from .sqlite_documents import schema_data as document_data,parse_schema
+    if not config.catalogs:
         raise BackendError('unsupported')
     s=_storage()
-    catalog_bytes=0
     for catalog in config.catalogs:
-        raw=s._json(s._schema_data(catalog));catalog_bytes+=len(raw.encode('utf-8'))
+        raw=s._json(s._schema_data(catalog))
         if len(raw)>262144 or s._schema(raw,allow_numbering=True)!=catalog:
             raise BackendError('unsupported')
-    if catalog_bytes>s._MAX_CONFIG_BYTES:raise BackendError('unsupported')
     layout=s.build_layout(config.catalogs,reserved_names=tuple(d.split('(')[0].split()[-1] for d in (*s.DOCUMENT_DDL,*DDL)))
     s.build_section_layout(config.catalogs,layout)
-    size=0
     for document in config.documents:
-        raw=_storage()._json(document_data(document));size+=len(raw.encode('utf-8'))
+        raw=_storage()._json(document_data(document))
         if len(raw)>65536 or parse_schema(raw)!=document:raise BackendError('unsupported')
-    if size>_MAX_TOTAL or sum(len(d.tabular_sections) for d in config.documents)>512:
-        raise BackendError('unsupported')
     # Only compile; stored code is never executed by create/open. The canonical
     # source grant is not permission to run module initializers or async code.
     from yadinassi.db.document.document_posting_program import compile_handlers

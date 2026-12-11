@@ -25,10 +25,9 @@ failure behavior are explicit local choices pending native measurement.
 
 String values remain unchanged, including punctuation, Unicode and row paths
 such as `Object.Warehouses[0].Warehouse`. Paths are inert text, not evaluated BSL,
-filesystem paths, or instructions to navigate. Strict string types and local
-limits (65,536 characters for Text; 4,096 for Field and DataPath) reject oversized
-or non-string assignments without implicit conversion. These limits are not
-claimed as platform limits.
+filesystem paths, or instructions to navigate. Non-string assignments fail
+without implicit conversion. Any later wire adapter enforces its own transport
+limits.
 
 ## Host delivery and future UI connection
 

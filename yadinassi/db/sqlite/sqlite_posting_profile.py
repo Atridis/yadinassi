@@ -102,14 +102,11 @@ def create(cls,path,configuration):
 def preflight_configuration(configuration):
     """Canonical source/storage checks before file allocation; compile, never run."""
     config = canonical(configuration)
-    from .sqlite_documents import schema_data as document_data, parse_schema, _MAX_TOTAL
+    from .sqlite_documents import schema_data as document_data, parse_schema
     from yadinassi.db.document.document_posting_program import compile_handlers
-    size = 0
     for document in config.documents:
-        raw = _storage()._json(document_data(document)); size += len(raw.encode('utf-8'))
+        raw = _storage()._json(document_data(document))
         if len(raw) > 65536 or parse_schema(raw) != document:
             raise BackendError('unsupported')
-    if size > _MAX_TOTAL or sum(len(d.tabular_sections) for d in config.documents) > 512:
-        raise BackendError('unsupported')
     compile_handlers(config)
     return config

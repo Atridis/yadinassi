@@ -645,7 +645,7 @@ def import_configuration(files, *, numbering_policy='explicit', module_runtime=N
                 issues.append('unsupported metadata family:'+node.tag.rsplit('}',1)[-1]);continue
             catalog_names.append(_name((node.text or '').strip(_XML_WHITESPACE)))
         minimum = 0 if module_runtime is not None else 1
-        if not minimum<=len(catalog_names)+len(document_names)+len(register_names)<=512:_fail('metadata inventory')
+        if len(catalog_names)+len(document_names)+len(register_names)<minimum:_fail('metadata inventory')
         if len({x.casefold() for x in catalog_names})!=len(catalog_names):_fail('catalog inventory')
         if len({x.casefold() for x in document_names})!=len(document_names):_fail('document inventory')
         if len({x.casefold() for x in register_names})!=len(register_names):_fail('register inventory')
@@ -658,7 +658,7 @@ def import_configuration(files, *, numbering_policy='explicit', module_runtime=N
                 used.add(identity)
                 if _text(p,'Name')!=cname:_fail('catalog filename/name mismatch')
                 objects[cname.casefold()]=(identity,obj,p,ns,root)
-        targets={key:v[0] for key,v in objects.items()};catalogs=[];section_count=0
+        targets={key:v[0] for key,v in objects.items()};catalogs=[]
         for cname in catalog_names:
             with location(file='Catalogs/'+cname+'.xml', object=cname):
                 identity,obj,p,ns,root=objects[cname.casefold()]
@@ -728,8 +728,8 @@ def import_configuration(files, *, numbering_policy='explicit', module_runtime=N
                         row_fields=tuple(field_schema(f,row_names,cname+'.'+sn,True)
                                          for f in (() if rows is None else rows))
                         if len(row_fields)>64:_fail('section field count')
-                        sections.append(TabularSectionSchema(sid,sn,row_fields));section_count+=1
-                        if len(sections)>16 or section_count>512:_fail('tabular section count')
+                        sections.append(TabularSectionSchema(sid,sn,row_fields))
+                        if len(sections)>16:_fail('tabular section count')
                     else:_fail('catalog child object unsupported')
                 if len(fields)>64:_fail('field count')
                 numbering = 'decimal_v1' if auto_numbering == 'true' else 'explicit'
@@ -744,8 +744,6 @@ def import_configuration(files, *, numbering_policy='explicit', module_runtime=N
                     # without supplying its source. Preserve those archives as inactive.
                     issues.append('missing document XML:'+dname);continue
                 document=_document_schema(files[path],dname,targets,used,issues)
-                section_count+=len(document.tabular_sections)
-                if section_count>512:_fail('tabular section count')
                 documents.append(document)
         from .configuration_enumerations import read_enumerations
         enumerations=read_enumerations(files,enum_names,used,issues)
@@ -890,7 +888,7 @@ def _inert_configuration(files):
         return value
 
     cnames = [declaration(n) for n in container(config) if n.tag == '{'+MD+'}Catalog']
-    if not 1 <= len(cnames) <= 512 or len({n.casefold() for n in cnames}) != len(cnames):
+    if not cnames or len({n.casefold() for n in cnames}) != len(cnames):
         _fail('catalog inventory')
     catalogs = []
     total_forms = 0

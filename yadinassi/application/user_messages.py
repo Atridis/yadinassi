@@ -10,15 +10,9 @@ from yadinassi.db.catalog.catalog_types import BSLCatalogReference
 from yadinassi.types.unique_identifiers import BSLUUID
 from yadinassi.types.values import BSLObject, HostFunction
 
-MAX_TEXT = 65536
-MAX_PATH = 4096
-
-
-def _text(value, maximum):
+def _text(value):
     if type(value) is not str:
         raise TypeError('СообщениеПользователю: ожидается Строка')
-    if len(value) > maximum:
-        raise ValueError('СообщениеПользователю: превышен предел строки Yadinassi')
     return value
 
 
@@ -66,7 +60,7 @@ class UserMessageContext:
         from yadinassi.db.catalog.catalogs import BSLCatalogObject
         if type(value) is not BSLCatalogObject:
             raise TypeError('UserMessage binding requires a CatalogObject')
-        data_path = _text(data_path, MAX_PATH)
+        data_path = _text(data_path)
         self._paths[value] = data_path
 
     def unbind_data(self, value):
@@ -120,11 +114,11 @@ class BSLUserMessage(BSLObject):
     def set_member(self, name, value):
         key = name.casefold()
         if key in ('text', 'текст'):
-            self._text = _text(value, MAX_TEXT)
+            self._text = _text(value)
         elif key in ('field', 'поле'):
-            self._field = _text(value, MAX_PATH)
+            self._field = _text(value)
         elif key in ('datapath', 'путькданным'):
-            self._data_path = _text(value, MAX_PATH)
+            self._data_path = _text(value)
         elif key in ('datakey', 'ключданных'):
             self._data_key = _key(value)
         elif key in ('targetid', 'идентификаторназначения'):

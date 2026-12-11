@@ -29,13 +29,10 @@ def _stored_uuid(value):
 
 def _preflight_config(config):
     # Refuse deterministic storage-shape/budget failures before file allocation.
-    from .sqlite_documents import schema_data as document_data,parse_schema,_MAX_TOTAL
-    size=0
+    from .sqlite_documents import schema_data as document_data,parse_schema
     for document in config.documents:
-        raw=_storage()._json(document_data(document));size+=len(raw.encode('utf-8'))
+        raw=_storage()._json(document_data(document))
         if len(raw)>65536 or parse_schema(raw)!=document:raise BackendError('unsupported')
-    if size>_MAX_TOTAL or sum(len(d.tabular_sections) for d in config.documents)>512:
-        raise BackendError('unsupported')
     # Only compile; stored code is never executed by create/open. The canonical
     # source grant is not permission to run module initializers or async code.
     from yadinassi.db.document.document_posting_program import compile_handlers

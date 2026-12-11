@@ -21,7 +21,6 @@ from yadinassi.db.document.document_backend import DocumentKey
 from . import sqlite_movement_layout as movement
 from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns
 
-MAX_SCHEMA_INVENTORY_BYTES = 16 * 1024 * 1024
 MAX_ROW_BYTES = 1024 * 1024
 MAX_SCHEMA_BYTES = 65536
 _PERIOD_FIELD = FieldSchema(UUID(int=1), 'Period', 'datetime', ('DateTime',))
@@ -111,7 +110,7 @@ def _initialize_headers(self, connection, database_id, generation, schemas, *, a
     if (type(connection) is not sqlite3.Connection or type(database_id) is not UUID
             or not database_id.int or type(generation) is not int
             or not 1 <= generation < 2**63 or type(schemas) is not tuple
-            or not 1 <= len(schemas) <= 512 or type(active_only) is not bool):
+            or not schemas or type(active_only) is not bool):
         raise BackendError('invalid_input')
     if connection.execute('PRAGMA foreign_keys').fetchone() != (1,):
         raise BackendError('unsupported')
@@ -123,8 +122,6 @@ def _initialize_headers(self, connection, database_id, generation, schemas, *, a
             or len({s.name.casefold() for s in schemas}) != len(schemas)):
         raise BackendError('invalid_input')
     definitions = tuple(_json(item) for item in data)
-    if sum(len(item.encode('utf-8')) for item in definitions) > MAX_SCHEMA_INVENTORY_BYTES:
-        raise BackendError('unsupported')
     self.connection = connection
     self.database_id = database_id
     self.generation = generation
@@ -133,7 +130,7 @@ def _initialize_headers(self, connection, database_id, generation, schemas, *, a
     self.active_only = active_only
     self.schemas = {schema.identity: schema for schema in schemas}
     self.definitions = {schema.identity: raw for schema, raw in zip(schemas, definitions)}
-    if (type(reference_catalogs) is not tuple or len(reference_catalogs) > 512
+    if (type(reference_catalogs) is not tuple
             or any(type(c) is not CatalogSchema for c in reference_catalogs)):
         raise BackendError('invalid_input')
     targets = {c.identity for c in reference_catalogs}

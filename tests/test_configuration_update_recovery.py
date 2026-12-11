@@ -199,6 +199,31 @@ class ConfigurationUpdateRecoveryTests(unittest.TestCase):
         apply(self.path,load_plan(persisted),maintenance=True)
         self.assertEqual(resolve(self.path,load_plan(persisted),maintenance=True),'committed')
 
+    def test_retained_plan_with_more_than_512_table_mappings_applies(self):
+        from test_bsl_catalog_metadata import catalog_configuration
+        from yadinassi.db.sqlite.sqlite_configuration_update import dump_plan, load_plan
+
+        names = tuple(f'Additional{i:03}' for i in range(511))
+        declarations = ''.join(f'<Catalog>{name}</Catalog>' for name in names).encode()
+        extra = catalog_configuration(names)
+        extra.pop('Configuration.xml')
+        sources = dict(self.files, **extra)
+        sources['Configuration.xml'] = sources['Configuration.xml'].replace(
+            b'</ChildObjects>', declarations + b'</ChildObjects>')
+        options = dict(numbering_policy='decimal_v1', module_runtime=MODULE_RUNTIME)
+        path = Path(self.temp.name) / 'large.sqlite'
+        backend = SQLiteCatalogBackend.create(path, import_configuration(sources, **options))
+        backend.close()
+        apply_profile(path, prepare_profile(path, maintenance=True), maintenance=True)
+
+        target = import_configuration(append_field(sources), **options)
+        plan = prepare(path, target, maintenance=True)
+        self.assertEqual(len(plan.table_mapping), 513)
+        persisted = load_plan(dump_plan(plan))
+        self.assertEqual(persisted, plan)
+        apply(path, persisted, maintenance=True)
+        self.assertEqual(resolve(path, persisted, maintenance=True), 'committed')
+
     def test_retained_plan_rejects_changed_source_and_diff(self):
         import json
         from yadinassi.db.sqlite.sqlite_configuration_update import dump_plan,load_plan
