@@ -270,14 +270,16 @@ class SourceUnboundedStringSessionTests(unittest.TestCase):
         files={f.path:f.content for f in self.configuration('').files}
         with self.assertRaises(ValueError):read_session_parameters(files,['State'],set(),[])
 
-    def test_resource_limit_does_not_truncate(self):
-        import unittest.mock
-        with unittest.mock.patch('yadinassi.application.session_parameters._SOURCE_STRING_MAX_UNITS',4):
-            with self.assertRaisesRegex(BSLError,'resource limit'):
-                self.app('SessionParameters.State="abcde";').start()
+    def test_large_unlimited_string_is_not_truncated(self):
+        program = 'SessionParameters.State="' + ('😀' * 524289) + '";'
+        self.assertTrue(self.app(program + 'If StrLen(SessionParameters.State) <> 1048578 Then Raise "truncated"; EndIf;').start())
 
-    def test_utf16_resource_limit(self):
-        import unittest.mock
-        with unittest.mock.patch('yadinassi.application.session_parameters._SOURCE_STRING_MAX_UNITS',3):
-            with self.assertRaisesRegex(BSLError,'resource limit'):
-                self.app('SessionParameters.State="😀😀";').start()
+    def test_deep_and_wide_immutable_values_remain_valid(self):
+        from yadinassi.application.source_session_values import validate_session_value
+        from yadinassi.types.values import BSLFixedArray
+        value = BSLFixedArray(['x'] * 10001, _direct=True)
+        for _ in range(40):
+            value = BSLFixedArray([value], _direct=True)
+        validate_session_value(value)
+        with self.assertRaises(TypeError):
+            validate_session_value([])

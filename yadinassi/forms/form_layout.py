@@ -6,8 +6,8 @@ state; effective appearance is derived without writing into descendants.
 
 
 def validate_layout(rows, items):
-    from .form_model import BSLFormGroup, MAX_ITEMS, name
-    if type(rows) not in (list, tuple) or not 1 <= len(rows) <= MAX_ITEMS:
+    from .form_model import BSLFormGroup, name
+    if type(rows) not in (list, tuple) or not rows:
         raise ValueError('invalid form layout inventory')
     result = []; seen = {}; page_counts = {}
     for row in rows:

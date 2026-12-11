@@ -11,7 +11,6 @@ HostFunction=_DIRECT_COLLECTION_CLASS_ABI[3][0]
 BSLStructure=_STRUCTURE_ABI[1][0]
 BSLMap=_MAP_ABI[1][0]
 
-_MAX_ARGUMENTS=1024
 _NATIVE={'array':BSLArray,'массив':BSLArray,
          'structure':BSLStructure,'структура':BSLStructure,
          'map':BSLMap,'соответствие':BSLMap}
@@ -30,7 +29,6 @@ def _arguments(parameters):
         parameters=object.__getattribute__(parameters,'items')
         if type(parameters) is not list:raise BoundaryViolation('dynamic constructor argument array storage changed')
     if type(parameters) is list or type(parameters) is PlainArray:
-        if list.__len__(parameters)>_MAX_ARGUMENTS:raise ValueError('Новый: превышен предел аргументов Yadinassi (1024)')
         return tuple(list.__iter__(parameters))
     return ()
 

@@ -2,8 +2,8 @@
 const __client = (() => {
 /** Bounded form-only renderer protocol. No runtime, BSL or storage dependency. */
 const PROTOCOL = 'yadinassi-form-ui/1';
-const LIMITS = Object.freeze({bytes: 131072, controls: 128, messages: 64,
-  counter: Number.MAX_SAFE_INTEGER, discardCommands: 64, controlIds: 1024, dateTicks: '3155378975990000'});
+const LIMITS = Object.freeze({bytes: 131072, messages: 64,
+  counter: Number.MAX_SAFE_INTEGER, dateTicks: '3155378975990000'});
 const ERROR_MESSAGES = Object.freeze({
   reference_refused: 'The reference selection was refused. Review the current value and choose again.',
   invalid_request: 'The host rejected this request. The displayed state is authoritative.',
@@ -151,7 +151,7 @@ function validateScalar(value) {
           typeof value.scope === 'string' && /^[0-9a-f]{32}$/.test(value.scope) &&
           Number.isInteger(value.target) && value.target >= 1 && value.target <= 128 &&
           (value.key === null || typeof value.key === 'string' && /^[0-9a-f]{32}$/.test(value.key)) &&
-          validText(value.text, 4096) && [...value.text].length <= 1024) return value;
+          validText(value.text)) return value;
       break;
     case 'Date':
       if (keys(value, ['type', 'ticks']) && typeof value.ticks === 'string' && value.ticks.length <= 19 &&
@@ -169,12 +169,11 @@ function validateSnapshot(state) {
       !['form', 'closed'].includes(state.kind) || !integer(state.revision) ||
       !['open', 'cancelled', 'closed', 'failed'].includes(state.lifecycle) ||
       !validText(state.title) || typeof state.uncertain !== 'boolean' ||
-      !Array.isArray(state.items) || state.items.length > LIMITS.controls ||
+      !Array.isArray(state.items) ||
       !Array.isArray(state.messages) || state.messages.length > LIMITS.messages ||
       state.messages.some(message => !validText(message))) throw new FormError('transport');
   if (Object.hasOwn(state, 'dirty') && typeof state.dirty !== 'boolean') throw new FormError('transport');
   if (Object.hasOwn(state, 'discardCommands') && (!Array.isArray(state.discardCommands) ||
-      state.discardCommands.length > LIMITS.discardCommands ||
       state.discardCommands.some(name => !validText(name) || !name.length) ||
       new Set(state.discardCommands).size !== state.discardCommands.length)) throw new FormError('transport');
   const names = new Set(), tables = new Map(), controlIds = new Set();
@@ -190,7 +189,7 @@ function validateSnapshot(state) {
         ['visible', 'enabled', 'readOnly'].some(name => typeof item[name] !== 'boolean')) throw new FormError('transport');
     names.add(item.name);
     if (Object.hasOwn(item, 'controlId')) {
-      if (!integer(item.controlId) || !item.controlId || item.controlId > LIMITS.controlIds || controlIds.has(item.controlId)) throw new FormError('transport');
+      if (!integer(item.controlId) || !item.controlId || controlIds.has(item.controlId)) throw new FormError('transport');
       controlIds.add(item.controlId);
     }
     if (group) {

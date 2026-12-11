@@ -9,11 +9,6 @@ from dataclasses import dataclass
 from yadinassi.types.values import BSLObject, HostFunction
 
 
-# A local work budget, not an inferred limit of native XML strings. Count UTF-16
-# units, matching the public BSL string model, before allocating the result.
-_MAX_TEXT_UNITS = 1024 * 1024
-
-
 def delete_disallowed_xml_characters(text: object, version: object = "1.0") -> str:
     # Exact types prevent implicit String() conversions and arbitrary host hooks.
     if type(text) is not str:
@@ -22,14 +17,6 @@ def delete_disallowed_xml_characters(text: object, version: object = "1.0") -> s
         raise TypeError("УдалитьНедопустимыеСимволыXML: версия должна иметь тип Строка")
     if version not in ("1.0", "1.1"):
         raise ValueError("УдалитьНедопустимыеСимволыXML: ожидается версия 1.0 или 1.1")
-    if len(text) > _MAX_TEXT_UNITS:
-        raise ValueError("УдалитьНедопустимыеСимволыXML: превышен предел ресурсов Yadinassi")
-    units = len(text)
-    for char in text:
-        units += ord(char) > 0xFFFF
-        if units > _MAX_TEXT_UNITS:
-            raise ValueError("УдалитьНедопустимыеСимволыXML: превышен предел ресурсов Yadinassi")
-
     result = []
     position = 0
     while position < len(text):

@@ -8,7 +8,6 @@ from hashlib import sha256
 from yadinassi.configuration.configuration_modules import compile_module
 from yadinassi.configuration.configuration_diagnostics import location
 
-MAX_SOURCE = 65536
 _EVENTS = {
     'before': (('beforewrite', 'передзаписью'), 3),
     'after': (('onwrite', 'призаписи'), 1),
@@ -23,7 +22,7 @@ def compile_handlers(configuration):
     for identity, path, digest in configuration.handlers:
         with location(stage='compile', file=path):
             raw = files[path]
-            if len(raw) > MAX_SOURCE or sha256(raw).hexdigest() != digest:
+            if sha256(raw).hexdigest() != digest:
                 raise ValueError('document source binding')
             program = compile_module(raw, path, 'server', common=True)
             names = [routine.name.casefold() for routine in program]

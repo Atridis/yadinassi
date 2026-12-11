@@ -365,10 +365,15 @@ class InventoryReportTests(unittest.TestCase):
         result=self.read()
         self.assertEqual(len(result.rows),1001)
 
-    def test_individual_label_bound_is_preserved(self):
+    def test_report_preserves_long_label_from_admitted_read(self):
         self.post()
-        with patch(REPORTS+'MAX_LABEL_LENGTH',1):
-            self.refused(self.read,'unsupported')
+        text = 'X' * 1153
+        read_catalog = _View.read_catalog
+        def label(view, key):
+            card = read_catalog(view, key)
+            return replace(card, description=text) if key == self.product else card
+        with patch.object(_View, 'read_catalog', label):
+            self.assertEqual(dict(self.read().labels)[self.product], text)
 
     def test_interruption_releases_lease_without_partial_result(self):
         with patch.object(AccumulationMovementPort,'scan',side_effect=KeyboardInterrupt):

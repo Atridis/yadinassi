@@ -16,7 +16,7 @@ from yadinassi.db.catalog.catalog_backend import (BackendError, CatalogKey, Cata
     CatalogPredicate, CatalogOrder, CatalogScanRequest, CatalogPage, CatalogCard, Revision,
     CatalogValuePage, CatalogValueRow, CatalogSchema)
 from yadinassi.configuration.configuration_inventory_application import (
-    InventoryApplicationConfiguration, PROFILE, MAX_REPORT_FILTERS)
+    InventoryApplicationConfiguration, PROFILE)
 from yadinassi.configuration.configuration_inventory_enum_application import (
     InventoryEnumApplicationConfiguration, PROFILE as ENUM_PROFILE)
 from yadinassi.configuration.configuration_main_demo import MainDemoConfiguration, PROFILE as MAIN_DEMO_PROFILE
@@ -24,7 +24,6 @@ from .inventory_host_operations import canonical
 from yadinassi.db.metadata.enum_storage_values import EnumKey
 from yadinassi.db.document.document_backend import DocumentKey
 
-MAX_LABEL_LENGTH = 1152
 UNAVAILABLE = '[Unavailable record]'
 MAX_CHOICES = 32
 
@@ -207,7 +206,7 @@ def _rows(port, schema, view, boundaries):
 
 
 def _statement_options(grant, periodicity, filters, binding):
-    if type(filters) is not tuple or len(filters) > MAX_REPORT_FILTERS:
+    if type(filters) is not tuple:
         raise BackendError('invalid_input')
     if grant.view != 'BalanceAndTurnovers':
         if periodicity is not None or filters:
@@ -304,7 +303,7 @@ def _labels(owner, configuration, rows, known=()):
                 label = UNAVAILABLE
             else:
                 label = names[key.document_id] + ' ' + card.values[0] + ' (' + card.values[1].isoformat(sep=' ') + ')'
-        if len(label) > MAX_LABEL_LENGTH:
+        if type(label) is not str:
             raise BackendError('unsupported')
         labels.append((key, label))
     return tuple(labels)
@@ -328,7 +327,7 @@ def _enum_text(rows, configuration, domain):
         if not value.value_id.int:
             return ''
         label = names[(value.enum_id, value.value_id)]
-        if type(label) is not str or len(label) > MAX_LABEL_LENGTH:
+        if type(label) is not str:
             raise BackendError('unsupported')
         return label
     return tuple(tuple(cell(value) for value in row) for row in rows)

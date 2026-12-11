@@ -3,7 +3,7 @@ import {FormError, validateScalar, validateSnapshot, typedInput, scalarEqual, sc
 export const INPUT_CAPABILITY = 'yadinassi-owned-input/1';
 const keys = (v,names) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).sort().join() === [...names].sort().join();
 const token = v => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
-const text = (v,max) => typeof v === 'string' && [...v].length <= max &&
+const text = (v,max) => typeof v === 'string' && (max === undefined || [...v].length <= max) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v) && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v);
 const scalar = value => {
   validateScalar(value);
@@ -28,10 +28,10 @@ export function validateInputs(result, sessions, dialogOwners, dialogTickets) {
       : ['ticket','owner','kind','title','choices','initial'];
     if (!keys(input,fields) || !['input','choice'].includes(input.kind) || !token(input.ticket) ||
         tickets.has(input.ticket) || dialogTickets.has(input.ticket) || !sessions.has(input.owner) ||
-        owners.has(input.owner) || dialogOwners.has(input.owner) || !text(input.title,256) ||
+        owners.has(input.owner) || dialogOwners.has(input.owner) || !text(input.title) ||
         result.state.choice?.session === input.owner || result.state.entries.find(e => e.id === result.state.sessions.find(s => s.id === input.owner).entry).kind === 'posting-document') throw new FormError('transport');
     if (input.kind === 'input') {
-      if (!text(input.text,4096)) throw new FormError('transport');
+      if (!text(input.text)) throw new FormError('transport');
       inputField(input);
     } else {
       if (!Array.isArray(input.choices)) throw new FormError('transport');

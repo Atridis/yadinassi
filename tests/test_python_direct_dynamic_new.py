@@ -58,16 +58,15 @@ class DirectDynamicNewTests(unittest.TestCase):
         self.assertEqual(list.copy(vm.execute('New("Array",New FixedArray(New Array(3)))')),[])
         with self.assertRaises(BSLError):vm.execute('New("FixedArray",hostile)')
 
-    def test_exact_argument_array_storage_and_budget_before_factory(self):
-        from yadinassi.execution.direct import python_direct_dynamic_new as dynamic
+    def test_exact_argument_array_storage_and_large_argument_list(self):
         class Hostile:
             def __iter__(self):raise AssertionError('storage iterator')
         vm=self.vm();args=BSLArray();args.items=Hostile();vm.variables['args']=args
         with self.assertRaises(BoundaryViolation):vm.execute('New("Array",args)')
         args.items=[];self.assertEqual(list.copy(vm.execute('New("Array",args)')),[])
-        vm.variables['args']=[1,2]
-        with patch.object(dynamic,'_MAX_ARGUMENTS',1):
-            with self.assertRaisesRegex(BSLError,'предел аргументов'):vm.execute('New("Array",args)')
+        fields = ','.join(f'F{i}' for i in range(1025))
+        vm.variables['args'] = [fields, *range(1025)]
+        self.assertEqual(vm.execute('New("Structure",args).F1024'), 1024)
         class Child(list):
             def __iter__(self):raise AssertionError('subclass iterator')
         vm.variables['args']=Child([1]);self.assertEqual(list.copy(vm.execute('New("Array",args)')),[])

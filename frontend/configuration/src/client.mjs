@@ -6,7 +6,7 @@ export const APPLICATION_PROTOCOL = 'yadinassi-configuration-app/3';
 export const DIALOG_CAPABILITY = 'yadinassi-owned-dialog/1';
 const keys = (value, expected) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === [...expected].sort().join();
 const integer = value => Number.isSafeInteger(value) && value > 0;
-const text = (value, max) => typeof value === 'string' && value.length <= max * 2 && [...value].length <= max &&
+const text = (value, max) => typeof value === 'string' && (max === undefined || value.length <= max * 2 && [...value].length <= max) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value);
 const recordFilters = (value,document) => {
   if(!keys(value,['deletion','posting','dateFrom','dateTo','descending'])||
@@ -133,7 +133,7 @@ export function validateApplicationReply(reply, request, previous) {
     for (const dialog of result.dialogs) {
       if (!keys(dialog,['ticket','owner','kind','title','text','choices']) || !opaque(dialog.ticket) || dialogTickets.has(dialog.ticket) ||
           !sessions.has(dialog.owner) || dialogOwners.has(dialog.owner) || !['question','warning'].includes(dialog.kind) ||
-          !text(dialog.title,256) || !text(dialog.text,4096) || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(dialog.title + dialog.text) ||
+          !text(dialog.title) || !text(dialog.text) || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(dialog.title + dialog.text) ||
           !(dialog.kind === 'warning' ? JSON.stringify(dialog.choices) === '["dismiss"]'
             : ['["ok"]','["ok","cancel"]','["yes","no"]','["yes","no","cancel"]'].includes(JSON.stringify(dialog.choices))) ||
           state.entries.find(e => e.id === state.sessions.find(s => s.id === dialog.owner).entry).kind === 'posting-document' ||

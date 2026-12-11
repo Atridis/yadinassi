@@ -303,11 +303,12 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
         self.assertIsNotNone(r['form']['result']['error']); self.assertEqual(len(app.dialogs),1)
         self.assertEqual(app.dialogs[d['ticket']].owner,owner)
 
-    def test_text_title_and_control_character_budgets(self):
-        for showing in (QUESTION.replace('Continue?','x'*4097),
-                        'ShowQueryBox(Callback,"x",QuestionDialogMode.OK,Undefined,Undefined,"'+'t'*257+'");',
-                        QUESTION.replace('"Continue?"', '"bad" + Char(0) + "text"')):
-            with self.subTest(length=len(showing)): self.refused(sources(showing=showing))
+    def test_long_dialog_strings_and_control_character_validation(self):
+        prompt, title = 'x' * 4097, 't' * 257
+        _, _, _, _, dialog = self.pending(sources(showing=(
+            f'ShowQueryBox(Callback,"{prompt}",QuestionDialogMode.OK,Undefined,Undefined,"{title}");')))
+        self.assertEqual((dialog['text'],dialog['title']), (prompt,title))
+        self.refused(sources(showing=QUESTION.replace('"Continue?"', '"bad" + Char(0) + "text"')))
 
     def test_missing_negotiation_rejects_answer_endpoint(self):
         _,app,_=self.host(negotiated=False); owner=self.open(app)

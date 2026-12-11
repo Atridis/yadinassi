@@ -2,8 +2,8 @@
 const __formClient = (() => {
 /** Bounded form-only renderer protocol. No runtime, BSL or storage dependency. */
 const PROTOCOL = 'yadinassi-form-ui/1';
-const LIMITS = Object.freeze({bytes: 131072, controls: 128, messages: 64,
-  counter: Number.MAX_SAFE_INTEGER, discardCommands: 64, controlIds: 1024, dateTicks: '3155378975990000'});
+const LIMITS = Object.freeze({bytes: 131072, messages: 64,
+  counter: Number.MAX_SAFE_INTEGER, dateTicks: '3155378975990000'});
 const ERROR_MESSAGES = Object.freeze({
   reference_refused: 'The reference selection was refused. Review the current value and choose again.',
   invalid_request: 'The host rejected this request. The displayed state is authoritative.',
@@ -151,7 +151,7 @@ function validateScalar(value) {
           typeof value.scope === 'string' && /^[0-9a-f]{32}$/.test(value.scope) &&
           Number.isInteger(value.target) && value.target >= 1 && value.target <= 128 &&
           (value.key === null || typeof value.key === 'string' && /^[0-9a-f]{32}$/.test(value.key)) &&
-          validText(value.text, 4096) && [...value.text].length <= 1024) return value;
+          validText(value.text)) return value;
       break;
     case 'Date':
       if (keys(value, ['type', 'ticks']) && typeof value.ticks === 'string' && value.ticks.length <= 19 &&
@@ -169,12 +169,11 @@ function validateSnapshot(state) {
       !['form', 'closed'].includes(state.kind) || !integer(state.revision) ||
       !['open', 'cancelled', 'closed', 'failed'].includes(state.lifecycle) ||
       !validText(state.title) || typeof state.uncertain !== 'boolean' ||
-      !Array.isArray(state.items) || state.items.length > LIMITS.controls ||
+      !Array.isArray(state.items) ||
       !Array.isArray(state.messages) || state.messages.length > LIMITS.messages ||
       state.messages.some(message => !validText(message))) throw new FormError('transport');
   if (Object.hasOwn(state, 'dirty') && typeof state.dirty !== 'boolean') throw new FormError('transport');
   if (Object.hasOwn(state, 'discardCommands') && (!Array.isArray(state.discardCommands) ||
-      state.discardCommands.length > LIMITS.discardCommands ||
       state.discardCommands.some(name => !validText(name) || !name.length) ||
       new Set(state.discardCommands).size !== state.discardCommands.length)) throw new FormError('transport');
   const names = new Set(), tables = new Map(), controlIds = new Set();
@@ -190,7 +189,7 @@ function validateSnapshot(state) {
         ['visible', 'enabled', 'readOnly'].some(name => typeof item[name] !== 'boolean')) throw new FormError('transport');
     names.add(item.name);
     if (Object.hasOwn(item, 'controlId')) {
-      if (!integer(item.controlId) || !item.controlId || item.controlId > LIMITS.controlIds || controlIds.has(item.controlId)) throw new FormError('transport');
+      if (!integer(item.controlId) || !item.controlId || controlIds.has(item.controlId)) throw new FormError('transport');
       controlIds.add(item.controlId);
     }
     if (group) {
@@ -1431,7 +1430,7 @@ const __configurationReports = (() => {
 const {FormError, validateScalar, scalarText} = __formClient;
 const keys = (v,names) => v !== null && typeof v === 'object' && !Array.isArray(v) &&
   Object.keys(v).length === names.length && names.every(n => Object.hasOwn(v,n));
-const text = (v,n=1152) => typeof v === 'string' && v.length <= n*2 && [...v].length <= n &&
+const text = (v,n) => typeof v === 'string' && (n === undefined || v.length <= n*2 && [...v].length <= n) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v);
 const views = ['Movements','Balance','Turnovers','BalanceAndTurnovers'];
 const statement = value => value?.view==='BalanceAndTurnovers';
@@ -1716,7 +1715,7 @@ const {FormError, validateScalar, validateSnapshot, typedInput, scalarEqual, sca
 const INPUT_CAPABILITY = 'yadinassi-owned-input/1';
 const keys = (v,names) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).sort().join() === [...names].sort().join();
 const token = v => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
-const text = (v,max) => typeof v === 'string' && [...v].length <= max &&
+const text = (v,max) => typeof v === 'string' && (max === undefined || [...v].length <= max) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v) && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v);
 const scalar = value => {
   validateScalar(value);
@@ -1741,10 +1740,10 @@ function validateInputs(result, sessions, dialogOwners, dialogTickets) {
       : ['ticket','owner','kind','title','choices','initial'];
     if (!keys(input,fields) || !['input','choice'].includes(input.kind) || !token(input.ticket) ||
         tickets.has(input.ticket) || dialogTickets.has(input.ticket) || !sessions.has(input.owner) ||
-        owners.has(input.owner) || dialogOwners.has(input.owner) || !text(input.title,256) ||
+        owners.has(input.owner) || dialogOwners.has(input.owner) || !text(input.title) ||
         result.state.choice?.session === input.owner || result.state.entries.find(e => e.id === result.state.sessions.find(s => s.id === input.owner).entry).kind === 'posting-document') throw new FormError('transport');
     if (input.kind === 'input') {
-      if (!text(input.text,4096)) throw new FormError('transport');
+      if (!text(input.text)) throw new FormError('transport');
       inputField(input);
     } else {
       if (!Array.isArray(input.choices)) throw new FormError('transport');
@@ -1787,7 +1786,7 @@ const APPLICATION_PROTOCOL = 'yadinassi-configuration-app/3';
 const DIALOG_CAPABILITY = 'yadinassi-owned-dialog/1';
 const keys = (value, expected) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === [...expected].sort().join();
 const integer = value => Number.isSafeInteger(value) && value > 0;
-const text = (value, max) => typeof value === 'string' && value.length <= max * 2 && [...value].length <= max &&
+const text = (value, max) => typeof value === 'string' && (max === undefined || value.length <= max * 2 && [...value].length <= max) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value);
 const recordFilters = (value,document) => {
   if(!keys(value,['deletion','posting','dateFrom','dateTo','descending'])||
@@ -1914,7 +1913,7 @@ function validateApplicationReply(reply, request, previous) {
     for (const dialog of result.dialogs) {
       if (!keys(dialog,['ticket','owner','kind','title','text','choices']) || !opaque(dialog.ticket) || dialogTickets.has(dialog.ticket) ||
           !sessions.has(dialog.owner) || dialogOwners.has(dialog.owner) || !['question','warning'].includes(dialog.kind) ||
-          !text(dialog.title,256) || !text(dialog.text,4096) || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(dialog.title + dialog.text) ||
+          !text(dialog.title) || !text(dialog.text) || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(dialog.title + dialog.text) ||
           !(dialog.kind === 'warning' ? JSON.stringify(dialog.choices) === '["dismiss"]'
             : ['["ok"]','["ok","cancel"]','["yes","no"]','["yes","no","cancel"]'].includes(JSON.stringify(dialog.choices))) ||
           state.entries.find(e => e.id === state.sessions.find(s => s.id === dialog.owner).entry).kind === 'posting-document' ||

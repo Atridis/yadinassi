@@ -104,10 +104,17 @@ class SectionLayoutTests(unittest.TestCase):
 
     def test_registry_rejects_malformed_or_reserved_table_names(self):
         self.registry()
-        for name in ('catalog_section_storage_map', 'catalog_section_bad\u202e', 'catalog_section_' + 'x' * 1024, 'wrong_prefix'):
+        for name in ('catalog_section_storage_map', 'catalog_section_bad\u202e', 'wrong_prefix'):
             self.db.execute('UPDATE catalog_section_storage_map SET physical_name=?', (name,))
             with self.assertRaises(BackendError):
                 load_section_layout(self.db, self.schemas, self.catalog_layout)
+
+    def test_registry_accepts_long_valid_section_name(self):
+        self.registry()
+        long_name = 'catalog_section_' + 'я' * 513
+        self.db.execute('UPDATE catalog_section_storage_map SET physical_name=?', (long_name,))
+        loaded = load_section_layout(self.db, self.schemas, self.catalog_layout)
+        self.assertEqual(loaded.table_name(self.owner.identity, self.section.identity), long_name)
 
     def test_registry_rejects_missing_extra_and_changed_identity(self):
         self.registry()

@@ -2,7 +2,7 @@
 import {FormError, validateScalar, scalarText} from '../../form/src/client.mjs';
 const keys = (v,names) => v !== null && typeof v === 'object' && !Array.isArray(v) &&
   Object.keys(v).length === names.length && names.every(n => Object.hasOwn(v,n));
-const text = (v,n=1152) => typeof v === 'string' && v.length <= n*2 && [...v].length <= n &&
+const text = (v,n) => typeof v === 'string' && (n === undefined || v.length <= n*2 && [...v].length <= n) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v);
 const views = ['Movements','Balance','Turnovers','BalanceAndTurnovers'];
 const statement = value => value?.view==='BalanceAndTurnovers';

@@ -371,7 +371,7 @@ class TimezoneTests(unittest.TestCase):
                 local_parts(0)
             self.assertEqual(opened_zones, ['Europe/Warsaw'])
 
-    def test_catalogue_is_bounded_immutable_and_cached_once(self):
+    def test_catalogue_is_immutable_and_cached_once(self):
         raw = resources.files(tzdata).joinpath('zones').read_bytes()
         reads = []
 
@@ -389,19 +389,26 @@ class TimezoneTests(unittest.TestCase):
         self.assertIs(type(first), frozenset)
         self.assertIn('Europe/Warsaw', first)
         self.assertNotIn('Europe/warsaw', first)
-        self.assertEqual(reads, [timezones._MAX_ZONE_CATALOG_BYTES + 1])
+        self.assertEqual(reads, [-1])
         self.assertTrue(stream.closed)
         files.assert_called_once_with(tzdata)
         root.joinpath.assert_called_once_with('zones')
         self.assertEqual(timezones._zone_names.cache_info().maxsize, 1)
         self.assertEqual(timezones._zone_names.cache_info().currsize, 1)
 
+    def test_large_bundled_catalogue_keeps_all_distinct_entries(self):
+        names = ['Area/' + 'x' * 70 + str(i) for i in range(1100)]
+        raw = ('\n'.join(names) + '\n').encode('ascii')
+        self.assertGreater(len(raw), 65536)
+        root = Mock()
+        root.joinpath.return_value.open.return_value = BytesIO(raw)
+        with patch.object(timezones.resources, 'files', return_value=root):
+            self.assertEqual(timezones._zone_names(), frozenset(names))
+
     def test_catalogue_errors_never_open_zone_bytes_or_cache_failure(self):
         os.environ[TIMEZONE_ENV] = 'UTC'
         invalid_catalogues = (b'', b'UTC\nUTC\n', b'../UTC\n', b'\xff\n', b'UTC\n\n',
-                              b'A' * (MAX_ZONE_NAME_LENGTH + 1),
-                              b'A' * (timezones._MAX_ZONE_CATALOG_BYTES + 1),
-                              b'UTC\n' * (timezones._MAX_ZONE_CATALOG_ENTRIES + 1))
+                              b'A' * (MAX_ZONE_NAME_LENGTH + 1))
         for raw in invalid_catalogues:
             root = Mock()
             stream = BytesIO(raw)

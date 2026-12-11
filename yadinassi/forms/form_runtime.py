@@ -14,7 +14,7 @@ from yadinassi.syntax import ast
 from yadinassi.execution.codegen.native_targets import target_context
 from .form_model import (BSLClientApplicationForm, BSLFormAttribute, BSLFormField,
                          BSLFormButton, BSLFormTable, BSLFormGroup, BSLFormCommand, FORM_FIELD_VIEWS,
-                         MAX_ATTRIBUTES, MAX_TOTAL_TEXT, name, scalar, text)
+                         MAX_TOTAL_TEXT, name, scalar, text)
 
 from .form_tables import (FormTableSchema, BSLFormDataCollection,
                           validate_table_data, table_text_size)
@@ -123,14 +123,14 @@ class FormSession:
     def __init__(self, source, *, attributes=(), tables=(), initial_values=None, bindings=None, output=None, database_context=None, application_actions=(), server_bindings=(), parameters=None, interpreter_factory=None, reference_scope=None, allow_extensions=False, _catalog_server=False):
         if type(allow_extensions) is not bool:
             raise TypeError('allow_extensions requires a Boolean')
-        if type(attributes) not in (tuple,list) or len(attributes)>MAX_ATTRIBUTES:
+        if type(attributes) not in (tuple,list):
             raise ValueError('Форма: слишком много реквизитов')
         if type(tables) is not tuple or any(type(t) is not FormTableSchema for t in tables):
             raise ValueError('Форма: неверные таблицы')
         if bindings is None: bindings = {}
         if type(bindings) is not dict or len(bindings)>4: raise ValueError('Форма: неверные события')
         if initial_values is None: initial_values = {}
-        if type(initial_values) is not dict or len(initial_values)>MAX_ATTRIBUTES: raise ValueError('Форма: неверные начальные данные')
+        if type(initial_values) is not dict: raise ValueError('Форма: неверные начальные данные')
         if type(application_actions) is not tuple or len(application_actions) > 64:
             raise ValueError('Форма: неверные действия приложения')
         if (type(server_bindings) is not tuple or len(server_bindings) > 16 or
@@ -147,7 +147,7 @@ class FormSession:
             if key in self._application_actions:
                 raise ValueError('Форма: повторное действие приложения')
             for members in (action.inputs, action.outputs):
-                if type(members) is not tuple or len(members) > MAX_ATTRIBUTES:
+                if type(members) is not tuple:
                     raise ValueError('Форма: неверная схема действия приложения')
                 keys = tuple(name(member).casefold() for member in members)
                 if len(set(keys)) != len(keys) or not set(keys) <= attribute_names:

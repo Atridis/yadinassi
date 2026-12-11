@@ -3,7 +3,7 @@ from uuid import UUID, uuid5
 
 from yadinassi.db.catalog.catalog_backend import BackendError
 from .sqlite_catalog_layout import (
-    _MAX_IDENTIFIER_BYTES, _RESERVED, _allocate, _identity, _key,
+    _RESERVED, _allocate, _identity, _key,
     quote_identifier,
 )
 
@@ -110,8 +110,8 @@ def load_section_layout(connection, schemas, catalog_layout):
         if connection.execute(f'SELECT COUNT(*) FROM {registry}').fetchone()[0] != len(expected):
             raise BackendError('integrity')
         invalid = [f"typeof({column})!='text' OR length(CAST({column} AS BLOB))!=36" for column in identities]
-        invalid.append("typeof(physical_name)!='text' OR length(CAST(physical_name AS BLOB))>?")
-        if connection.execute(f'SELECT 1 FROM {registry} WHERE ' + ' OR '.join(invalid) + ' LIMIT 1', (_MAX_IDENTIFIER_BYTES,)).fetchone():
+        invalid.append("typeof(physical_name)!='text'")
+        if connection.execute(f'SELECT 1 FROM {registry} WHERE ' + ' OR '.join(invalid) + ' LIMIT 1').fetchone():
             raise BackendError('integrity')
     tables, fields = {}, {}
     used = _used_table_names(catalog_layout)

@@ -42,6 +42,23 @@ class LayoutTests(unittest.TestCase):
         finally: db.close()
         with self.assertRaises(BackendError): quote_identifier('bad\x00name')
 
+    def test_large_identifiers_round_trip_through_sqlite_and_registry(self):
+        schema = CatalogSchema(uuid4(), 'я' * 513, 8, 8,
+            (FieldSchema(uuid4(), 'ц' * 513, 'boolean'),))
+        layout = build_layout((schema,))
+        db = sqlite3.connect(':memory:')
+        try:
+            db.execute('CREATE TABLE catalog_schema(identity TEXT PRIMARY KEY)')
+            for ddl in REGISTRY_DDL: db.execute(ddl)
+            db.execute(catalog_ddl(schema, layout))
+            save_layout(db, layout)
+            loaded = load_layout(db, (schema,))
+            self.assertEqual(loaded.table_name(schema.identity), layout.table_name(schema.identity))
+            name = quote_identifier(loaded.table_name(schema.identity))
+            self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {name}').fetchone(), (0,))
+        finally:
+            db.close()
+
     def test_registry_stays_stable_after_rename(self):
         layout = build_layout((self.first, self.second))
         renamed = CatalogSchema(self.first.identity, 'Новая', 8, 8,

@@ -24,8 +24,6 @@ import tzdata
 
 TIMEZONE_ENV = "YADINASSI_TIMEZONE"
 MAX_ZONE_NAME_LENGTH = 255
-_MAX_ZONE_CATALOG_BYTES = 65536
-_MAX_ZONE_CATALOG_ENTRIES = 1024
 _ZONE_NAME = re.compile(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*\Z")
 _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MIN_UNIX_SECONDS = -62135596800
@@ -53,15 +51,12 @@ def _validate_zone_name(name):
 def _zone_names():
     # Filesystem lookup is case-insensitive on some supported platforms. The
     # bundled catalogue establishes exact, portable IANA spelling before any
-    # per-zone lookup, including cache hits. Bound both reads and retained data.
+    # per-zone lookup, including cache hits.
     try:
         path = resources.files(tzdata).joinpath("zones")
         with path.open("rb") as stream:
-            raw = stream.read(_MAX_ZONE_CATALOG_BYTES + 1)
-        if len(raw) > _MAX_ZONE_CATALOG_BYTES:
-            raise ValueError("превышен предел размера каталога")
-        names = raw.decode("ascii").splitlines()
-        if not names or len(names) > _MAX_ZONE_CATALOG_ENTRIES:
+            names = stream.read().decode("ascii").splitlines()
+        if not names:
             raise ValueError("недопустимый размер каталога")
         result = frozenset(_validate_zone_name(name) for name in names)
         if len(result) != len(names):

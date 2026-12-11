@@ -22,7 +22,6 @@ NAMESPACE = 'urn:yadinassi:inventory-application:1'
 MODES = ('Write', 'Post', 'UndoPosting')
 VIEWS = ('Movements', 'Balance', 'Turnovers', 'BalanceAndTurnovers')
 PERIODICITIES = ('None', 'Day', 'Month')
-MAX_REPORT_FILTERS = 16
 _M = '{' + xml.MD + '}'
 _N = '{' + NAMESPACE + '}'
 
@@ -170,7 +169,7 @@ def _report_options(node, register, view):
                     or field is None or field.kind != 'catalog_ref'
                     or child.get('dimensionId') != str(field.identity)
                     or child.get('catalogId') != str(field.target_catalog_id)
-                    or field.identity in seen or len(filters) >= MAX_REPORT_FILTERS):
+                    or field.identity in seen):
                 raise ValueError('exact unique catalog dimension filter required')
             seen.add(field.identity)
             filters.append(InventoryReportFilterGrant(field.name, field.identity, field.target_catalog_id))

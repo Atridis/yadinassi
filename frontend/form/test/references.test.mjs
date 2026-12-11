@@ -6,6 +6,10 @@ import {mountForm} from '../src/app.mjs';
 import {state, reply, field, table, column, button, deferred} from './fixtures.mjs';
 import {environment, all, FakeDocument} from './fake-dom.mjs';
 const ref = (extra = {}) => ({type:'FormCatalogRef',scope:'a'.repeat(32),target:1,key:'b'.repeat(32),text:'Product One',...extra});
+test('reference presentation can use the frame budget', () => {
+  const text = 'x'.repeat(1025);
+  assert.equal(validateScalar(ref({text})).text, text);
+});
 const refField = (extra = {}) => field('Product',ref(),extra);
 const refTable = (extra = {}) => table({columns:[column('Product','FormCatalogRef'),column('Amount','Number')],
   rows:[{id:7,values:[ref(),{type:'Number',value:'1.00'}]},{id:2,values:[ref({key:null,text:''}),{type:'Number',value:'2'}]}],...extra});
@@ -41,7 +45,7 @@ test('reference scalar accepts exact typed empty and opaque nonempty packets',()
 });
 test('reference scalar rejects UUIDs, foreign shapes, invalid ranges and unbounded presentation',()=>{
   for(const patch of [{scope:'A'.repeat(32)},{scope:'a'.repeat(31)},{target:0},{target:129},{target:1.5},
-    {key:'c641d26c-d8a0-49cb-841d-75574d25f782'},{key:5},{text:'x'.repeat(1025)},{text:'\ud800'},
+    {key:'c641d26c-d8a0-49cb-841d-75574d25f782'},{key:5},{text:'\ud800'},
     {uuid:'secret'},{value:'generic'},{type:'CatalogRef'}]) assert.throws(()=>validateScalar(ref(patch)));
 });
 test('reference equality compares scope target key but ignores presentation',()=>{

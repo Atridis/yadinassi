@@ -115,9 +115,6 @@ class StatementSourceTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError): grant.filters[0].dimension='Other'
         with self.assertRaises(ValueError): canonical(replace(config,reports=config.reports[:-1]+(replace(grant,periodicities=list(grant.periodicities)),)))
 
-    def test_statement_filter_count_is_bounded(self):
-        with patch('yadinassi.configuration.configuration_inventory_application.MAX_REPORT_FILTERS',1):
-            self.refused(source())
 
 
 class StatementReportTests(unittest.TestCase):
@@ -304,10 +301,12 @@ class StatementReportTests(unittest.TestCase):
                          filters=(self.selection('Product',other),))
         self.assertEqual(result.rows,())
 
-    def test_filter_label_validation_applies_to_empty_results(self):
+    def test_filter_labels_are_preserved_for_empty_results(self):
         self.post();filters=(self.selection('Product',self.product),self.selection('Warehouse',self.warehouse))
-        with patch(REPORTS+'MAX_LABEL_LENGTH',1):
-            self.refused(lambda:self.read(start=datetime(2020,1,1),end=datetime(2020,1,2),filters=filters),'unsupported')
+        result = self.read(start=datetime(2020,1,1),end=datetime(2020,1,2),filters=filters)
+        self.assertEqual(result.rows, ())
+        self.assertIn(self.product, dict(result.labels))
+        self.assertIn(self.warehouse, dict(result.labels))
 
     def test_dimension_then_period_sort_is_deterministic(self):
         self.post(date=START);other=self.catalog('Products','P2','Other');self.post(date=END,product=other)

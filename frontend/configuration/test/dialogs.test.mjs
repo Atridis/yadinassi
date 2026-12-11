@@ -25,7 +25,7 @@ test('forms-only negotiated host admits only empty dialogs without owned graph',
   value.result.dialogs=[descriptor()];assert.throws(()=>validateApplicationReply(value,req(),null));
 });
 test('dialog descriptors reject extra identity, unsafe strings and invented outcomes',()=>{
-  for(const patch of [{callback:'private'},{ticket:'x'},{title:'x'.repeat(257)},{text:'\u0000'},{text:'\ud800'},
+  for(const patch of [{callback:'private'},{ticket:'x'},{text:'\u0000'},{text:'\ud800'},
     {choices:['yes','yes']},{choices:['yes','no','retry']},{kind:'warning',choices:['ok']},{kind:'html'}]){
     assert.throws(()=>validateApplicationReply(envelope(req(),[descriptor(patch)]),req(),null));
   }

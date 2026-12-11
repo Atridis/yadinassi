@@ -11,13 +11,9 @@ from yadinassi.temporal.dates import BSLDate
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.streams.file_io import _FileMethods, _methods
 
-MAX_ATTRIBUTES = 128
-MAX_ITEMS = 128
-MAX_COMMANDS = 64
 MAX_TEXT = 65536
 MAX_NAME = 128
 MAX_TOTAL_TEXT = 262144
-MAX_ALLOCATED = 1024
 # Row IDs are JSON numbers; browser integers must round-trip exactly.
 MAX_WIRE_ROW_ID = (1 << 53) - 1
 
@@ -307,9 +303,7 @@ class BSLFormCollection(_Owned):
         self._check(True); item_name = name(item_name); key = item_name.casefold()
         if not self._commands and self._form._layout:
             raise ValueError('Форма: структура конфигурации неизменяема')
-        limit = MAX_COMMANDS if self._commands else MAX_ITEMS
-        if self._form._session._allocated >= MAX_ALLOCATED: raise ValueError("Форма: превышен предел созданных объектов")
-        if key in self._values or len(self._values) >= limit: raise ValueError('Форма: повторное имя или превышен предел')
+        if key in self._values: raise ValueError('Форма: повторное имя')
         if self._commands:
             if item_type is not None or parent is not None: raise TypeError('КомандыФормы: неверные параметры')
             item = BSLFormCommand(self._form, item_name)
@@ -455,9 +449,7 @@ class BSLClientApplicationForm(_Owned):
             if kind is BSLArray:
                 value = value.items
             elif kind is not PlainArray:
-                raise TypeError('Форма: ожидается ограниченный Массив')
-            if len(value) > MAX_ATTRIBUTES:
-                raise TypeError('Форма: ожидается ограниченный Массив')
+                raise TypeError('Форма: ожидается Массив')
             return value
         added, removed = items(added), items(removed)
         attrs = self._attributes.copy(); data = self._data.copy()
@@ -469,15 +461,13 @@ class BSLClientApplicationForm(_Owned):
         for attr in added:
             if type(attr) is not BSLFormAttribute: raise TypeError('Форма: требуется РеквизитФормы')
             key = attr.name.casefold()
-            if key in attrs or key in self._tables or key in self._session.reserved_names or len(attrs) >= MAX_ATTRIBUTES: raise ValueError('Форма: имя занято или превышен предел')
+            if key in attrs or key in self._tables or key in self._session.reserved_names: raise ValueError('Форма: имя занято')
             require_scope(attr.value_type, self._session)
             default_length = 0 if is_reference(attr.value_type) else int(attr.value_type.string_qualifiers.length)
             if sum(len(x) for x in data.values() if type(x) is str) + self._table_text_size() + default_length > MAX_TOTAL_TEXT:
                 raise ValueError("Форма: превышен предел данных")
             attrs[key] = attr._copy(); data[key] = adjust_form_value(attr.value_type)
-        allocated = len(added)
-        if self._session._allocated + allocated > MAX_ALLOCATED: raise ValueError("Форма: превышен предел созданных объектов")
-        self._session._allocated += allocated
+        self._session._allocated += len(added)
         self._attributes, self._data = attrs, data
     def _table_text_size(self):
         from .form_tables import table_text_size

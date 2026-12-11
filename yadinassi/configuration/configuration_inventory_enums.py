@@ -12,8 +12,7 @@ from uuid import UUID
 from . import INVENTORY_ENUM as PROFILE
 from . import configuration_accumulation as scalar
 from . import configuration_xml as xml
-from yadinassi.db.registers.accumulation_movements import (AccumulationRegisterSchema, MAX_DIMENSIONS,
-                                    MAX_FIELDS)
+from yadinassi.db.registers.accumulation_movements import AccumulationRegisterSchema
 from yadinassi.db.catalog.catalog_backend import BackendError, CatalogSchema, FieldSchema, TabularSectionSchema
 from .configuration_diagnostics import location, metadata_name
 from .configuration_enumerations import read_enumerations
@@ -171,9 +170,7 @@ def _register(raw, name, owners, used, *, targets, enum_targets):
         # This source-only construction is deliberately not fed to the old
         # scalar/catalog-reference validator. Format16 storage admission owns
         # the distinct value_profile; no old validator is widened here.
-        if (not owners or len(set(owners)) != len(owners)
-                or len(schema.dimensions) > MAX_DIMENSIONS or not schema.resources
-                or len(schema.fields) > MAX_FIELDS):
+        if not owners or len(set(owners)) != len(owners) or not schema.resources:
             scalar._fail('unsupported accumulation schema bounds')
         return schema
 

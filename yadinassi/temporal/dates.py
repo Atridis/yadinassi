@@ -12,7 +12,6 @@ TICKS_PER_SECOND = 10000
 _EPOCH = datetime(1, 1, 1)
 MAX_TICKS = ((datetime(9999, 12, 31, 23, 59, 59) - _EPOCH).days * 86400
              + 86399) * TICKS_PER_SECOND
-_MAX_DIGITS = 4096
 _UNKNOWN_RANGE = ("Дата: после выхода за диапазон известно только скалярное "
                   "внутреннее представление; дальнейшая операция пока не поддерживается")
 
@@ -151,8 +150,6 @@ def _canonical(text, lengths):
 def literal_date(text: str) -> BSLDate:
     if type(text) is not str:
         raise TypeError("Литерал даты должен быть строкой")
-    if len(text) > _MAX_DIGITS:
-        raise ValueError("Литерал даты: превышен предел ресурсов Yadinassi (4096 символов)")
     return _canonical(''.join(char for char in text if char in '0123456789'), (8, 12, 14))
 
 
@@ -168,8 +165,6 @@ def date(*args) -> BSLDate:
         if kind is Decimal:
             if not value.is_finite():
                 raise TypeError("Дата: компоненты должны быть конечными числами")
-            if len(value.as_tuple().digits) > _MAX_DIGITS:
-                raise ValueError("Дата: превышен предел ресурсов Yadinassi (4096 разрядов компонента)")
         elif kind is not int:
             raise TypeError("Дата: компоненты должны быть конечными числами")
         low, high = ((1, 9999), (1, 12), (1, 31), (0, 23), (0, 59), (0, 60))[index]
@@ -187,10 +182,11 @@ def _delta_ticks(value: Decimal) -> int:
         raise TypeError("Арифметика даты: ожидается конечное число секунд")
     if value.is_zero():
         return 0
+    max_seconds = MAX_TICKS // TICKS_PER_SECOND + 1
+    if not -max_seconds <= value <= max_seconds:
+        raise UnsupportedDateRange("Дата: выход более чем на одну секунду за границу пока не поддерживается")
     sign, digits, exponent = value.as_tuple()
     shift = exponent + 4
-    if len(digits) > _MAX_DIGITS or len(digits) + max(shift, 0) > _MAX_DIGITS:
-        raise ValueError("Арифметика даты: превышен предел ресурсов Yadinassi (4096 разрядов)")
     # Slice decimal digits before integer conversion. No context-dependent
     # Decimal arithmetic, huge negative powers or unbounded int strings.
     if shift >= 0:
@@ -254,8 +250,6 @@ def add_month(value: BSLDate, months: Decimal | int) -> BSLDate:
     kind = type(months)
     if kind is not int and (kind is not Decimal or not months.is_finite()):
         raise TypeError("ДобавитьМесяц: ожидается конечное число месяцев")
-    if kind is Decimal and len(months.as_tuple().digits) > _MAX_DIGITS:
-        raise ValueError("ДобавитьМесяц: превышен предел ресурсов Yadinassi (4096 разрядов)")
     # Bound before int(): an enormous positive exponent must not allocate a
     # huge integer. No shift this large can yield a supported Gregorian date.
     if months < -120000 or months > 120000:

@@ -113,16 +113,9 @@ class XMLCharacterCleanupTests(unittest.TestCase):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 clean('text', version)
 
-    def test_resource_budget_counts_utf16_before_result_allocation(self):
-        with patch.object(xml_processing, '_MAX_TEXT_UNITS', 4):
-            self.assertEqual(clean('abcd'), 'abcd')
-            self.assertEqual(clean('😀😀'), '😀😀')
-            self.assertEqual(clean('\ud83d\ude00\ud83d\ude00'), '😀😀')
-            self.assertEqual(clean('\x00' * 4), '')
-            for text in ('abcde', '😀😀a', '\x00' * 5, '\ud83d\ude00😀a'):
-                with self.subTest(text=repr(text)), self.assertRaisesRegex(ValueError, 'предел ресурсов'):
-                    clean(text)
-        self.assertEqual(clean('\x00valid'), 'valid')
+    def test_large_xml_string_cleanup_removes_invalid_characters(self):
+        text = '😀' * 524289
+        self.assertEqual(clean(text + '\x00A\ud800'), text + 'A')
 
 
 class XMLStringProcessingManagerTests(unittest.TestCase):

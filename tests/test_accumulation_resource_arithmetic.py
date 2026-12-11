@@ -6,7 +6,7 @@ import unittest
 from uuid import uuid4
 
 from yadinassi.db.registers.accumulation_movements import (
-    AccumulationDirection, AccumulationRegisterSchema, MAX_FIELDS,
+    AccumulationDirection, AccumulationRegisterSchema,
     _sum_resource_vectors,
 )
 from yadinassi.db.catalog.catalog_backend import BackendError, FieldSchema
@@ -156,9 +156,8 @@ class AccumulationResourceArithmeticTests(unittest.TestCase):
 
     def test_resource_schema_and_exact_large_operand(self):
         row = (Decimal(1), Decimal(1))
-        schema = _schema(*((38, 0, 'Any'),) * MAX_FIELDS)
-        self.assertEqual(_sum_resource_vectors(schema, (), ()), (Decimal(0),) * MAX_FIELDS)
-        self.reject(_schema(*((38, 0, 'Any'),) * (MAX_FIELDS + 1)), (), ())
+        schema = _schema(*((38, 0, 'Any'),) * 65)
+        self.assertEqual(_sum_resource_vectors(schema, (), ()), (Decimal(0),) * 65)
         # Coefficient storage does not change the numeric value or qualifiers.
         oversized = Decimal('1.' + '0' * 10000)
         vectors, weights = (row, (oversized, Decimal(1))), (1, 1)

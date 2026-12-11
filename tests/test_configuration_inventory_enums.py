@@ -344,7 +344,7 @@ class InventoryEnumSourceTests(unittest.TestCase):
                 if node.tag == MD+'Resource': nodes.remove(node)
         edit(self.files, REG, change); self.refused()
 
-    def test_register_dimension_count_remains_bounded(self):
+    def test_register_preserves_more_than_16_dimensions(self):
         def change(root):
             nodes = children(root); original = named(nodes, 'Dimension', 'Unit')
             count = len(nodes.findall(MD+'Dimension'))
@@ -352,16 +352,18 @@ class InventoryEnumSourceTests(unittest.TestCase):
                 item = deepcopy(original); item.set('uuid', str(UUID(int=9000+i)))
                 item.find(MD+'Properties/'+MD+'Name').text = 'Extra'+str(i)
                 nodes.append(item)
-        edit(self.files, REG, change); self.refused()
+        edit(self.files, REG, change)
+        self.assertEqual(len(self.load().registers[0].dimensions), 17)
 
-    def test_register_total_field_count_remains_bounded(self):
+    def test_register_preserves_more_than_64_fields(self):
         def change(root):
             nodes = children(root); original = named(nodes, 'Attribute', 'State')
             for i in range(65-len(nodes)):
                 item = deepcopy(original); item.set('uuid', str(UUID(int=9000+i)))
                 item.find(MD+'Properties/'+MD+'Name').text = 'Extra'+str(i)
                 nodes.append(item)
-        edit(self.files, REG, change); self.refused()
+        edit(self.files, REG, change)
+        self.assertEqual(len(self.load().registers[0].fields), 65)
 
     def test_catalog_enum_field_count_remains_bounded(self):
         def change(root):

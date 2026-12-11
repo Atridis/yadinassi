@@ -145,9 +145,11 @@ class FormReferenceTests(unittest.TestCase):
     def test_bad_state_does_not_poison_client_scope(self):
         server,client,ss,cs,empty,ref=pair();client.open()
         previous=_capture(client.form); identity=cs.identity; issued=dict(cs._client)
+        validated_values = cs._client_values
         packet=deepcopy(_pack_state(server.session,{}));packet['attributes'][0][-1]['text']='changed'
         packet['items']=[['malformed']]
         with self.assertRaises(ValueError):_unpack_state(packet,client,{})
+        self.assertIs(cs._client_values, validated_values)
         self.assertEqual(cs.identity,identity);self.assertEqual(cs._client,issued)
         self.assertEqual(_capture(client.form),previous)
         old=client.form._data['product']; changed=ss.encode(1,ref);changed['text']='Renamed'
@@ -159,7 +161,26 @@ class FormReferenceTests(unittest.TestCase):
         server,client,ss,cs,empty,ref=pair()
         with self.assertRaises(ValueError):ReplicatedFormServer('',{},handlers=(),reference_scope=ss)
 
-    def test_bounded_presentation_and_reference_inventory(self):
-        server,client,empty,ref=scopes();packet=server.encode(1,ref);packet['text']='x'*1025
+    def test_invalid_presentation_and_target_shape_are_refused(self):
+        server,client,empty,ref=scopes();packet=server.encode(1,ref);packet['text']='bad\x00text'
         with self.assertRaises(ValueError):client.decode(1,packet)
         with self.assertRaises(ValueError):FormReferenceScope(targets={True:'Products'})
+
+
+class ReferenceGrowthTests(unittest.TestCase):
+    def test_scoped_references_above_old_identity_and_presentation_caps(self):
+        server, client, _, first = scopes()
+        original = client.decode(1, server.encode(1, first))
+        for i in range(4097):
+            reference = BSLCatalogReference(first.value_type, uuid4())
+            packet = server.encode(1, reference)
+            replica = client.decode(1, packet)
+            self.assertEqual(client.encode(1, replica), packet)
+        self.assertEqual(server.decode(1, client.encode(1, original)), first)
+        large = dict(packet, text='A' * 1025)
+        refreshed = client.decode(1, large)
+        self.assertEqual(client.encode(1, refreshed), large)
+        with self.assertRaises(ValueError):
+            server.decode(1, large)
+        with self.assertRaises(ValueError):
+            client.encode(1, FormCatalogReference(client,1,packet['key'],packet['text']))

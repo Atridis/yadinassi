@@ -9,7 +9,6 @@ from yadinassi.temporal.dates import BSLDate, _parts as date_parts
 from yadinassi.temporal.date_formatting import date_tokens as _date_tokens, local_date_tokens, render_date_tokens
 from yadinassi.types.values import NULL, to_string
 
-_MAX_FRACTION = 324
 _ALIASES = {"NFD": "NFD", "ЧДЦ": "NFD", "NDS": "NDS", "ЧРД": "NDS",
             "NG": "NG", "ЧГ": "NG", "NGS": "NGS", "ЧРГ": "NGS",
             "NZ": "NZ", "ЧН": "NZ", "L": "L", "Л": "L",
@@ -86,8 +85,7 @@ def _parameters(text):
         # Validate every entry, even one later overwritten: unsupported syntax
         # cannot hide behind a valid final duplicate.
         if key == "NFD":
-            if (not value or len(value) > 3 or not value.isascii()
-                    or not value.isdigit() or int(value) > _MAX_FRACTION):
+            if not (value.isascii() and value.isdigit()):
                 _unsupported()
         elif key == "NG":
             _grouping(value)
@@ -102,10 +100,8 @@ def _parameters(text):
                     or len(value) > 2 or not 1 <= int(value) <= 32):
                 _unsupported()
         elif key == "NS":
-            if (not value or len(value) > 4 or not value.lstrip("-").isascii()
-                    or not value.lstrip("-").isdigit() or value.count("-") > 1
-                    or ("-" in value and not value.startswith("-"))
-                    or abs(int(value)) > _MAX_FRACTION):
+            magnitude = value.removeprefix("-")
+            if not (magnitude.isascii() and magnitude.isdigit()):
                 _unsupported()
         elif key == "NN" and value not in ("0", "1", "2", "3", "4"):
             _unsupported()
@@ -213,18 +209,20 @@ def _grouping(value):
 def _check_decimal(value):
     if not value.is_finite():
         _unsupported()
-    parts = value.as_tuple()
-    if parts.exponent < -_MAX_FRACTION:
-        raise ValueError("Формат: превышен предел десятичных разрядов Yadinassi")
-    return parts
+    return value.as_tuple()
 
 
 def _decimal_parts(value, places):
     sign, digits, exponent = _check_decimal(value)
     text = "".join(chr(48 + digit) for digit in digits)
     point = len(text) + exponent
-    if point <= 0:
-        integer, fraction = "0", "0" * -point + text
+    if value.is_zero():
+        integer, fraction = "0", ""
+    elif point <= 0:
+        # Only digits through the first discarded digit can affect rounding.
+        size = -point if places is None else min(-point, places + 1)
+        tail = text if places is None else text[:max(0, places + 1 - size)]
+        integer, fraction = "0", "0" * size + tail
     elif point >= len(text):
         integer, fraction = text + "0" * (point - len(text)), ""
     else:

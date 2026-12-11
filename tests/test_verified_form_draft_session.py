@@ -168,11 +168,11 @@ class VerifiedFormDraftSessionTests(unittest.TestCase):
     def test_invalid_text_and_failed_qualifiers_never_execute_or_adopt(self):
         session = self.make(); before = session.snapshot()
         with patch.object(sim, '_EventInterpreter', side_effect=AssertionError('executed')):
-            for value in ('x\x00y', 'x' * 65537, 'x' * 101 + '\ud800', 'a' * 99 + '\U0001f600'):
+            for value in ('x\x00y', 'x' * 101 + '\ud800', 'a' * 99 + '\U0001f600'):
                 with self.subTest(length=len(value)), self.assertRaises(ValueError):
                     session.change_description(value, revision=0)
                 self.assertIs(session.snapshot(), before)
-        self.assertEqual(dict(session.change_description('a' * 101, revision=0).values)['Description'], 'a' * 100)
+        self.assertEqual(dict(session.change_description('a' * 65537, revision=0).values)['Description'], 'a' * 100)
 
     def test_wrong_catalog_has_no_fallback(self):
         with patch.object(sim, '_EventInterpreter', side_effect=AssertionError('executed')):

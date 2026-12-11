@@ -429,7 +429,7 @@ class CalendarValidationTests(unittest.TestCase):
             with self.subTest(count=type(count)):
                 self.assertEqual(add_month(date(BASE), count), expected)
 
-    def test_month_counts_are_finite_and_have_bounded_coefficient_digits(self):
+    def test_month_counts_are_finite_and_use_value_not_coefficient_length(self):
         for text in ('NaN', '-NaN', 'sNaN', 'Infinity', '-Infinity'):
             with self.subTest(count=text), self.assertRaises((TypeError, ValueError)):
                 add_month(date(BASE), Decimal(text))
@@ -437,8 +437,9 @@ class CalendarValidationTests(unittest.TestCase):
         self.assertEqual(add_month(date(BASE), limit), date('20240329123456'))
         for sign in (0, 1):
             excess = Decimal((sign, (1,) + (0,) * 4096, -4096))
-            with self.subTest(sign=sign), self.assertRaisesRegex(ValueError, '4096'):
-                add_month(date(BASE), excess)
+            with self.subTest(sign=sign):
+                expected = -1 if sign else 1
+                self.assertEqual(add_month(date(BASE), excess), add_month(date(BASE), expected))
         for text in ('1e999999999', '-1e999999999', '120001', '-120001'):
             with self.subTest(count=text), self.assertRaises((TypeError, ValueError)):
                 add_month(date(BASE), Decimal(text))

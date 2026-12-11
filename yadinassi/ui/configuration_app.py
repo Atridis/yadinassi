@@ -22,7 +22,7 @@ from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.execution.invocation import InvocationPort, InvocationServer, _decode_scalar, _encode_scalar
 from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
 from yadinassi.types.values import HostFunction
-from yadinassi.forms.form_dialogs import (DIALOG_CAPABILITY, MAX_DIALOG_TEXT, MAX_DIALOG_TITLE,
+from yadinassi.forms.form_dialogs import (DIALOG_CAPABILITY,
     QuestionDialogMode, DialogReturnCode, OwnedDialog, dialog_text)
 from yadinassi.forms.form_value_input import (INPUT_CAPABILITY, ScalarInputSpec,
     ValueListSelection, OwnedInput, scalar_descriptor)
@@ -986,7 +986,7 @@ class ConfigurationController:
             initial = Decimal(initial)
         prompt = arguments[2] if len(arguments) > 2 else None
         descriptor = arguments[3] if len(arguments) > 3 else None
-        prompt = dialog_text('' if prompt is None else prompt, MAX_DIALOG_TEXT)
+        prompt = dialog_text('' if prompt is None else prompt)
         spec = ScalarInputSpec.capture(scalar_descriptor(initial, descriptor), initial)
         self._queue_input(sid, session, callback, 'input',
             dict(spec.public(), kind='input', title='', text=prompt), spec=spec)
@@ -998,7 +998,7 @@ class ConfigurationController:
         sid, session = self._input_owner(callback, caller)
         title = arguments[1] if len(arguments) > 1 else None
         initial = arguments[2] if len(arguments) > 2 else None
-        title = dialog_text('' if title is None else title, MAX_DIALOG_TITLE)
+        title = dialog_text('' if title is None else title)
         selection = ValueListSelection.capture(source)
         try:
             public = dict(selection.public(), kind='choice', title=title, initial=selection.initial_choice(initial))
@@ -1059,8 +1059,8 @@ class ConfigurationController:
         _, target = session.interpreter.callback_target(callback, form_arity=2 if kind == 'question' else 1)
         if target is not session.interpreter or callback.module is not session.form or callback._form_target is None:
             raise ValueError('dialog callback must target the current self-form')
-        text = dialog_text(text, MAX_DIALOG_TEXT)
-        title = dialog_text(title, MAX_DIALOG_TITLE)
+        text = dialog_text(text)
+        title = dialog_text(title)
         ticket = token_hex(16)
         if ticket in self.dialogs or any(d.ticket == ticket for d in self.owner_dialogs.values()):
             raise ValueError('dialog ticket collision')

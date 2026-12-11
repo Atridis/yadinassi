@@ -70,10 +70,8 @@ class FixedStringDefaultTests(unittest.TestCase):
         # A matching explicit String still uses the already-supported qualifier.
         self.assertEqual(description.adjust_value(''), '    ')
 
-    def test_local_qualifier_budget_is_preserved_not_a_native_maximum(self):
-        description = TD('String', None, SQ(D(1_000_000), AL.FIXED))
+    def test_fixed_default_uses_declared_width_above_old_local_cap(self):
+        description = TD('String', None, SQ(D(1_000_001), AL.FIXED))
         value = description.adjust_value()
-        self.assertEqual(len(value), 1_000_000)
+        self.assertEqual(len(value), 1_000_001)
         self.assertEqual(value.strip(' '), '')
-        with self.assertRaisesRegex(ValueError, 'ресурсов Yadinassi'):
-            SQ(D(1_000_001), AL.FIXED)

@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from secrets import token_hex
 from threading import get_ident
+from weakref import WeakValueDictionary
 import re
 
 from yadinassi.db.catalog.catalog_types import BSLCatalogReference, BSLCatalogType
@@ -16,8 +17,6 @@ from yadinassi.db.metadata.enum_storage_binding import EnumStorageBinding
 from uuid import UUID
 from yadinassi.types.values import BSLObject, HostFunction
 
-_MAX_TEXT = 1024
-_MAX_IDENTITIES = 4096
 _MISSING = object()
 _READ_BATCH = ContextVar('owned_form_reference_read', default=None)
 
@@ -89,8 +88,8 @@ def reference_batch(scope):
 
 
 def _text(value):
-    if type(value) is not str or len(value) > _MAX_TEXT or '\x00' in value:
-        raise ValueError('bounded reference presentation required')
+    if type(value) is not str or '\x00' in value:
+        raise ValueError('plain reference presentation required')
     return value
 
 
@@ -228,7 +227,7 @@ class FormReferenceScope:
                 if type(value) is not FormEnumTarget: _text(value)
         self.targets = dict(source)
         self.identity = token_hex(16) if self.server else None
-        self._issued = {}; self._keys = {}; self._client = {}; self._client_values = {}
+        self._issued = {}; self._keys = {}; self._client = {}; self._client_values = WeakValueDictionary()
         self._owner = None
         self._batch_read = None
 
@@ -276,7 +275,6 @@ class FormReferenceScope:
             if value.is_empty(): key = None
             elif identity in self._keys: key = self._keys[identity]
             else:
-                if len(self._keys) >= _MAX_IDENTITIES: raise ValueError('reference identity limit')
                 key = token_hex(16); self._keys[identity] = key
             binding = self.targets[target]
             # The batch adjustment has already proven this exact canonical
@@ -310,12 +308,8 @@ class FormReferenceScope:
         key = (target,packet['key'])
         old = self._client.get(key)
         if old is not None and old.presentation == presentation: return old
-        if old is None and len(self._client) >= _MAX_IDENTITIES + len(self.targets):
-            raise ValueError('reference identity limit')
         proxy=FormEnumReference if self.wire_type(target)=='FormEnumRef' else FormCatalogReference
         value = proxy(self,target,packet['key'],presentation)
-        if len(self._client_values) >= _MAX_IDENTITIES * 2:
-            raise ValueError("reference presentation allocation limit")
         self._client[key] = value
         self._client_values[id(value)] = value
         return value

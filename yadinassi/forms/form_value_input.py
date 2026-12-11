@@ -142,7 +142,7 @@ def _list_witness(source):
             raise ValueError('selection item ownership mismatch')
         identities.add(id(item))
         value = encode_line(_scalar_packet(item.value))
-        presentation = dialog_text(item.presentation, None)
+        presentation = dialog_text(item.presentation)
         rows.append((item, item._id, value, presentation, item.check))
     return source._revision, tuple(rows)
 

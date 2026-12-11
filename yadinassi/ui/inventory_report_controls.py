@@ -14,7 +14,7 @@ from yadinassi.db.document.document_backend import DocumentKey
 from yadinassi.configuration.demos.inventory_host_operations import canonical
 from yadinassi.configuration.demos.inventory_application_reports import (InventoryReports, InventoryReportFilter,
     InventoryReportChoices, InventoryReportChoiceSnapshot, InventoryReportChoice, InventoryReportResult,
-    MAX_CHOICES, MAX_LABEL_LENGTH, _statement_options)
+    _statement_options)
 
 
 
@@ -24,7 +24,7 @@ def _keys(value, names):
 
 
 def _text(value, limit):
-    if type(value) is not str or len(value) > limit or '\x00' in value:
+    if type(value) is not str or (limit is not None and len(value) > limit) or '\x00' in value:
         raise BackendError('invalid_input')
     try:
         value.encode('utf-8')
@@ -274,7 +274,7 @@ class InventoryReportControls:
             if (any(type(v) is not UUID for v in (key.database_id,target,key.record_id))
                     or key.database_id != self._binding[0] or key in labels):
                 raise BackendError('invalid_input')
-            labels[key] = _text(label,MAX_LABEL_LENGTH)
+            labels[key] = _text(label,None)
         selected = {value.dimension_id:value.key for value in values}
         rendered = []
         for field in grant.filters:

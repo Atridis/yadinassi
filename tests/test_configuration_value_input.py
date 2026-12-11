@@ -313,13 +313,17 @@ class InputHostTests(InputFixture, unittest.TestCase):
         self.assertNotEqual(descriptor['ticket'], first['ticket'])
         self.assertEqual(self.answer(app, owner, first)['error'], 'input_retired')
 
-    def test_plain_text_limits_arity_and_omitted_slots_fail_closed(self):
+    def test_invalid_text_arity_and_omitted_slots_fail_closed(self):
         for showing in ('ShowInputValue(Callback);', 'ShowInputValue(Callback,1,"",Type("Number"),1);',
                         'ShowInputValue(Callback,1,,Type("Number"));',
-                        'ShowInputValue(Callback,1,"'+'x'*4097+'");',
                         'ShowInputValue(Callback,1,"bad"+Char(0));', PREPARE+'Options.ShowChooseItem(Callback,1);',
                         PREPARE+'Options.ShowChooseItem(Callback,"",InitialItem,1);'):
             with self.subTest(length=len(showing)): self.refused(sources(showing=showing))
+
+    def test_long_input_prompt_uses_frame_envelope(self):
+        text = 'x' * 4097
+        _, _, _, _, descriptor = self.pending(sources(showing=f'ShowInputValue(Callback,1,"{text}");'))
+        self.assertEqual(descriptor['text'], text)
 
     def test_callback_must_be_current_owner_and_two_argument_client_procedure(self):
         wrong_arity = sources()

@@ -9,7 +9,7 @@ def _keys(value, fields):
 
 
 def _text(value, limit):
-    if type(value) is not str or len(value) > limit:
+    if type(value) is not str or (limit is not None and len(value) > limit):
         return False
     try:
         value.encode('utf-8')
@@ -48,7 +48,7 @@ def _filters(values, grant):
     for value, declared in zip(values, grant.filters):
         _keys(value, 'id mode text')
         if (value['id'] != declared.dimension or value['mode'] not in ('all', 'empty', 'selected')
-                or not _text(value['text'], 1152)
+                or not _text(value['text'], None)
                 or value['mode'] == 'all' and value['text'] != ''
                 or value['mode'] == 'empty' and value['text'] != '(empty reference)'):
             raise ValueError('invalid typed report filter')
@@ -157,7 +157,7 @@ def validate_projection(result, configuration, request, *, paged=True):
                                or type(value['recorder']) is not str
                                or re.fullmatch(r'recorder-[0-9a-f]{32}', value['recorder']) is None):
                     raise ValueError('invalid recorder link')
-                if not _text(value['text'], 1152):
+                if not _text(value['text'], None):
                     raise ValueError('invalid report presentation')
             elif _encode_scalar(_decode_scalar(value)) != value:
                 raise ValueError('noncanonical report scalar')

@@ -106,13 +106,13 @@ class SourceSessionTypesTests(unittest.TestCase):
         app=self.run_source('','<v8:Type>v8:BinaryData</v8:Type>')
         self.assertIn('state',app.session_parameters._unsupported)
 
-    def test_graph_bounds_and_cycles(self):
+    def test_large_graph_and_cycle_rejection(self):
         from yadinassi.application.source_session_values import validate_session_value
         from yadinassi.types.values import BSLFixedArray,BSLArray
         bad=BSLFixedArray(BSLArray());bad.items=(bad,)
         with self.assertRaisesRegex(ValueError,'cycle'):validate_session_value(bad)
         big=BSLFixedArray(BSLArray());big.items=(None,)*10001
-        with self.assertRaisesRegex(ValueError,'structural limit'):validate_session_value(big)
+        validate_session_value(big)
 
 
 class SourceStartupBindingTests(unittest.TestCase):
@@ -155,12 +155,10 @@ class SourceStartupBindingTests(unittest.TestCase):
         program,handler=compile_session_module(b'Procedure SessionParametersSetting() EndProcedure',allow_omitted_parameters=True)
         self.assertEqual(len(handler.parameters),0)
 
-    def test_value_storage_aggregate_budget(self):
-        from unittest.mock import patch
+    def test_large_aggregate_of_immutable_value_storage_is_accepted(self):
         from yadinassi.application.source_session_values import validate_session_value
         from yadinassi.formats.storage.value_storage import BSLValueStorage
-        from yadinassi.types.values import BSLArray,BSLFixedArray
-        a=BSLArray();a.items.extend([BSLValueStorage('x'*100),BSLValueStorage('y'*100)])
-        with patch('yadinassi.application.source_session_values.MAX_UNITS',1000):
-            with self.assertRaisesRegex(ValueError,'resource limit'):
-                validate_session_value(BSLFixedArray(a))
+        from yadinassi.types.values import BSLArray, BSLFixedArray
+        values = BSLArray()
+        values.items.extend(BSLValueStorage(str(i) + 'x' * 50000) for i in range(85))
+        validate_session_value(BSLFixedArray(values))

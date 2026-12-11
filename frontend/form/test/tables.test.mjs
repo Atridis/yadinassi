@@ -55,7 +55,7 @@ test('UI /1 sends exact cell and row-selection shapes with exact decimal strings
 
 test('table snapshots reject closed-shape, identity, row, column and selection violations', () => {
   const invalid = [
-    {...table(), extra: true}, {...table(), controlId: 0}, {...table(), controlId: 1025}, {...table(), controlId: true},
+    {...table(), extra: true}, {...table(), controlId: 0}, {...table(), controlId: Number.MAX_SAFE_INTEGER + 1}, {...table(), controlId: true},
     {...table(), tableId: 0}, {...table(), tableId: LIMITS.counter + 1}, {...table(), tableId: 1.2},
     {...table(), currentRow: 3}, {...table(), currentRow: true}, {...table(), currentRow: 0},
     {...table(), columns: []}, {...table(), columns: [column(), column()]},

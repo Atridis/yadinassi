@@ -185,10 +185,10 @@ class AccumulationIntentTests(unittest.TestCase):
             with self.subTest(request=request), self.assertRaises(BackendError):
                 self.check(request)
 
-    def test_field_budget_is_checked(self):
-        from unittest.mock import patch
-        with patch('yadinassi.db.registers.accumulation_movements.MAX_FIELDS', 1), self.assertRaises(BackendError):
-            validate_schema(self.schema)
+    def test_duplicate_dimension_is_still_refused(self):
+        duplicate = self.schema.dimensions[0]
+        with self.assertRaises(BackendError):
+            validate_schema(replace(self.schema, dimensions=(duplicate, duplicate)))
 
     def test_mutation_domain_is_separate_and_recorder_scoped(self):
         other = replace(self.request, recorder=replace(self.request.recorder, record_id=uuid4()))

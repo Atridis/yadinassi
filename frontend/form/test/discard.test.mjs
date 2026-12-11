@@ -31,7 +31,7 @@ test('optional discard and dirty metadata preserve legacy snapshots and accept t
   assert.equal(validateSnapshot(snapshot()).dirty, false);
   assert.equal(validateSnapshot(snapshot(0, {dirty: true})).dirty, true);
   assert.deepEqual(validateSnapshot(state(0, {discardCommands: []})).discardCommands, []);
-  const names = Array.from({length: LIMITS.discardCommands}, (_, i) => 'Discard' + i);
+  const names = Array.from({length: 65}, (_, i) => 'Discard' + i);
   assert.deepEqual(validateSnapshot(state(0, {items: names.map(button), discardCommands: names})).discardCommands, names);
 });
 

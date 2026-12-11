@@ -7,7 +7,6 @@ from yadinassi.temporal.dates import BSLDate
 from yadinassi.db.catalog.catalog_qualifiers import validate_string, normalize_number
 
 _UNSET=object()
-_SOURCE_STRING_MAX_UNITS=1048576
 
 
 class BSLSessionParameterMetadata(_MetadataObject):
@@ -111,8 +110,7 @@ class BSLSessionParameters(BSLObject):
                     raise ValueError('unbounded session strings require source host')
                 if type(value) is not str:
                     raise TypeError('session String required')
-                if len(value) > _SOURCE_STRING_MAX_UNITS or len(value.encode('utf-16-le')) > 2 * _SOURCE_STRING_MAX_UNITS:
-                    raise ValueError('source session String resource limit')
+                value.encode('utf-16-le')  # Validate the same Unicode domain as qualified strings.
             else:
                 validate_string(value,qualifiers[0])
             valid=True

@@ -740,13 +740,14 @@ class DateDefensiveTests(unittest.TestCase):
         self.assertEqual(parts(2024, 2, 29, 12, 34, '1e-1000000'),
                          date('20240229123400'))
 
-    def test_date_resource_limits_reject_oversized_coefficients_and_literal_payloads(self):
+    def test_date_uses_calendar_range_not_source_size_or_coefficient_length(self):
         long_number = Decimal((0, (1,) + (0,) * 4096, -4096))
-        for operation in (lambda: shift_date(date(BASE_TEXT), long_number),
-                          lambda: date(long_number, Decimal(1), Decimal(1)),
-                          lambda: literal_date('-' * 4097 + BASE_TEXT)):
-            with self.assertRaisesRegex(ValueError, 'предел ресурсов'):
-                operation()
+        base = date(BASE_TEXT)
+        self.assertEqual(shift_date(base, long_number), shift_date(base, Decimal(1)))
+        self.assertEqual(date(long_number, Decimal(1), Decimal(1)), date('00010101'))
+        self.assertEqual(literal_date('-' * 4097 + BASE_TEXT), base)
+        with self.assertRaises(ValueError):
+            shift_date(base, Decimal('1e999999999'))
 
     def test_host_tick_constructor_rejects_invalid_types_and_out_of_range_values(self):
         maximum = date('99991231235959').ticks

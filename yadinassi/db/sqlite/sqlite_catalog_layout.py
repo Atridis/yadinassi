@@ -13,23 +13,19 @@ REGISTRY_DDL = (
     'CREATE TABLE catalog_field_storage_map(catalog_id TEXT NOT NULL REFERENCES catalog_storage_map(catalog_id), field_id TEXT NOT NULL, physical_name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(catalog_id,field_id), UNIQUE(catalog_id,physical_name))',
 )
 MIGRATION_MARKER_DDL = 'CREATE TABLE migration_marker(singleton INTEGER PRIMARY KEY CHECK(singleton=1), migration_id TEXT NOT NULL, database_uuid TEXT NOT NULL, source_hash TEXT NOT NULL, layout_hash TEXT NOT NULL)'
-_MAX_IDENTIFIER_BYTES = 1024
 _RESERVED = frozenset(('database_info', 'configuration_file', 'catalog_schema', 'catalog_record', 'catalog_storage_map', 'catalog_field_storage_map', 'migration_marker'))
 
 
 def quote_identifier(name):
     # Reject host objects/subclasses before hashing or comparing cache keys.
     if type(name) is not str:raise BackendError('invalid_input')
-    return _quote_identifier(name, _MAX_IDENTIFIER_BYTES)
+    return _quote_identifier(name)
 
 
 @lru_cache(maxsize=512)
-def _quote_identifier(name, max_bytes):
+def _quote_identifier(name):
     if not name or any(unicodedata.category(ch).startswith('C') for ch in name):
         raise BackendError('invalid_input')
-    try: size = len(name.encode('utf-8'))
-    except UnicodeEncodeError: raise BackendError('invalid_input') from None
-    if size > max_bytes: raise BackendError('invalid_input')
     return '"' + name.replace('"', '""') + '"'
 
 
@@ -136,8 +132,8 @@ def load_layout(connection, schemas):
     expected_fields = {(s.identity, _identity(f.identity)) for s in schemas for f in s.fields}
     if len(expected_tables) != len(schemas) or len(expected_fields) != sum(len(s.fields) for s in schemas): raise BackendError('integrity')
     # Bound registry data before materializing. Exact cardinality follows schema.
-    if connection.execute("SELECT 1 FROM catalog_storage_map WHERE typeof(catalog_id)!='text' OR length(CAST(catalog_id AS BLOB))!=36 OR typeof(physical_name)!='text' OR length(CAST(physical_name AS BLOB))>? LIMIT 1", (_MAX_IDENTIFIER_BYTES,)).fetchone(): raise BackendError('integrity')
-    if connection.execute("SELECT 1 FROM catalog_field_storage_map WHERE typeof(catalog_id)!='text' OR length(CAST(catalog_id AS BLOB))!=36 OR typeof(field_id)!='text' OR length(CAST(field_id AS BLOB))!=36 OR typeof(physical_name)!='text' OR length(CAST(physical_name AS BLOB))>? LIMIT 1", (_MAX_IDENTIFIER_BYTES,)).fetchone(): raise BackendError('integrity')
+    if connection.execute("SELECT 1 FROM catalog_storage_map WHERE typeof(catalog_id)!='text' OR length(CAST(catalog_id AS BLOB))!=36 OR typeof(physical_name)!='text' LIMIT 1").fetchone(): raise BackendError('integrity')
+    if connection.execute("SELECT 1 FROM catalog_field_storage_map WHERE typeof(catalog_id)!='text' OR length(CAST(catalog_id AS BLOB))!=36 OR typeof(field_id)!='text' OR length(CAST(field_id AS BLOB))!=36 OR typeof(physical_name)!='text' LIMIT 1").fetchone(): raise BackendError('integrity')
     if connection.execute('SELECT COUNT(*) FROM catalog_storage_map').fetchone()[0] != len(expected_tables) or connection.execute('SELECT COUNT(*) FROM catalog_field_storage_map').fetchone()[0] != len(expected_fields): raise BackendError('integrity')
     tables, fields = {}, {}
     used = {_key(name) for name in _RESERVED}

@@ -241,12 +241,19 @@ EndProcedure
             with self.assertRaises(ValueError):session.dispatch('change',revision=1,control='NameField',value='x')
             self.assertEqual(dict(session.snapshot().attributes)['Name'],'')
 
-    def test_allocation_ledger_and_no_partially_added_item(self):
-        session=make()
-        with patch('yadinassi.forms.form_model.MAX_ALLOCATED',2):
-            with self.assertRaises(Exception):session.open()
-        self.assertEqual(session._allocated,2)
-        self.assertEqual(tuple(session.form.commands._values),())
+    def test_repeated_add_and_delete_does_not_exhaust_form_lifetime(self):
+        source = SOURCE.replace(' A = New Array;', '''
+        For I = 1 To 1025 Do
+            Temp = Items.Add("Temporary", Type("FormButton"));
+            Items.Delete(Temp);
+        EndDo;
+        A = New Array;''', 1)
+        session = make(source)
+        session.open()
+        self.assertGreater(session._allocated, 1024)
+        names = {item[0] for item in session.snapshot().items}
+        self.assertNotIn('Temporary', names)
+        self.assertIn('ApplyButton', names)
 
     def test_static_name_collision_and_subclass_admission(self):
         class Attr(BSLFormAttribute):pass

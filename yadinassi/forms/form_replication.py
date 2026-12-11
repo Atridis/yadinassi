@@ -12,8 +12,8 @@ from secrets import token_hex
 from threading import Lock
 
 from .form_model import (BSLClientApplicationForm, BSLFormAttribute, BSLFormField,
-    BSLFormButton, BSLFormCommand, BSLFormTable, BSLFormGroup, BSLFormFieldView, MAX_ATTRIBUTES, MAX_ITEMS,
-    MAX_COMMANDS, MAX_TOTAL_TEXT, MAX_ALLOCATED, name, scalar, text)
+    BSLFormButton, BSLFormCommand, BSLFormTable, BSLFormGroup, BSLFormFieldView,
+    MAX_TOTAL_TEXT, name, scalar, text)
 from .form_runtime import FormSession, _FormInterpreter
 from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.execution.invocation import (InvocationBinding, InvocationPort, InvocationError,
@@ -81,8 +81,8 @@ def _table_digest(tables):
     return sha256(raw).hexdigest()
 
 
-def _rows(value, maximum):
-    if type(value) is not list or len(value) > maximum:
+def _rows(value, maximum=None):
+    if type(value) is not list or (maximum is not None and len(value) > maximum):
         raise ValueError('invalid form inventory')
     return value
 
@@ -161,7 +161,7 @@ def _object_identity(session, item):
     identity = getattr(item, '_replica_id', None)
     if identity is None:
         identity = getattr(session, '_replica_counter', 0) + 1
-        _integer(identity, 1, MAX_ALLOCATED)
+        _integer(identity, 1)
         session._replica_counter = identity
         item._replica_id = identity
     return identity
@@ -210,7 +210,9 @@ def _unpack_state(packet, session, handlers, *, table_image=None):
         return _unpack_state_candidate(packet, session, handlers, table_image=table_image)
     except BaseException:
         if checkpoint is not None:
-            scope.identity, scope._client, scope._client_values = checkpoint
+            scope.identity, scope._client, values = checkpoint
+            scope._client_values.clear()
+            scope._client_values.update(values)
         raise
 
 
@@ -220,10 +222,10 @@ def _unpack_state_candidate(packet, session, handlers, *, table_image=None):
         (' layout' if type(packet) is dict and 'layout' in packet else ''))
     candidate = BSLClientApplicationForm(session)
     candidate.title = text(packet['title'], 1024)
-    allocated = _integer(packet['allocated'], 0, MAX_ALLOCATED)
+    allocated = _integer(packet['allocated'])
     if packet['lifecycle'] not in ('open', 'cancelled', 'closed', 'failed'):
         raise ValueError('invalid form lifecycle')
-    for row in _rows(packet['attributes'], MAX_ATTRIBUTES):
+    for row in _rows(packet['attributes']):
         attr_name, kind, qualifiers, title, static, encoded = _row(row, 6)
         key = name(attr_name).casefold()
         if key in candidate._attributes or key in session.reserved_names:
@@ -269,9 +271,9 @@ def _unpack_state_candidate(packet, session, handlers, *, table_image=None):
         # still use the live table identities and row membership.
         candidate._tables = session.form._tables
     identities = set()
-    for row in _rows(packet['commands'], MAX_COMMANDS):
+    for row in _rows(packet['commands']):
         command_name, title, action, identity = _row(row, 4)
-        _integer(identity, 1, MAX_ALLOCATED)
+        _integer(identity, 1)
         if identity in identities:
             raise ValueError('duplicate form identity')
         identities.add(identity)
@@ -284,13 +286,13 @@ def _unpack_state_candidate(packet, session, handlers, *, table_image=None):
         command.action = _handler_name(action, handlers, 1)
         candidate.commands._values[key] = command
     table_paths = set()
-    for row in _rows(packet['items'], MAX_ITEMS):
+    for row in _rows(packet['items']):
         if type(row) is not list or len(row) not in (10, 11):
             raise ValueError('invalid form item record')
         is_table = row[1] == 'table'
         _row(row, 11 if is_table else 10)
         item_name, kind, title, visible, enabled, readonly, path, action, view, identity = row[:10]
-        _integer(identity, 1, MAX_ALLOCATED)
+        _integer(identity, 1)
         if identity in identities:
             raise ValueError('duplicate form identity')
         identities.add(identity)
@@ -404,7 +406,7 @@ def _delta(form, baseline, *, reuse_tables=False):
 def _admit_delta(form, packet, *, table_image=None):
     _keys(packet, 'attributes items title cells selections')
     data = form._data.copy(); seen = set()
-    for row in _rows(packet['attributes'], MAX_ATTRIBUTES):
+    for row in _rows(packet['attributes']):
         attr_name, encoded = _row(row, 2)
         key = name(attr_name).casefold()
         if key not in form._attributes or key in seen or key in form._host_readonly:
@@ -419,7 +421,7 @@ def _admit_delta(form, packet, *, table_image=None):
     if sum(len(value) for value in data.values() if type(value) is str) > MAX_TOTAL_TEXT:
         raise ValueError('form text limit')
     items = []; seen = set()
-    for row in _rows(packet['items'], MAX_ITEMS):
+    for row in _rows(packet['items']):
         item_name, title, visible, enabled, readonly = _row(row, 5)
         key = name(item_name).casefold()
         if key not in form.items._values or key in seen:

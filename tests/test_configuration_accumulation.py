@@ -419,10 +419,13 @@ class AccumulationSourceTests(unittest.TestCase):
             with self.subTest(replacement=replacement):
                 self.reject(self.changed(REG, b'<Name>Note', replacement))
 
-    def test_dimension_and_total_field_bounds(self):
-        for extra in (''.join(field('Dimension', 1000 + i, 'Dim' + str(i)) for i in range(16)),
-                      ''.join(field('Attribute', 1000 + i, 'Attr' + str(i)) for i in range(62))):
-            self.reject(self.changed(REG, b'</ChildObjects>', extra.encode() + b'</ChildObjects>'))
+    def test_large_dimension_and_field_inventories(self):
+        for kind, count, name in (('Dimension', 16, 'Dim'), ('Attribute', 62, 'Attr')):
+            extra = ''.join(field(kind, 1000 + i, name + str(i)) for i in range(count))
+            files = self.changed(REG, b'</ChildObjects>', extra.encode() + b'</ChildObjects>')
+            register = import_source(files).registers[0]
+            names = {value.name for value in register.fields}
+            self.assertTrue({name + str(i) for i in range(count)} <= names)
 
     def test_unknown_document_child_and_section_children_rejected(self):
         for extra in (field('Resource', 10, 'Unexpected'), '<Form>Extra</Form>',

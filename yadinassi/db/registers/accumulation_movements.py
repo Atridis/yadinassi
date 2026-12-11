@@ -16,8 +16,6 @@ from yadinassi.db.catalog.catalog_backend import BackendError, CatalogKey, Field
 from yadinassi.db.catalog.catalog_qualifiers import normalize_field
 from yadinassi.db.document.document_backend import DocumentKey
 
-MAX_FIELDS = 64
-MAX_DIMENSIONS = 16
 
 
 class AccumulationRegisterKind(Enum):
@@ -113,8 +111,7 @@ def validate_schema(schema, *, enum_domain=None):
             or len(set(schema.recorder_documents)) != len(schema.recorder_documents)
             or any(type(v) is not tuple for v in
                    (schema.dimensions, schema.resources, schema.attributes))
-            or not 0 <= len(schema.dimensions) <= MAX_DIMENSIONS
-            or not schema.resources or len(schema.fields) > MAX_FIELDS):
+            or not schema.resources):
         raise BackendError('invalid_input')
     if type(schema.kind) is not AccumulationRegisterKind:
         raise BackendError('unsupported')

@@ -98,11 +98,15 @@ test('request ID overflow and host request limit lock without extra requests', a
 test('strict snapshots reject extra keys, wrong booleans, duplicate names and count overflow', () => {
   const cases = [state(0, {extra: true}), state(true), state(0, {uncertain: 1}), state(0, {messages: [4]}),
     state(0, {messages: Array(65).fill('a')}), state(0, {items: [field(), field()]}),
-    state(0, {items: Array.from({length: 129}, (_, i) => field('f' + i))}),
     state(0, {items: [field('Name', {type: 'String', value: ''}, {enabled: 1})]}),
     state(0, {items: [{...button(), value: {type: 'Null'}}]}),
     state(0, {items: [field('Name', {type: 'String', value: ''}, {view: 'checkbox'})]})];
   for (const value of cases) assert.throws(() => validateSnapshot(value), {code: 'transport'});
+});
+
+test('more than 128 controls are valid inside a frame', () => {
+  const items = Array.from({length: 129}, (_, i) => field('f' + i));
+  assert.equal(validateSnapshot(state(0, {items})).items.length, 129);
 });
 
 test('hostile strings remain literal data while byte and Unicode limits are enforced', () => {

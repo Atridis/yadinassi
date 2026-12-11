@@ -6,8 +6,6 @@ from types import MappingProxyType
 from yadinassi.types.values import BSLObject
 
 DIALOG_CAPABILITY = 'yadinassi-owned-dialog/1'
-MAX_DIALOG_TEXT = 4096
-MAX_DIALOG_TITLE = 256
 
 
 class QuestionDialogMode(Enum):
@@ -71,9 +69,9 @@ QUESTION_DIALOG_MODES = _QuestionModes()
 DIALOG_RETURN_CODES = _ReturnCodes()
 
 
-def dialog_text(value, limit):
-    if type(value) is not str or (limit is not None and len(value) > limit):
-        raise ValueError('bounded plain dialog text required')
+def dialog_text(value):
+    if type(value) is not str:
+        raise ValueError('plain dialog text required')
     # Admit Unicode, not host control strings or invalid surrogate sequences.
     value.encode('utf-8')
     if any(ord(char) < 32 and char not in '\n\r\t' for char in value):
