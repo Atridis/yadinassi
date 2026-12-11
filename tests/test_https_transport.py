@@ -252,17 +252,29 @@ authorityKeyIdentifier = keyid:always
         self.assertEqual(response.get_body_as_string(), '/direct')
         self.assertEqual(self.proxy.records, [])
 
-    def test_bsl_https_proxy_workflow(self):
-        output = []; vm = Interpreter(output.append)
+    def test_bsl_https_proxy_requires_host_authority(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        output = []
+        vm = Interpreter(output.append)
+        self.addCleanup(vm.close)
         vm.variables['ca_path'] = str(self.root / 'ca.pem')
-        vm.execute('''
-Ca=New FileCertificationAuthorityCertificates(ca_path);
-Tls=New ЗащищенноеСоединениеOpenSSL(,Ca);
-P=New InternetProxy(False); P.Set("https","127.0.0.1",%d);
-C=New HTTPСоединение("localhost",%d,"demo","test",P,3,Tls);
-R=C.Get(New HTTPRequest("/auth")); Message(R.StatusCode); Message(R.GetBodyAsString());
-''' % (self.proxy.server_address[1], self.secure.server_port))
-        self.assertEqual(output, ['200', 'Basic ZGVtbzp0ZXN0'])
+        with mock.patch.object(security, '_open_regular') as open_ca:
+            with self.assertRaisesRegex(BoundaryViolation,
+                                        'unregistered host service: new:filecertificationauthoritycertificates'):
+                vm.execute('Ca=New FileCertificationAuthorityCertificates(ca_path);')
+            open_ca.assert_not_called()
+
+        # The same owned endpoint is reachable through the explicit Python
+        # transport API; denying the BSL constructor must not hide a TLS failure.
+        self.assertEqual(output, [])
+        self.assertEqual(self.proxy.records, [])
+        self.assertEqual(self.secure.records, [])
+        connection = self.connection(user='demo', password='test', proxy=self.proxy_settings())
+        response = connection.get(http.BSLHTTPRequest('/auth'))
+        self.assertEqual(response.get_member('StatusCode'), 200)
+        self.assertEqual(response.get_body_as_string(), 'Basic ZGVtbzp0ZXN0')
+        self.assertEqual(self.proxy.records[0][0], 'CONNECT')
 
 
 if __name__ == '__main__': unittest.main()
