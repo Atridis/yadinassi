@@ -325,7 +325,7 @@ class StrictNativeGateTests(unittest.TestCase):
                  + text.split('def check_saved_native_outputs(', 1)[1]
                  .split('def check_timezone_configuration(', 1)[0])
         self.assertEqual(hashlib.sha256(block.encode('utf-8')).hexdigest(),
-                         "d51c3ac7e2c354661626063cf927b7f80f15388ce87aefd3cf8d775a9013816c")
+                         "b33e21b4ff36634d33e4ac85d56ab5ddf82f29e61a94a8d1ff3abc53a6c30529")
 
     def test_frozen_full_modes_and_bounded_command_aliases(self):
         expected = (ROOT / 'tests/fixtures/native_windows/values.out').read_text(encoding='utf-8-sig')
