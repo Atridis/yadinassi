@@ -2,14 +2,14 @@
 from scripts.native_historical_replay import without_value_tree_probes, FILL_EXCLUDE_ORDER_PROBE_BLOCKS, FILL_EXCLUDE_PROBE_BLOCKS, FILL_INCLUDE_PROBE_BLOCKS, DESCRIPTOR_MAP_PROBE_BLOCKS, FIELD_REFERENCE_BLOCKS
 import hashlib
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
-from yadinassi.value_tables import BSLValueTable
-from yadinassi.values import HostFunction
+from yadinassi.collections.value_tables import BSLValueTable
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'integrational_tests/tests/collections.bsl'
@@ -123,68 +123,67 @@ class ValueTableOperationsCheckpointTests(unittest.TestCase):
         self.assertNotIn('Новый CompareValues', section(HELPERS))
 
     def test_every_probe_reaches_its_target_method_and_serializes(self):
-        # Host instrumentation is an observability test, never a native oracle:
-        # it proves setup succeeded, the operation executes once, and scalar
-        # output survives. It deliberately accepts even invalid native inputs.
+        # Observe the actual direct methods without modifying the sealed class.
+        watched = {
+            BSLValueTable.sort.__code__: 'sort',
+            BSLValueTable.group_by.__code__: 'group',
+            BSLValueTable.delete.__code__: 'delete',
+        }
         invoked = []
-        original = BSLValueTable.get_method
 
-        def get_method(table, name):
-            if name.casefold() in ('sort', 'сортировать', 'groupby', 'свернуть'):
-                def record(*args):
-                    invoked.append((name, args))
-                return HostFunction(name, record, returns_value=False)
-            if name.casefold() == 'delete' and [c.name for c in table.columns.items] == ['Key', 'Amount']:
-                real = original(table, name)
-                def record_delete(*args):
-                    invoked.append((name, args))
-                    return real(*args)
-                return HostFunction(name, record_delete, returns_value=False)
-            return original(table, name)
+        def watch(frame, event, arg):
+            if event == 'call' and frame.f_code in watched:
+                name = watched[frame.f_code]
+                if name != 'delete' or [c.name for c in frame.f_locals['self'].columns.items] == ['Key', 'Amount']:
+                    invoked.append(name)
 
         output = []
-        with patch.object(BSLValueTable, 'get_method', get_method):
-            Interpreter(output=output.append).execute(source())
-        records = [line for line in output if line.startswith('table.ops.')
-                   and not line.startswith('table.ops.checkpoint.')]
-        self.assertEqual(len(invoked), 62)
-        self.assertEqual(len(records), 62)
-        for record in records:
-            self.assertIn('  Status={"S","ok"}', record)
-            self.assertNotIn('[serialize-error]', record)
-            self.assertNotIn('[snapshot-error]', record)
-        self.assertEqual(sum(name.casefold() in ('sort', 'сортировать') for name, _ in invoked), 24)
-        self.assertIn(('Sort', ()), invoked)
-        self.assertIn('Сортировать', [name for name, _ in invoked])
-        self.assertIn('Свернуть', [name for name, _ in invoked])
+        vm = Interpreter(output=output.append)
+        vm.execute(source().split('#Область МассивыИСтруктуры', 1)[0])
+        previous = sys.getprofile()
+        sys.setprofile(watch)
+        try:
+            for call in observations():
+                label, expression = (arg.value for arg in call.arguments)
+                invoked.clear()
+                output.clear()
+                quoted = expression.replace('"', '""')
+                vm.execute(f'НаблюдатьТаблицы("{label}", "{quoted}")')
+                with self.subTest(label=label):
+                    kind = label.split('.')[1]
+                    # Missing Sort order is rejected by Python argument binding
+                    # before entering the method, but still captured by the probe.
+                    if label == 'ops.sort.missing-order':
+                        self.assertEqual(invoked, [])
+                    else:
+                        self.assertEqual(invoked, ['delete' if label == 'ops.group.detached-delete' else kind])
+                    self.assertEqual(len(output), 1)
+                    self.assertTrue(output[0].startswith(f'table.{label}: ['))
+                    self.assertIn('  Status=', output[0])
+                    self.assertNotIn('[serialize-error]', output[0])
+                    self.assertNotIn('[snapshot-error]', output[0])
+        finally:
+            sys.setprofile(previous)
 
     def test_operation_error_preserves_mutated_state(self):
-        # A deliberate pre-error mutation distinguishes successful observation
-        # from an outer catch that would erase partial native state.
-        original = BSLValueTable.get_method
-        def get_method(table, name):
-            if name.casefold() in ('sort', 'сортировать', 'groupby', 'свернуть'):
-                def fail(*args):
-                    if table.rows:
-                        table.delete(table.rows[0])
-                    raise ValueError('instrumented failure after mutation')
-                return HostFunction(name, fail, returns_value=False)
-            return original(table, name)
+        # Inject a mutation and the error inside the BSL observer's real try
+        # block, without teaching the runtime to accept patched native methods.
+        helper = source().split('#Область МассивыИСтруктуры', 1)[0]
+        failure = 'Таблица.Delete(Таблица[0]); ВызватьИсключение "synthetic failure after mutation";'
+        for line in ('Если Суммы = "omitted" Тогда Таблица.GroupBy(Группы);',
+                     'Если Сравнение = "missing" Тогда Таблица.Sort();'):
+            self.assertEqual(helper.count(line), 1)
+            helper = helper.replace(line, failure + ' ' + line, 1)
         vm = Interpreter()
-        # Load routines only, keeping the instrumented test independent of
-        # the owner golden and the complete native comparison.
-        helper_source = source().split('#Область МассивыИСтруктуры', 1)[0]
-        vm.execute(helper_source)
-        with patch.object(BSLValueTable, 'get_method', get_method):
-            result = vm.execute('СверткаТаблицыПробы("base", "Key", "Amount")')
-        self.assertEqual(result.get_member('Status'), 'error')
-        self.assertEqual(result.get_member('After').get_member('Count'), 3)
-        with patch.object(BSLValueTable, 'get_method', get_method):
-            result = vm.execute('СортировкаТаблицыПробы("base", "Key")')
-        self.assertEqual(result.get_member('Status'), 'error')
-        self.assertEqual(result.get_member('Order').items, [2, 3, 4, 5, 6])
-        self.assertEqual(result.get_member('FirstID'), '[error]')
-        self.assertEqual(result.get_member('SameRow'), False)
+        vm.execute(helper)
+        result = vm.execute('СверткаТаблицыПробы("base", "Key", "Amount")')
+        self.assertEqual(result['Status'], 'error')
+        self.assertEqual(result['After']['Count'], 3)
+        result = vm.execute('СортировкаТаблицыПробы("base", "Key")')
+        self.assertEqual(result['Status'], 'error')
+        self.assertEqual(list(result['Order']), [2, 3, 4, 5, 6])
+        self.assertEqual(result['FirstID'], '[error]')
+        self.assertIs(result['SameRow'], False)
 
     def test_real_runtime_records_all_operations(self):
         output = []

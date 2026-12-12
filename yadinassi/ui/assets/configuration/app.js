@@ -2,8 +2,8 @@
 const __formClient = (() => {
 /** Bounded form-only renderer protocol. No runtime, BSL or storage dependency. */
 const PROTOCOL = 'yadinassi-form-ui/1';
-const LIMITS = Object.freeze({bytes: 131072, text: 8192, controls: 128, messages: 64,
-  counter: 2147483647, discardCommands: 64, tables: 4, columns: 8, rows: 32, rowIds: 4096, controlIds: 1024, cells: 256, dateTicks: '3155378975990000'});
+const LIMITS = Object.freeze({bytes: 131072, messages: 64,
+  counter: Number.MAX_SAFE_INTEGER, dateTicks: '3155378975990000'});
 const ERROR_MESSAGES = Object.freeze({
   reference_refused: 'The reference selection was refused. Review the current value and choose again.',
   invalid_request: 'The host rejected this request. The displayed state is authoritative.',
@@ -29,7 +29,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const keys = (value, names) => record(value) && Object.keys(value).length === names.length &&
   names.every(name => Object.hasOwn(value, name));
 const integer = value => Number.isInteger(value) && value >= 0 && value <= LIMITS.counter;
-function validText(value, maximum = LIMITS.text) {
+function validText(value, maximum = LIMITS.bytes) {
   if (typeof value !== 'string' || value.length > maximum) return false;
   // TextEncoder substitutes lone surrogates. Reject them instead of silently changing data.
   for (let index = 0; index < value.length; index++) {
@@ -151,7 +151,7 @@ function validateScalar(value) {
           typeof value.scope === 'string' && /^[0-9a-f]{32}$/.test(value.scope) &&
           Number.isInteger(value.target) && value.target >= 1 && value.target <= 128 &&
           (value.key === null || typeof value.key === 'string' && /^[0-9a-f]{32}$/.test(value.key)) &&
-          validText(value.text, 4096) && [...value.text].length <= 1024) return value;
+          validText(value.text)) return value;
       break;
     case 'Date':
       if (keys(value, ['type', 'ticks']) && typeof value.ticks === 'string' && value.ticks.length <= 19 &&
@@ -169,15 +169,14 @@ function validateSnapshot(state) {
       !['form', 'closed'].includes(state.kind) || !integer(state.revision) ||
       !['open', 'cancelled', 'closed', 'failed'].includes(state.lifecycle) ||
       !validText(state.title) || typeof state.uncertain !== 'boolean' ||
-      !Array.isArray(state.items) || state.items.length > LIMITS.controls ||
+      !Array.isArray(state.items) ||
       !Array.isArray(state.messages) || state.messages.length > LIMITS.messages ||
       state.messages.some(message => !validText(message))) throw new FormError('transport');
   if (Object.hasOwn(state, 'dirty') && typeof state.dirty !== 'boolean') throw new FormError('transport');
   if (Object.hasOwn(state, 'discardCommands') && (!Array.isArray(state.discardCommands) ||
-      state.discardCommands.length > LIMITS.discardCommands ||
       state.discardCommands.some(name => !validText(name) || !name.length) ||
       new Set(state.discardCommands).size !== state.discardCommands.length)) throw new FormError('transport');
-  const names = new Set(), tables = new Map(), controlIds = new Set(); let cells = 0;
+  const names = new Set(), tables = new Map(), controlIds = new Set();
   for (const item of state.items) {
     const table = item?.kind === 'table', group = item?.kind === 'group';
     const shape = group ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'parent', 'layoutKind', 'orientation', 'showTitle'] : table ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'tableId', 'columns', 'rows', 'currentRow']
@@ -190,7 +189,7 @@ function validateSnapshot(state) {
         ['visible', 'enabled', 'readOnly'].some(name => typeof item[name] !== 'boolean')) throw new FormError('transport');
     names.add(item.name);
     if (Object.hasOwn(item, 'controlId')) {
-      if (!integer(item.controlId) || !item.controlId || item.controlId > LIMITS.controlIds || controlIds.has(item.controlId)) throw new FormError('transport');
+      if (!integer(item.controlId) || !item.controlId || controlIds.has(item.controlId)) throw new FormError('transport');
       controlIds.add(item.controlId);
     }
     if (group) {
@@ -199,7 +198,7 @@ function validateSnapshot(state) {
         throw new FormError('transport');
     } else if (table) {
       if (!integer(item.tableId) || !item.tableId || !Array.isArray(item.columns) || !item.columns.length ||
-          item.columns.length > LIMITS.columns || !Array.isArray(item.rows) || item.rows.length > LIMITS.rows)
+          !Array.isArray(item.rows))
         throw new FormError('transport');
       const columns = new Set(), rows = new Set();
       for (const column of item.columns) {
@@ -212,7 +211,7 @@ function validateSnapshot(state) {
         columns.add(column.name);
       }
       for (const row of item.rows) {
-        if (!keys(row, ['id', 'values']) || !integer(row.id) || !row.id || row.id > LIMITS.rowIds || rows.has(row.id) ||
+        if (!keys(row, ['id', 'values']) || !Number.isSafeInteger(row.id) || row.id < 1 || rows.has(row.id) ||
             !Array.isArray(row.values) || row.values.length !== item.columns.length) throw new FormError('transport');
         rows.add(row.id);
         row.values.forEach((value, index) => {
@@ -221,10 +220,9 @@ function validateSnapshot(state) {
           if (Object.hasOwn(item.columns[index], 'editor')) validateEditor(item.columns[index].editor, item.columns[index].type, value);
         });
       }
-      if (item.currentRow !== null && (!integer(item.currentRow) || !rows.has(item.currentRow))) throw new FormError('transport');
+      if (item.currentRow !== null && (!Number.isSafeInteger(item.currentRow) || !rows.has(item.currentRow))) throw new FormError('transport');
       if (tables.has(item.tableId)) throw new FormError('transport');
-      tables.set(item.tableId, true); cells += item.rows.length * item.columns.length;
-      if (tables.size > LIMITS.tables || cells > LIMITS.cells) throw new FormError('transport');
+      tables.set(item.tableId, true);
     } else {
       if (!['input', 'checkbox', 'label'].includes(item.view)) throw new FormError('transport');
       if (item.kind === 'button') { if (item.value !== null) throw new FormError('transport'); }
@@ -236,7 +234,7 @@ function validateSnapshot(state) {
     }
   }
   const nested = state.items.some(item => item.kind === 'group');
-  const ancestors = new Map(), depths = new Map(), pageCounts = new Map();
+  const ancestors = new Map(), pageCounts = new Map();
   for (const item of state.items) {
     if (!nested) { if (Object.hasOwn(item, 'parent')) throw new FormError('transport'); continue; }
     if (!Object.hasOwn(item, 'parent') || !validText(item.parent)) throw new FormError('transport');
@@ -245,11 +243,9 @@ function validateSnapshot(state) {
         (item.layoutKind === 'page') !== (parent?.layoutKind === 'pages')) throw new FormError('transport');
     if (parent && (!parent.visible && item.visible || !parent.enabled && item.enabled || parent.readOnly && !item.readOnly))
       throw new FormError('transport');
-    const depth = (depths.get(item.parent) || 0) + 1;
-    if (depth > 8) throw new FormError('transport');
     if (item.layoutKind === 'pages') pageCounts.set(item.name, 0);
     if (item.layoutKind === 'page') pageCounts.set(item.parent, pageCounts.get(item.parent) + 1);
-    ancestors.set(item.name, item); depths.set(item.name, depth);
+    ancestors.set(item.name, item);
   }
   if ([...pageCounts.values()].some(count => count === 0)) throw new FormError('transport');
   if ((state.discardCommands || []).some(name => !state.items.some(item => item.name === name && item.kind === 'button')))
@@ -390,7 +386,7 @@ class FormClient {
         throw new FormError('invalid_input');
       const item = this.snapshot.items.find(candidate => candidate.name === values.control);
       if (item?.kind !== 'table' || !item.visible || !item.enabled || event === 'cell' && item.readOnly) throw new FormError('unavailable');
-      if (values.row !== null && (!integer(values.row) || !values.row || !item.rows.some(row => row.id === values.row)))
+      if (values.row !== null && (!Number.isSafeInteger(values.row) || values.row < 1 || !item.rows.some(row => row.id === values.row)))
         throw new FormError('invalid_input');
       params.control = item.name; params.row = values.row;
       if (event === 'cell') {
@@ -1066,7 +1062,7 @@ function createFormView(document, root, handlers) {
         const draft = cellDrafts.get(cell.key), text = draft ? draft.value : value.type === 'Boolean' ? value.value : scalarText(value, field.editor);
         if (input.type === 'checkbox') input.checked = text === true;
         else if (input.value !== text) input.value = text;
-        input.maxLength = value.type === 'Number' ? 144 : LIMITS.text;
+        input.maxLength = value.type === 'Number' ? 144 : LIMITS.bytes;
         input.inputMode = value.type === 'Number' ? 'decimal' : 'text';
       });
     });
@@ -1146,7 +1142,7 @@ function createFormView(document, root, handlers) {
         const value = draft ? draft.value : item.value.type === 'Boolean' ? item.value.value : scalarText(item.value, item.editor);
         if (input.type === 'checkbox') input.checked = value === true;
         else if (input.value !== value) input.value = value;
-        input.maxLength = item.value.type === 'Number' ? 144 : LIMITS.text;
+        input.maxLength = item.value.type === 'Number' ? 144 : LIMITS.bytes;
         input.inputMode = item.value.type === 'Number' ? 'decimal' : 'text';
         hint.textContent = inputHint(item);
         hint.hidden = !hint.textContent;
@@ -1434,7 +1430,7 @@ const __configurationReports = (() => {
 const {FormError, validateScalar, scalarText} = __formClient;
 const keys = (v,names) => v !== null && typeof v === 'object' && !Array.isArray(v) &&
   Object.keys(v).length === names.length && names.every(n => Object.hasOwn(v,n));
-const text = (v,n=1152) => typeof v === 'string' && v.length <= n*2 && [...v].length <= n &&
+const text = (v,n) => typeof v === 'string' && (n === undefined || v.length <= n*2 && [...v].length <= n) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v);
 const views = ['Movements','Balance','Turnovers','BalanceAndTurnovers'];
 const statement = value => value?.view==='BalanceAndTurnovers';
@@ -1457,7 +1453,7 @@ function choiceNavigation(choice) {
   const nav=choice.navigation;
   if(choice.error!==null)return choice.error==='snapshot_limit'&&nav===null&&choice.rows.length===0;
   if(!keys(nav,['page','pages','total','query','previous','next']) ||
-      !['page','pages','total'].every(k=>Number.isSafeInteger(nav[k])) || nav.total<0 || nav.total>8192 ||
+      !['page','pages','total'].every(k=>Number.isSafeInteger(nav[k])) || nav.total<0 ||
       nav.pages!==Math.max(1,Math.ceil(nav.total/32)) || nav.page<1 || nav.page>nav.pages || !text(nav.query,128) ||
       choice.rows.length!==Math.min(32,Math.max(0,nav.total-(nav.page-1)*32)) ||
       (nav.previous===null)!==(nav.page===1) || (nav.next===null)!==(nav.page===nav.pages))return false;
@@ -1514,7 +1510,7 @@ function validReportAction(method,params,state) {
 }
 function pageValid(page,rows) {
   if(!keys(page,['snapshot','cursor','previous','next','offset','total']) || !/^report-[A-Za-z0-9_-]{32}-[1-9][0-9]{0,15}$/.test(page.snapshot) ||
-     !Number.isSafeInteger(page.offset) || !Number.isSafeInteger(page.total) || page.offset<0 || page.offset>page.total || page.total>1000 || rows.length>50 ||
+     !Number.isSafeInteger(page.offset) || !Number.isSafeInteger(page.total) || page.offset<0 || page.offset>page.total || rows.length>50 ||
      page.offset+rows.length>page.total || page.total>0 && !rows.length || (page.previous===null)!==(page.offset===0) || (page.next===null)!==(page.offset+rows.length===page.total))return false;
   const cursors=[page.cursor,...[page.previous,page.next].filter(v=>v!==null)];
   return cursors.every(v=>typeof v==='string' && /^page-[A-Za-z0-9_-]{32}$/.test(v)) && new Set(cursors).size===cursors.length;
@@ -1542,7 +1538,7 @@ function validateReports(state,previous) {
   if (!keys(result,['report','view','at','start','end','columns','rows',...extra]) || !declared || declared.view!==result.view ||
       !validReportRequest(request,{...state,choice:null,posting:[],uncertain:false}) ||
       !Array.isArray(result.columns) || !result.columns.length || result.columns.length>32 ||
-      !Array.isArray(result.rows) || result.rows.length>1000 || result.rows.length*result.columns.length>25000 ||
+      !Array.isArray(result.rows) ||
       statement(declared) && (!filterValues(result.filters,declared) || !pageValid(result.page,result.rows) ||
         result.filters.some((f,i)=>f.id!==state.reportSetup.filters[i].id || f.mode!==state.reportSetup.filters[i].mode))) throw new FormError('transport');
   for (const column of result.columns) {
@@ -1714,12 +1710,12 @@ function createReportPanel(document, host, request, blocked, command=null, optio
 return {validReportRequest, validRecorderRequest, validReportAction, validateReports, validateReportReply, reportCellText, createReportPanel};
 })();
 const __configurationInputs = (() => {
-const {FormError, validateScalar, validateSnapshot, typedInput, scalarEqual, scalarText} = __formClient;
+const {FormError, validateScalar, validateSnapshot, typedInput, scalarEqual, scalarText, LIMITS} = __formClient;
 
 const INPUT_CAPABILITY = 'yadinassi-owned-input/1';
 const keys = (v,names) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).sort().join() === [...names].sort().join();
 const token = v => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
-const text = (v,max) => typeof v === 'string' && [...v].length <= max &&
+const text = (v,max) => typeof v === 'string' && (max === undefined || [...v].length <= max) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v) && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v);
 const scalar = value => {
   validateScalar(value);
@@ -1744,17 +1740,16 @@ function validateInputs(result, sessions, dialogOwners, dialogTickets) {
       : ['ticket','owner','kind','title','choices','initial'];
     if (!keys(input,fields) || !['input','choice'].includes(input.kind) || !token(input.ticket) ||
         tickets.has(input.ticket) || dialogTickets.has(input.ticket) || !sessions.has(input.owner) ||
-        owners.has(input.owner) || dialogOwners.has(input.owner) || !text(input.title,256) ||
+        owners.has(input.owner) || dialogOwners.has(input.owner) || !text(input.title) ||
         result.state.choice?.session === input.owner || result.state.entries.find(e => e.id === result.state.sessions.find(s => s.id === input.owner).entry).kind === 'posting-document') throw new FormError('transport');
     if (input.kind === 'input') {
-      if (!text(input.text,4096)) throw new FormError('transport');
+      if (!text(input.text)) throw new FormError('transport');
       inputField(input);
     } else {
-      if (!Array.isArray(input.choices) || input.choices.length > 128 ||
-          new TextEncoder().encode(JSON.stringify({choices:input.choices})).length > 32768) throw new FormError('transport');
+      if (!Array.isArray(input.choices)) throw new FormError('transport');
       const choices = new Set();
       for (const row of input.choices) {
-        if (!keys(row,['choice','value','presentation']) || !token(row.choice) || choices.has(row.choice) || !text(row.presentation,1024)) throw new FormError('transport');
+        if (!keys(row,['choice','value','presentation']) || !token(row.choice) || choices.has(row.choice) || !text(row.presentation,LIMITS.bytes)) throw new FormError('transport');
         scalar(row.value); choices.add(row.choice);
       }
       if (input.initial !== null && !choices.has(input.initial)) throw new FormError('transport');
@@ -1791,7 +1786,7 @@ const APPLICATION_PROTOCOL = 'yadinassi-configuration-app/3';
 const DIALOG_CAPABILITY = 'yadinassi-owned-dialog/1';
 const keys = (value, expected) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === [...expected].sort().join();
 const integer = value => Number.isSafeInteger(value) && value > 0;
-const text = (value, max) => typeof value === 'string' && value.length <= max * 2 && [...value].length <= max &&
+const text = (value, max) => typeof value === 'string' && (max === undefined || value.length <= max * 2 && [...value].length <= max) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value);
 const recordFilters = (value,document) => {
   if(!keys(value,['deletion','posting','dateFrom','dateTo','descending'])||
@@ -1807,20 +1802,20 @@ const recordFilters = (value,document) => {
     (document||value.posting==='all'&&value.dateFrom===''&&value.dateTo==='')&&
     (value.deletion!=='all'||value.posting!=='all'||value.dateFrom!==''||value.dateTo!==''||value.descending);
 };
-const sessionId = value => typeof value === 'string' && /^form-[1-9][0-9]{0,5}$/.test(value);
+const sessionId = value => typeof value === 'string' && /^form-[1-9][0-9]*$/.test(value);
 const recordKey = value => typeof value === 'string' && /^record-[1-9][0-9]{0,8}$/.test(value);
 const errors = ['closed','outcome_unknown','capacity','form_capacity','open_failed','retired_session','forms_open',
   'catalog_unavailable','catalog_limit','report_unavailable','report_busy','invalid_record','object_required','save_recovery_required',
   'startup_cancelled','startup_failed','exit_cancelled','reference_refused','owned_child_open','completion_failed','dialog_pending','dialog_refused','dialog_retired','input_pending','input_refused','input_retired','input_stale'];
 const opaque = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 const locator = value => text(value.control,128) && value.control.length > 0 &&
-  (value.row === null && value.column === null || Number.isInteger(value.row) && value.row >= 1 && value.row <= 4096 && text(value.column,128) && value.column.length > 0);
+  (value.row === null && value.column === null || Number.isSafeInteger(value.row) && value.row >= 1 && text(value.column,128) && value.column.length > 0);
 function referenceNavigation(choice) {
   if (!Object.hasOwn(choice,'navigation')) return choice.error !== 'snapshot_limit';
   const n=choice.navigation;
   if(n===null)return choice.error==='snapshot_limit'&&choice.rows.length===0;
   if(!keys(n,['page','pages','total','previous','next','query'])||choice.error!==null||
-      !Number.isSafeInteger(n.total)||n.total<0||n.total>8192||!integer(n.page)||!integer(n.pages)||
+      !Number.isSafeInteger(n.total)||n.total<0||!integer(n.page)||!integer(n.pages)||
       n.pages!==Math.max(1,Math.ceil(n.total/32))||n.page>n.pages||!text(n.query,128)||
       choice.rows.length!==Math.min(32,Math.max(0,n.total-(n.page-1)*32)))return false;
   for(const [key,absent] of [['previous',n.page===1],['next',n.page===n.pages]]){
@@ -1874,7 +1869,7 @@ function validateApplicationReply(reply, request, previous) {
   if (state.catalog !== null) {
     const catalog = state.catalog;
     if (!keys(catalog,['entry','version','rows',...(Object.hasOwn(catalog,'navigation')?['navigation']:[])]) || !state.entries.some(e => e.id === catalog.entry && ['catalog-object','document-object','posting-document'].includes(e.kind)) ||
-        !Number.isSafeInteger(catalog.version) || catalog.version < 0 || catalog.version > 2147483647 ||
+        !Number.isSafeInteger(catalog.version) || catalog.version < 0 || catalog.version > Number.MAX_SAFE_INTEGER ||
         !Array.isArray(catalog.rows) || catalog.rows.length > 256) throw new FormError('transport');
     const kind = state.entries.find(entry => entry.id === catalog.entry).kind;
     if (Object.hasOwn(catalog,'navigation')) {
@@ -1882,8 +1877,8 @@ function validateApplicationReply(reply, request, previous) {
       const cursor=v=>typeof v==='string'&&/^records-page-[0-9a-f]{32}$/.test(v);
       if (!keys(n,['snapshot','page','pages','total','query','order','previous','next',...(Object.hasOwn(n,'filters')?['filters']:[])]) ||
           (Object.hasOwn(n,'filters')&&!recordFilters(n.filters,doc)) ||
-          typeof n.snapshot!=='string'||!/^records-[0-9a-f]{32}-[1-9][0-9]{0,9}$/.test(n.snapshot)||Number(n.snapshot.split('-').at(-1))>2147483647||
-          !integer(n.page)||!integer(n.pages)||!Number.isSafeInteger(n.total)||n.total<0||n.total>8192||
+          typeof n.snapshot!=='string'||!/^records-[0-9a-f]{32}-[1-9][0-9]{0,15}$/.test(n.snapshot)||Number(n.snapshot.split('-').at(-1))>Number.MAX_SAFE_INTEGER||
+          !integer(n.page)||!integer(n.pages)||!Number.isSafeInteger(n.total)||n.total<0||
           n.pages!==Math.max(1,Math.ceil(n.total/50))||n.page>n.pages||!text(n.query,128)||
           !(doc?['date','number']:['code','description']).includes(n.order)||
           !(n.page===1?n.previous===null:cursor(n.previous))||
@@ -1918,7 +1913,7 @@ function validateApplicationReply(reply, request, previous) {
     for (const dialog of result.dialogs) {
       if (!keys(dialog,['ticket','owner','kind','title','text','choices']) || !opaque(dialog.ticket) || dialogTickets.has(dialog.ticket) ||
           !sessions.has(dialog.owner) || dialogOwners.has(dialog.owner) || !['question','warning'].includes(dialog.kind) ||
-          !text(dialog.title,256) || !text(dialog.text,4096) || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(dialog.title + dialog.text) ||
+          !text(dialog.title) || !text(dialog.text) || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(dialog.title + dialog.text) ||
           !(dialog.kind === 'warning' ? JSON.stringify(dialog.choices) === '["dismiss"]'
             : ['["ok"]','["ok","cancel"]','["yes","no"]','["yes","no","cancel"]'].includes(JSON.stringify(dialog.choices))) ||
           state.entries.find(e => e.id === state.sessions.find(s => s.id === dialog.owner).entry).kind === 'posting-document' ||
@@ -1973,24 +1968,25 @@ function validateApplicationReply(reply, request, previous) {
     if (!Array.isArray(state.posting) || state.posting.length > 8) throw new FormError('transport');
     const owners = new Set();
     for (const item of state.posting) {
-      if (!keys(item,['session','receipt','state','error','posted']) || !sessions.has(item.session) || owners.has(item.session) ||
-          !(item.receipt === null || opaque(item.receipt)) || !['new','unchanged','saved','committed','uncertain','rejected'].includes(item.state) ||
+      if (!keys(item,['session','state','error','posted']) || !sessions.has(item.session) || owners.has(item.session) ||
+          !['new','unchanged','saved','committed','uncertain','rejected'].includes(item.state) ||
           ![null,'refresh_required','outcome_unknown','operation_refused'].includes(item.error) || (['uncertain','committed'].includes(item.state) ? item.posted !== null : typeof item.posted !== 'boolean')) throw new FormError('transport');
       owners.add(item.session);
     }
   }
-  if (['application.form','application.reference','application.recoverPosting','application.answerDialog','application.answerInput'].includes(request.method) && result.session !== request.params.session) throw new FormError('transport');
+  if (['application.form','application.reference','application.refreshPosting','application.discardPosting','application.answerDialog','application.answerInput'].includes(request.method) && result.session !== request.params.session) throw new FormError('transport');
   if (result.form !== null) {
     const nested = result.form;
-    if (!['application.form','application.open','application.openRecord','application.openRecorder','application.hello','application.reference','application.recoverPosting','application.answerDialog','application.answerInput'].includes(request.method) || !result.session ||
+    if (!['application.form','application.open','application.openRecord','application.openRecorder','application.hello','application.reference','application.refreshPosting','application.answerDialog','application.answerInput'].includes(request.method) || !result.session ||
         !keys(nested,['jsonrpc','id','result']) || nested.jsonrpc !== '2.0' || !integer(nested.id) ||
         request.method === 'application.form' && nested.id !== request.params.request.id ||
-        ['application.reference','application.recoverPosting','application.answerDialog','application.answerInput'].includes(request.method) && nested.id !== 1 ||
+        ['application.reference','application.refreshPosting','application.answerDialog','application.answerInput'].includes(request.method) && nested.id !== 1 ||
         !keys(nested.result,['protocol','state','error']) || nested.result.protocol !== FORM_PROTOCOL ||
         !(nested.result.error === null || ['invalid_request','stale_revision','event_failed','closed','outcome_unknown','busy','request_limit','reference_refused'].includes(nested.result.error))) throw new FormError('transport');
     validateSnapshot(nested.result.state);
     if ((nested.result.state.kind === 'closed') === sessions.has(result.session)) throw new FormError('transport');
-  } else if (['application.form','application.reference','application.recoverPosting','application.answerDialog','application.answerInput'].includes(request.method) && result.error === null) throw new FormError('transport');
+  } else if (['application.form','application.reference','application.refreshPosting','application.answerDialog','application.answerInput'].includes(request.method) && result.error === null) throw new FormError('transport');
+  if (request.method === 'application.discardPosting' && result.error === null && sessions.has(result.session)) throw new FormError('transport');
   if (['application.open','application.openRecord','application.openRecorder'].includes(request.method) && result.error === null && !sessions.has(result.session)) throw new FormError('transport');
   return result;
 }
@@ -2025,12 +2021,12 @@ class ApplicationClient {
       }
       // A modal that arrived after an intent was queued must stop that older
       // business intent too. Read-only reconciliation is still allowed.
-      if ((this.dialogs.length || this.inputs.length) && (['application.open','application.openRecord','application.openRecorder','application.close','application.reference','application.recoverPosting','application.report','application.reportSetup','application.reportPage','application.catalogPage','application.catalogFilter'].includes(method) ||
+      if ((this.dialogs.length || this.inputs.length) && (['application.open','application.openRecord','application.openRecorder','application.close','application.reference','application.refreshPosting','application.discardPosting','application.report','application.reportSetup','application.reportPage','application.catalogPage','application.catalogFilter'].includes(method) ||
           method === 'application.form' && !['form.hello','form.snapshot'].includes(params.request?.method))) {
         const error = new FormError(this.inputs.length ? 'input_pending' : 'dialog_pending'); error.preDispatch = true; throw error;
       }
       if (this.state?.sessions.some(value => value.id === params?.session && value.blocked) &&
-          (method === 'application.reference' || method === 'application.recoverPosting' ||
+          (method === 'application.reference' || method === 'application.refreshPosting' || method === 'application.discardPosting' ||
            method === 'application.form' && !['form.hello','form.snapshot'].includes(params.request?.method))) {
         const error = new FormError(this.inputs.some(d => d.owner === params.session) ? 'input_pending' : this.dialogs.some(d => d.owner === params.session) ? 'dialog_pending' : 'owned_child_open'); error.preDispatch = true; throw error;
       }
@@ -2049,12 +2045,13 @@ class ApplicationClient {
         }
       }
       if (method === 'application.reference' && (!keys(params,['session','revision','action']) ||
-          !Number.isInteger(params.revision) || params.revision < 0 || params.revision > 2147483647 ||
+          !Number.isInteger(params.revision) || params.revision < 0 || params.revision > Number.MAX_SAFE_INTEGER ||
           !referenceAction(params.action,this.state,params.session))) {
         const error = new FormError('reference_refused'); error.preDispatch = true; throw error;
       }
-      if (method === 'application.recoverPosting' && (!keys(params,['session','receipt']) || !opaque(params.receipt) ||
-          !this.state?.posting?.some(item => item.session === params.session && item.receipt === params.receipt && ['uncertain','committed'].includes(item.state)))) {
+      if (['application.refreshPosting','application.discardPosting'].includes(method) && (!keys(params,['session']) ||
+          !this.state?.posting?.some(item => item.session === params.session && item.state ===
+            (method === 'application.refreshPosting' ? 'committed' : 'uncertain')))) {
         const error = new FormError('unavailable'); error.preDispatch = true; throw error;
       }
       if (method === 'application.answerDialog' && (!keys(params,['session','ticket','answer']) ||
@@ -2077,7 +2074,6 @@ class ApplicationClient {
           if (this.retiredDialogs.has(dialog.ticket) || previous && ['owner','kind','title','text','choices'].some(key => JSON.stringify(previous[key]) !== JSON.stringify(dialog[key]))) throw new FormError('transport');
         }
         for (const dialog of this.dialogs) if (!nextDialogs.some(d => d.ticket === dialog.ticket)) this.retiredDialogs.add(dialog.ticket);
-        if (this.retiredDialogs.size > 256) throw new FormError('transport');
         const inputNegotiated = Object.hasOwn(result,'inputCapability');
         if (method === 'application.hello' && inputNegotiated !== (params?.inputCapability === INPUT_CAPABILITY) ||
             this.inputCapability !== null && this.inputCapability !== inputNegotiated) throw new FormError('transport');
@@ -2087,7 +2083,6 @@ class ApplicationClient {
           if (this.retiredInputs.has(input.ticket) || previous && JSON.stringify(previous) !== JSON.stringify(input)) throw new FormError('transport');
         }
         for (const input of this.inputs) if (!nextInputs.some(value => value.ticket === input.ticket)) this.retiredInputs.add(input.ticket);
-        if (this.retiredInputs.size > 256) throw new FormError('transport');
         const owned = Object.hasOwn(result,'updates');
         if (this.ownedResults !== null && this.ownedResults !== owned) throw new FormError('transport');
         if (result.state.catalog) {
@@ -2581,16 +2576,19 @@ function mountApplication(environment, root, exchange = null) {
     const posting = client.state?.posting?.find(item => item.session === active);
     postingPanel.hidden = !posting;
     if (posting) {
-      postingPanel.append(el('p',`Posting operation: ${posting.state}${posting.error ? ' ('+posting.error+')' : ''}. ${['uncertain','committed'].includes(posting.state) ? 'Posted state awaiting authoritative refresh' : posting.posted ? 'Posted' : 'Not posted'}.`));
+      const text = posting.state === 'uncertain' ? 'Write outcome unknown. Close this draft and reopen the current record from the list. Reopening does not confirm the previous write' :
+        posting.state === 'committed' ? 'Write completed. Refresh the current record to see its saved values' :
+        posting.posted ? 'Posted' : 'Not posted';
+      postingPanel.append(el('p',`Posting operation: ${posting.state}${posting.error ? ' ('+posting.error+')' : ''}. ${text}.`));
       if (['uncertain','committed'].includes(posting.state)) {
-        const recover = button('Resolve saved operation',postingPanel,async () => {
+        const refresh = posting.state === 'committed';
+        const action = button(refresh ? 'Refresh saved record' : 'Discard draft',postingPanel,async () => {
           if (client.pending || client.terminal || client.state.uncertain) return;
-          const owner = posting.session, receipt = posting.receipt;
-          const result = await perform('application.recoverPosting',{session:owner,receipt});
-          if (result && mounts.has(owner)) await mounts.get(owner).mount.refresh();
+          const owner = posting.session;
+          const result = await perform(refresh ? 'application.refreshPosting' : 'application.discardPosting',{session:owner});
+          if (refresh && result && mounts.has(owner)) await mounts.get(owner).mount.refresh();
         });
-        recover.disabled = !posting.receipt || client.pending > 0 || client.terminal || client.state.uncertain;
-        postingPanel.append(el('p','Recovery uses this host’s saved receipt. It never repeats posting handlers. Keep this application open.'));
+        action.disabled = client.pending > 0 || client.terminal || client.state.uncertain;
       }
     }
     drawCatalog(); drawPicker(); drawDialog(); drawInput(); reportView.update(client.state);
@@ -2599,7 +2597,7 @@ function mountApplication(environment, root, exchange = null) {
   function reconcile(result, request) {
     if(!result.error&&['application.catalogFilter','application.catalog'].includes(request?.method)&&client.state?.catalog?.entry===request.params.entry&&client.state.catalog.navigation)acceptedRecordDraft(client.state.catalog);
     status = result.error === 'form_capacity'
-      ? 'This saved document exceeds the editor row or cell limit. Nothing was opened or changed. Other forms and reports remain available.'
+      ? 'This saved document does not fit the editor data limit. Nothing was opened or changed. Other forms and reports remain available.'
       : result.error ? `Application: ${result.error}` : '';
     const fresh = []; let removedActive = false;
     for (const [id, entry] of mounts) if (!client.state.sessions.some(session => session.id === id)) {

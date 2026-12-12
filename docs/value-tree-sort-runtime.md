@@ -57,17 +57,11 @@ not implicitly admitted. Direction tokens outside the four named forms,
 repeated selector names, empty comma chunks and optional comma holes are also
 conservatively unsupported rather than assigned guessed native semantics.
 
-Limits are local Yadinassi policy, not native limits: 100,000 registered rows,
-4,096 columns/tokens, 1,000,000 examined cells/text characters, depth 256,
-8,000,000 charged work units, numeric coefficient 4,096 digits and adjusted
-exponent magnitude 4,096. Coefficient admission occurs before digit-tuple
-allocation and does not depend on the caller's Decimal context.
+Iterative validation checks receiver ancestry, exact key types, liveness,
+ownership and cell-key identity. Numeric keys are compared without converting
+their coefficient to a tuple. Permutations are computed privately before any
+list is committed, so invalid input does not partially reorder this tree.
 
-Iterative validation checks receiver ancestry, exact object/key types, liveness,
-ownership, cell-key identity and resource budgets before comparisons. Every
-permutation is computed privately before any list is committed. Thus local
-validation/work failures do not partially mutate this numeric subset; this is
-an implementation policy, not a claim of universal native transactional Sort.
 No identity is normalized, cloned, or inferred from cell equality. The observer
 still accepts newly observed valid row identities independently of runtime
 identity preservation.

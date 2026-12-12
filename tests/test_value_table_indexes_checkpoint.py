@@ -1,19 +1,18 @@
 """Probe observability only; index behavior and codecs require owner 1C output."""
 from scripts.native_historical_replay import FILL_EXCLUDE_ORDER_PROBE_BLOCKS, FILL_EXCLUDE_PROBE_BLOCKS, FILL_INCLUDE_PROBE_BLOCKS, DESCRIPTOR_MAP_PROBE_BLOCKS, FIELD_REFERENCE_BLOCKS
-from decimal import Decimal
 import hashlib
 from pathlib import Path
+import sys
 import unittest
-from unittest.mock import patch
 
+from scripts.native_associative_order import compare_historical_collections
 from scripts.native_historical_replay import historical_collections_source, without_value_tree_probes
 
-from yadinassi import Interpreter, serialization
+from yadinassi import Interpreter
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
-from yadinassi.value_tables import (BSLValueTable, BSLValueTableColumn,
+from yadinassi.collections.value_tables import (BSLCollectionIndexes, BSLValueTable, BSLValueTableColumn,
                                    BSLValueTableColumnCollection, BSLValueTableRow)
-from yadinassi.values import BSLArray, BSLType, HostFunction
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'integrational_tests/tests/collections.bsl'
@@ -119,196 +118,155 @@ class IndexProbeTests(unittest.TestCase):
 
     def test_current_runtime_matches_full_owner_output_and_completes(self):
         output = []
-        Interpreter(output=output.append).execute(historical_collections_source(
-            SOURCE.read_bytes(),
-            (ROOT / 'tests/fixtures/native_windows/collections.out').read_bytes()).decode('utf-8-sig'))
+        replay = historical_collections_source(
+            SOURCE.read_bytes(), (ROOT / 'tests/fixtures/native_windows/collections.out').read_bytes())
+        Interpreter(output=output.append).execute(replay.decode('utf-8-sig'))
         records = [line for line in output if line.startswith('table.indexes.')
                    and not line.startswith('table.indexes.checkpoint.')]
         self.assertEqual(len(records), 40)
         expected = (ROOT / 'tests/fixtures/native_windows/collections.out').read_text(encoding='utf-8-sig')
-        self.assertEqual('\n'.join(output) + '\n', expected)
+        comparison = compare_historical_collections(
+            expected.encode('utf-8'), ('\n'.join(output) + '\n').encode('utf-8'), replay)
+        self.assertEqual(comparison['status'], 'equivalent', comparison)
         self.assertEqual([line.split(':', 1)[0] for line in records],
                          ['table.' + call.arguments[0].value for call in observations()])
         self.assertEqual(output[-1], 'table.checkpoint.complete: [ok]')
         self.assertEqual(output.count('table.indexes.checkpoint.complete: [ok]'), 1)
 
     def test_targets_reached_and_concrete_snapshots_survive(self):
-        # Arrays are deliberately used as serializable host instrumentation,
-        # not as an implementation or an oracle for native index semantics.
-        owners, calls = {}, []
-        fail_after_add = [False]
-        fail_after_sort = [False]
-        original = BSLValueTable.get_member
-        original_set = BSLValueTable.set_member
-        original_method = BSLValueTable.get_method
+        watched = {
+            operation.__code__: label
+            for operation, label in (
+                (BSLCollectionIndexes.add, 'add'), (BSLCollectionIndexes.delete, 'delete'),
+                (BSLCollectionIndexes.clear, 'clear'), (BSLValueTable.group_by, 'table.groupby'),
+                (BSLValueTable.sort, 'table.sort'), (BSLValueTable.copy, 'table.copy'),
+                (BSLValueTable.copy_columns, 'table.copycolumns'), (BSLValueTable.clear, 'table.clear'),
+                (BSLValueTable.delete, 'table.delete'), (BSLValueTable.load_column, 'table.loadcolumn'),
+                (BSLValueTable.fill_values, 'table.fillvalues'), (BSLValueTable.move, 'table.move'),
+                (BSLValueTable.find_rows, 'table.findrows'), (BSLValueTableColumnCollection.delete, 'columns.delete'),
+                (BSLValueTableColumnCollection.move, 'columns.move'), (BSLValueTableColumnCollection.clear, 'columns.clear'),
+                (BSLValueTableColumn.set_member, 'column.set'), (BSLValueTableRow.set_index, 'row.set'),
+            )
+        }
+        calls = []
 
-        def table_method(table, name):
-            method = original_method(table, name)
-            def invoke(*args):
-                calls.append(("table." + name.casefold(), args))
-                result = method(*args)
-                if fail_after_sort[0] and name.casefold() == 'sort':
-                    raise ValueError('instrumented failure after sort')
-                return result
-            return HostFunction(name, invoke, returns_value=method.returns_value)
+        def watch(frame, event, arg):
+            if event != 'call' or frame.f_code not in watched:
+                return
+            label = watched[frame.f_code]
+            local = frame.f_locals
+            if label == 'row.set':
+                if str(local['index']).casefold() == 'key':
+                    calls.append(('row.key', local['value']))
+            elif label == 'column.set':
+                calls.append(('column.' + local['name'].casefold(), None))
+            else:
+                calls.append((label, None))
 
-        original_columns_method = BSLValueTableColumnCollection.get_method
-        original_column_set = BSLValueTableColumn.set_member
-        original_row_set = BSLValueTableRow.set_member
-
-        def columns_method(columns, name):
-            method = original_columns_method(columns, name)
-            def invoke(*args):
-                calls.append(('columns.' + name.casefold(), args))
-                return method(*args)
-            return HostFunction(name, invoke, returns_value=method.returns_value)
-
-        def column_set(column, name, value):
-            calls.append(('column.' + name.casefold(), (value,)))
-            return original_column_set(column, name, value)
-
-        def row_set(row, name, value):
-            calls.append(('row.' + name.casefold(), (value,)))
-            return original_row_set(row, name, value)
-
-        def get_member(table, name):
-            if name.casefold() not in ('indexes', 'индексы'):
-                return original(table, name)
-            if table not in owners:
-                collection = BSLArray()
-                def method(name):
-                    key = name.casefold()
-                    key = {'добавить': 'add', 'удалить': 'delete',
-                           'очистить': 'clear', 'количество': 'count'}.get(key, key)
-                    def invoke(*args):
-                        calls.append((key, args))
-                        if key in ('add', 'добавить'):
-                            item = BSLArray()
-                            text = args[0] if args and type(args[0]) is str else ''
-                            item.items = [part.strip() for part in text.split(',') if part.strip()]
-                            collection.items.append(item)
-                            if fail_after_add[0]:
-                                raise ValueError("instrumented failure after insertion")
-                            return item
-                        if key in ('delete', 'удалить'):
-                            value, = args
-                            if type(value) is Decimal:
-                                del collection.items[int(value)]
-                            else:
-                                collection.items.remove(value)
-                            return None
-                        if key in ('clear', 'очистить'):
-                            collection.items.clear()
-                            return None
-                        if key in ('count', 'количество'):
-                            return Decimal(len(collection.items))
-                        if key in ('get', 'получить'):
-                            return collection.get(*args)
-                        raise ValueError(name)
-                    return HostFunction(name, invoke)
-                collection.get_method = method
-                owners[table] = collection
-            return owners[table]
-
-        def set_member(table, name, value):
-            if name.casefold() in ('indexes', 'индексы'):
-                calls.append(('readonly', (value,)))
-            return original_set(table, name, value)
-
+        helpers = source().split('#Область МассивыИСтруктуры', 1)[0]
         output = []
         vm = Interpreter(output=output.append)
-        vm.execute(source().split('#Область МассивыИСтруктуры', 1)[0])
-        with patch.object(BSLValueTable, 'get_member', get_member), patch.object(BSLValueTable, 'set_member', set_member), patch.object(BSLValueTable, 'get_method', table_method), patch.object(BSLValueTableColumnCollection, 'get_method', columns_method), patch.object(BSLValueTableColumn, 'set_member', column_set), patch.object(BSLValueTableRow, 'set_member', row_set):
+        vm.execute(helpers)
+
+        def observe(vm, label, expression):
+            output.clear()
+            calls.clear()
+            quoted = expression.replace('"', '""')
+            vm.execute(f'НаблюдатьТаблицы("{label}", "{quoted}")')
+            self.assertEqual(len(output), 1)
+            self.assertTrue(output[0].startswith(f'table.{label}: ['))
+            self.assertNotEqual(output[0], f'table.{label}: [error]')
+            self.assertNotIn('[serialize-error]', output[0])
+            return output[0]
+
+        targets = {
+            'indexes.group': ('table.groupby',), 'indexes.sort': ('table.sort',),
+            'indexes.copy': ('table.copy', 'table.copycolumns'),
+            'indexes.table-clear': ('table.clear',), 'indexes.search-add-delete': ('table.delete',),
+            'indexes.search-bulk': ('table.loadcolumn', 'table.fillvalues'),
+            'indexes.rename': ('column.name',), 'indexes.column-delete': ('columns.delete',),
+            'indexes.column-move': ('columns.move',), 'indexes.columns-clear': ('columns.clear',),
+            'indexes.extra.edit-order': ('table.fillvalues', 'table.loadcolumn'),
+            'indexes.extra.reorder': ('table.sort', 'table.move'),
+            'indexes.extra.selection': ('delete', 'table.findrows'),
+            'indexes.extra.copy': ('table.copy', 'table.copycolumns', 'column.name'),
+            'indexes.extra.stale-links': ('delete', 'clear', 'columns.delete', 'column.name'),
+        }
+        previous = sys.getprofile()
+        sys.setprofile(watch)
+        try:
             for call in observations():
                 label, expression = (arg.value for arg in call.arguments)
                 if '.constructor.' in label:
                     continue
-                calls.clear(); output.clear()
-                quoted = expression.replace('"', '""')
-                vm.execute('НаблюдатьТаблицы("' + label + '", "' + quoted + '")')
                 with self.subTest(label=label):
+                    record = observe(vm, label, expression)
+                    names = [name for name, _ in calls]
                     if label != 'indexes.codec.empty':
-                        self.assertTrue(any(name == 'add' for name, _ in calls), calls)
-                    self.assertEqual(len(output), 1)
-                    self.assertNotIn('[serialize-error]', output[0])
-                    self.assertNotEqual(output[0], 'table.' + label + ': [error]')
+                        self.assertIn('add', names)
                     if '.codec.' in label:
-                        self.assertIn('  Write=', output[0])
-                        self.assertIn('  ReadType=', output[0])
-                    elif label.endswith('readonly'):
-                        self.assertIn('readonly', [name for name, _ in calls])
-                    elif '.delete' in label:
-                        self.assertIn('delete', [name for name, _ in calls])
-                    elif label.endswith('.clear'):
-                        self.assertIn('clear', [name for name, _ in calls])
-                    target = {'indexes.group': 'table.groupby', 'indexes.sort': 'table.sort',
-                              'indexes.copy': 'table.copy', 'indexes.table-clear': 'table.clear',
-                              'indexes.search-add-delete': 'table.delete',
-                              'indexes.search-bulk': 'table.loadcolumn',
-                              'indexes.rename': 'column.name',
-                              'indexes.column-delete': 'columns.delete',
-                              'indexes.column-move': 'columns.move',
-                              'indexes.columns-clear': 'columns.clear'}.get(label)
-                    if target:
-                        self.assertIn(target, [name for name, _ in calls])
-                    if label == 'indexes.copy':
-                        self.assertIn('table.copycolumns', [name for name, _ in calls])
+                        self.assertIn('  Write=', record)
+                        self.assertIn('  ReadType=', record)
+                    if label == 'indexes.readonly':
+                        self.assertIn('  Status={"S","error"}', record)
+                        self.assertIn('  Indexes.Count={"N",1}', record)
+                    if '.delete' in label:
+                        self.assertIn('delete', names)
+                    if label == 'indexes.delete-invalid':
+                        self.assertEqual(names.count('delete'), 5)
+                        self.assertEqual(record.count('{"S","Status"}='), 6)
+                    if label == 'indexes.add.invalid-list':
+                        self.assertEqual(names.count('add'), 5)
+                        self.assertEqual(record.count('{"S","Status"}='), 5)
+                    if label.endswith('.clear'):
+                        self.assertIn('clear', names)
+                    for target in targets.get(label, ()):
+                        self.assertIn(target, names)
                     if label == 'indexes.search-edit':
-                        self.assertIn(('row.key', ('b',)), calls)
-                        self.assertGreaterEqual(calls.count(('row.key', ('a',))), 3)
-                    if label == 'indexes.search-bulk':
-                        self.assertIn('table.fillvalues', [name for name, _ in calls])
-                    extra_targets = {
-                        'indexes.extra.edit-order': ('table.fillvalues', 'table.loadcolumn'),
-                        'indexes.extra.reorder': ('table.sort', 'table.move'),
-                        'indexes.extra.selection': ('delete', 'table.findrows'),
-                        'indexes.extra.copy': ('table.copy', 'table.copycolumns', 'column.name'),
-                        'indexes.extra.stale-links': ('delete', 'clear', 'columns.delete', 'column.name'),
-                    }.get(label, ())
-                    for extra_target in extra_targets:
-                        self.assertIn(extra_target, [name for name, _ in calls])
+                        self.assertIn(('row.key', 'b'), calls)
+                        self.assertGreaterEqual(calls.count(('row.key', 'a')), 3)
                     if '.search-' in label:
-                        self.assertIn('table.findrows', [name for name, _ in calls])
+                        self.assertIn('table.findrows', names)
+        finally:
+            sys.setprofile(previous)
 
-            # Deliberately mutate then fail: the checkpoint must retain both
-            # the failure and concrete partial state, rather than an outer error.
-            fail_after_add[0] = True
-            output.clear()
-            vm.execute('НаблюдатьТаблицы("indexes.instrumented", "ИндексыТаблицыПробы(""add"", ""Key"")")')
-            self.assertIn('  Status={"S","error"}', output[0])
-            self.assertIn('  Indexes.Count={"N",1}', output[0])
+        def model(helper, old, new):
+            self.assertEqual(helper.count(old), 1)
+            return helper.replace(old, new, 1)
 
-            # Supplement stage failures retain earlier and later snapshots.
-            fail_after_add[0] = False
-            fail_after_sort[0] = True
-            output.clear()
-            vm.execute('НаблюдатьТаблицы("indexes.instrumented", "ДопПорядокИндексов(""reorder"")")')
-            self.assertIn('Sort:error', output[0])
-            self.assertIn('  Initial.Order=[{"N",1}; {"N",2}; {"N",3}]', output[0])
-            self.assertIn('  Sorted.Order=[{"N",3}; {"N",2}; {"N",1}]', output[0])
-            self.assertIn('  Moved.Order=[{"N",2}; {"N",1}; {"N",3}]', output[0])
-            fail_after_sort[0] = False
+        # Synthetic failures are confined to the concrete action in the test
+        # source. Real Add and Sort still mutate real indexed tables.
+        add = 'Индекс = Индексы.Add(Список);'
+        sort = 'Таблица.Sort("Amount Desc"); Статусы.Add("Sort:ok");'
+        changed = model(helpers, add, add + ' ВызватьИсключение "synthetic after add";')
+        changed = model(changed, sort, 'Таблица.Sort("Amount Desc"); ВызватьИсключение "synthetic after sort";')
+        synthetic = Interpreter(output=output.append)
+        synthetic.execute(changed)
+        record = observe(synthetic, 'indexes.instrumented', 'ИндексыТаблицыПробы("add", "Key")')
+        self.assertIn('  Status={"S","error"}', record)
+        self.assertIn('  Indexes.Count={"N",1}', record)
+        record = observe(synthetic, 'indexes.instrumented', 'ДопПорядокИндексов("reorder")')
+        self.assertIn('Sort:error', record)
+        self.assertIn('  Initial.Order=[{"N",1}; {"N",2}; {"N",3}]', record)
+        self.assertIn('  Sorted.Order=[{"N",3}; {"N",2}; {"N",1}]', record)
+        self.assertIn('  Moved.Order=[{"N",2}; {"N",1}; {"N",3}]', record)
 
-            # A failed view or type codec must not hide the value codec.
-            fail_after_add[0] = False
-            original_iter = BSLArray.__iter__
-            def broken_index_view(value):
-                if any(value is collection for collection in owners.values()):
-                    raise ValueError('instrumented view failure')
-                return original_iter(value)
-            def broken_type_write(value):
-                if isinstance(value, BSLType):
-                    raise ValueError('instrumented type codec failure')
-                return serialization.value_to_string_internal(value)
-            vm.register_function('ЗначениеВСтрокуВнутр', broken_type_write,
-                                 'ValueToStringInternal')
-            output.clear()
-            with patch.object(BSLArray, '__iter__', broken_index_view):
-                vm.execute('НаблюдатьТаблицы("indexes.instrumented", "КодекИндексовПробы(""collection"")")')
-            self.assertIn('  View={"S","[error]"}', output[0])
-            self.assertIn('  TypeWrite={"S","[error]"}', output[0])
-            self.assertIn('  ReadWrite={"S","same-as-Write"}', output[0])
-            self.assertNotIn('[serialize-error]', output[0])
+        codec = 'КодекИндексовПробы("collection")'
+        baseline = observe(vm, 'indexes.instrumented', codec)
+        start = helpers.index('Функция КодекИндексовПробы(')
+        end = helpers.index('КонецФункции', start)
+        probe = model(helpers[start:end], 'Если Вид = "index" Тогда Итог.View',
+                      'ВызватьИсключение "synthetic view failure"; Если Вид = "index" Тогда Итог.View')
+        probe = model(probe, 'Попытка Итог.TypeWrite =', 'Попытка ВызватьИсключение "synthetic type codec failure"; Итог.TypeWrite =')
+        synthetic = Interpreter(output=output.append)
+        synthetic.execute(helpers[:start] + probe + helpers[end:])
+        record = observe(synthetic, 'indexes.instrumented', codec)
+        self.assertIn('  View={"S","[error]"}', record)
+        self.assertIn('  TypeWrite={"S","[error]"}', record)
+        for field in ('  Write=', '  ReadType=', '  ReadWrite='):
+            self.assertEqual([line for line in record.splitlines() if line.startswith(field)],
+                             [line for line in baseline.splitlines() if line.startswith(field)])
+            self.assertTrue(any(line.startswith(field) for line in record.splitlines()))
 
 
 if __name__ == '__main__':

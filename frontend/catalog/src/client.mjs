@@ -1,6 +1,6 @@
 /** Independent renderer client. No runtime/SQL/BSL dependency or automatic write retry. */
 export const PROTOCOL='yadinassi-editor/0';
-const MAX=2147483647;
+const MAX=Number.MAX_SAFE_INTEGER;
 const counter=value=>Number.isInteger(value)&&value>=0&&value<=MAX;
 export function validateSnapshot(snapshot) {
   if (!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot)||snapshot.protocol!==PROTOCOL||
@@ -102,7 +102,7 @@ function draftChanges(editor,draft){
     for(const row of section.rows){
       const key=rowDraftKey(section.name,row.id);
       if(Object.hasOwn(draft.rows||{},key)&&draft.rows[key]!==row.field.inputText)
-        changes.push({event:'changeRow',field:row.field,readOnly:section.readOnly,value:draft.rows[key],
+        changes.push({event:'changeRow',field:{...row.field,choices:section.choices},readOnly:section.readOnly,value:draft.rows[key],
           values:{section:section.name,row:row.id}});
     }
   }

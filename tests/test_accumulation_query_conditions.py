@@ -9,13 +9,14 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
+from yadinassi.db.sqlite.sqlite_movement_layout import table_name as movement_table
 from yadinassi import Interpreter
-from yadinassi import query_parser as syntax
-from yadinassi.catalog_backend import BackendError
-from yadinassi.catalog_types import BSLCatalogReference
-from yadinassi.configuration_accumulation_references import PROFILE
-from yadinassi.configuration_profile_import import prepare_directory, create_prepared
-from yadinassi.dates import _from_parts
+from yadinassi.db.query import query_parser as syntax
+from yadinassi.db.catalog.catalog_backend import BackendError
+from yadinassi.db.catalog.catalog_types import BSLCatalogReference
+from yadinassi.configuration.configuration_accumulation_references import PROFILE
+from yadinassi.configuration.configuration_profile_import import prepare_directory, create_prepared
+from yadinassi.temporal.dates import _from_parts
 
 ROOT = Path(__file__).resolve().parents[1]
 REG = 'AccumulationRegister.Stock.'
@@ -73,13 +74,14 @@ class DimensionConditionGrammarTests(unittest.TestCase):
             with self.subTest(table=table,args=args), self.assertRaises(ValueError):
                 self.parse(table,args)
 
-    def test_virtual_predicates_share_existing_query_comparison_budget(self):
-        with self.assertRaisesRegex(ValueError,'predicate budget'):
-            self.parse('Balance','&A,'+' AND '.join(['Product=&P']*129))
+    def test_flat_virtual_predicates_do_not_count_as_nesting(self):
+        condition = self.parse('Balance','&A,'+' AND '.join(['Product=&P']*129)).virtual_condition
+        self.assertEqual(len(condition.terms), 129)
 
-    def test_virtual_nesting_is_bounded(self):
-        with self.assertRaisesRegex(ValueError,'nesting'):
-            self.parse('Balance','&A,'+'('*18+'Product=&P'+')'*18)
+    def test_virtual_nesting_above_old_quota_keeps_the_same_predicate(self):
+        expected = self.parse('Balance', '&A,Product=&P').virtual_condition
+        plan = self.parse('Balance', '&A,' + '(' * 18 + 'Product=&P' + ')' * 18)
+        self.assertEqual(plan.virtual_condition, expected)
 
     def test_condition_is_retained_on_join_derived_and_union_sources(self):
         query=syntax.parse_package('SELECT A.QuantityBalance FROM '+REG+'Balance(&At,Product=&P) AS A '
@@ -167,7 +169,7 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
         self.seed()
         for value in (empty,missing):
             for table in ('Balance','Turnovers','BalanceAndTurnovers'):
-                with self.subTest(table=table),patch('yadinassi.catalogs.BSLCatalogManager._view',side_effect=AssertionError('no existence read')):
+                with self.subTest(table=table),patch('yadinassi.db.catalog.catalogs.BSLCatalogManager._view',side_effect=AssertionError('no existence read')):
                     expected = () if table=='Turnovers' else ((Decimal(0),)*(2 if table=='BalanceAndTurnovers' else 1),)
                     self.assertEqual(self.report(table,P=value)._rows,expected)
 
@@ -204,10 +206,10 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
                 with patch.object(self.context.backend,'begin_query_read',side_effect=AssertionError('must not read')):
                     with self.assertRaises(TypeError):self.report(P=value)
 
-    def test_predicate_term_count_is_not_unbounded(self):
-        with patch.object(self.context.backend,'begin_query_read',side_effect=AssertionError('must not read')):
-            with self.assertRaisesRegex(ValueError,'term limit'):
-                self.report(condition=' AND '.join(['Product=&P']*17))
+    def test_many_flat_reference_conditions(self):
+        self.seed()
+        condition = ' AND '.join(['Product=&P']*129 + ['Warehouse=&W'])
+        self.assertEqual(self.report(condition=condition)._rows, ((Decimal(12),),))
 
     def test_residual_where_grouping_and_joins_stay_after_source_scope(self):
         self.seed()
@@ -245,8 +247,6 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
         for mode in ('Day','Month'):
             for table in ('Turnovers','BalanceAndTurnovers'):
                 self.assertEqual(self.report(table,mode=mode)._rows,())
-        with patch('yadinassi.queries._MAX_CELLS',1):
-            with self.assertRaisesRegex(ValueError,'result resource limit'):self.report()
 
     def test_derived_and_package_condition_use_single_view(self):
         self.seed()
@@ -259,28 +259,21 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
             self.assertEqual(begin.call_count,1)
             self.assertIsNone(self.context.backend._active)
 
-    def test_all_rows_charge_input_budget_before_condition(self):
-        self.seed()
-        with patch.object(syntax,'MAX_ROWS',4):
-            with self.assertRaisesRegex(ValueError,'input row limit'):self.report()
-        with patch('yadinassi.queries._MAX_CELLS',49):
-            with self.assertRaisesRegex(ValueError,'input resource limit'):self.report()
-
     def test_explicit_condition_avoids_unrequested_generated_groups_but_where_does_not(self):
         self.vm.execute('A=Move("A",P,W,Date(2023,12,31),5);'
             'B=Move("B",Other,W,Date(2023,12,31),10);'
             'C=Move("C",P,W2,Date(2023,12,31),20);')
-        with patch.object(syntax,'MAX_ROWS',4):
-            self.assertEqual(len(self.report('BalanceAndTurnovers',mode='Month')._rows),2)
-            with self.assertRaisesRegex(ValueError,'period result row limit'):
-                self.query('SELECT TOP 1 QuantityClosingBalance FROM '+REG+
-                    'BalanceAndTurnovers(&A,&B,Month) WHERE Product=&P AND Warehouse=&W')
+        self.assertEqual(len(self.report('BalanceAndTurnovers',mode='Month')._rows),2)
+        result = self.query('SELECT TOP 1 QuantityClosingBalance FROM '+REG+
+                            'BalanceAndTurnovers(&A,&B,Month) WHERE Product=&P AND Warehouse=&W')
+        self.assertEqual(len(result._rows), 1)
 
     def test_unselected_raw_edit_is_still_detected_after_warm_read(self):
         self.seed();self.report()
         key=self.vm.execute('OtherProduct')._key
         with closing(sqlite3.connect(self.path)) as db,db:
-            db.execute('UPDATE accumulation_movement SET values_json=? WHERE record_id=?',('[]',str(key.record_id)))
+            table = movement_table('accumulation', self.context.backend.accumulation_configuration.registers[0])
+            db.execute('UPDATE '+table+' SET period=? WHERE record_id=?',('00000000000000',str(key.record_id)))
         with self.assertRaises((BackendError,ValueError)):self.report()
 
     def test_unselected_zero_group_does_not_expand_legacy_turnover_admission(self):
@@ -293,11 +286,16 @@ class DimensionConditionRuntimeTests(unittest.TestCase):
             self.query('SELECT QuantityTurnover FROM '+REG+'Turnovers(&A,&B) WHERE Product=&P')
 
     def test_query_inside_writer_observes_staging_and_rollback(self):
-        seen=[]
-        def read():seen.append(self.report()._rows)
-        self.vm.register_function('ReadScoped',read,returns_value=False)
-        self.vm.execute('BeginTransaction(); D=Move("T",P,W,Date(2024,1,5),7); ReadScoped(); RollbackTransaction();')
-        self.assertEqual(seen,[((Decimal(7),),)])
+        select = 'SELECT QuantityBalance FROM ' + REG + 'Balance(&At,Product=&P AND Warehouse=&W)'
+        self.vm.execute('BeginTransaction(); D=Move("T",P,W,Date(2024,1,5),7);'
+            'Q=New Query("'+select+';'+select+'");'
+            'Q.SetParameter("At",Date(2024,3,31,23,59,59));'
+            'Q.SetParameter("P",P);Q.SetParameter("W",W);'
+            'Results=Q.ExecuteBatch();First=Results[0].Select();Second=Results[1].Select();'
+            'First.Next();Second.Next();A=First.QuantityBalance;B=Second.QuantityBalance;'
+            'RollbackTransaction();')
+        self.assertEqual((self.vm.execute('A'), self.vm.execute('B')), (Decimal(7), Decimal(7)))
+        self.assertIsNone(self.context.backend._active)
         self.assertEqual(self.report()._rows,((Decimal(0),),))
 
     def test_reference_results_keep_owned_types_in_unload(self):

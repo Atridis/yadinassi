@@ -7,13 +7,13 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
-from yadinassi import configuration_xml as xml
-from yadinassi.accumulation_movements import AccumulationRegisterKind
-from yadinassi.configuration_accumulation import (
+from yadinassi.configuration import configuration_xml as xml
+from yadinassi.db.registers.accumulation_movements import AccumulationRegisterKind
+from yadinassi.configuration.configuration_accumulation import (
     AccumulationConfiguration, FORMAT_VERSION, PROFILE, SOURCE_PROJECTION,
     canonical, import_accumulation_configuration,
 )
-from yadinassi.configuration_posting import import_posting_configuration
+from yadinassi.configuration.configuration_posting import import_posting_configuration
 
 MD = xml.MD
 XR = xml.XR
@@ -270,10 +270,11 @@ class AccumulationSourceTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.reject(files)
 
-    def test_source_budgets_rejected(self):
-        for limit, value in (('MAX_FILES', 3), ('MAX_FILE_BYTES', 32), ('MAX_TOTAL_BYTES', 32)):
-            with self.subTest(limit=limit), patch.object(xml, limit, value):
-                self.reject(source())
+    def test_large_source_module_preserves_exact_bytes(self):
+        files = source()
+        files[MODULE] += b'\n// ' + b'x' * 1_048_576
+        config = import_accumulation_configuration(files, accumulation_runtime=PROFILE)
+        self.assertEqual(dict(config.files)[MODULE], files[MODULE])
 
     def test_invalid_utf8_and_xml_rejected(self):
         for path in (DOC, MODULE):
@@ -418,10 +419,13 @@ class AccumulationSourceTests(unittest.TestCase):
             with self.subTest(replacement=replacement):
                 self.reject(self.changed(REG, b'<Name>Note', replacement))
 
-    def test_dimension_and_total_field_bounds(self):
-        for extra in (''.join(field('Dimension', 1000 + i, 'Dim' + str(i)) for i in range(16)),
-                      ''.join(field('Attribute', 1000 + i, 'Attr' + str(i)) for i in range(62))):
-            self.reject(self.changed(REG, b'</ChildObjects>', extra.encode() + b'</ChildObjects>'))
+    def test_large_dimension_and_field_inventories(self):
+        for kind, count, name in (('Dimension', 16, 'Dim'), ('Attribute', 62, 'Attr')):
+            extra = ''.join(field(kind, 1000 + i, name + str(i)) for i in range(count))
+            files = self.changed(REG, b'</ChildObjects>', extra.encode() + b'</ChildObjects>')
+            register = import_source(files).registers[0]
+            names = {value.name for value in register.fields}
+            self.assertTrue({name + str(i) for i in range(count)} <= names)
 
     def test_unknown_document_child_and_section_children_rejected(self):
         for extra in (field('Resource', 10, 'Unexpected'), '<Form>Extra</Form>',

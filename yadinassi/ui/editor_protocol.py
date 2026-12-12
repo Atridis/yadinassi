@@ -5,7 +5,7 @@ can mutate form state even on failure; no transport ACK claims persistence.
 Editor snapshots include the last authoritative list read. A committed Save whose
 list refresh fails returns refresh_required, not a successful Save acknowledgment.
 """
-from ..catalog_backend import BackendError
+from yadinassi.db.catalog.catalog_backend import BackendError
 from .catalog_editor import CatalogEditorApplication
 from .protocol import (UIError, MAX_COUNTER, bounded_text, counter, decode_line,
                        decode_value, encode_line, uuid_text)
@@ -92,7 +92,6 @@ class CatalogEditorSession:
         self.application = application
         self.revision = 0
         self._last_id = 0
-        self._requests = 0
         self._hello = False
         self._busy = False
 
@@ -133,8 +132,7 @@ class CatalogEditorSession:
             request = validate_request(decode_line(raw))
             request_id = request['id']
             if request_id <= self._last_id: raise UIError('sequence')
-            if self._requests >= 4096: raise UIError('request_limit')
-            self._last_id = request_id; self._requests += 1
+            self._last_id = request_id
             method, params = request['method'], request['params']
             if method == 'editor.hello':
                 if self._hello: raise UIError('handshake')

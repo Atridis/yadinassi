@@ -3,12 +3,12 @@ from decimal import Decimal
 from pathlib import Path
 import tempfile
 import unittest
-from yadinassi.configuration_document_profile import import_document_forms_configuration
-from yadinassi.configuration_forms import load_configuration_forms
-from yadinassi.configuration_document import DocumentObjectSession
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.sqlite_catalog import SQLiteCatalogBackend
-from yadinassi.form_replication import ReplicatedFormSession
+from yadinassi.configuration.configuration_document_profile import import_document_forms_configuration
+from yadinassi.configuration.configuration_forms import load_configuration_forms
+from yadinassi.configuration.configuration_document import DocumentObjectSession
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
+from yadinassi.forms.form_replication import ReplicatedFormSession
 
 EXAMPLE=Path(__file__).resolve().parents[1]/'examples/configuration-document-forms'
 
@@ -101,15 +101,21 @@ class DocumentFormReplicaTests(unittest.TestCase):
         self.assertFalse(reopened.form._data['dirty'])
         self.assertEqual(reopened.form._data['status'],'Rows loaded: 1')
 
-    def test_profile_rejects_declaration_and_column_overflow(self):
+    def test_profile_preserves_declaration_with_more_than_four_sections_and_eight_columns(self):
         from dataclasses import replace
-        from yadinassi.configuration_forms import _definition
-        schema=replace(self.schema,tabular_sections=self.schema.tabular_sections*5)
-        prefix='Documents/Orders/Forms/Card/Ext/Form'
-        with self.assertRaises(ValueError):
-            _definition('Document.Orders.Form.Card',self.definition.identity,self.files[prefix+'.xml'],self.files[prefix+'/Module.bsl'],document_schema=schema)
+        from uuid import uuid4
+        from yadinassi.configuration.configuration_forms import _definition
         section=self.schema.tabular_sections[0]
-        fields=tuple(replace(section.fields[0],name='Field'+str(i)) for i in range(9))
-        schema=replace(self.schema,tabular_sections=(replace(section,fields=fields),))
-        with self.assertRaises(ValueError):
-            _definition('Document.Orders.Form.Card',self.definition.identity,self.files[prefix+'.xml'],self.files[prefix+'/Module.bsl'],document_schema=schema)
+        fields=section.fields+tuple(
+            replace(section.fields[0],identity=uuid4(),name='Field'+str(i))
+            for i in range(9-len(section.fields)))
+        sections=(replace(section,fields=fields),)+tuple(
+            replace(section,identity=uuid4(),name='Other'+str(i)) for i in range(4))
+        schema=replace(self.schema,tabular_sections=sections)
+        prefix='Documents/Orders/Forms/Card/Ext/Form'
+        definition=_definition('Document.Orders.Form.Card',self.definition.identity,
+            self.files[prefix+'.xml'],self.files[prefix+'/Module.bsl'],document_schema=schema)
+        self.assertEqual([name for name, _ in definition.object_sections],
+                         [section.name for section in sections])
+        self.assertEqual([column.name for column in definition.tables[0].columns],
+                         [field.name for field in fields])

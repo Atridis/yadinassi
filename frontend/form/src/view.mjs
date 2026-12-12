@@ -340,7 +340,7 @@ export function createFormView(document, root, handlers) {
         const draft = cellDrafts.get(cell.key), text = draft ? draft.value : value.type === 'Boolean' ? value.value : scalarText(value, field.editor);
         if (input.type === 'checkbox') input.checked = text === true;
         else if (input.value !== text) input.value = text;
-        input.maxLength = value.type === 'Number' ? 144 : LIMITS.text;
+        input.maxLength = value.type === 'Number' ? 144 : LIMITS.bytes;
         input.inputMode = value.type === 'Number' ? 'decimal' : 'text';
       });
     });
@@ -420,7 +420,7 @@ export function createFormView(document, root, handlers) {
         const value = draft ? draft.value : item.value.type === 'Boolean' ? item.value.value : scalarText(item.value, item.editor);
         if (input.type === 'checkbox') input.checked = value === true;
         else if (input.value !== value) input.value = value;
-        input.maxLength = item.value.type === 'Number' ? 144 : LIMITS.text;
+        input.maxLength = item.value.type === 'Number' ? 144 : LIMITS.bytes;
         input.inputMode = item.value.type === 'Number' ? 'decimal' : 'text';
         hint.textContent = inputHint(item);
         hint.hidden = !hint.textContent;

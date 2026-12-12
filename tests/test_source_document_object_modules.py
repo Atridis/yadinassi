@@ -3,9 +3,9 @@ import unittest
 from uuid import uuid4
 import test_source_document_records as document
 import test_source_document_sections as section
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.source_document_definitions import source_document_definitions
-from yadinassi.errors import BSLError
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.document.source_document_definitions import source_document_definitions
+from yadinassi.types.errors import BSLError
 
 CREATE='D=Documents.Invoice.CreateDocument(); D.Number="A"; D.Date=Date(2026,1,1); '
 def package(module,body='',sections=False):
@@ -15,6 +15,11 @@ class SourceDocumentModuleTests(unittest.TestCase):
     setUp=document.SourceDocumentRecordTests.setUp
     def run_body(self,module,body='',sections=False):
         out=[];app=SourceApplication(package(module,body,sections),scratch_database=self.path,source_document_sections=sections,source_document_records=not sections,output=out.append);self.addCleanup(app.close);app.start();return app,out
+    def test_object_metadata_direct_in_both_languages(self):
+        _, out = self.run_body('', CREATE +
+            'Message(D.Metadata().Name); Message(D.Метаданные().Name); D.Metadata();')
+        self.assertEqual(out, ['Invoice', 'Invoice'])
+
     def test_initializer(self):
         _,out=self.run_body('Number="INIT";','D=Documents.Invoice.CreateDocument(); Message(D.Number);');self.assertEqual(out,['INIT'])
     def test_date_constructor_initializer_and_export_ru_en(self):
@@ -57,7 +62,7 @@ class SourceDocumentModuleTests(unittest.TestCase):
     def test_loaded_sections_override_initializer(self):
         _,out=self.run_body('R=Lines.Add(); R.Flag=False;',CREATE+'D.Lines.Clear(); R=D.Lines.Add(); R.Flag=True; D.Write(); O=D.Ref.GetObject(); Message(O.Lines.Count()); Message(O.Lines.Get(0).Flag);',True);self.assertEqual(out,['1','Да'])
     def test_export_save_cancel_private_alias(self):
-        app,out=self.run_body('Procedure Save() Export ThisObject.Write(); EndProcedure Procedure OnWrite(Cancel) Cancel=True; EndProcedure',CREATE+'Try D.Save(); Except Message("cancel"); EndTry;');self.assertEqual(out,['cancel']);self.assertEqual(app.constant_store.read_documents('Invoice'),[])
+        app,out=self.run_body('Procedure Save() Export ThisObject.Write(); EndProcedure Procedure OnWrite(Cancel) Message("handler-ran"); Cancel=True; EndProcedure',CREATE+'Try D.Save(); Except Message("cancel"); EndTry;');self.assertEqual(out,['handler-ran','cancel']);self.assertEqual(app.constant_store.read_documents('Invoice'),[])
     def test_beforewrite_blocks_no_event_execution(self):
         app,out=self.run_body('Procedure BeforeWrite(Cancel,Mode,PostingMode) Message("bad"); EndProcedure Procedure OnWrite(Cancel) Message("bad"); EndProcedure',CREATE+'Try D.Write(); Except Message("unsupported"); EndTry;');self.assertEqual(out,['unsupported']);self.assertEqual(app.constant_store.read_documents('Invoice'),[])
     def test_blocked_module_exports_work(self):
@@ -88,7 +93,7 @@ class SourceDocumentModuleTests(unittest.TestCase):
     def test_explicit_transaction_uncommitted(self):
         app,out=self.run_body('Procedure OnWrite(Cancel) EndProcedure',CREATE+'BeginTransaction(); D.Write(); Message(TransactionActive()); RollbackTransaction();');self.assertEqual(out,['Да']);self.assertFalse(app.constant_store.read_documents('Invoice'))
     def test_moduleless_schema_unchanged(self):
-        from yadinassi.source_document_definitions import document_definition_record
+        from yadinassi.db.document.source_document_definitions import document_definition_record
         defs,_=source_document_definitions(document.package());self.assertEqual(len(document_definition_record(defs['invoice'])),3)
     def test_onread_never_silently_skipped(self):
         module='Procedure OnRead() Message("bad"); EndProcedure'

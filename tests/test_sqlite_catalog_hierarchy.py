@@ -11,13 +11,13 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from yadinassi.catalog_backend import (BackendError, CatalogSchema, CatalogKey,
+from yadinassi.db.catalog.catalog_backend import (BackendError, CatalogSchema, CatalogKey,
     CatalogDraft, CatalogScanRequest, CatalogComparison, CatalogOrder,
-    CatalogWriteRequest, FieldSchema, TabularSectionSchema, TabularSectionRows, TabularRow)
-from yadinassi.configuration_xml import ConfigurationImport, ConfigurationFile
-from yadinassi.sqlite_catalog import SQLiteCatalogBackend, _schema, _schema_data, _json, _View
-from yadinassi.document_backend import DocumentSchema, DocumentKey, DocumentDraft
-from yadinassi.register_backend import InformationRegisterSchema, RegisterKey, RegisterDraft
+    FieldSchema, TabularSectionSchema, TabularSectionRows, TabularRow)
+from yadinassi.configuration.configuration_xml import ConfigurationImport, ConfigurationFile
+from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend, _schema, _schema_data, _json, _View
+from yadinassi.db.document.document_backend import DocumentSchema, DocumentKey, DocumentDraft
+from yadinassi.db.registers.register_backend import InformationRegisterSchema, RegisterKey, RegisterDraft
 from test_catalog_commit_cleanup_recovery import FaultConnection
 
 
@@ -160,19 +160,40 @@ class SQLiteHierarchyTests(unittest.TestCase):
         self.assertIsNone(self.read(root.key).parent)
         self.assertEqual(self.read(root.key).revision,r)
 
-    def test_depth_limit_includes_moved_descendants(self):
+    def test_deep_chain_can_move_but_not_cycle(self):
         chain=[];parent=None
-        tx=self.backend.begin_write(uuid4())
-        try:
-            for unused in range(32):
-                d=self.draft(folder=True,parent=parent);tx.create(d);chain.append(d);parent=d.key
-            with self.assertRaisesRegex(BackendError,'invalid_input'):tx.create(self.draft(parent=parent))
+        with closing(self.backend.begin_write(uuid4())) as tx:
+            for unused in range(80):
+                draft=self.draft(folder=True,parent=parent)
+                tx.create(draft);chain.append(draft);parent=draft.key
             tx.commit()
-        finally:tx.close()
         extra=self.draft(folder=True);self.save(extra)
         card=self.read(chain[0].key)
-        with self.assertRaisesRegex(BackendError,'invalid_input'):self.save(replace(chain[0],parent=extra.key),card.revision)
-        self.assertIsNone(self.read(chain[0].key).parent)
+        rev=self.save(replace(chain[0],parent=extra.key),card.revision).revision
+        self.assertEqual(self.read(chain[0].key).parent,extra.key)
+        with self.assertRaisesRegex(BackendError,'invalid_input'):
+            self.save(replace(chain[0],parent=chain[-1].key),rev)
+        self.assertEqual(self.read(chain[-1].key).parent,chain[-2].key)
+
+    def test_large_hierarchy_reopens_reads_and_accepts_new_child(self):
+        root=self.draft(folder=True,code='root');self.save(root)
+        catalog=str(self.schema.identity)
+        root_id=str(root.key.record_id)
+        table=self.backend._layout.table_name(self.schema.identity)
+        ids=[str(uuid4()) for _ in range(10000)]
+        with closing(self.backend._connect()) as db, db:
+            # The backend connection is in autocommit mode.
+            db.execute('BEGIN IMMEDIATE')
+            db.executemany(f'INSERT INTO "{table}"(record_id,revision,code,description,deletion_mark) '
+                           "VALUES(?,1,?,'item',0)",((key,str(i)) for i,key in enumerate(ids)))
+            db.executemany('INSERT INTO catalog_hierarchy(catalog_id,record_id,parent_id,is_folder) '
+                           'VALUES(?,?,?,0)',((catalog,key,root_id) for key in ids))
+        self.backend.close();self.backend=SQLiteCatalogBackend(self.path)
+        leaf=CatalogKey(self.backend.database_id,self.schema.identity,UUID(ids[-1]))
+        self.assertEqual(self.read(leaf).parent,root.key)
+        child=self.draft(parent=root.key,code='new');self.save(child)
+        self.assertEqual(self.read(child.key).parent,root.key)
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM catalog_hierarchy'),[(10002,)])
 
     def test_multiple_operations_in_one_view_see_current_graph(self):
         a=self.draft(folder=True);b=self.draft(parent=a.key)
@@ -207,15 +228,7 @@ class SQLiteHierarchyTests(unittest.TestCase):
         finally:tx.close()
         self.assertEqual(self.read(item.key).parent,a.key);self.assertEqual(self.read(item.key).revision,rev)
 
-    def test_receipt_binds_parent_and_kind(self):
-        root=self.draft(folder=True);self.save(root)
-        operation=uuid4();draft=self.draft(parent=root.key);outcome=self.save(draft,operation=operation)
-        self.assertEqual(self.backend.resolve_write_outcome(operation,draft),outcome)
-        for changed in (replace(draft,parent=None),replace(draft,is_folder=True)):
-            with self.subTest(changed=changed),self.assertRaisesRegex(BackendError,'conflict'):
-                self.backend.resolve_write_outcome(operation,changed)
-
-    def test_uncertain_commit_recovers_exact_parent_intent(self):
+    def test_uncertain_commit_requires_fresh_read_of_parent(self):
         root=self.draft(folder=True);self.save(root)
         operation=uuid4();draft=self.draft(parent=root.key)
         tx=self.backend.begin_write(operation)
@@ -223,19 +236,16 @@ class SQLiteHierarchyTests(unittest.TestCase):
             tx.create(draft);tx._connection=FaultConnection(tx._connection,commit_fault='after')
             with self.assertRaisesRegex(BackendError,'uncertain_commit'):tx.commit()
         finally:tx.close()
-        self.assertIsNotNone(self.backend.resolve_write_outcome(operation,draft))
-        with self.assertRaisesRegex(BackendError,'conflict'):self.backend.resolve_write_outcome(operation,replace(draft,parent=None))
         self.assertEqual(self.read(draft.key).parent,root.key)
 
-    def test_batch_receipts_bind_each_ordered_hierarchy_intent(self):
+    def test_batch_outcomes_match_each_persisted_hierarchy_record(self):
         op=uuid4();a=self.draft(folder=True);b=self.draft(parent=a.key)
         tx=self.backend.begin_write(op)
         try:tx.create(a);tx.create(b);outcomes=tx.commit_outcomes()
         finally:tx.close()
-        requests=(CatalogWriteRequest(a),CatalogWriteRequest(b))
-        self.assertEqual(self.backend.resolve_write_outcomes(op,requests),outcomes)
-        with self.assertRaisesRegex(BackendError,'conflict'):
-            self.backend.resolve_write_outcomes(op,(requests[0],CatalogWriteRequest(replace(b,parent=None))))
+        for draft, outcome in zip((a,b),outcomes,strict=True):
+            saved=self.read(draft.key)
+            self.assertEqual((saved.parent,saved.code,saved.revision),(draft.parent,outcome.code,outcome.revision))
 
     def test_read_only_refuses_writes_but_reads_hierarchy(self):
         root=self.draft(folder=True);self.save(root);self.backend.close()

@@ -9,9 +9,9 @@ from unittest.mock import patch
 import weakref
 
 from yadinassi import BSLError, Interpreter
-from yadinassi.configuration_xml import import_configuration
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.user_messages import UserMessageContext, UserMessageRecord, MAX_TEXT, MAX_PATH
+from yadinassi.configuration.configuration_xml import import_configuration
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.application.user_messages import UserMessageContext, UserMessageRecord
 from sqlite_catalog_fixture import configuration_files
 
 
@@ -97,13 +97,14 @@ class UserMessageTests(unittest.TestCase):
         self.assertEqual(self.vm.execute('m.Text'), 'kept')
         self.assertEqual(self.vm.execute('m.Field'), 'Name')
 
-    def test_text_and_path_limits_are_local_and_atomic(self):
-        for property_, maximum in (('Text', MAX_TEXT), ('Field', MAX_PATH), ('DataPath', MAX_PATH)):
-            self.vm.variables['value']='x'*maximum
-            self.vm.execute('m.'+property_+'=value;')
-            self.vm.variables['value']='x'*(maximum+1)
-            with self.assertRaises(BSLError): self.vm.execute('m.'+property_+'=value;')
-            self.assertEqual(len(self.vm.execute('m.'+property_)), maximum)
+    def test_long_text_and_paths_reach_the_host_unchanged(self):
+        text = 'т' * 65_537
+        path = 'п' * 4_097
+        self.vm.variables['longtext'] = text
+        self.vm.variables['longpath'] = path
+        self.vm.execute('m.Text=longtext; m.Field=longpath; m.DataPath=longpath; m.Message();')
+        record = self.records[-1]
+        self.assertEqual((record.text, record.field, record.data_path), (text, path, path))
 
     def test_target_id_roundtrips_and_can_be_cleared(self):
         self.vm.execute('id=New UUID("12345678-1234-1234-1234-123456789abc"); m.TargetID=id; m.Message();')
@@ -151,7 +152,7 @@ class UserMessageTests(unittest.TestCase):
         self.assertEqual([r.text for r in self.records], ['imported'])
 
     def test_form_session_retains_existing_plain_message_contract(self):
-        from yadinassi.form_runtime import FormSession
+        from yadinassi.forms.form_runtime import FormSession
         source='&AtClient\nProcedure OnOpen(Cancel) m=New UserMessage; m.Text="form"; m.Field="Object.Name"; m.Message(); EndProcedure'
         session=FormSession(source,bindings={'OnOpen':'OnOpen'})
         session.open()
@@ -225,7 +226,11 @@ class CatalogUserMessageTests(unittest.TestCase):
 
     def test_only_host_can_bind_and_binding_path_is_checked(self):
         with self.assertRaises(TypeError): self.vm.user_messages.bind_data(object(), 'Object')
-        with self.assertRaises(ValueError): self.vm.user_messages.bind_data(self.vm.execute('o'), 'x'*(MAX_PATH+1))
+        with self.assertRaises(TypeError): self.vm.user_messages.bind_data(self.vm.execute('o'), 1)
+        path = 'п' * 4_097
+        self.vm.user_messages.bind_data(self.vm.execute('o'), path)
+        self.vm.execute('m.SetData(o); m.Message();')
+        self.assertEqual(self.records[-1].data_path, path)
         with self.assertRaises(TypeError): self.vm.user_messages.unbind_data(object())
 
 

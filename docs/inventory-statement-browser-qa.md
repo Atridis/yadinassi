@@ -14,11 +14,9 @@ exact `examples/configuration-inventory-application` source and explicit
 is posted through `InventoryRootOperations`; quantities are 1–52 and amounts
 10–520. These are explicitly setup writes, never credited as browser actions.
 No SQL writes, fake handlers, report service seed or fabricated responses are used.
-The existing editable-form boundary is `MAX_TABLE_ROWS=32`. This setup document
-intentionally exceeds it to exercise detached report pagination, which has a
-separate bound. The acquisition never tries to open the 52-line Receipt as an
-editable form and does not raise that limit. Raw-draft lifecycle checks use the
-small existing Warehouse `W1` sibling instead.
+This acquisition exercises detached report pagination, not the editable-form
+transport. It does not open the 52-line Receipt as an editable form. Raw-draft
+lifecycle checks use the small existing Warehouse `W1` sibling instead.
 Raw core15 without the forms grant is separately confirmed unable to launch UI.
 
 The real host starts three times using only `python -m yadinassi --ui --f <owned database>`.
@@ -133,4 +131,4 @@ packet, body, headers, assertion actual/expected or exception string is exported
 Screenshots: `statement-pages.png`, `statement-filters.png`,
 `statement-fences.png`, `statement-reopened.png`, `statement-historical.png`.
 
-Fixture SHA256: `8a0b1808ea656d769d85aa4e4b07ac20fe83dbc465e337f8cbb7cff50e84db87`
+Fixture SHA256: `637d33cc5e62fcd0c9045a88a3884bd7aff82547df9741aa66d74273e8b5f507`

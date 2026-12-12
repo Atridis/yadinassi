@@ -4,9 +4,9 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter
-from yadinassi.queries import BSLQuery
-from yadinassi.sqlite_catalog import _View
-from yadinassi.values import NULL
+from yadinassi.db.query.queries import BSLQuery
+from yadinassi.db.sqlite.sqlite_catalog import _View
+from yadinassi.types.values import NULL
 import test_catalog_queries as fixtures
 
 
@@ -48,6 +48,14 @@ class QueryPackageTests(unittest.TestCase):
             query.set_parameter(name,value)
         self.assertEqual(query.execute()._rows,((Decimal(101),),))
 
+    def test_package_materializes_and_returns_more_than_eight_million_characters(self):
+        text = 'x' * 2_700_000
+        query = self.query('SELECT &Text AS V INTO Prepared FROM Catalog.Products; SELECT V FROM Prepared')
+        query.set_parameter('Text', text)
+        result = query.execute_batch().items
+        self.assertEqual(result[0]._rows, ((Decimal(3),),))
+        self.assertEqual(result[1]._rows, ((text,),) * 3)
+
     def test_execute_batch_returns_detached_per_statement_results(self):
         query=self.query('SELECT Code AS Item INTO Prepared FROM Catalog.Products; '
                          'SELECT COUNT(*) AS N FROM Prepared; DESTROY Prepared')
@@ -69,6 +77,17 @@ Message(TypeOf(M)=Type("TempTablesManager"));Message(Q.TempTablesManager=M);M.Cl
 З.Текст="ВЫБРАТЬ Amount*2 КАК Сумма ПОМЕСТИТЬ Подготовлено ИЗ Справочник.Products; ВЫБРАТЬ СУММА(Сумма) КАК Итог ИЗ Подготовлено";
 Message(З.ВыполнитьПакет()[1].Выгрузить()[0].Итог);М.Закрыть();''')
         self.assertEqual(self.output,['120'])
+
+    def test_direct_close_does_not_close_another_interpreters_manager(self):
+        from contextlib import closing
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        with closing(Interpreter(database_context=self.context)) as other:
+            manager = other.execute('New TempTablesManager')
+            self.vm.variables['foreign'] = manager
+            with self.assertRaises(BoundaryViolation):
+                self.vm.execute('Foreign.Close();')
+            self.assertFalse(manager._closed)
 
     def test_explicit_manager_retains_tables_between_queries(self):
         manager=self.manager()
@@ -206,39 +225,19 @@ Message(З.ВыполнитьПакет()[1].Выгрузить()[0].Итог);�
                      '(New TempTablesManager)._tables'):
             with self.subTest(code=code),self.assertRaises(Exception):self.vm.execute(code)
 
-    def test_manager_table_count_budget_rolls_back_package(self):
-        manager=self.manager()
-        self.rows('SELECT Amount INTO Original FROM Catalog.Products',manager)
-        with patch('yadinassi.query_packages.MAX_TABLES',1):
-            with self.assertRaises(ValueError):
-                self.rows('SELECT Amount INTO Added FROM Catalog.Products',manager)
-        self.assertEqual(self.rows('SELECT COUNT(*) AS N FROM Original',manager),((Decimal(3),),))
-        with self.assertRaises(ValueError):self.rows('SELECT Amount FROM Added',manager)
+    def test_manager_materializes_more_than_sixteen_tables(self):
+        manager = self.manager()
+        package = ';'.join(f'SELECT TOP 1 {n} AS N INTO Prepared{n} FROM Catalog.Products' for n in range(20))
+        q = self.query(package)
+        q.set_member('TempTablesManager', manager)
+        self.assertEqual(len(q.execute_batch().items), 20)
+        self.assertEqual(self.rows('SELECT N FROM Prepared19', manager), ((Decimal(19),),))
 
-    def test_manager_row_cell_and_text_budgets_fail_atomically(self):
-        for limit,value,projection in [('MAX_ROWS',2,'Amount'),('MAX_CELLS',2,'Amount'),('MAX_TEXT',2,'Text')]:
-            manager=self.manager()
-            with self.subTest(limit=limit),patch('yadinassi.query_packages.'+limit,value):
-                with self.assertRaises(ValueError):
-                    self.rows('SELECT '+projection+' INTO Prepared FROM Catalog.Products',manager)
-            with self.assertRaises(ValueError):self.rows('SELECT '+projection+' FROM Prepared',manager)
-
-    def test_package_output_budget_counts_all_results(self):
-        with patch('yadinassi.query_packages.MAX_CELLS',5):
-            with self.assertRaises(ValueError):
-                self.query('SELECT Amount FROM Catalog.Products; SELECT Amount FROM Catalog.Products').execute_batch()
-
-    def test_package_statement_budget_is_checked_before_scanning(self):
-        with patch('yadinassi.query_parser.MAX_STATEMENTS',2):
-            with patch.object(_View,'scan_catalog_values',side_effect=AssertionError('must not scan')):
-                with self.assertRaises(ValueError):
-                    self.query(';'.join(['SELECT Amount FROM Catalog.Products']*3)).execute_batch()
-
-    def test_materialization_does_not_hide_source_overflow_behind_top(self):
-        with patch('yadinassi.query_parser.MAX_ROWS',2):
-            with self.assertRaises(ValueError):
-                self.rows('SELECT TOP 1 Amount INTO Prepared FROM Catalog.Products; SELECT Amount FROM Prepared')
-        self.context.backend.begin_read().close()
+    def test_package_with_more_than_thirty_two_statements(self):
+        text = ';'.join('SELECT TOP 1 '+str(n)+' AS N FROM Catalog.Products' for n in range(40))
+        results = self.query(text).execute_batch().items
+        self.assertEqual(tuple(item._rows for item in results),
+                         tuple(((Decimal(n),),) for n in range(40)))
 
     def test_old_result_survives_destroy_and_manager_close(self):
         manager=self.manager()

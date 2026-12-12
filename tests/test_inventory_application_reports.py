@@ -10,23 +10,24 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from uuid import UUID, uuid4
+from sqlite_test_templates import copy_inventory
 
-from yadinassi.accumulation_movements import AccumulationDirection
-from yadinassi.catalog_backend import BackendError, CatalogDraft, CatalogKey, TabularRow, TabularSectionRows
-from yadinassi.configuration_inventory_application import import_inventory_application, PROFILE, validated_core
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.database_transactions import admission, execution
-from yadinassi.document_backend import DocumentDraft, DocumentKey
-from yadinassi.inventory_application_reports import InventoryReports, UNAVAILABLE
-from yadinassi.inventory_host_operations import InventoryRootOperations
-from yadinassi.sqlite_accumulation_movements import AccumulationMovementPort
-from yadinassi.sqlite_catalog import _View
-from yadinassi.sqlite_query_indexes import register_query_collations
+from yadinassi.db.registers.accumulation_movements import AccumulationDirection
+from yadinassi.db.catalog.catalog_backend import BackendError, CatalogDraft, CatalogKey, TabularRow, TabularSectionRows
+from yadinassi.configuration.configuration_inventory_application import import_inventory_application, PROFILE, validated_core
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.db.database_transactions import admission, execution
+from yadinassi.db.document.document_backend import DocumentDraft, DocumentKey
+from yadinassi.configuration.demos.inventory_application_reports import InventoryReports, UNAVAILABLE
+from yadinassi.configuration.demos.inventory_host_operations import InventoryRootOperations
+from yadinassi.db.sqlite.sqlite_accumulation_movements import AccumulationMovementPort
+from yadinassi.db.sqlite.sqlite_catalog import _View
+from yadinassi.db.sqlite.sqlite_query_indexes import register_query_collations
 from inventory_application_fixture import ROOT, source
 
 DATE = datetime(2024, 1, 1, 12)
 AT = DATE + timedelta(days=1)
-REPORTS = 'yadinassi.inventory_application_reports.'
+REPORTS = 'yadinassi.configuration.demos.inventory_application_reports.'
 
 
 class InventoryReportTests(unittest.TestCase):
@@ -36,7 +37,8 @@ class InventoryReportTests(unittest.TestCase):
         self.files = source()
         self.config = import_inventory_application(self.files, inventory_runtime=PROFILE)
         self.path = Path(self.temp.name) / 'reports.sqlite'
-        self.context = SQLiteDBContext.create_inventory_application(self.path, self.config)
+        copy_inventory(self.path)
+        self.context = SQLiteDBContext(self.path)
         self.addCleanup(self.context.close)
         self.backend = self.context.backend
         self.service = InventoryReports(self.context, self.config)
@@ -226,7 +228,7 @@ class InventoryReportTests(unittest.TestCase):
 
     def test_missing_nonempty_reference_is_integrity_failure_not_placeholder(self):
         self.post()
-        from yadinassi.sqlite_catalog_layout import quote_identifier
+        from yadinassi.db.sqlite.sqlite_catalog_layout import quote_identifier
         table = quote_identifier(self.backend._layout.table_name(self.product.catalog_id))
         self.sql('DELETE FROM '+table+' WHERE record_id=?', (str(self.product.record_id),))
         self.refused(self.read, 'integrity')
@@ -242,7 +244,7 @@ class InventoryReportTests(unittest.TestCase):
 
     def test_labels_and_movements_share_real_sqlite_read_snapshot(self):
         self.post(); original = AccumulationMovementPort.scan
-        from yadinassi.sqlite_catalog_layout import quote_identifier
+        from yadinassi.db.sqlite.sqlite_catalog_layout import quote_identifier
         table = quote_identifier(self.backend._layout.table_name(self.product.catalog_id))
         def scan(port, identity):
             rows = original(port, identity)
@@ -259,8 +261,7 @@ class InventoryReportTests(unittest.TestCase):
     def test_no_writes_receipts_or_handlers_during_report(self):
         self.post(); before = self.path.read_bytes()
         with patch.object(self.backend,'begin_write',side_effect=AssertionError('write')), \
-             patch.object(self.backend,'begin_unit_of_work',side_effect=AssertionError('journal')), \
-             patch.object(self.backend,'resolve_unit_of_work',side_effect=AssertionError('resolve')):
+             patch.object(self.backend,'begin_unit_of_work',side_effect=AssertionError('journal')):
             self.read(); self.read('StockBalance', at=AT)
         self.assertEqual(self.path.read_bytes(), before)
         self.assertIsNone(getattr(self.backend,'_bsl_transaction',None))
@@ -328,9 +329,9 @@ class InventoryReportTests(unittest.TestCase):
             self.refused(lambda:InventoryReports(c,self.config),'unsupported')
 
     def test_format14_and_13_have_no_report_grant(self):
-        from yadinassi.configuration_accumulation import import_accumulation_configuration, PROFILE as P14
+        from yadinassi.configuration.configuration_accumulation import import_accumulation_configuration, PROFILE as P14
         from test_sqlite_accumulation_profile import accumulation_source
-        from yadinassi.configuration_posting import import_posting_configuration, PROFILE as P13
+        from yadinassi.configuration.configuration_posting import import_posting_configuration, PROFILE as P13
         from test_configuration_posting import source as posting_source
         configs=[(SQLiteDBContext.create_accumulation,import_accumulation_configuration(accumulation_source(),accumulation_runtime=P14)),
                  (SQLiteDBContext.create_posting,import_posting_configuration(posting_source(),posting_runtime=P13))]
@@ -359,21 +360,20 @@ class InventoryReportTests(unittest.TestCase):
             self.refused(self.read,'unsupported')
             self.assertIs(self.backend._bsl_transaction,owner)
 
-    def test_input_budgets_apply_even_to_excluded_rows(self):
-        self.post(lines=2)
-        for constant,value in [('MAX_INPUT_ROWS',1),('MAX_INPUT_CELLS',1),('MAX_TEXT',1)]:
-            with self.subTest(constant=constant),patch(REPORTS+constant,value):
-                self.refused(lambda:self.read('StockBalance',at=datetime(2020,1,1)),'unsupported')
+    def test_report_contains_all_saved_movements_above_old_ceiling(self):
+        self.post(lines=1001)
+        result=self.read()
+        self.assertEqual(len(result.rows),1001)
 
-    def test_output_row_and_cell_limits_refuse_instead_of_truncating(self):
-        self.post(lines=2)
-        for constant,value in [('MAX_ROWS',1),('MAX_CELLS',1)]:
-            with self.subTest(constant=constant),patch(REPORTS+constant,value): self.refused(self.read,'unsupported')
-
-    def test_label_limits_refuse_instead_of_truncating(self):
+    def test_report_preserves_long_label_from_admitted_read(self):
         self.post()
-        for constant,value in [('MAX_LABELS',1),('MAX_LABEL_LENGTH',1)]:
-            with self.subTest(constant=constant),patch(REPORTS+constant,value): self.refused(self.read,'unsupported')
+        text = 'X' * 1153
+        read_catalog = _View.read_catalog
+        def label(view, key):
+            card = read_catalog(view, key)
+            return replace(card, description=text) if key == self.product else card
+        with patch.object(_View, 'read_catalog', label):
+            self.assertEqual(dict(self.read().labels)[self.product], text)
 
     def test_interruption_releases_lease_without_partial_result(self):
         with patch.object(AccumulationMovementPort,'scan',side_effect=KeyboardInterrupt):

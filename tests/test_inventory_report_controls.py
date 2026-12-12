@@ -9,12 +9,12 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from yadinassi.catalog_backend import (BackendError, CatalogDraft, CatalogComparison,
+from yadinassi.db.catalog.catalog_backend import (BackendError, CatalogDraft, CatalogComparison,
     CatalogPredicate, CatalogOrder, CatalogScanRequest)
-from yadinassi.configuration_inventory_application import canonical
-from yadinassi.inventory_application_reports import (InventoryReports, InventoryReportChoice,
+from yadinassi.configuration.configuration_inventory_application import canonical
+from yadinassi.configuration.demos.inventory_application_reports import (InventoryReports, InventoryReportChoice,
     InventoryReportChoices, InventoryReportFilter, UNAVAILABLE)
-from yadinassi.sqlite_catalog import _View
+from yadinassi.db.sqlite.sqlite_catalog import _View
 from yadinassi.ui.inventory_report_controls import InventoryReportControls
 import test_inventory_application_reports as support
 
@@ -131,7 +131,7 @@ class InventoryReportChoiceTests(ControlsFixture,unittest.TestCase):
         self.refused(self.choices)
 
     def test_busy_closed_and_execution_owners_denied(self):
-        from yadinassi.database_transactions import admission,execution
+        from yadinassi.db.database_transactions import admission,execution
         with closing(self.backend.begin_read()) as owner:
             with self.assertRaises(BackendError):self.choices()
             self.assertIs(self.backend._active,owner)
@@ -147,12 +147,12 @@ class InventoryReportChoiceTests(ControlsFixture,unittest.TestCase):
     def test_choices_never_write_or_resolve_receipts(self):
         before=self.path.read_bytes()
         with patch.object(self.backend,'begin_write',side_effect=AssertionError('write')), \
-             patch.object(self.backend,'resolve_unit_of_work',side_effect=AssertionError('resolve')):
+             patch.object(self.backend,'begin_unit_of_work',side_effect=AssertionError('journal')):
             self.choices()
         self.assertEqual(self.path.read_bytes(),before)
 
     def test_scan_payload_wrong_target_duplicates_or_generation_denied(self):
-        from yadinassi.catalog_backend import CatalogPage
+        from yadinassi.db.catalog.catalog_backend import CatalogPage
         key=self.catalog('Products','P1','One')
         with closing(self.backend.begin_read()) as owner:card=owner.read_catalog(key)
         for page in (CatalogPage((card,card),None),CatalogPage((replace(card,key=replace(key,catalog_id=uuid4())),),None),
@@ -284,13 +284,14 @@ class InventoryReportControlTests(ControlsFixture,unittest.TestCase):
         for report,ticket in [('StockBalance',state['ticket']),('StockStatement','other'),('StockStatement',None)]:
             with self.subTest(report=report),self.assertRaises(BackendError):self.controls.resolve(report,ticket)
 
-    def test_generation_exhaustion_never_reuses_ticket_or_changes_selection(self):
-        state=self.open()
-        with patch(CONTROLS+'MAX_GENERATION',self.controls._generation):
-            with self.assertRaises(BackendError):self.act('empty',filter='Product')
-            self.assertEqual(self.controls.state,state)
-            with self.assertRaises(BackendError):self.open()
-            self.assertEqual(self.controls.state,state)
+    def test_counter_beyond_previous_limit_never_reuses_ticket(self):
+        old = self.open()
+        self.controls._generation = 2**32
+        current = self.open()
+        self.assertNotEqual(old['ticket'], current['ticket'])
+        with self.assertRaises(BackendError):
+            self.controls.resolve('StockStatement', old['ticket'])
+        self.assertEqual(self.controls.resolve('StockStatement', current['ticket']), ())
 
     def test_duplicate_row_tokens_fail_closed(self):
         self.catalog('Products','P1','One');self.catalog('Products','P2','Two');state=self.open()
@@ -304,7 +305,7 @@ class InventoryReportControlTests(ControlsFixture,unittest.TestCase):
                  replace(snapshot,source_digest='0'*64),replace(snapshot,dimension='Warehouse'),
                  replace(snapshot,rows=(replace(snapshot.rows[0],key=replace(snapshot.rows[0].key,catalog_id=uuid4())),)),
                  replace(snapshot,rows=list(snapshot.rows)),replace(snapshot,error='too_many_matches')]
-        invalid.append(replace(snapshot,rows=tuple(replace(snapshot.rows[0],key=replace(snapshot.rows[0].key,record_id=UUID(int=i+100)),description='x'*1024) for i in range(4096))))
+        invalid.append(replace(snapshot,rows=(replace(snapshot.rows[0],description='x'*1025),)))
         for value in invalid:
             with self.subTest(value=value),patch.object(InventoryReports,'choice_snapshot',return_value=value),self.assertRaises(BackendError):self.begin()
             self.assertIsNone(self.controls.state['choice'])
@@ -353,7 +354,7 @@ class InventoryReportControlTests(ControlsFixture,unittest.TestCase):
 
     def test_selected_missing_card_is_revalidated_by_report_read(self):
         key=self.catalog('Products','P1','One');self.open();self.begin();self.apply_first()
-        from yadinassi.sqlite_catalog_layout import quote_identifier
+        from yadinassi.db.sqlite.sqlite_catalog_layout import quote_identifier
         self.sql('DELETE FROM '+quote_identifier(self.backend._layout.table_name(key.catalog_id))+' WHERE record_id=?',(str(key.record_id),))
         self.refused(self.report,'invalid_input')
 
@@ -396,15 +397,22 @@ class InventoryReportControlTests(ControlsFixture,unittest.TestCase):
         self.assertEqual((fresh['navigation']['total'],fresh['navigation']['query']),(2,'P'))
         with self.assertRaises(BackendError):self.act('apply',choice=fresh['ticket'],value=unchanged['rows'][0]['choice'])
 
-    def test_snapshot_overflow_exact_recovers_full_search_refuses_partial(self):
-        self.catalog('Products','P1','One');self.catalog('Products','P2','Two');self.open()
-        with patch('yadinassi.inventory_application_reports.MAX_CHOICE_SNAPSHOT_ROWS',1):
-            over=self.begin()['choice']
-            self.assertEqual((over['rows'],over['navigation'],over['error']),([],None,'snapshot_limit'))
-            exact=self.act('filter',choice=over['ticket'],code='P2')['choice']
-            self.assertEqual(exact['navigation']['total'],1)
-            full=self.act('search',choice=exact['ticket'],query='P2')['choice']
-            self.assertEqual((full['rows'],full['navigation'],full['error']),([],None,'snapshot_limit'))
+    def test_full_choice_above_old_count_and_bytes_can_apply_last_row(self):
+        present = self.catalog('Products','P8192','Last')
+        snapshot=self.service.choice_snapshot('StockStatement','Product')
+        template=snapshot.rows[0]
+        rows=tuple(replace(template,key=replace(present,record_id=UUID(int=i+100)),
+                           code=f'P{i:04d}',description='x'*600) for i in range(8192))+(template,)
+        self.assertGreater(sum(len(row.description) for row in rows),4*1024*1024)
+        self.open()
+        with patch.object(InventoryReports,'choice_snapshot',return_value=replace(snapshot,rows=rows)):
+            old=self.begin()['choice']
+        self.assertEqual((old['navigation']['total'],old['navigation']['pages'],len(old['rows'])),(8193,257,32))
+        last=self.act('search',choice=old['ticket'],query='P8192')['choice']
+        self.assertEqual(last['navigation']['total'],1)
+        with self.assertRaises(BackendError):self.act('apply',choice=last['ticket'],value=old['rows'][0]['choice'])
+        self.apply_first()
+        self.assertEqual(self.report().filters[0].key,present)
 
     def test_new_snapshot_choice_can_be_historical_after_external_deletion_mark(self):
         key=self.catalog('Products','P1','Old');self.open();choice=self.begin()['choice']

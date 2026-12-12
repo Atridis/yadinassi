@@ -2,9 +2,9 @@ from pathlib import Path
 import tempfile
 import unittest
 from test_source_manager_modules import configuration
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.errors import BSLError
-from yadinassi.source_host_session import SourceSessionCall
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.types.errors import BSLError
+from yadinassi.application.source_host_session import SourceSessionCall
 from yadinassi.runtime import Interpreter
 
 
@@ -45,6 +45,10 @@ class SourceHostSessionTests(unittest.TestCase):
     def test_query_arity(self):
         with self.assertRaisesRegex(BSLError,'no arguments'):
             self.app('GetCurrentInfoBaseSession(1);')[0].start()
+
+    def test_local_background_job_arity_rejects_before_actual(self):
+        with self.assertRaisesRegex(BSLError, 'no arguments'):
+            self.app('S=GetCurrentInfoBaseSession(); S.GetBackgroundJob(1/0);')[0].start()
 
     def test_real_source_sqlite_connection_identity(self):
         a,out=self.app('Message(InfoBaseConnectionString());')

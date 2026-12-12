@@ -13,9 +13,9 @@ from types import SimpleNamespace
 import webbrowser
 
 from .. import Interpreter
-from ..database_context import SQLiteDBContext
-from ..form_replication import ReplicatedFormServer
-from ..invocation import InvocationBinding
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.forms.form_replication import ReplicatedFormServer
+from yadinassi.execution.invocation import InvocationBinding
 from .form_app import FormController, FormProcess, PROTOCOL as FORM_PROTOCOL
 from .form_package import load_client, load_server
 from .local_app import LocalTransportError, LocalUIServer, _Handler
@@ -24,8 +24,6 @@ from .protocol import encode_line, decode_line, encode_value, decode_value, MAX_
 from .reference_orders import ReferenceOrdersSession, CatalogChoiceSession, APPLY_CHOICE_ENDPOINT
 
 PROTOCOL = 'yadinassi-reference-orders/1'
-MAX_FORMS = 2
-MAX_SESSIONS = 256
 PACKAGES = {'order': 'reference-order', 'choice': 'catalog-choice'}
 _APPLY = InvocationBinding('ApplyChoice', APPLY_CHOICE_ENDPOINT, (), False)
 _EMPTY_DELTA = {'attributes': [], 'items': [], 'title': None, 'cells': [], 'selections': []}
@@ -53,16 +51,12 @@ class ReferenceOrdersBroker:
         self.choices = {}
 
     def _create(self, kind, *, record=None, owner=None, ticket=None):
-        if len(self.sessions) >= MAX_FORMS or self.allocated >= MAX_SESSIONS:
-            raise ValueError('workspace capacity')
         self.allocated += 1
         sid = 'form-' + str(self.allocated)
         context = SQLiteDBContext(self.database)
         try:
             application = (ReferenceOrdersSession(context, initial_record=record) if kind == 'order'
                            else CatalogChoiceSession(context, ticket.target))
-            if kind == 'order':
-                application.choice_limit = MAX_SESSIONS - self.allocated
             package = self.packages[kind]
             server = ReplicatedFormServer(package.source, package.endpoints,
                 handlers=package.handlers, attributes=package.attributes, tables=package.tables,
@@ -98,7 +92,7 @@ class ReferenceOrdersBroker:
             return result
         if operation == 'create':
             keys(payload, 'revision row')
-            if self.sessions or self.allocated >= MAX_SESSIONS - 1:
+            if self.sessions:
                 return {'error': 'capacity'}
             if type(payload['revision']) is not int or payload['revision'] != self.revision:
                 return {'error': 'stale_list'}
@@ -303,7 +297,7 @@ class ReferenceWorkspaceController:
 
     def _register(self, descriptor):
         sid, kind, owner = (descriptor[k] for k in ('session', 'kind', 'owner'))
-        if sid in self.issued or len(self.sessions) >= MAX_FORMS:
+        if sid in self.issued:
             self._unknown()
             raise LocalTransportError('unavailable')
         def exchange(raw):
@@ -391,8 +385,6 @@ class ReferenceWorkspaceController:
                     elif sid is not None:
                         form = self.sessions[sid][0].exchange({'jsonrpc': '2.0', 'id': 1,
                             'method': 'form.snapshot', 'params': {}})
-                elif len(self.operations) >= MAX_SESSIONS:
-                    error = 'capacity'
                 else:
                     result = self._call('create', payload={'revision': params['revision'], 'row': params['row']})
                     error = result.get('error')
@@ -471,7 +463,7 @@ class ReferenceWorkspaceHandler(_Handler):
     methods = ('workspace.hello', 'workspace.list', 'workspace.open', 'workspace.form', 'workspace.close')
 
 
-from ..execution_policy import backend_entrypoint, UI_BACKENDS
+from yadinassi.execution.execution_policy import backend_entrypoint, UI_BACKENDS
 
 
 @backend_entrypoint

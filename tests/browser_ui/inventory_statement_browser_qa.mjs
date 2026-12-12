@@ -188,17 +188,17 @@ from dataclasses import replace
 from decimal import Decimal, localcontext
 from hashlib import sha256
 from uuid import uuid4
-from yadinassi.configuration_import import read_configuration_directory
-from yadinassi.configuration_inventory_application import import_inventory_application, PROFILE, validated_core
-from yadinassi.sqlite_catalog import SQLiteCatalogBackend
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.catalog_backend import CatalogDraft, CatalogKey, CatalogSelection, BackendError, TabularSectionRows, TabularRow
-from yadinassi.document_backend import DocumentDraft, DocumentKey, DocumentSelection
-from yadinassi.inventory_host_operations import InventoryRootOperations
-from yadinassi.sqlite_documents import DocumentView
-from yadinassi.sqlite_transactions import _accumulation_port
-from yadinassi.accumulation_movements import AccumulationDirection
-from yadinassi.dates import _date_from_datetime
+from yadinassi.configuration.configuration_import import read_configuration_directory
+from yadinassi.configuration.configuration_inventory_application import import_inventory_application, PROFILE, validated_core
+from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.db.catalog.catalog_backend import CatalogDraft, CatalogKey, CatalogSelection, BackendError, TabularSectionRows, TabularRow
+from yadinassi.db.document.document_backend import DocumentDraft, DocumentKey, DocumentSelection
+from yadinassi.configuration.demos.inventory_host_operations import InventoryRootOperations
+from yadinassi.db.sqlite.sqlite_documents import DocumentView
+from yadinassi.db.sqlite.sqlite_transactions import _accumulation_port
+from yadinassi.db.registers.accumulation_movements import AccumulationDirection
+from yadinassi.temporal.dates import _date_from_datetime
 root=Path(sys.argv[2]); source=Path(sys.argv[3]); database=root/'stock.sqlite'
 def run(mode):
  files=read_configuration_directory(source)
@@ -438,7 +438,7 @@ function checkRequest(request,trace){
       assert.ok(Object.hasOwn(keys,event.event),'wire_event');exactKeys(event,keys[event.event]);
       assert.ok(Number.isSafeInteger(event.revision)&&event.revision>=0,'wire_revision');
       if(event.event==='cell'||event.event==='select'){
-        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1&&event.row<=4096,'opaque_row');
+        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1,'opaque_row');
         if(event.event==='cell')assert.ok(['Quantity','Amount'].includes(event.column),'declared_column');
       }
       if(event.event==='change'||event.event==='cell'){
@@ -519,11 +519,11 @@ async function sourceBinding(){
     'tests/test_configuration_inventory_app.py','tests/test_inventory_application_reports.py','tests/test_configuration_inventory_reports_ui.py',
     'tests/test_inventory_application_statements.py','tests/test_inventory_report_controls.py','tests/test_inventory_statement_controller.py','tests/test_inventory_report_pages.py',
     'docs/inventory-statement-browser-qa.md','tests/test_inventory_statement_browser_qa_contract.py','tests/test_inventory_statement_fixture_smoke.py','.github/workflows/inventory-statement-browser-qa.yml').split('\0').filter(Boolean);
-  for(const required of ['yadinassi/inventory_application_reports.py','yadinassi/inventory_host_operations.py',
-    'yadinassi/sqlite_launch.py','yadinassi/ui/database_launch.py','frontend/configuration/src/reports.mjs',
+  for(const required of ['yadinassi/configuration/demos/inventory_application_reports.py','yadinassi/configuration/demos/inventory_host_operations.py',
+    'yadinassi/db/sqlite/sqlite_launch.py','yadinassi/ui/database_launch.py','frontend/configuration/src/reports.mjs',
     'examples/configuration-inventory-application/InventoryApplication.xml',
     'tests/browser_ui/inventory_statement_browser_qa.mjs','.github/workflows/inventory-statement-browser-qa.yml',
-    'yadinassi/ui/inventory_report_controls.py','yadinassi/ui/report_pages.py','yadinassi/accumulation_periods.py'])
+    'yadinassi/ui/inventory_report_controls.py','yadinassi/ui/report_pages.py','yadinassi/db/registers/accumulation_periods.py'])
     assert.ok(names.includes(required),'source_manifest_missing');
   const source={};for(const name of names){check();source[name]=sha256(await readFile(path.join(repo,name)));}
   return {commit:git('rev-parse','HEAD'),tree:git('rev-parse','HEAD^{tree}'),source};
@@ -790,7 +790,7 @@ async function main(){
     unchanged();await reportPanel().scrollIntoViewIfNeeded();await screenshot(screenshots[1]);
   });
   await scenario(scenarioNames[2],async()=>{
-    // MAX_TABLE_ROWS=32 bounds editable forms, not the detached 52-row report.
+    // The detached 52-row report has its own paged transport.
     // Exercise drafts on the existing small sibling card, never the seed Receipt.
     let reply=replyFor(p=>p.method==='application.catalog');await entries().getByRole('button',{name:'Warehouses card',exact:true}).click();await reply;await idle();
     await catalog().locator('tbody tr').filter({has:page.getByRole('cell',{name:'W1',exact:true})}).getByRole('checkbox').check();

@@ -49,7 +49,7 @@ still be valid. No native-only success bypass is added.
 
 ## Local implementation and limits
 
-`yadinassi/value_trees.py` validates the complete source graph iteratively before
+`yadinassi/collections/value_trees.py` validates the complete source graph iteratively before
 allocating the result. It checks exact internal collection/row/column shapes,
 ownership, parent/depth links, live objects, unique membership, cell keys and the
 whole-tree row registry. It then constructs new columns and rows in hierarchy
@@ -59,15 +59,16 @@ never modified, including on validation/allocation failure. Cycles, foreign keys
 duplicate rows and corrupt host-created graphs fail closed rather than invoking
 foreign equality or cloning hooks.
 
-Existing local caps remain 100000 rows, 4096 columns, 1000000 cells and depth256
-(root depth0). Padded default text remains bounded to1000000 characters. Copy also
-bounds combined names/titles/case-folded names to1000000 characters and uses the
-existing bounded Decimal admission for column widths (4096 coefficient digits,
-shared8000000-unit work budget) before arithmetic. These are Yadinassi resource
-policies, not inferred native platform maxima. Valid multiple unnamed columns are
+The copy has no quota on row count, depth or metadata length. Width must be a
+finite, integral value in the column-width domain. Valid multiple unnamed columns are
 preserved, consistent with the existing column API. History/reordering, unnamed
 columns, deep traversal and corrupt-graph tests supplement rather than expand the
 bounded native measurement claims.
 
 Sort, UI, XML/internal tree codecs, transport and arbitrary Copy parameters remain
 outside this feature. `FillValues` remains a ValueTable method, not a tree method.
+
+Direct BSL Copy checks row and child origins inside the existing complete copy
+preflight, not in a separate whole-tree pass. Registry completeness, resource
+limits and cell-key checks remain in the copy preflight before a result is
+allocated. Copies retain the existing independent topology and shared cell values.

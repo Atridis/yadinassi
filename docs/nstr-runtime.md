@@ -1,7 +1,7 @@
 # НСтр / NStr: bounded standalone compatibility profile
 
 `НСтр / NStr(Template [, Language])` selects multilingual text through a generic
-scanner in the existing `yadinassi/strings.py`. This is a bounded local policy,
+scanner in the existing `yadinassi/text/strings.py`. This is a bounded local policy,
 not a complete native grammar, coercion or configuration-language model.
 
 ```bsl
@@ -69,19 +69,11 @@ numeric language coercion. Numeric codes are invalid in this local grammar.
 False and other numeric/null combinations follow the stated primitive policy;
 they are not additional independently observed native coercion families.
 
-## Resource limits
+## Scanner
 
-Explicit Yadinassi limits, not inferred native platform limits:
-
-- template: **1,000,000 UTF-16 units**;
-- each key and supplied language presentation: **128 UTF-16 units**.
-
-Excess produces a local resource error, not truncation. The iterative scanner
-is linear in input length, keeps only the first selected payload, and validates
-later entries without collecting every translation. Tests check work growth by
-line-event counts, not wall-clock thresholds. No regex backtracking or recursion
-is used. The measurement observer's **64-unit** limit is not a runtime output
-limit; longer valid results are supported.
+The scanner is linear in input length, keeps only the first selected payload,
+and validates later entries without collecting every translation. The
+measurement observer's **64-unit** limit is not a runtime output limit.
 
 ## Evidence and unchanged acceptance boundary
 

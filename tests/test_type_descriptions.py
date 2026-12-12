@@ -12,14 +12,16 @@ from itertools import permutations
 import unittest
 
 from yadinassi import BSLError, Interpreter
-from yadinassi.dates import BSLDate, MAX_TICKS, date, shift_date
-from yadinassi.type_descriptions import BSLTypeDescription
-from yadinassi.type_qualifiers import (
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+from yadinassi.syntax.parser import parse
+from yadinassi.temporal.dates import BSLDate, MAX_TICKS, date, shift_date
+from yadinassi.types.type_descriptions import BSLTypeDescription
+from yadinassi.types.type_qualifiers import (
     BSLAllowedLength, BSLAllowedSign, BSLBinaryDataQualifiers,
     BSLDateFractions, BSLDateQualifiers, BSLNumberQualifiers,
     BSLStringQualifiers,
 )
-from yadinassi.values import BSLArray, BSLFixedArray, BSLType, HostFunction, NULL
+from yadinassi.types.values import BSLArray, BSLFixedArray, BSLType, HostFunction, NULL
 
 
 D = Decimal
@@ -80,6 +82,51 @@ class DescriptionConstructionTests(unittest.TestCase):
         self.assertEqual(override.number_qualifiers.fraction_digits, D(1))
         self.assertEqual(source.number_qualifiers.digits, D(5))
         self.assertNotEqual(override, source)
+
+    def test_canonical_arrays_in_direct_and_prepared_constructors(self):
+        source = (
+            'A=New Array;A.Add(Type("Number"));A.Add(Type("String"));A.Add(Type("Number"));'
+            'B=Новый Массив;B.Добавить(Тип("Дата"));'
+            'C=Новый Массив;C.Добавить(Тип("Строка"));'
+            'R=New TypeDescription(A); S=Новый ОписаниеТипов(R,B,C);'
+        )
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                vm = Interpreter()
+                try:
+                    if prepared:
+                        vm.execute_prepared(vm.prepare_program(parse(source)))
+                    else:
+                        vm.execute(source)
+                    self.assertIs(type(vm.variables['a']), PlainArray)
+                    self.assertEqual(vm.variables['r'].types, (BSLType.STRING, BSLType.NUMBER))
+                    self.assertEqual(vm.variables['s'].types, (BSLType.DATE, BSLType.NUMBER))
+                    self.assertEqual(vm.execute('New TypeDescription(New Array)').types, ())
+                finally:
+                    vm.close()
+
+    def test_exact_native_array_above_old_element_limit(self):
+        for array_kind in (list, PlainArray):
+            with self.subTest(array_kind=array_kind):
+                source = array_kind([BSLType.NUMBER] * 4096)
+                description = TD(source)
+                self.assertEqual(description.types, (BSLType.NUMBER,))
+                source.append(BSLType.NUMBER)
+                self.assertEqual(TD(source).types, (BSLType.NUMBER,))
+                source.clear()
+                self.assertEqual(description.types, (BSLType.NUMBER,))
+                with self.assertRaisesRegex(TypeError, 'элементы массива'):
+                    TD(array_kind(['Number']))
+                with self.assertRaisesRegex(ValueError, 'одновременное добавление'):
+                    TD(description, array_kind([BSLType.STRING]), array_kind([BSLType.STRING]))
+
+        class OtherList(list):
+            pass
+
+        with self.assertRaisesRegex(TypeError, 'ожидается строка или Массив'):
+            TD(OtherList([BSLType.NUMBER]))
+        with self.assertRaisesRegex(TypeError, 'ожидается строка или Массив'):
+            TD(BSLFixedArray(array(BSLType.NUMBER)))
 
     def test_structural_equality_is_independent_of_qualifier_object_identity(self):
         left = TD('Number', NQ(D(5), D(2)))
@@ -156,7 +203,7 @@ class DescriptionConstructionTests(unittest.TestCase):
 
     def test_invalid_and_out_of_scope_constructors_are_atomic(self):
         bad_sources = ('Unknown', 'BinaryData', 'Array', 'Null,Number',
-                       'Number,,String', [], {}, D(1), True, NULL,
+                       'Number,,String', (), {}, D(1), True, NULL,
                        BSLType.STRING, array('String'), array(BSLType.ARRAY),
                        BSLFixedArray(array(BSLType.STRING)))
         for source in bad_sources:
@@ -221,13 +268,17 @@ class DescriptionConstructionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 TD(names).adjust_value(value)
 
-    def test_constructor_resource_budgets_are_explicit(self):
-        for source in (' ' * 4097, array(*([BSLType.STRING] * 4097))):
-            with self.assertRaisesRegex(ValueError, 'ресурсов Yadinassi'):
-                TD(source)
+    def test_long_type_arguments_still_normalize(self):
+        for source in (' ' * 4097 + 'String', array(*([BSLType.STRING] * 4097))):
+            self.assertEqual(TD(source).types, (BSLType.STRING,))
 
 
 class DescriptionAdjustmentTests(unittest.TestCase):
+    def test_large_qualifiers_do_not_materialize_unused_clamp_or_padding(self):
+        from sys import maxsize
+        self.assertEqual(TD('Number', BSLNumberQualifiers(maxsize, 2)).adjust_value(D('1.234')), D('1.23'))
+        self.assertEqual(TD('String', None, BSLStringQualifiers(maxsize)).adjust_value('я🙂'), 'я🙂')
+
     def test_native_scalar_conversion_observations(self):
         cases = [('Number', '12.5', D('12.5')), ('Number', 'abc', D(0)),
                  ('Number', True, D(1)), ('Number', None, D(0)),
@@ -351,15 +402,36 @@ class DescriptionAdjustmentTests(unittest.TestCase):
             with self.subTest(value_type=type(value)), self.assertRaises(ValueError):
                 TD('').adjust_value(value)
 
-    def test_resource_and_nonfinite_guards_do_not_become_default_values(self):
-        for value in ('1' * 4097, D('1' * 4097), D('NaN'), D('Infinity')):
-            with self.subTest(value_type=type(value)), self.assertRaises(ValueError):
+    def test_wide_conversion_and_typed_string_length(self):
+        digits = '1' * 4097
+        for value in (digits, D(digits)):
+            self.assertEqual(TD('Number').adjust_value(value), D(digits))
+        for value in (D('NaN'), D('Infinity')):
+            with self.assertRaises(ValueError):
                 TD('Number').adjust_value(value)
-        with self.assertRaisesRegex(ValueError, 'ресурсов Yadinassi'):
-            TD('String', None, SQ(D(1))).adjust_value('a' * 1_000_001)
+        self.assertEqual(TD('String', None, SQ(D(1))).adjust_value('a' * 1_000_001), 'a')
+
 
 
 class DescriptionRuntimeTests(unittest.TestCase):
+    def test_direct_contains_type_uses_the_descriptor_contract(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('D=New TypeDescription("String,Number"); '
+                   'Present=D.ContainsType(Type("Number")); Missing=D.СодержитТип(Тип("Дата"));')
+        self.assertIs(vm.variables['present'], True)
+        self.assertIs(vm.variables['missing'], False)
+        with self.assertRaises(BSLError):
+            vm.execute('R=D.ContainsType("Number");')
+
+    def test_direct_adjust_value_preserves_whole_number_and_omission(self):
+        vm = Interpreter()
+        vm.execute('D = New TypeDescription("String", , New StringQualifiers(4, AllowedLength.Fixed));')
+        for method in ("AdjustValue", "ПривестиЗначение"):
+            with self.subTest(method=method):
+                self.assertEqual(vm.execute(f'D.{method}(12)'), "12  ")
+                self.assertEqual(vm.execute(f'D.{method}()'), "    ")
+
     def test_bilingual_runtime_methods_and_immutable_properties(self):
         output = []
         vm = Interpreter(output.append)

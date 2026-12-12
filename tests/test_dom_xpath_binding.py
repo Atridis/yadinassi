@@ -1,10 +1,10 @@
 import unittest
 from unittest.mock import patch
 from yadinassi import Interpreter
-from yadinassi.dom_io import BSLDOMBuilder
-from yadinassi.xml_io import BSLXMLReader
-from yadinassi.dom_xpath import BSLDOMNamespaceResolver, BSLDOMXPathResult
-from yadinassi.dom_xpath_engine import parse
+from yadinassi.formats.xml.dom_io import BSLDOMBuilder
+from yadinassi.formats.xml.xml_io import BSLXMLReader
+from yadinassi.formats.xml.dom_xpath import BSLDOMNamespaceResolver, BSLDOMXPathResult
+from yadinassi.formats.xml.dom_xpath_engine import parse
 
 class XPathBindingTests(unittest.TestCase):
     def doc(self, text='<root><group><item id="a"/><item id="b"/></group><group><item id="c"/></group></root>'):
@@ -55,12 +55,13 @@ class XPathBindingTests(unittest.TestCase):
     def test_malformed_expressions(self):
         for path in ('',' ','///','/root/','//item[','//item]','//item[[@x]]','//item[@x="a]'):
             with self.subTest(path=path),self.assertRaises(ValueError):parse(path)
-    def test_expression_step_and_predicate_limits(self):
-        for path in ('a'*4097,'/'.join(['x']*129),'x'+('[1]'*17)):
-            with self.subTest(path=path[:20]),self.assertRaises(ValueError):parse(path)
+    def test_long_paths_and_predicate_lists_parse(self):
+        self.assertEqual(len(parse('/'.join(['x']*129))[1]),129)
+        self.assertEqual(len(parse('x'+'[1]'*17)[1][0][1][2]),17)
+        self.assertEqual(parse('a'*4097)[1][0][1][1],'a'*4097)
     def test_shared_work_budget(self):
         d=self.doc()
-        with patch('yadinassi.dom_xpath_engine.MAX_WORK',2),self.assertRaises(ValueError):self.nodes(d,'//item')
+        with patch('yadinassi.formats.xml.dom_xpath_engine.MAX_WORK',2),self.assertRaises(ValueError):self.nodes(d,'//item')
     def test_iterator_identity_mutation_and_exhaustion(self):
         d=self.doc();v=d.evaluate_xpath_expression('//item',d,BSLDOMNamespaceResolver(d));first=d.document_element()._children[0]._children[0]
         first.set_attribute('id','mutated');d.document_element().append_child(d.create_element('item'))
@@ -73,8 +74,8 @@ class XPathBindingTests(unittest.TestCase):
         with self.assertRaises(Exception):vm.execute('V=New DOMXPathResult;')
 
     def test_xpath_objects_and_types_have_explicit_closed_internal_codec_policy(self):
-        from yadinassi.serialization import value_to_string_internal, _UNSUPPORTED_CODEC_TYPES, _TYPE_IDS
-        from yadinassi.values import BSLType
+        from yadinassi.formats.storage.serialization import value_to_string_internal, _UNSUPPORTED_CODEC_TYPES, _TYPE_IDS
+        from yadinassi.types.values import BSLType
         d=self.doc()
         resolver=BSLDOMNamespaceResolver(d)
         result=d.evaluate_xpath_expression('.',d,resolver)

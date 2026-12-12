@@ -2,8 +2,8 @@
 from dataclasses import replace
 import unittest
 from uuid import UUID
-from yadinassi.configuration_posting import import_posting_configuration,canonical,PROFILE
-from yadinassi.configuration_xml import import_configuration
+from yadinassi.configuration.configuration_posting import import_posting_configuration,canonical,PROFILE
+from yadinassi.configuration.configuration_xml import import_configuration
 
 MD='http://v8.1c.ru/8.3/MDClasses'
 XR='http://v8.1c.ru/8.3/xcf/readable'
@@ -22,6 +22,18 @@ class PostingConfigurationTests(unittest.TestCase):
         self.assertEqual(dict(config.files),files);self.assertEqual(canonical(config),config)
         self.assertEqual(config.registers[0].dimension_count,1)
         self.assertEqual(config.registers[0].recorder_documents,(config.documents[0].identity,))
+    def test_large_document_handler_source_keeps_binding(self):
+        files = source()
+        path = 'Documents/Order/Ext/ObjectModule.bsl'
+        files[path] = b'// ' + b'x' * 65536 + b'\n' + files[path]
+        config = import_posting_configuration(files, posting_runtime=PROFILE)
+        self.assertEqual(dict(config.files)[path], files[path])
+        forged = dict(config.files)
+        forged[path] += b'// tamper\n'
+        from yadinassi.db.document.document_posting_program import compile_handlers
+        with self.assertRaisesRegex(ValueError, 'document source binding'):
+            compile_handlers(replace(config, files=tuple(forged.items())))
+
     def test_missing_grant_rejected(self):
         with self.assertRaises(ValueError):import_posting_configuration(source())
     def test_unknown_grant_rejected(self):

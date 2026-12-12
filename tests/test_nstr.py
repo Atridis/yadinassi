@@ -10,9 +10,9 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import BSLError, Interpreter
-from yadinassi import strings
-from yadinassi.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342
-from yadinassi.values import BSLArray, NULL
+from yadinassi.text import strings
+from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342
+from yadinassi.types.values import BSLArray, NULL
 
 
 class NStrLocalPolicyTests(unittest.TestCase):
@@ -101,9 +101,10 @@ class NStrLocalPolicyTests(unittest.TestCase):
             self.assertEqual(strings.nstr(value, 'ru'), '')
         for value in (Decimal(0), Decimal(2), Decimal('-1.25')):
             self.assertEqual(strings.nstr("ru='not numeric'", value), '')
-        for value in (Decimal('NaN'), Decimal('Infinity'), Decimal('1e1000000')):
+        for value in (Decimal('NaN'), Decimal('Infinity')):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 strings.nstr(value, 'ru')
+        self.assertEqual(strings.nstr(Decimal('1e1000000'), 'ru'), '')
 
     def test_unsupported_types_never_execute_arbitrary_string_hooks(self):
         called = []
@@ -183,29 +184,12 @@ class NStrLocalPolicyTests(unittest.TestCase):
                 strings.nstr("ru='selected'", value)
         self.assertEqual(called, [])
 
-    def test_code_limit_is_independent_and_applies_even_after_a_match(self):
-        limit = strings._NSTR_MAX_CODE_UNITS
-        self.assertEqual(limit, 128)
-        code = 'r' * limit
-        self.assertEqual(strings.nstr(code + "='bounded'", code), 'bounded')
-        for source, language in (("ru='x'", code + 'r'),
-                                 (code + "r='x'", 'ru'),
-                                 ("ru='first';" + code + "r='later'", 'ru')):
-            with self.assertRaises(ValueError):
-                strings.nstr(source, language)
-
-    def test_template_utf16_limit_is_explicit_not_the_observer_limit(self):
-        limit = strings._NSTR_MAX_TEMPLATE_UNITS
-        self.assertEqual(limit, 1_000_000)
-        payload = 'x' * (limit - 5)
-        self.assertEqual(len(strings.nstr("ru='" + payload + "'")), len(payload))
-        with self.assertRaises(ValueError):
-            strings.nstr("ru='" + payload + "x'")
-        self.assertEqual(strings.nstr("ru='" + 'x' * 65 + "'"), 'x' * 65)
-        astral = '😀' * ((limit - 6) // 2) + 'x'
-        self.assertEqual(strings.nstr("ru='" + astral + "'"), astral)
-        with self.assertRaises(ValueError):
-            strings.nstr("ru='" + astral + "x'")
+    def test_long_codes_and_templates_are_not_truncated(self):
+        code = 'r' * 129
+        self.assertEqual(strings.nstr(code + "='selected'", code), 'selected')
+        self.assertEqual(strings.nstr("ru='first';" + code + "='later'", 'ru'), 'first')
+        payload = '😀' * 500_001
+        self.assertEqual(strings.nstr("ru='" + payload + "'"), payload)
 
     def test_unicode_units_are_not_normalized_or_dropped(self):
         for value in ('e\u0301', '\u00e9', '\ud800', '\udfff', '\ud83d\ude00', '😀'):

@@ -2,13 +2,13 @@
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 import test_source_catalog_queries as fixture
 from test_source_catalog_relations import source as related_source, CREATE
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.source_catalog_runtime import reference_member, reference_call
-from yadinassi.source_catalog_store import SourceCatalogStore
-from yadinassi.errors import BSLError
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.catalog.source_catalog_runtime import reference_member, reference_call
+from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
+from yadinassi.types.errors import BSLError
 
 class SourceCatalogLookupTests(unittest.TestCase):
     setUp=fixture.SourceCatalogQueryTests.setUp
@@ -28,6 +28,10 @@ class SourceCatalogLookupTests(unittest.TestCase):
         with self.assertRaises(BSLError):self.run_body('Catalogs.Items.FindByDescription("Alpha",False);')
     def test_find_description_no_partial(self):
         _,out=self.run_body('Message(Catalogs.Items.FindByDescription("Al",True).IsEmpty());');self.assertEqual(out,['Да'])
+    def test_load_local_catalog_reference(self):
+        _, out = self.run_body(
+            'R=Catalogs.Items.FindByCode("2"); P=R.GetObject(); Message("loaded");')
+        self.assertEqual(out, ['loaded'])
     def test_duplicate_description_refused(self):
         with self.assertRaisesRegex(BSLError,'ambiguous'):
             self.run_body('O=Catalogs.Items.FindByCode("2").GetObject(); O.Description="Alpha"; O.Write(); Catalogs.Items.FindByDescription("Alpha",True);')
@@ -53,6 +57,15 @@ class SourceCatalogLookupTests(unittest.TestCase):
         with self.assertRaisesRegex(BSLError,'readonly'):self.run_body('R=Catalogs.Items.FindByCode("1"); R.Description="bad";')
     def test_reference_neutral_in_safe_mode(self):
         _,out=self.run_body('R=Catalogs.Items.EmptyRef(); SetSafeMode(True); Message(R.IsEmpty()); Message(R.Metadata().Name);');self.assertEqual(out,['Да','Items'])
+    def test_direct_reference_identity_does_not_require_storage_access(self):
+        _, out = self.run_body(
+            'R=Catalogs.Items.EmptyRef(); SetSafeMode(True); '
+            'Message(R.IsEmpty()); Message(R.UUID());')
+        self.assertEqual(out, ['Да', str(UUID(int=0))])
+
+    def test_direct_reference_getobject_requires_storage_access(self):
+        with self.assertRaisesRegex(BSLError, 'safe mode forbids external access'):
+            self.run_body('R=Catalogs.Items.FindByCode("1"); SetSafeMode(True); R.GetObject();')
     def test_reference_fields_safe_mode_denied(self):
         with self.assertRaises(BSLError):self.run_body('R=Catalogs.Items.FindByCode("1"); SetSafeMode(True); Message(R.Code);')
     def test_exact_lookup_transaction(self):
@@ -67,7 +80,7 @@ class SourceCatalogLookupTests(unittest.TestCase):
         forged=replace(ref,read_member=lambda *args:calls.append(args))
         app.interpreter._context_stack.append('server');self.addCleanup(app.interpreter._context_stack.pop)
         with self.assertRaises(TypeError):reference_member(app.interpreter,forged,'Description')
-        from yadinassi.source_catalog_runtime import is_source_reference
+        from yadinassi.db.catalog.source_catalog_runtime import is_source_reference
         forged_without_metadata=replace(forged,metadata=None)
         self.assertTrue(is_source_reference(forged_without_metadata))
         with self.assertRaises(TypeError):reference_member(app.interpreter,forged_without_metadata,'Description')

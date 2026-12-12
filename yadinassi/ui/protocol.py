@@ -9,16 +9,13 @@ import json
 import re
 from uuid import UUID
 
-from ..dates import BSLDate
-from ..values import NULL
+from yadinassi.temporal.dates import BSLDate
+from yadinassi.types.values import NULL
 
 PROTOCOL = 'yadinassi-ui/0'
 MAX_LINE_BYTES = 131072
-MAX_STRING_BYTES = 8192
-MAX_NODES = 8192
-MAX_DEPTH = 16
-MAX_COUNTER = 2147483647
-MAX_PAGE = 64
+MAX_COUNTER = (1 << 53) - 1  # JavaScript safe integer
+_COUNTER_TEXT_LENGTH = len(str(MAX_COUNTER)) + 1
 _UUID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z')
 
 
@@ -45,11 +42,11 @@ def uuid_text(value, *, nonzero=False):
     return value
 
 
-def bounded_text(value, maximum=MAX_STRING_BYTES):
+def bounded_text(value, maximum=None):
     if type(value) is not str:
         raise UIError('invalid_value')
     try:
-        if len(value) > maximum or len(value.encode('utf-8')) > maximum:
+        if len(value.encode('utf-8')) > (MAX_LINE_BYTES if maximum is None else maximum):
             raise UIError('message_limit')
     except UnicodeError:
         raise UIError('invalid_value') from None
@@ -130,18 +127,16 @@ def decode_value(value):
 
 
 def _shape(value):
-    remaining = MAX_NODES
     strings = 0
     active = set()
 
-    def visit(item, depth):
-        nonlocal remaining, strings
-        remaining -= 1
-        if remaining < 0 or depth > MAX_DEPTH:
-            raise UIError('message_limit')
+    def visit(item):
+        nonlocal strings
         if type(item) is str:
-            bounded_text(item)
-            strings += len(item.encode('utf-8'))
+            try:
+                strings += len(item.encode('utf-8'))
+            except UnicodeError:
+                raise UIError('invalid_value') from None
             if strings > MAX_LINE_BYTES:
                 raise UIError('message_limit')
         elif item is None or type(item) is bool:
@@ -159,16 +154,19 @@ def _shape(value):
                     for key, child in item.items():
                         if type(key) is not str:
                             raise UIError('invalid_message')
-                        visit(key, depth + 1)
-                        visit(child, depth + 1)
+                        visit(key)
+                        visit(child)
                 else:
                     for child in item:
-                        visit(child, depth + 1)
+                        visit(child)
             finally:
                 active.remove(identity)
         else:
             raise UIError('invalid_message')
-    visit(value, 1)
+    try:
+        visit(value)
+    except RecursionError:
+        raise UIError('invalid_message') from None
 
 
 def encode_line(message):
@@ -195,24 +193,6 @@ def _decode_json(raw, *, framed):
         raise UIError('invalid_json')
     if len(raw) > MAX_LINE_BYTES:
         raise UIError('message_limit')
-    # Count container depth before json.loads can recurse on attacker input.
-    depth, quoted, escaped = 0, False, False
-    for byte in raw:
-        if quoted:
-            if escaped:
-                escaped = False
-            elif byte == 92:
-                escaped = True
-            elif byte == 34:
-                quoted = False
-        elif byte == 34:
-            quoted = True
-        elif byte in (91, 123):
-            depth += 1
-            if depth > MAX_DEPTH:
-                raise UIError('message_limit')
-        elif byte in (93, 125):
-            depth -= 1
     def pairs(items):
         result = {}
         for key, item in items:
@@ -223,7 +203,7 @@ def _decode_json(raw, *, framed):
     def reject(_):
         raise UIError('invalid_json')
     def integer(text):
-        if len(text) > 11:
+        if len(text) > _COUNTER_TEXT_LENGTH:
             raise UIError('invalid_json')
         return int(text)
     try:
@@ -282,7 +262,7 @@ def validate_request(message):
                 raise UIError('invalid_value')
         elif event == 'page':
             counter(params['offset'])
-            if type(params['limit']) is not int or not 1 <= params['limit'] <= MAX_PAGE:
+            if type(params['limit']) is not int or params['limit'] < 1:
                 raise UIError('page')
     else:
         raise UIError('method_not_found')

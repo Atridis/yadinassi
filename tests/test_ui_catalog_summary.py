@@ -2,7 +2,7 @@
 from dataclasses import replace, FrozenInstanceError
 from unittest import TestCase, mock
 from uuid import UUID
-from yadinassi.catalog_backend import (Capabilities, CatalogSchema, CatalogKey,
+from yadinassi.db.catalog.catalog_backend import (Capabilities, CatalogSchema, CatalogKey,
     CatalogValueRow, CatalogValuePage, BackendError)
 from yadinassi.ui.catalog_view import CatalogRepository
 from yadinassi.ui.protocol import UIError
@@ -10,13 +10,13 @@ from ui_catalog_fixture import repository
 
 
 class SummaryTests(TestCase):
-    def fixture(self, count=3):
-        schema = CatalogSchema(UUID(int=2), 'Items', 32, 64)
+    def fixture(self, count=3, *, description_size=0):
+        schema = CatalogSchema(UUID(int=2), 'Items', 32, max(64, description_size+16))
         view = mock.Mock(database_id=UUID(int=1), configuration_generation=1)
         view.catalogs.return_value = (schema,)
         view.catalog_schema.return_value = schema
         rows = tuple(CatalogValueRow(CatalogKey(UUID(int=1), schema.identity, UUID(int=i+10)),
-                     (f'{i:04}', f'Item {i}', False)) for i in range(count))
+                     (f'{i:04}', f'Item {i}'+'x'*description_size, False)) for i in range(count))
         def scan(target, request, fields):
             self.assertEqual(fields, ('code', 'description', 'deletion_mark'))
             start = 0 if request.continuation is None else int(request.continuation, 16)
@@ -49,12 +49,13 @@ class SummaryTests(TestCase):
         with self.assertRaises(FrozenInstanceError): result.cards = ()
         view.select_catalog.assert_not_called()
 
-    def test_full_snapshot_limits_before_search(self):
-        for setting, limit in [('MAX_SUMMARY_ROWS', 2), ('MAX_SUMMARY_BYTES', 1)]:
-            repo, view, _, identity, _ = self.fixture()
-            with mock.patch('yadinassi.ui.catalog_view.'+setting, limit):
-                with self.assertRaisesRegex(UIError, 'message_limit'): repo.load_summary(identity)
-            view.close.assert_called_once()
+    def test_full_snapshot_past_old_row_and_byte_totals(self):
+        repo, view, _, identity, rows = self.fixture(8193, description_size=600)
+        self.assertGreater(sum(len(row.values[1]) for row in rows), 4*1024*1024)
+        result = repo.load_summary(identity)
+        self.assertEqual(len(result.cards), 8193)
+        self.assertEqual([row.values[0] for row in result.select(query='Item 8192').cards], ['8192'])
+        view.close.assert_called_once()
 
     def test_bad_rows_and_duplicate_ids(self):
         for change in ['foreign', 'duplicate', 'boolean', 'unicode', 'length']:

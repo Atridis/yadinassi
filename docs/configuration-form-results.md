@@ -21,7 +21,7 @@ The source inventory includes the application module and both declared CommonFor
 The same bounded interaction works with a catalog or non-posting document owner in
 `--business-application`, and with the existing reference application family. No
 source importer, storage marker, transaction authority, or database format changes.
-The dedicated posting application is **not enrolled**. Its retained receipts and
+The dedicated posting application is **not enrolled**. Its terminal write outcomes and
 uncertain-outcome guards are unchanged. Standalone/form-only launchers are not
 implicitly upgraded.
 
@@ -93,7 +93,7 @@ the forest.
 4. The server's ordinary close and retirement acknowledgements precede delivery.
    Missing/malformed/unknown acknowledgements lock the family and never replay.
 5. A retained owner gets one trusted completion event through the existing
-   `call_routine`/Scheduler path, with ordinary event revisions and execution budgets.
+   `call_routine`/Scheduler path, with ordinary event revisions and live event authority checks.
    Host-only replica synchronization admits pending owner state before completion
    and partial/result state afterward. It invokes no handler and performs no
    implicit Write. The existing source/object guards still run on the server.

@@ -1,10 +1,9 @@
 """Real storage and HTTP boundary for bounded reference paging, not native parity."""
 from contextlib import closing
-from unittest.mock import patch
 import unittest
 import test_configuration_inventory_app as base
 import test_configuration_record_pages as pages
-from yadinassi.database_context import SQLiteDBContext
+from yadinassi.db.database_context import SQLiteDBContext
 
 
 class ReferencePagesIntegrationTests(unittest.TestCase):
@@ -54,22 +53,27 @@ class ReferencePagesIntegrationTests(unittest.TestCase):
         reopened=self.open('Document.Receipt.Form.Card',request='reopen-pages',record=rows[0]['key'])
         self.assertEqual(self.broker.objects[reopened].object.get_member('Warehouse').get_member('Code'),'X0031')
 
-    def test_full_budget_refusal_exact_filter_recovery_and_search(self):
-        sid=self.prepare();self.seed(32)
-        with patch('yadinassi.reference_choice_pages.MAX_ROWS',32):
-            first=self.begin(sid);self.assertEqual(first['error'],'snapshot_limit');self.assertIsNone(first['navigation']);self.assertEqual(first['rows'],[])
-            filtered=self.reference(sid,dict(action='filter',ticket=first['ticket'],code='X0031'))['state']['choice']
-            self.assertEqual(filtered['navigation']['total'],1)
-            searched=self.reference(sid,dict(action='search',ticket=first['ticket'],query='warehouse'))['state']['choice']
-            self.assertEqual(searched['error'],'snapshot_limit');self.assertIsNone(searched['navigation'])
-        found=self.reference(sid,dict(action='search',ticket=first['ticket'],query='X WAREHOUSE 3'))['state']['choice']
-        self.assertEqual(found['navigation']['total'],3)
-        self.reference(sid,dict(action='cancel',ticket=first['ticket']))
+    def test_choice_above_old_row_limit_can_select_last_storage_record(self):
+        sid=self.prepare();self.seed(8192)
+        first=self.begin(sid)
+        self.assertEqual((first['navigation']['total'],first['navigation']['pages'],len(first['rows'])),(8193,257,32))
+        filtered=self.reference(sid,dict(action='filter',ticket=first['ticket'],code='X8191'))['state']['choice']
+        self.assertEqual(filtered['navigation']['total'],1)
+        searched=self.reference(sid,dict(action='search',ticket=first['ticket'],query='X8191'))['state']['choice']
+        self.assertEqual(searched['navigation']['total'],1)
+        self.reference(sid,dict(action='apply',ticket=first['ticket'],choice=searched['rows'][0]['choice']))
+        self.event(sid,control='WriteButton')
+        self.assertEqual(self.app.posting_states[sid]['state'],'saved')
+        self.event(sid,'close')
+        entry=self.app.names['document.receipt.form.card']
+        rows=self.rpc('catalog',entry=entry)['state']['catalog']['rows']
+        reopened=self.open('Document.Receipt.Form.Card',request='reopen-large-choice',record=rows[0]['key'])
+        self.assertEqual(self.broker.objects[reopened].object.get_member('Warehouse').get_member('Code'),'X8191')
 
     def test_external_deletion_mark_before_apply_is_refused(self):
         import sqlite3
-        from yadinassi.sqlite_catalog import quote_identifier
-        from yadinassi.sqlite_query_indexes import register_query_collations
+        from yadinassi.db.sqlite.sqlite_catalog import quote_identifier
+        from yadinassi.db.sqlite.sqlite_query_indexes import register_query_collations
         sid=self.prepare();self.seed(32);first=self.begin(sid)
         found=self.reference(sid,dict(action='search',ticket=first['ticket'],query='X0031'))['state']['choice']
         with closing(SQLiteDBContext(self.path)) as context:

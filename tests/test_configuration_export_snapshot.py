@@ -10,10 +10,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from test_sqlite_catalog_backend import configuration
-from yadinassi.catalog_backend import BackendError
-from yadinassi.configuration_xml import ConfigurationFile
-import yadinassi.sqlite_catalog as storage
-from yadinassi.sqlite_catalog import SQLiteCatalogBackend
+from yadinassi.db.catalog.catalog_backend import BackendError
+from yadinassi.configuration.configuration_xml import ConfigurationFile
+from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
 
 
 class InterleavingConnection:
@@ -21,9 +20,10 @@ class InterleavingConnection:
         self.wrapped, self.before_rows = wrapped, before_rows
     def __getattr__(self, name): return getattr(self.wrapped, name)
     def execute(self, sql, *args):
+        cursor = self.wrapped.execute(sql, *args)
         if sql.startswith('SELECT path,content,sha256 FROM configuration_file'):
             self.before_rows()
-        return self.wrapped.execute(sql, *args)
+        return cursor
 
 
 class ConfigurationExportSnapshotTests(unittest.TestCase):
@@ -37,40 +37,52 @@ class ConfigurationExportSnapshotTests(unittest.TestCase):
         backend = SQLiteCatalogBackend.create(path, config, activate=active)
         return path, backend, {item.path:item.content for item in files}
 
-    def test_preflight_and_rows_share_snapshot_against_real_writer(self):
-        for limit_kind in ('files', 'bytes'):
-            with self.subTest(limit=limit_kind), tempfile.TemporaryDirectory() as directory:
-                path, backend, expected = self.make_database(directory)
-                payload = b'additional'; name = 'Concurrent.xml'
-                args = (name, 'xml', payload, hashlib.sha256(payload).hexdigest())
-                limit_name = '_MAX_FILES' if limit_kind == 'files' else '_MAX_CONFIG_BYTES'
-                limit = len(expected) if limit_kind == 'files' else sum(map(len, expected.values()))
-                outcomes = []
-                original_connect = backend._connect
-                def writer_attempt():
-                    with closing(sqlite3.connect(path, isolation_level=None, timeout=0)) as db:
-                        db.execute('BEGIN IMMEDIATE')
-                        db.execute('INSERT INTO configuration_file VALUES(?,?,?,?)', args)
-                        try:
-                            db.execute('COMMIT')
-                            outcomes.append('committed')
-                        except sqlite3.OperationalError:
-                            outcomes.append('locked')
-                            db.execute('ROLLBACK')
-                def connect(): return InterleavingConnection(original_connect(), writer_attempt)
-                try:
-                    with patch.object(storage, limit_name, limit), patch.object(backend, '_connect', side_effect=connect):
-                        exported = backend.export_configuration()
-                    self.assertEqual(outcomes, ['locked'])
-                    self.assertEqual(exported, expected)
-                    with closing(sqlite3.connect(path, isolation_level=None, timeout=0)) as db:
-                        db.execute('BEGIN IMMEDIATE')
-                        db.execute('INSERT INTO configuration_file VALUES(?,?,?,?)', args)
+    def test_export_pins_snapshot_before_concurrent_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, backend, expected = self.make_database(directory)
+            name, payload = 'Concurrent.xml', b'additional'
+            args = (name, 'xml', payload, hashlib.sha256(payload).hexdigest())
+            outcomes = []
+            original_connect = backend._connect
+
+            def writer_attempt():
+                with closing(sqlite3.connect(path, isolation_level=None, timeout=0)) as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    db.execute('INSERT INTO configuration_file VALUES(?,?,?,?)', args)
+                    try:
                         db.execute('COMMIT')
-                    with patch.object(storage, limit_name, limit):
-                        with self.assertRaisesRegex(BackendError, 'integrity'):
-                            backend.export_configuration()
-                finally: backend.close()
+                        outcomes.append('committed')
+                    except sqlite3.OperationalError:
+                        outcomes.append('locked')
+                        db.execute('ROLLBACK')
+
+            def connect():
+                return InterleavingConnection(original_connect(), writer_attempt)
+
+            try:
+                with patch.object(backend, '_connect', side_effect=connect):
+                    self.assertEqual(backend.export_configuration(), expected)
+                self.assertEqual(outcomes, ['locked'])
+                writer_attempt()
+                self.assertEqual(outcomes, ['locked', 'committed'])
+                self.assertEqual(backend.export_configuration(), dict(expected, **{name: payload}))
+            finally:
+                backend.close()
+
+    def test_large_source_survives_create_reopen_and_export(self):
+        config = configuration()
+        payload = b'// ' + b'x' * 1_048_576
+        extras = tuple(ConfigurationFile(f'Ext/Large{i}.bsl', payload, 'module') for i in range(17))
+        extras += tuple(ConfigurationFile(f'Ext/Part{i}.bsl', b'', 'module') for i in range(2049))
+        config = replace(config, files=config.files + extras)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'large.sqlite'
+            SQLiteCatalogBackend.create(path, config).close()
+            backend = SQLiteCatalogBackend(path, read_only=True)
+            try:
+                self.assertEqual(backend.export_configuration(), {f.path:f.content for f in config.files})
+            finally:
+                backend.close()
 
     def test_exact_source_survives_active_inactive_and_readonly_exports(self):
         for active in (True, False):

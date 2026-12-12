@@ -90,6 +90,41 @@ class ValueTableSmokeTests(unittest.TestCase):
             bounded = re.search(pattern, self.command_expected, re.MULTILINE | re.DOTALL).group()
             self.assertEqual(bounded, owner)
 
+    def test_full_replays_allow_only_bound_collections_differences(self):
+        prefix = 'table.ops.sort.utf16-boundary-asc: [\n  Status={"S","ok"}\n  Order='
+        native = prefix + '[{"N",3}; {"N",1}; {"N",4}; {"N",5}; {"N",2}]'
+        allowed = prefix + '[{"N",2}; {"N",1}; {"N",4}; {"N",5}; {"N",3}]'
+        self.assertEqual(self.expected.count(native), 1)
+        different = self.expected.replace(native, allowed)
+        results = self.success_results()
+        for result in results[:2]:
+            result.stdout = different
+        with patch.object(smoke_test.subprocess, 'run', side_effect=results) as run:
+            self.invoke()
+        self.assertEqual(run.call_count, 6)
+
+        # The independently invoked first-stage check must accept the same full
+        # output, without approving an unrelated mutation to any of the six.
+        fixture_root = Path(__file__).resolve().parents[1]
+        expected_outputs = [(fixture_root / 'tests/fixtures/native_windows' / (name + '.out')).read_text(
+            encoding='utf-8') for name in ('functions', 'strings', 'collections', 'numbers', 'dates', 'values')]
+        expected_outputs[2] = different
+        for fault in (None, 1, 2):
+            with self.subTest(fault=fault):
+                full = [subprocess.CompletedProcess([], 0, out, '') for out in expected_outputs]
+                if fault is not None:
+                    full[fault].stdout = 'unexpected output'
+                path = self.directory.parent / f'native-full-{fault}'
+                with patch.object(smoke_test, 'ROOT', fixture_root), patch('builtins.print'), patch.object(
+                        smoke_test.subprocess, 'run', side_effect=full) as run:
+                    if fault is None:
+                        smoke_test.check_saved_native_outputs(self.executable, directory=path, env=self.env)
+                        self.assertEqual(run.call_count, 6)
+                    else:
+                        with self.assertRaisesRegex(AssertionError, 'mismatch'):
+                            smoke_test.check_saved_native_outputs(self.executable, directory=path, env=self.env)
+                        self.assertEqual(run.call_count, fault + 1)
+
     def test_console_reuses_unchanged_native_command_sample_bytes(self):
         # Pin the pre-existing command sample, not newly invented native answers.
         self.assertEqual(hashlib.sha256(self.command.encode('utf-8')).hexdigest(),

@@ -11,14 +11,14 @@ from decimal import (Clamped, Decimal, Inexact, Overflow, ROUND_UP, Rounded,
 import unittest
 
 from yadinassi import Interpreter
-from yadinassi.errors import BSLRuntimeError
-from yadinassi.type_qualifiers import (
+from yadinassi.types.errors import BSLRuntimeError
+from yadinassi.types.type_qualifiers import (
     ALLOWED_LENGTHS, ALLOWED_SIGNS, DATE_FRACTIONS,
     BSLAllowedLength, BSLAllowedLengths, BSLAllowedSign, BSLAllowedSigns,
     BSLBinaryDataQualifiers, BSLDateFractions, BSLDateFractionsNamespace,
     BSLDateQualifiers, BSLNumberQualifiers, BSLStringQualifiers,
 )
-from yadinassi.values import NULL, equal, to_string
+from yadinassi.types.values import NULL, equal, to_string
 
 
 ENUM_CASES = (
@@ -271,25 +271,18 @@ class QualifierBoundaryTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         cls(value)
 
-    def test_local_count_budgets_are_not_a_native_38_digit_cap(self):
-        self.assertEqual(BSLNumberQualifiers(4096).digits, Decimal(4096))
-        self.assertEqual(BSLStringQualifiers(1_000_000).length, Decimal(1_000_000))
-        self.assertEqual(BSLBinaryDataQualifiers(1_000_000).length, Decimal(1_000_000))
-        for factory, args in (
-                (BSLNumberQualifiers, (4097,)),
-                (BSLNumberQualifiers, (5, 4097)),
-                (BSLStringQualifiers, (1_000_001,)),
-                (BSLBinaryDataQualifiers, (1_000_001,))):
-            with self.subTest(factory=factory.__name__, args=args):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    factory(*args)
+    def test_qualifiers_accept_counts_above_old_limits(self):
+        self.assertEqual(BSLNumberQualifiers(65536, 4097).fraction_digits, Decimal(4097))
+        self.assertEqual(BSLStringQualifiers(1_000_001).length, Decimal(1_000_001))
+        self.assertEqual(BSLBinaryDataQualifiers(1_000_001).length, Decimal(1_000_001))
+        self.assertEqual(BSLNumberQualifiers('2.'+'0'*5000).digits, Decimal(2))
 
-    def test_huge_numeric_exponents_and_coefficients_are_bounded_before_expansion(self):
+    def test_qualifier_count_must_fit_python_index(self):
+        from sys import maxsize
         for cls in (BSLNumberQualifiers, BSLStringQualifiers, BSLBinaryDataQualifiers):
-            for value in (Decimal('1e999999999'), '1e999999999', '9' * 4097,
-                          Decimal('9' * 4097), 1 << 20000):
+            for value in (Decimal('1e999999999'), '1e999999999', '9'*4097, maxsize+1):
                 with self.subTest(cls=cls.__name__, value_type=type(value).__name__):
-                    with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
+                    with self.assertRaisesRegex(ValueError, 'индекс Python'):
                         cls(value)
             self.assertEqual(cls(Decimal('1e-999999999')).get_member(
                 'Digits' if cls is BSLNumberQualifiers else 'Length'), Decimal(0))
@@ -305,7 +298,7 @@ class QualifierBoundaryTests(unittest.TestCase):
 
 class QualifierObjectBoundaryTests(unittest.TestCase):
     def setUp(self):
-        self.vm = Interpreter(output=lambda text: None)
+        self.vm = Interpreter(output=lambda text: None, allow_extensions=True)
         for russian, factory, english in (
                 ('КвалификаторыЧисла', BSLNumberQualifiers, 'NumberQualifiers'),
                 ('КвалификаторыСтроки', BSLStringQualifiers, 'StringQualifiers'),

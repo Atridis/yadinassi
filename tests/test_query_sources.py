@@ -1,19 +1,22 @@
+from yadinassi.db.query import query_sources
 """UNION / external ValueTable host contract, not measured native 1C parity."""
 from decimal import Decimal, Inexact, Rounded, localcontext
 import unittest
 from unittest.mock import patch
 
-from yadinassi import Interpreter, query_parser as syntax
-from yadinassi.dates import BSLDate, TICKS_PER_SECOND
-from yadinassi.queries import BSLQuery
-from yadinassi.query_packages import BSLTempTablesManager
-from yadinassi.query_sources import _snapshot
-from yadinassi.sqlite_catalog import _View
-from yadinassi.type_descriptions import BSLTypeDescription
-from yadinassi.type_qualifiers import (BSLNumberQualifiers, BSLStringQualifiers,
+from yadinassi import Interpreter
+from yadinassi.db.query import query_parser as syntax
+from yadinassi.db.query import queries as query_runtime
+from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND
+from yadinassi.db.query.queries import BSLQuery
+from yadinassi.db.query.query_packages import BSLTempTablesManager
+from yadinassi.db.query.query_sources import _snapshot
+from yadinassi.db.sqlite.sqlite_catalog import _View
+from yadinassi.types.type_descriptions import BSLTypeDescription
+from yadinassi.types.type_qualifiers import (BSLNumberQualifiers, BSLStringQualifiers,
     BSLDateQualifiers, BSLAllowedLength, BSLAllowedSign, BSLDateFractions)
-from yadinassi.value_tables import BSLValueTable
-from yadinassi.values import NULL, BSLType
+from yadinassi.collections.value_tables import BSLValueTable
+from yadinassi.types.values import NULL, BSLType
 import test_catalog_queries as fixtures
 
 
@@ -66,10 +69,6 @@ class QuerySourceGrammarTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ValueError): syntax.parse_query(text)
 
-    def test_union_arm_limit(self):
-        with patch.object(syntax, 'MAX_UNION_ARMS', 2):
-            with self.assertRaisesRegex(ValueError, 'arm limit'):
-                syntax.parse_query(' UNION '.join(['SELECT A FROM &T'] * 3))
 
 
 class QuerySourceTests(unittest.TestCase):
@@ -103,6 +102,26 @@ Message(A[2].IsEmpty());M.Close();''')
         self.assertEqual(result._rows, (('3',), ('3',), ('2',), ('2',), ('1',), ('1',)))
         self.assertEqual(result._columns[0].name, 'Item')
         self.assertEqual(result.unload().columns.items[0].name, 'Item')
+
+    def test_union_with_more_than_sixteen_arms(self):
+        text = ' UNION ALL '.join('SELECT TOP 1 '+str(n)+' AS N FROM Catalog.Products' for n in range(33))
+        self.assertEqual(self.rows(text), tuple((Decimal(n),) for n in range(33)))
+
+    def test_wide_projection_and_join_chain(self):
+        projections = ','.join(f'{n} AS N{n}' for n in range(129))
+        joins = ''.join(f' JOIN Catalog.Products AS P{n} ON P0.Ref=P{n}.Ref' for n in range(1, 9))
+        text = 'SELECT TOP 1 '+projections+' FROM Catalog.Products AS P0'+joins
+        self.assertEqual(self.rows(text), (tuple(map(Decimal, range(129))),))
+
+    def test_wide_simple_catalog_projection(self):
+        projections = ','.join(f'Code AS N{n}' for n in range(129))
+        text = 'SELECT TOP 1 '+projections+' FROM Catalog.Products ORDER BY Code'
+        self.assertEqual(self.rows(text), (('1',)*129,))
+
+    def test_more_than_thirty_two_group_and_order_keys(self):
+        keys = ','.join(['Code', *map(str, range(33))])
+        text = 'SELECT Code,COUNT(*) AS N FROM Catalog.Products GROUP BY '+keys+' ORDER BY '+keys
+        self.assertEqual(self.rows(text), tuple((str(n),Decimal(1)) for n in range(1, 4)))
 
     def test_union_distinct_uses_casefold_numbers_null_and_boolean(self):
         text = ('SELECT "Same" AS Label,1.0 AS N,NULL AS Empty,TRUE AS Flag FROM Catalog.Products '
@@ -190,18 +209,6 @@ Message(A[2].IsEmpty());M.Close();''')
         self.assertEqual(len({id(view) for view in views}), 1)
         self.context.backend.begin_read().close()
 
-    def test_union_input_and_output_limits_are_not_hidden_by_top_or_distinct(self):
-        with patch.object(syntax, 'MAX_ROWS', 4):
-            with self.assertRaisesRegex(ValueError, 'UNION row limit'):
-                self.rows('SELECT Amount FROM Catalog.Products UNION ALL SELECT Amount FROM Catalog.Products')
-        with patch.object(syntax, 'MAX_ROWS', 2):
-            with self.assertRaisesRegex(ValueError, 'input resource'):
-                self.rows('SELECT TOP 1 Amount FROM Catalog.Products UNION SELECT TOP 1 Amount FROM Catalog.Products')
-        # Scalar projections expand output text independently of narrow input.
-        with patch('yadinassi.queries._MAX_RESULT_TEXT', 20):
-            with self.assertRaisesRegex(ValueError, 'UNION result'):
-                self.rows('SELECT "abcd" AS N FROM Catalog.Products UNION SELECT "abcd" AS N FROM Catalog.Products')
-
     def test_union_failure_rolls_back_destroy_create_and_releases_view(self):
         manager = BSLTempTablesManager()
         self.rows('SELECT Amount INTO Original FROM Catalog.Products', manager=manager)
@@ -241,7 +248,7 @@ Message(A[2].IsEmpty());M.Close();''')
         def scan(view, *args):
             source.rows[0].set_member('N', Decimal(99))
             return original(view, *args)
-        with patch('yadinassi.query_sources._snapshot', wraps=_snapshot) as snapshot, patch.object(_View, 'scan_catalog_values', scan):
+        with patch('yadinassi.db.query.query_sources._snapshot', wraps=_snapshot) as snapshot, patch.object(_View, 'scan_catalog_values', scan):
             result = query.execute()
         self.assertEqual(snapshot.call_count, 1)
         self.assertEqual((result._rows[0], result._rows[-1]), ((Decimal(3),), (Decimal(3),)))
@@ -280,6 +287,11 @@ Message(A[2].IsEmpty());M.Close();''')
         self.assertIs(result.columns.items[0].value_type.string_qualifiers.allowed_length, BSLAllowedLength.VARIABLE)
         self.assertIs(result.columns.items[1].value_type.date_qualifiers.date_fractions, BSLDateFractions.DATE_TIME)
 
+    def test_external_unlimited_string_above_old_limit(self):
+        value = 'я' * 70_000
+        source = table([('S', string(0))], [(value,)])
+        self.assertEqual(self.rows('SELECT S FROM &T', [('T',source)]), ((value,),))
+
     def test_unloaded_nullable_scalar_table_is_valid_source_without_codec_bypass(self):
         source = self.query('SELECT CASE WHEN Amount>20 THEN Amount END AS N FROM Catalog.Products').execute().unload()
         result = self.query('SELECT N FROM &T UNION SELECT N FROM &T ORDER BY N', [('T',source)]).execute()
@@ -315,31 +327,50 @@ Message(A[2].IsEmpty());M.Close();''')
             def __str__(self): raise AssertionError('must not stringify')
         for value in (None, NULL, True, '1', [], Hostile(), Decimal('NaN'), Decimal('1.001'), Decimal('1e1000')):
             source = table([('Keep',string()),('N',number())], [('safe',Decimal(1))])
-            source.rows[0].cells[source.columns.items[1]] = value
+            list.__setitem__(source.rows[0], 1, value)
             with self.subTest(kind=type(value).__name__), self.assertRaises((ValueError, TypeError)):
                 self.rows('SELECT TOP 1 Keep FROM &T WHERE Keep="absent"', [('T',source)])
+
+    def test_external_native_integer_is_numeric_not_boolean(self):
+        source = table([('N', number())], [(Decimal(1),)])
+        list.__setitem__(source.rows[0], 0, 2)
+        result = self.rows('SELECT N FROM &T', [('T', source)])
+        self.assertEqual(result, ((Decimal(2),),))
+        self.assertIs(type(result[0][0]), Decimal)
+        for unsupported in (True, 10**1000):
+            list.__setitem__(source.rows[0], 0, unsupported)
+            with self.assertRaises((TypeError, ValueError)):
+                self.rows('SELECT N FROM &T', [('T', source)])
+
+    def test_external_positional_integrity(self):
+        for mutate in (
+            lambda t: setattr(t, 'rows', list(t.rows)),
+            lambda t: t._storage.schema._metadata.__setitem__(0, None),
+            lambda t: setattr(t.rows[0], 'table', None),
+            lambda t: list.pop(t.rows[0]),
+        ):
+            source = table([('N', number())], [(Decimal(1),)])
+            mutate(source)
+            with self.assertRaises((TypeError, ValueError)):
+                self.rows('SELECT N FROM &T', [('T', source)])
+
+    def test_external_requires_canonical_layout_before_reading_shape(self):
+        source = table([('N', number())], [(Decimal(1),)])
+        schema = source._storage.schema
+        schema._offsets = {'n': 0}
+        with self.assertRaisesRegex(TypeError, 'Malformed external query table schema'):
+            self.rows('SELECT N FROM &T', [('T', source)])
 
     def test_external_checks_utf16_fixed_and_date_fraction_limits(self):
         cases = [(string(1), '😀'), (string(4,True),'x'), (string(4),'\ud800'),
                  (BSLTypeDescription('Date',None,None,BSLDateQualifiers(BSLDateFractions.DATE)), BSLDate(1))]
         for description, value in cases:
             source = table([('V',description)])
-            row = source.add(); row.cells[source.columns.items[0]] = value
+            row = source.add(); list.__setitem__(row, 0, value)
             with self.subTest(kind=type(value).__name__), self.assertRaises(ValueError):
                 self.rows('SELECT V FROM &T', [('T',source)])
 
-    def test_external_resource_limits_count_entire_source_before_top(self):
-        source = table([('N',number()),('S',string())], [(Decimal(1),'hello'),(Decimal(2),'world')])
-        for module, limit, value in [('query_parser','MAX_ROWS',1), ('queries','_MAX_CELLS',3), ('queries','_MAX_RESULT_TEXT',9)]:
-            with self.subTest(limit=limit), patch('yadinassi.'+module+'.'+limit,value):
-                with self.assertRaises(ValueError): self.rows('SELECT TOP 1 N FROM &T', [('T',source)])
 
-    def test_external_snapshot_budget_is_shared_across_distinct_parameters(self):
-        a = table([('N',number())], [(Decimal(1),),(Decimal(2),)])
-        b = table([('N',number())], [(Decimal(3),),(Decimal(4),)])
-        with patch('yadinassi.queries._MAX_CELLS',3):
-            with self.assertRaisesRegex(ValueError, 'source cell'):
-                self.rows('SELECT TOP 1 N FROM &A UNION SELECT TOP 1 N FROM &B', [('A',a),('B',b)])
 
     def test_external_invalid_later_source_leaves_manager_unchanged(self):
         manager = BSLTempTablesManager()
@@ -366,8 +397,8 @@ Message(A[2].IsEmpty());M.Close();''')
             self.assertEqual(self.rows('SELECT N FROM &T UNION SELECT N FROM &T', [('T',source)]), ((Decimal('12345.125'),),))
 
     def test_simple_catalog_select_retains_original_fast_path(self):
-        with patch('yadinassi.query_packages.execute_package',side_effect=AssertionError('not a package')):
-            with patch('yadinassi.relational_queries._Plan.execute',side_effect=AssertionError('not relational execution')):
+        with patch('yadinassi.db.query.query_packages.execute_package',side_effect=AssertionError('not a package')):
+            with patch('yadinassi.db.query.relational_queries._Plan.execute',side_effect=AssertionError('not relational execution')):
                 self.assertEqual(self.rows('SELECT TOP 1 Amount FROM Catalog.Products ORDER BY Amount'), ((Decimal(10),),))
 
 

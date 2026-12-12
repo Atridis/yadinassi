@@ -15,13 +15,13 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from yadinassi import Interpreter
-from yadinassi.catalog_backend import BackendError
-from yadinassi.configuration_xml import (
-    MD, V8, XR, XS, XSI, DUMP_INFO, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, _PROFILE_SHA256,
-    _catalog_profile_fingerprint, _object, import_configuration,
+from yadinassi.db.catalog.catalog_backend import BackendError
+from yadinassi.configuration.configuration_xml import (
+    MD, V8, XR, XS, XSI, DUMP_INFO, _PROFILE_SHA256,
+    _catalog_profile_fingerprint, _object, _parse, import_configuration,
 )
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.sqlite_catalog_layout import quote_identifier
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.db.sqlite.sqlite_catalog_layout import quote_identifier
 from test_official_catalog_scalar_profile import CATALOG, NAME, files, field_properties
 
 DESCRIPTORS = (('number', (12, 2, 'Any'), None),
@@ -209,23 +209,17 @@ class OfficialCatalogScalarCompositionTests(unittest.TestCase):
         raw = composed((1,))
         self.assert_refused(raw.replace(b'?>', b'?><?unknown x?>', 1))
 
-    def test_existing_source_and_xml_resource_bounds_still_apply(self):
-        for raw in (b'<Root>'+b'<Leaf/>'*20000+b'</Root>',
-                    b'<Root>'*33+b'</Root>'*33,
-                    b'<!DOCTYPE Root><Root/>', b'<!ENTITY x "y"><Root/>'):
-            source = files(composed((1,)))
-            source['Other.xml'] = raw
-            with self.subTest(prefix=raw[:40]): self.assert_refused(source=source)
-        source = files(composed((1,)))
-        source['Other.xml'] = b' '*(MAX_FILE_BYTES+1)
-        self.assert_refused(source=source)
-        source = files(composed((1,)))
-        source.update({str(index)+'.xml': b'<Extra/>' for index in range(MAX_FILES)})
-        self.assert_refused(source=source)
-        source = files(composed((1,)))
-        payload = b'<Extra>'+b' '*(MAX_FILE_BYTES-len(b'<Extra></Extra>'))+b'</Extra>'
-        source.update({str(index)+'.xml': payload for index in range(MAX_TOTAL_BYTES//MAX_FILE_BYTES+1)})
-        self.assert_refused(source=source)
+    def test_xml_parser_keeps_framing_without_depth_or_node_quota(self):
+        root, _ = _parse(b'<Root>' + b'<Leaf/>' * 20_001 + b'</Root>')
+        self.assertEqual(len(root), 20_001)
+        node, _ = _parse(b'<Node>' * 33 + b'</Node>' * 33)
+        for _ in range(32):
+            node = node[0]
+        self.assertEqual(node.tag, 'Node')
+        self.assertEqual(len(node), 0)
+        for raw in (b'<!DOCTYPE Root><Root/>', b'<!ENTITY x "y"><Root/>'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                _parse(raw)
 
     def test_every_composition_has_the_same_closed_envelope(self):
         for kinds in ((), (0,), (1, 1), (2, 0, 1), (2,)*64):

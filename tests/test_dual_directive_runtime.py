@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from yadinassi import BSLError, Interpreter
+from yadinassi.execution.direct.python_direct import PythonDirectUnsupported
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
 
@@ -21,7 +22,7 @@ DUAL = '&AtClientAtServerNoContext\n'
 class DualDirectiveRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.output = []
-        self.vm = Interpreter(self.output.append)
+        self.vm = Interpreter(self.output.append, allow_extensions=True)
 
     def tearDown(self):
         self.vm.close()
@@ -56,7 +57,10 @@ Message(D()); Observe(); Message(ContextServer()); Message(DetachedServer());
         self.assertEqual(seen, [('client', False), ('client', True),
                                ('server', False), ('server', True),
                                ('server', False), ('server', False)])
-        self.assertIsNot(self.vm.routines['d'].body, self.vm.server_routines['d'].body)
+        module=self.vm._direct_routine_modules['d']
+        self.assertIn('d',module.dual_names & module.nocontext_names)
+        self.assertIsNot(module.dual_plan,module.nocontext_plan)
+        self.assertIsNot(module.dual_plan.function,module.nocontext_plan.function)
         self.assert_restored()
 
     def test_same_side_reference_val_handle_return_alias_and_escaping_write_all_lanes(self):
@@ -75,9 +79,9 @@ P=New Array; P.Add(X); P.Add(A[0]); P.Add(E); P.Add(R=A); P.Add(Text); Return P;
             '&AtServerNoContext\nFunction NoContextLane() ' + body + ' EndFunction\n')
         for caller in ('ClientLane', 'ServerLane', 'NoContextLane'):
             with self.subTest(caller=caller):
-                result = self.vm.execute(caller + '()')
-                self.assertEqual(result.items[:4], [Decimal(11), Decimal(32), Decimal(17), True])
-                self.assertIn('dual-escape', result.items[4])
+                result = list(self.vm.execute(caller + '()'))
+                self.assertEqual(result[:4], [Decimal(11), Decimal(32), Decimal(17), True])
+                self.assertIn('dual-escape', result[4])
                 self.assert_restored()
 
     def test_nested_dual_recursion_and_same_storage_alias(self):
@@ -151,11 +155,12 @@ Message(D()); Message(Server());
         self.assert_restored()
 
     def test_server_initializer_calls_dual_in_existing_activation(self):
+        from yadinassi.execution.direct.python_direct_server import ServerBoundary
         activations = []
-        original = Interpreter._new_server_activation
-        def create(owner, **kwargs):
-            activations.append(1)
-            return original(owner, **kwargs)
+        original = ServerBoundary.__init__
+        def create(boundary, parent, **kwargs):
+            original(boundary,parent,**kwargs)
+            activations.append((boundary.side,boundary.module_context))
         self.vm.execute('''&AtServer
 Var State;
 &AtClientAtServerNoContext
@@ -166,9 +171,9 @@ Function Server() Return State; EndFunction
 State=40; D(State);
 #EndIf
 ''')
-        with mock.patch.object(Interpreter, '_new_server_activation', create):
+        with mock.patch.object(ServerBoundary,'__init__',create):
             self.assertEqual(self.vm.execute('Server()'), Decimal(41))
-        self.assertEqual(activations, [1])
+        self.assertEqual(activations,[('server',True),('server',False)])
         self.assert_restored()
 
     def test_imported_ordinary_client_wrapper_calls_its_own_dual(self):
@@ -201,47 +206,68 @@ State=40;
     def test_missing_variant_rejected_before_actuals_and_host_fallback(self):
         for side in ('Client', 'Server'):
             with self.subTest(retained=side):
-                vm = Interpreter()
+                vm = Interpreter(allow_extensions=True)
                 calls = []
                 vm.register_function('Only', lambda value: calls.append('host'))
                 vm.register_function('Effect', lambda: calls.append('effect'))
-                vm.execute('#If ' + side + ' Then\n' + DUAL +
+                declarations = '#If ' + side + ' Then\n' + DUAL + (
                     'Function Only(Val X) Return X; EndFunction\n#EndIf\n'
                     '&AtServer\nFunction ContextServer() Return Only(Effect()); EndFunction\n'
                     '&AtServerNoContext\nFunction DetachedServer() Return Only(Effect()); EndFunction')
+                if side == 'Server':
+                    vm.execute_prepared(vm.prepare(declarations))
+                else:
+                    vm.execute(declarations)
                 callers = ('ContextServer()', 'DetachedServer()') if side == 'Client' else ('Only(Effect())',)
                 for caller in callers:
                     with self.assertRaisesRegex(BSLError, 'недоступна на стороне'):
                         vm.execute(caller)
                 self.assertEqual(calls, [])
-                self.assertIn('only', vm._dual_routine_names)
+                published = vm._direct_routine_modules['only']
+                self.assertIn('only', published.dual_names)
+                self.assertEqual('only' in published.dual_client_names, side == 'Client')
+                self.assertEqual('only' in published.server_names, side == 'Server')
                 self.assertEqual(vm._module_context_stack, [True])
                 vm.close()
 
     def test_family_replacement_removes_stale_opposite_side_and_tombstone(self):
         self.vm.execute(DUAL + 'Function F() Return 1; EndFunction')
-        self.assertIn('f', self.vm.routines)
-        self.assertIn('f', self.vm.server_routines)
+        self.vm.execute('&AtServerNoContext\nFunction ServerF() Return F(); EndFunction')
+        self.assertEqual(self.vm.execute('F()'), Decimal(1))
+        self.assertEqual(self.vm.execute('ServerF()'), Decimal(1))
         self.vm.execute('#If Server Then\n' + DUAL + 'Function F() Return 2; EndFunction\n#EndIf')
-        self.assertNotIn('f', self.vm.routines)
-        self.assertIn('f', self.vm.server_routines)
-        self.assertIn('f', self.vm._dual_routine_names)
+        published = self.vm._direct_routine_modules['f']
+        self.assertNotIn('f', published.dual_client_names)
+        self.assertIn('f', published.server_names)
+        self.assertIn('f', published.dual_names)
         with self.assertRaisesRegex(BSLError, 'недоступна на стороне'):
             self.vm.execute('F()')
+        self.assertEqual(self.vm.execute('ServerF()'), Decimal(2))
         self.vm.execute('Function F() Return 3; EndFunction')
         self.assertEqual(self.vm.execute('F()'), Decimal(3))
-        self.assertNotIn('f', self.vm.server_routines)
-        self.assertNotIn('f', self.vm._dual_routine_names)
+        published = self.vm._direct_routine_modules['f']
+        self.assertNotIn('f', published.server_names)
+        self.assertNotIn('f', published.dual_names)
+        with self.assertRaises(BSLError):
+            self.vm.execute('ServerF()')
         self.vm.execute(DUAL + 'Function F() Return 4; EndFunction')
         self.assertEqual(self.vm.execute('F()'), Decimal(4))
-        self.assertEqual(set(self.vm.routines), {'f'})
-        self.assertEqual(set(self.vm.server_routines), {'f'})
+        self.assertEqual(self.vm.execute('ServerF()'), Decimal(4))
+        published = self.vm._direct_routine_modules['f']
+        self.assertEqual(published.dual_client_names, {'f'})
+        self.assertEqual(published.server_names, {'f'})
 
     def test_all_incoming_groups_validate_before_any_replacement_or_effect(self):
-        self.vm.execute(DUAL + 'Function F() Return 1; EndFunction')
-        old_client = self.vm.routines.copy()
-        old_server = self.vm.server_routines.copy()
-        old_markers = self.vm._dual_routine_names.copy()
+        self.vm.execute(DUAL + """Function F()
+#If Server Then
+Return 11;
+#Else
+Return 1;
+#EndIf
+EndFunction
+&AtServer
+Function ServerF() Return F(); EndFunction
+""")
         replacement = parse(DUAL + 'Function F() Return 2; EndFunction', 'replacement.bsl')
         pair = [n for n in parse(DUAL + 'Function G() Return 3; EndFunction') if isinstance(n, ast.Routine)]
         ordinary = next(n for n in parse('Function G() Return 4; EndFunction') if isinstance(n, ast.Routine))
@@ -251,30 +277,45 @@ State=40;
                       [pair[0], replace(pair[1], token=replace(pair[1].token, column=99))],
                       [pair[0], replace(pair[1], token=replace(pair[1].token, kind='PROCEDURE'))],
                       [pair[0], pair[1], pair[0]], [pair[0], ordinary], [ordinary, ordinary])
-        for group in bad_groups:
+        prefix = replacement + parse('Message("must not run"); Var NewStorage;')
+        for index, group in enumerate(bad_groups):
+            if index == len(bad_groups) - 1:
+                error, expected = BSLError, 'Повторное объявление подпрограммы: G'
+            else:
+                error, expected = PythonDirectUnsupported, 'dual routines require one client and one server declaration'
             with self.subTest(group=group):
-                with self.assertRaises(BSLError):
-                    self.vm.execute_program(replacement + parse('Message("must not run"); Var NewStorage;') + group)
-                self.assertEqual(self.vm.routines, old_client)
-                self.assertEqual(self.vm.server_routines, old_server)
-                self.assertEqual(self.vm._dual_routine_names, old_markers)
+                with self.assertRaisesRegex(error, expected):
+                    self.vm.execute_program(prefix + group)
                 self.assertNotIn('newstorage', self.vm.variables)
-        self.assertEqual(self.output, [])
-        self.assertEqual(self.vm.execute('F()'), Decimal(1))
+                self.assertEqual(self.output, [])
+                self.assertEqual(self.vm.execute('F()'), Decimal(1))
+                self.assertEqual(self.vm.execute('ServerF()'), Decimal(11))
+                self.assert_restored()
 
     def test_forged_ast_context_flags_and_async_dual_are_rejected_before_effects(self):
+        self.vm.execute('Function Anchor() Return 19; EndFunction')
         dual = next(n for n in parse(DUAL + 'Function F() Return 1; EndFunction') if isinstance(n, ast.Routine))
-        for changes in ({'is_dual': 1}, {'is_dual': 'yes'}, {'module_context': 0},
-                        {'module_context': True}, {'execution_context': 'dual'},
-                        {'is_async': True}, {'is_async': 1},
-                        {'is_dual': False, 'module_context': False, 'execution_context': 'client'}):
-            with self.subTest(changes=changes), self.assertRaises(BSLError):
-                self.vm.execute_program(parse('Message("must not run");') + [replace(dual, **changes)])
-        self.assertEqual(self.output, [])
-        self.assertFalse(self.vm.routines)
-        self.assertFalse(self.vm.server_routines)
-        self.assertFalse(self.vm._dual_routine_names)
-        self.assert_restored()
+        cases = (
+            ({'is_dual': 1}, PythonDirectUnsupported, 'dual routines require'),
+            ({'is_dual': 'yes'}, PythonDirectUnsupported, 'dual routines require'),
+            ({'module_context': 0}, PythonDirectUnsupported, 'dual routines require'),
+            ({'module_context': True}, PythonDirectUnsupported, 'dual routines require'),
+            ({'execution_context': 'dual'}, PythonDirectUnsupported, 'not integrated'),
+            ({'is_async': True}, BSLError, 'Асинх для двойной подпрограммы'),
+            ({'is_async': 1}, BSLError, 'Признак асинхронной подпрограммы'),
+            ({'is_dual': False, 'module_context': False, 'execution_context': 'client'},
+             PythonDirectUnsupported, 'not integrated'),
+        )
+        for changes, error, match in cases:
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(error, match):
+                    self.vm.execute_program(parse('Message("must not run"); Var NewStorage;') +
+                                            [replace(dual, **changes)])
+                self.assertNotIn('newstorage', self.vm.variables)
+                self.assertEqual(set(self.vm._direct_routine_modules), {'anchor'})
+                self.assertEqual(self.vm.execute('Anchor()'), Decimal(19))
+                self.assertEqual(self.output, [])
+                self.assert_restored()
 
     def test_module_storage_and_context_calls_hidden_direct_eval_execute(self):
         bodies = ('Return Secret;', 'Return Eval("Secret");',
@@ -356,6 +397,8 @@ Function NoContext(Val Which) Return D(Which); EndFunction
 &AtClientAtServerNoContext
 Function D(Val Receiver) Return Receiver.C(Effect()); EndFunction
 ''')
+        self.vm.execute('M=ThisObject;')
+        self.assertEqual(self.vm.execute('M.C(7)'), Decimal(7))
         with self.assertRaisesRegex(BSLError, 'не может вызывать контекстную'):
             self.vm.execute('D(ThisObject)')
         self.assertEqual(calls, [])

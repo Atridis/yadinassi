@@ -1,5 +1,4 @@
 """Bounded input instrumentation, not native UnloadColumn expected answers."""
-from contextlib import ExitStack
 from decimal import Decimal as D
 import hashlib
 import os
@@ -7,10 +6,11 @@ from pathlib import Path
 import re
 import unittest
 from unittest import mock
-from yadinassi import BSLError, Interpreter
+from native_tree_observer_fixture import SearchObserverFixture
+from yadinassi import BSLError
 from yadinassi.syntax.parser import parse
-from yadinassi.value_trees import BSLValueTree, BSLValueTreeRowCollection
-from yadinassi.values import BSLArray, HostFunction
+from yadinassi.collections.value_trees import BSLValueTree
+from yadinassi.types.values import BSLArray
 from test_native_tree_findrows_measurement import PRESENT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,27 +49,15 @@ def array(values):
 def quoted(text): return '"' + text.replace('"', '""') + '"'
 
 
-class UnloadInstrumentationTests(unittest.TestCase):
+class UnloadInstrumentationTests(SearchObserverFixture, unittest.TestCase):
     def setUp(self):
         self.output = []
-        self.vm = Interpreter(self.output.append)
         text = raw_source().decode('utf-8-sig')
         old = block(text, '// Begin bounded ValueTree FindRows helpers (measurement only; no native answers).\n', '// End bounded ValueTree FindRows helpers.\n\n')
-        self.vm.execute(PRESENT + old + fragments()[0])
+        self.install_observer(PRESENT + old + fragments()[0], ('UnloadColumn', 'ВыгрузитьКолонку'))
 
     def probe(self, expression, kind='base', change='none'):
         return self.vm.execute('TreeUnloadProbe('+', '.join(map(quoted,(expression,kind,change)))+')')
-
-    def witness(self, callback):
-        stack = ExitStack()
-        for cls in (BSLValueTree, BSLValueTreeRowCollection):
-            original = cls.get_method
-            def method(receiver, name, original=original):
-                if name.casefold() in ('unloadcolumn','выгрузитьколонку'):
-                    return HostFunction(name, lambda *args: callback(receiver,name,args))
-                return original(receiver,name)
-            stack.enter_context(mock.patch.object(cls,'get_method',method))
-        return stack
 
     def test_exact_inputs_and_independent_argument_routing(self):
         helper,calls=fragments();parse(helper+calls);parsed=[]
@@ -111,7 +99,7 @@ class UnloadInstrumentationTests(unittest.TestCase):
                 self.assertEqual(result.count('structure-mark:'+marker),2);self.assertNotIn('error',result)
 
     def test_failure_stages_and_private_errors_remain_distinct(self):
-        with mock.patch.object(BSLValueTreeRowCollection,'add',side_effect=ValueError('PRIVATE-setup')):
+        with self.failing_setup():
             self.assertEqual(self.probe('S.Tree.Rows.UnloadColumn("Id")'),'setup-error')
         def fail(receiver,alias,args):
             receiver.tree.rows.items[0].set_member('Mark','from-result');raise ValueError('PRIVATE-action')
@@ -134,7 +122,7 @@ class UnloadInstrumentationTests(unittest.TestCase):
     def test_complete_record_bound(self):
         self.vm.execute('S = TreeSearchFresh("base");');s=self.vm.variables['s']
         for name in ('A','B','B1','A1','A2','A11'):
-            row=s.get_member(name)
+            row=s[name]
             for field in ('Id','Key','Group'):row.set_member(field,'~'*16)
             row.set_member('Mark','from-source')
         state=self.vm.execute('TreeUnloadState(S)');self.vm.variables['r']=array(['~'*16]*7)

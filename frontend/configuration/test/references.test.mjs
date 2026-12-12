@@ -58,7 +58,7 @@ test('reference profile choice is optional while legacy application snapshots re
 });
 test('picker projection rejects oversized, crossed, duplicate and malformed opaque identities',()=>{
   const request={id:1,method:'application.hello',params:{}};
-  for(const patch of [{ticket:'bad'},{session:'form-2'},{row:1,column:null},{row:null,column:'Product'},{row:4097,column:'Product'},
+  for(const patch of [{ticket:'bad'},{session:'form-2'},{row:1,column:null},{row:null,column:'Product'},{row:Number.MAX_SAFE_INTEGER+1,column:'Product'},
     {control:''},{title:'x'.repeat(1025)},{code:'x'.repeat(65)},{rows:Array(33).fill(choice().rows[0])},
     {rows:[...choice().rows,...choice().rows]},{rows:[{...choice().rows[0],choice:'record-1'}]},
     {rows:[{...choice().rows[0],description:'\ud800'}]},{error:'raw exception'},{error:'too_many_matches'},{uuid:'forbidden'}]){
@@ -173,6 +173,8 @@ const pagedChoice=()=>choice({navigation:navigation(),rows:Array.from({length:32
 test('reference navigation rejects incomplete or forged totals and keeps overflow explicit',()=>{
  const request={id:1,method:'application.hello',params:{}};
  validateApplicationReply(response(request,snapshot({choice:pagedChoice()})),request,null);
+ const last=pagedChoice();last.navigation={...last.navigation,total:8193,page:257,pages:257,previous:'reference-page-'+'a'.repeat(32),next:null};last.rows=last.rows.slice(0,1);
+ validateApplicationReply(response(request,snapshot({choice:last})),request,null);
  for(const patch of [{total:32},{page:0},{pages:3},{previous:'reference-page-'+('b'.repeat(32))},{next:'bad'},{query:'x'.repeat(129)}]){
   const c=pagedChoice();c.navigation={...c.navigation,...patch};assert.throws(()=>validateApplicationReply(response(request,snapshot({choice:c})),request,null));
  }

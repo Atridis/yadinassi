@@ -1,11 +1,9 @@
 """Local observer validity; synthetic Total replacements are not native evidence."""
 from decimal import Decimal
 from pathlib import Path
+import re
 import unittest
-from unittest import mock
 from yadinassi import Interpreter
-from yadinassi.values import HostFunction
-from yadinassi.value_trees import BSLValueTreeRowCollection as Rows
 from scripts import native_1c_tree_total_contract as contract
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,27 +12,29 @@ HELPERS = SOURCE[SOURCE.index('// Begin bounded ValueTree Total helpers'):SOURCE
 EXACT = SOURCE[SOURCE.index('Функция TreeLoadExact('):SOURCE.index('Функция TreeLoadPair(')]
 
 
-def vm():
-    value = Interpreter()
-    value.execute(HELPERS + EXACT)
+def vm(test, action=None, helpers=HELPERS):
+    value = Interpreter(allow_extensions=action is not None)
+    test.addCleanup(value.close)
+    if action is not None:
+        helpers, count = re.subn(r'Rows\.(?:Total|иТоГ)\((\)?)',
+                                lambda m: 'ObserveTotal(Rows' + (')' if m[1] else ', '), helpers)
+        test.assertEqual(count, 8)
+        value.register_function('ObserveTotal', action)
+    value.execute(helpers + EXACT)
     return value
 
 
 class TotalObserverTests(unittest.TestCase):
     def test_all_fixtures_valid_when_action_is_unavailable(self):
-        original = Rows.get_method
-        def without_total(rows, name):
-            if name.casefold() in ('total', 'итог'):
-                raise ValueError('synthetic unavailable action')
-            return original(rows, name)
-        value = vm()
-        with mock.patch.object(Rows, 'get_method', without_total):
-            value.execute('Result=TreeTotalObservations();')
+        def unavailable(*args):
+            raise ValueError('synthetic unavailable action')
+        value = vm(self, unavailable)
+        value.execute('Result=TreeTotalObservations();')
         self.assertEqual(value.variables['result'], '1'+'E'*32)
         contract.validate_payload(value.variables['result'].encode())
 
     def test_exact_numbers_and_unexpected_types_do_not_use_text_conversion(self):
-        value = vm()
+        value = vm(self)
         for case, numbers in [(i, contract.CASE_NUMBERS.get(i, contract.NUMBER_VALUES)) for i in range(1,33)]:
             for index, number in enumerate(numbers):
                 value.execute(f'Result=TreeTotalCode({number},{case});')
@@ -44,7 +44,7 @@ class TotalObserverTests(unittest.TestCase):
             self.assertEqual(value.variables['result'], expected)
 
     def test_post_state_detects_each_mutation_independently(self):
-        value = vm()
+        value = vm(self)
         changes = ['S.Tree.Rows.Move(0,1);', 'S.Nodes[0].N=99;', 'S.Nodes[2].Rows.Add();',
                    'S.Column.Title="changed";', 'S.Column.Width=1;', 'S.Column.Name="Other";',
                    'S.Foreign.Rows.Add();', 'S.ForeignColumn.Title="changed";',
@@ -56,15 +56,9 @@ class TotalObserverTests(unittest.TestCase):
                 self.assertIs(value.variables['after'], False)
 
     def test_action_success_unknown_and_mutation_are_not_action_exceptions(self):
-        original = Rows.get_method
         def run(action):
-            def get_method(rows, name):
-                if name.casefold() in ('total','итог'):
-                    return HostFunction(name, lambda *args: action(rows))
-                return original(rows,name)
-            with mock.patch.object(Rows,'get_method',get_method):
-                value = vm(); value.execute('Result=TreeTotalProbe(1);')
-                return value.variables['result']
+            value = vm(self, lambda rows, *args: action(rows))
+            return value.execute('TreeTotalProbe(1)')
         self.assertEqual(run(lambda rows: Decimal(5)), '4')
         self.assertEqual(run(lambda rows: '5'), '!')
         def mutate(rows):
@@ -80,16 +74,10 @@ class TotalObserverTests(unittest.TestCase):
         self.assertEqual(run(mutate_and_fail), 'T')
 
     def test_encoder_exception_is_invalid_not_action_exception(self):
-        value = Interpreter()
         corrupted = HELPERS.replace('    Values = Новый Массив;\n    Если Case = 29', '    ВызватьИсключение "synthetic-encoder-failure";\n    Values = Новый Массив;\n    Если Case = 29')
         self.assertNotEqual(corrupted, HELPERS)
-        original = Rows.get_method
-        def get_method(rows,name):
-            if name.casefold() in ('total','итог'):
-                return HostFunction(name,lambda *args:Decimal(5))
-            return original(rows,name)
-        with mock.patch.object(Rows,'get_method',get_method):
-            value.execute(corrupted+EXACT+'Result=TreeTotalProbe(1);')
+        value = vm(self, lambda *args: Decimal(5), corrupted)
+        value.execute('Result=TreeTotalProbe(1);')
         self.assertEqual(value.variables['result'],'!')
 
     def test_precondition_mismatch_error_and_postcheck_error_are_distinct(self):

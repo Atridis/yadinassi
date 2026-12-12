@@ -3,10 +3,10 @@ from dataclasses import FrozenInstanceError, replace
 import unittest
 from uuid import UUID
 
-from yadinassi.catalog_backend import BackendError, CatalogKey
-from yadinassi.configuration_enumerations import EnumDefinition, EnumValueDefinition
-from yadinassi.enum_storage_values import EnumKey, EnumValueDomain
-from yadinassi.enum_types import BSLEnumReference, BSLEnumType
+from yadinassi.db.catalog.catalog_backend import BackendError, CatalogKey
+from yadinassi.configuration.configuration_enumerations import EnumDefinition, EnumValueDefinition
+from yadinassi.db.metadata.enum_storage_values import EnumKey, EnumValueDomain
+from yadinassi.db.metadata.enum_types import BSLEnumReference, BSLEnumType
 
 
 DB, OTHER_DB = UUID(int=1), UUID(int=2)
@@ -167,22 +167,16 @@ class EnumStorageValuesTests(unittest.TestCase):
         self.assertEqual(domain.empty(UNITS).value_id, ZERO)
         self.invalid(domain.require_key, self.key, UNITS)
 
-    def test_enum_count_boundary(self):
-        declared = tuple(EnumDefinition(UUID(int=1000+i), 'E'+str(i), ()) for i in range(129))
-        self.assertEqual(len(EnumValueDomain(DB, declared[:128]).declarations), 128)
-        self.invalid(EnumValueDomain, DB, declared)
-
-    def test_per_enum_value_count_boundary(self):
-        values = tuple(EnumValueDefinition(UUID(int=1000+i), 'V'+str(i)) for i in range(513))
-        self.assertEqual(len(EnumValueDomain(DB, (EnumDefinition(UNITS, 'Unit', values[:512]),)).declarations[0][1]), 512)
-        self.invalid(EnumValueDomain, DB, (EnumDefinition(UNITS, 'Unit', values),))
-
-    def test_total_value_count_boundary(self):
+    def test_domain_keeps_large_declared_inventory(self):
         declared = tuple(EnumDefinition(UUID(int=100+i), 'E'+str(i), tuple(
-            EnumValueDefinition(UUID(int=1000+i*512+j), 'V'+str(j)) for j in range(512))) for i in range(8))
-        self.assertEqual(sum(len(v) for _, v in EnumValueDomain(DB, declared).declarations), 4096)
-        self.invalid(EnumValueDomain, DB, declared +
-                     (EnumDefinition(UUID(int=200), 'Overflow', (EnumValueDefinition(UUID(int=9999), 'V'),)),))
+            EnumValueDefinition(UUID(int=1000+i*513+j), 'V'+str(j))
+            for j in range(513) if i < 8)) for i in range(129))
+        domain = EnumValueDomain(DB, declared)
+        self.assertEqual(len(domain.declarations), 129)
+        self.assertEqual(sum(len(values) for _, values in domain.declarations), 4104)
+        enum = declared[7]
+        key = EnumKey(DB, enum.identity, enum.values[-1].identity)
+        self.assertEqual(domain.decode(domain.encode(key, enum.identity), enum.identity), key)
 
     def test_require_key_keeps_exact_owned_identity(self):
         self.assertIs(self.domain.require_key(self.key, UNITS), self.key)

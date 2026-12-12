@@ -13,7 +13,6 @@ from unittest import mock
 from yadinassi import Interpreter
 import test_native_tree_profile_budget as budget
 from test_native_tree_copy_measurement import emit_capture as emit, maximum_capture as maximum_output, synthetic_method, emit_missing_capture
-from yadinassi.value_trees import BSLValueTree
 from test_native_tree_profile_host import synthetic_producer_reader
 from test_native_1c_smoke import bootstrap_report
 from scripts import native_1c_tree_copy_diagnostics as diagnostics
@@ -75,7 +74,7 @@ class CopyProfileTests(unittest.TestCase):
         module = tree.client_module(source, template, profile=PROFILE)
         runtime = Interpreter(); runtime.execute(module.decode('utf-8-sig'))
         runtime.execute('Result = ВычислитьПробу();')
-        actual = ('\n'.join(runtime.variables['result'].items)+'\n').encode()
+        actual = ('\n'.join(runtime.variables['result'])+'\n').encode()
         self.assertEqual(actual, emit())
         self.assertIn('ПараметрыЗаписиJSON(ПереносСтрокJSON.Нет, " ", Истина)'.encode(),module)
         self.assertIn(b'Code = 47',module)
@@ -287,8 +286,7 @@ class CopyAvailabilityTests(unittest.TestCase):
 
     def test_only_empty_english_and_valid_russian_controls_are_required(self):
         # Synthetic success is only used to exercise acceptance plumbing, not as native semantics.
-        with mock.patch.object(BSLValueTree,'get_method',synthetic_method('deep')):
-            successful=emit()
+        successful=emit(action=synthetic_method('deep'))
         missing=emit_missing_capture().splitlines(keepends=True); lines=successful.splitlines(keepends=True)
         for failed_case in range(1,10):
             candidate=lines.copy();candidate[failed_case+1]=missing[failed_case+1];raw=b''.join(candidate)

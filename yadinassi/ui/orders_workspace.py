@@ -9,17 +9,15 @@ from types import SimpleNamespace
 import webbrowser
 
 from .. import Interpreter
-from ..database_context import SQLiteDBContext
-from ..form_replication import ReplicatedFormServer
-from .form_app import FormController, FormProcess, PROTOCOL as FORM_PROTOCOL
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.forms.form_replication import ReplicatedFormServer
+from .form_app import FormController, FormProcess, PROTOCOL as FORM_PROTOCOL, create_server
 from .form_package import load_client, load_server
 from .local_app import LocalTransportError, LocalUIServer, _Handler
 from .order_workbench import OrdersWorkbenchSession
 from .protocol import encode_line, decode_line, encode_value, MAX_LINE_BYTES, MAX_COUNTER
 
 PROTOCOL = 'yadinassi-orders-workspace/1'
-MAX_FORMS = 4
-MAX_SESSIONS = 256
 PACKAGES = {'intake': 'order-intake', 'editor': 'order-editor'}
 
 
@@ -72,8 +70,6 @@ class OrdersBroker:
             return result
         if operation == 'create':
             keys(payload, 'revision row')
-            if len(self.sessions) >= MAX_FORMS or self.allocated >= MAX_SESSIONS:
-                return {'error': 'capacity'}
             if type(payload['revision']) is not int or payload['revision'] != self.revision:
                 return {'error': 'stale_list'}
             row = payload['row']
@@ -85,11 +81,14 @@ class OrdersBroker:
             context = SQLiteDBContext(self.database)
             try:
                 package = self.packages[kind]
-                application = None if row is None else OrdersWorkbenchSession(context, initial_record=self.choices[row])
-                server = ReplicatedFormServer(package.source, package.endpoints,
-                    handlers=package.handlers, attributes=package.attributes, tables=package.tables,
-                    initial_values=package.initial_values, bindings=package.lifecycle,
-                    database_context=context, server_bindings=() if application is None else application.bindings())
+                if kind == 'intake':
+                    server = create_server(package, context)
+                else:
+                    application = OrdersWorkbenchSession(context, initial_record=self.choices[row])
+                    server = ReplicatedFormServer(package.source, package.endpoints,
+                        handlers=package.handlers, attributes=package.attributes, tables=package.tables,
+                        initial_values=package.initial_values, bindings=package.lifecycle,
+                        database_context=context, server_bindings=application.bindings())
                 self.sessions[sid] = (server, context)
                 return {'session': sid, 'kind': kind}
             except BaseException:
@@ -280,8 +279,6 @@ class WorkspaceController:
                         raise ValueError('open token reused')
                     if sid is not None and sid not in self.sessions:
                         error, sid = 'retired_session', None
-                elif len(self.operations) >= MAX_SESSIONS:
-                    error = 'capacity'
                 else:
                     result = self._call('create', payload={'revision': params['revision'], 'row': params['row']})
                     error = result.get('error')
@@ -368,7 +365,7 @@ class WorkspaceHandler(_Handler):
     methods = ('workspace.hello', 'workspace.list', 'workspace.open', 'workspace.form', 'workspace.discard', 'workspace.close')
 
 
-from ..execution_policy import backend_entrypoint, UI_BACKENDS
+from yadinassi.execution.execution_policy import backend_entrypoint, UI_BACKENDS
 
 
 @backend_entrypoint

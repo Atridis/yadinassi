@@ -53,7 +53,8 @@ class LocalRendererHTTPTests(unittest.TestCase):
         for headers in ({'Host': 'localhost:1234'}, {'Origin': 'https://other.invalid'},
                 {'X-Yadinassi-Session': 'b' * 43}, {'Sec-Fetch-Site': 'cross-site'},
                 {'Content-Type': 'text/plain'}):
-            self.assertEqual(self.request(headers=headers)[0], 403)
+            with self.subTest(header=next(iter(headers))):
+                self.assertEqual(self.request(headers=headers, body=b'')[0], 403)
         self.bridge.exchange.assert_not_called()
 
     def test_static_asset_allowlist_and_no_path_query_access(self):
@@ -99,15 +100,24 @@ class LocalRendererHTTPTests(unittest.TestCase):
             connection.putrequest('POST', '/rpc', skip_host=True)
             for name, value in (('Host', self.server.authority), ('Host', self.server.authority),
                     ('Origin', self.server.origin), ('Content-Type', 'application/x-ndjson'),
-                    ('X-Yadinassi-Session', self.server.token), ('Content-Length', '2')):
+                    ('X-Yadinassi-Session', self.server.token), ('Content-Length', '0')):
                 connection.putheader(name, value)
-            connection.endheaders(b'{}')
+            connection.endheaders()
             response = connection.getresponse(); self.assertEqual(response.status, 403); response.read()
         finally: connection.close()
         self.bridge.exchange.assert_not_called()
 
 
 class LocalRendererRuntimeTests(unittest.TestCase):
+    def test_catalog_stdio_uses_the_protocol_counter_not_an_app_quota(self):
+        repository_object, path, _, _ = repository(self); repository_object.close()
+        bridge = RuntimeBridge(str(path)); self.addCleanup(bridge.close)
+        bridge.counter = 4096
+        hello = {'jsonrpc': '2.0', 'id': 1, 'method': 'editor.hello',
+                 'params': {'protocol': 'yadinassi-editor/0'}}
+        reply = bridge.exchange(hello)
+        self.assertEqual((bridge.counter, reply['id'], reply['result']['revision']), (4097, 1, 0))
+
     def test_real_child_reattaches_without_replaying_or_reopening_database(self):
         repository_object, path, unused, ids = repository(self); repository_object.close()
         bridge = RuntimeBridge(str(path)); self.addCleanup(bridge.close)

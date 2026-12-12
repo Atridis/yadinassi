@@ -1,18 +1,20 @@
 """Ordinary owned data-I/O workflows and deterministic bounded admission tests."""
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
 
-from yadinassi import Interpreter, serialization
-from yadinassi import data_io as api
-from yadinassi.data_io import BSLDataReader as Reader, BSLDataWriter as Writer, BSLReadDataResult as Result
-from yadinassi.binary_streams import (BSLMemoryStream as Memory, BSLBinaryDataBuffer as Buffer,
+from yadinassi import Interpreter
+from yadinassi.formats.storage import serialization
+from yadinassi.streams import data_io as api
+from yadinassi.streams.data_io import BSLDataReader as Reader, BSLDataWriter as Writer, BSLReadDataResult as Result
+from yadinassi.streams.binary_streams import (BSLMemoryStream as Memory, BSLBinaryDataBuffer as Buffer,
     BSLByteOrder as Order, BSLPositionInStream as Origin)
-from yadinassi.file_io import BSLBinaryData as Binary
-from yadinassi.values import BSLArray, BSLType
-from yadinassi.type_values import type_of
+from yadinassi.streams.file_io import BSLBinaryData as Binary
+from yadinassi.types.values import BSLArray, BSLType
+from yadinassi.types.type_values import type_of
 
 
 def reader(data): return Reader(Binary.from_bytes(data))
@@ -74,21 +76,45 @@ class DataIOTests(unittest.TestCase):
         self.assertEqual([x._data for x in reader(b'abcde').split_parts(2)],[b'ab',b'cd',b'e'])
         self.assertEqual(reader(b'').split_parts(2).items,[])
 
-    def test_partition_limits_leave_source_position_unchanged(self):
-        source = reader(b'a|b|c')
-        with mock.patch.object(api,'MAX_PARTS',2),self.assertRaises(ValueError): source.split('|')
-        self.assertEqual(source.source_stream().current_position(),0)
-        with mock.patch.object(api,'MAX_PARTS',2),self.assertRaises(ValueError): source.split_parts(1)
-        self.assertEqual(source.source_stream().current_position(),0)
-        with mock.patch.object(api,'MAX_SCAN',3),self.assertRaises(ValueError): source.read_to('|')
-        self.assertEqual(source.source_stream().current_position(),0)
+    def test_more_than_old_part_limit_in_both_split_forms(self):
+        count = 4097
+        source = reader(b'x'*count)
+        self.assertEqual(len(reader(b'|'.join([b'x']*count)).split('|').items), count)
+        self.assertEqual(len(source.split_parts(1).items), count)
+        self.assertEqual(source.source_stream().current_position(), count)
 
-    def test_markers_are_closed_bounded_types(self):
+    def test_markers_are_closed_types(self):
         source = reader(b'abc')
         for value in ('',array(),object(),Buffer(0)):
             with self.assertRaises((ValueError,TypeError)): source.read_to(value)
-        with mock.patch.object(api,'MAX_MARKERS',1),self.assertRaises(ValueError): source.read_to(array('a','b'))
         self.assertEqual(source.source_stream().current_position(),0)
+
+    def test_direct_marker_arrays_for_read_skip_and_split(self):
+        with closing(Interpreter()) as vm:
+            vm.execute("""
+                M=New Array; M.Add(":"); M.Add("::");
+                R=New DataReader(GetBinaryDataFromString("a::b"));
+                X=R.ReadTo(M); Index=X.MarkerIndex; Size=X.Size; Tail=R.ReadChars();
+                R=New DataReader(GetBinaryDataFromString("a::b"));
+                Skipped=R.SkipTo(M); AfterSkip=R.ReadChars();
+                R=New DataReader(GetBinaryDataFromString("a::b"));
+                Parts=R.Split(M); PartsCount=Parts.Count(); Marker=Parts[0].MarkerIndex;
+            """)
+            self.assertEqual(tuple(vm.variables[name] for name in
+                ('index','size','tail','skipped','afterskip','partscount','marker')),
+                (Decimal(1),Decimal(1),'b',Decimal(1),'b',Decimal(2),Decimal(1)))
+
+    def test_exact_list_marker_validation_is_bounded_before_consumption(self):
+        class ForeignList(list):
+            def __iter__(self): raise AssertionError('foreign iteration')
+            def __len__(self): raise AssertionError('foreign length')
+            def __getitem__(self, key): raise AssertionError('foreign lookup')
+        source = reader(b'abc')
+        for bad in ([], ('a',), ForeignList(['a']), ['b', object()]):
+            with self.subTest(kind=type(bad)),self.assertRaises((TypeError,ValueError)):
+                source.read_to(bad)
+            self.assertEqual(source.source_stream().current_position(),0)
+        self.assertEqual(source.read_to(['b'])._data,b'a')
 
     def test_text_encoding_bom_and_line_conversion(self):
         stream = Memory(); writer = Writer(stream,'UTF-16BE',None,'!', '\r\n',True)
@@ -329,19 +355,13 @@ class DataIOLookaheadTests(unittest.TestCase):
         alias.close()
         with self.assertRaises(ValueError): source.read_chars(1)
 
-    def test_scan_budget_and_failed_partition_leave_cursor_unchanged(self):
-        for method, args in (('read_line', ()), ('read_to', ('|',)), ('split', ('|',))):
-            source = reader(b'a|b|c')
-            with mock.patch.object(api, 'MAX_SCAN', 3), self.assertRaises(ValueError): getattr(source, method)(*args)
-            self.assertEqual(source.source_stream().current_position(), 0)
-            self.assertFalse(source.get_member('ReadCompleted'))
-        source = reader(b'a|b|c')
-        with mock.patch.object(api, 'MAX_SCAN', 8), self.assertRaises(ValueError): source.split('|')
-        self.assertEqual(source.source_stream().current_position(), 0)
-        source = reader(b'a' * (2 * api._SCAN_BLOCK))
-        with mock.patch.object(api, 'MAX_SCAN', 2 * api._SCAN_BLOCK):
-            self.assertEqual(source.read_to('!!')._data, b'a' * (2 * api._SCAN_BLOCK))
-        self.assertEqual(source.source_stream().current_position(), 2 * api._SCAN_BLOCK)
+    def test_large_marker_list_and_scan_do_not_refuse_an_early_match(self):
+        prefix = b'x'*5000
+        source = reader(prefix + b'!'*4097 + b'z'*(1024*1024))
+        result=source.read_to(['?']*64 + ['!'*4097])
+        self.assertEqual(result._data, prefix)
+        self.assertEqual(result._marker, 64)
+        self.assertEqual(source.source_stream().current_position(), len(prefix)+4097)
 
 
 if __name__=='__main__': unittest.main()

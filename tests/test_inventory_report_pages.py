@@ -107,23 +107,28 @@ class InventoryReportPagesTests(unittest.TestCase):
             with self.assertRaises(ReportPageError): self.pages.read(old['snapshot'], value)
 
     def test_oversized_row_refuses_whole_snapshot(self):
-        with self.assertRaises(ReportPageError): self.pages.install(projection(1, 'x' * 65536))
+        with self.assertRaises(ReportPageError): self.pages.install(projection(1, 'x' * 131072))
         self.assertFalse(self.pages.active)
 
-    def test_oversized_header_refused(self):
-        data = projection(); data['report'] = 'x' * 16385
-        with self.assertRaises(ReportPageError): self.pages.install(data)
+    def test_old_header_and_page_budgets_do_not_reject_valid_page(self):
+        data = projection(13, '界'*1700)
+        data['notes'] = ['x'*6000]*3
+        page = self.pages.install(data)
+        self.assertEqual(page['notes'], data['notes'])
+        self.assertEqual(page['rows'], data['rows'])
+        self.assertIsNone(page['page']['next'])
 
-    def test_snapshot_byte_limit_refused(self):
-        with patch('yadinassi.ui.report_pages.MAX_SNAPSHOT_BYTES', 500):
-            with self.assertRaises(ReportPageError): self.pages.install(projection(100))
-
-    def test_row_and_cell_limits_refused(self):
-        with self.assertRaises(ReportPageError): self.pages.install(projection(1001))
-        data = projection(1000)
-        data['columns'] *= 26
-        data['rows'] = [row * 26 for row in data['rows']]
-        with self.assertRaises(ReportPageError): self.pages.install(data)
+    def test_large_detached_snapshot_preserves_all_rows_and_wire_page_limit(self):
+        original = projection(1001, '界' * 1400)
+        page = self.pages.install(original)
+        self.assertEqual(page['page']['total'], 1001)
+        rows = []
+        while True:
+            self.assertLess(len(page['rows']), 50)
+            rows.extend(page['rows'])
+            if page['page']['next'] is None: break
+            page = self.pages.read(page['page']['snapshot'], page['page']['next'])
+        self.assertEqual(rows, original['rows'])
 
     def test_invalid_shape_or_reserved_page_field_refused(self):
         for key, value in (('rows', ()), ('columns', []), ('rows', [[]]), ('page', {})):

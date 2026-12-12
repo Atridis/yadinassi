@@ -10,11 +10,11 @@ import re
 import unittest
 
 from yadinassi import BSLError, Interpreter
-from yadinassi.dates import BSLDate, MAX_TICKS, UnsupportedDateRange, date, shift_date
-from yadinassi.serialization import value_from_string_internal, value_to_string_internal
-from yadinassi.values import BSLType, NULL
-from yadinassi import xml_values
-from yadinassi.xml_values import xml_string, xml_value
+from yadinassi.temporal.dates import BSLDate, MAX_TICKS, UnsupportedDateRange, date, shift_date
+from yadinassi.formats.storage.serialization import value_from_string_internal, value_to_string_internal
+from yadinassi.types.values import BSLType, NULL
+from yadinassi.formats.xml import xml_values
+from yadinassi.formats.xml.xml_values import xml_string, xml_value
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +44,19 @@ class NativeXMLScalarEvidenceTests(unittest.TestCase):
 
 
 class XMLNumberTests(unittest.TestCase):
+    def test_bsl_native_integer_writer_preserves_boolean_and_decimal(self):
+        source = 'A=XMLString(3*7); B=XMLСтрока(-5); C=XMLString(True); D=XMLString(1.25);'
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                vm = Interpreter()
+                self.addCleanup(vm.close)
+                if prepared:
+                    vm.execute_prepared(vm.prepare(source))
+                else:
+                    vm.execute(source)
+                self.assertEqual(tuple(vm.variables[key] for key in 'abcd'),
+                                 ('21', '-5', 'true', '1.25'))
+
     def test_writer_uses_exact_fixed_point_without_localized_presentation(self):
         samples = [
             ('0', '0'), ('-0.000', '0'), ('12345.6700', '12345.67'),
@@ -147,23 +160,18 @@ class XMLNumberTests(unittest.TestCase):
     def test_writer_bounds_expansion_and_discards_insignificant_zeros(self):
         self.assertEqual(xml_string(Decimal('1E-4096')), '0.' + '0' * 4095 + '1')
         self.assertEqual(xml_string(Decimal('1E+4095')), '1' + '0' * 4095)
-        for value in (Decimal('1E-4097'), Decimal('1E+4096'),
-                      Decimal('1E+999999999'), Decimal('1E-999999999')):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                xml_string(value)
+        for value in (Decimal('1E-4097'), Decimal('1E+4096'), Decimal('1E+12000')):
+            self.assertEqual(Decimal(xml_string(value)), value)
         self.assertEqual(xml_string(Decimal('-0E+999999999')), '0')
         self.assertEqual(xml_string(Decimal('0E-999999999')), '0')
         self.assertEqual(xml_string(Decimal('1.' + '0' * 5000)), '1')
 
-    def test_reader_bounds_raw_input_and_normalized_digits(self):
-        for text in ('9' * 4096, '-0.' + '0' * 4095 + '1'):
-            self.assertEqual(xml_value(BSLType.NUMBER, text), Decimal(text))
-        for text in ('9' * 4097, '0.' + '0' * 4096 + '1',
-                     ' ' * xml_values._MAX_NUMBER_TEXT + '1',
-                     '1e' + '9' * xml_values._MAX_NUMBER_TEXT,
-                     'x' * (xml_values._MAX_NUMBER_TEXT + 1)):
-            with self.subTest(length=len(text)), self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                xml_value(BSLType.NUMBER, text)
+    def test_reader_accepts_long_valid_lexical_inputs(self):
+        for text in ('9'*4097, '0.'+'0'*4096+'1', ' '*10000+'1'):
+            self.assertEqual(xml_value(BSLType.NUMBER,text),Decimal(text))
+        self.assertEqual(xml_value(BSLType.NUMBER,'1e'+'9'*10000),Decimal(1))
+        with self.assertRaises(ValueError):
+            xml_value(BSLType.NUMBER,'x'*10000)
 
 
 class XMLSentinelTests(unittest.TestCase):

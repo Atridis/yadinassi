@@ -78,7 +78,9 @@ class AccumulationCheckoutTests(unittest.TestCase):
             self.git(source, '-c', 'user.name=Accumulation checkout fixture',
                      '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false',
                      'commit', '-qm', 'Local exact accumulation fixture')
-            self.git(parent, 'clone', '-q', '--no-hardlinks', '-c', 'core.autocrlf=true',
+            # Exercise pack transfer and checkout, like the CI checkout.
+            # --no-hardlinks alone still uses the local loose-object shortcut.
+            self.git(parent, 'clone', '-q', '--no-local', '-c', 'core.autocrlf=true',
                      str(source), str(checkout))
             for name, digest in pinned.items():
                 with self.subTest(path=name):

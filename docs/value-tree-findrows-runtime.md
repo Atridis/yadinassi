@@ -73,30 +73,12 @@ not applying every converter input to this method. Negative/fractional Decimal
 flags are algorithmic local policy. String `"False"`, lowercase/Russian forms,
 whitespace, numeric strings, Null and objects remain rejected.
 
-## Safety and local resource policy
+## Validation
 
-Existing whole-tree limits remain: 100,000 rows, 4096 columns, 1,000,000 cells,
-maximum row level 256. A search additionally bounds visited rows/selected cells
-and iterator depth. Per-string search content is at most 1,000,000 characters;
-Numbers must be finite with at most 4096 coefficient digits. Before coefficient
-inspection, a conservative 3 × 4096-unit reservation protects a bounded Decimal
-context precheck and the existing converter/tuple extraction; unused units are
-refunded to three units per actual digit. Calls with insufficient reservation
-headroom fail early even if the eventual coefficient would be short. Oversized
-coefficients (including trailing zeros) fail before an unbounded Python digits
-tuple can be allocated. The temporary context shifts only its validation value,
-so extreme stored exponents do not underflow; original values and ambient Decimal
-flags/traps remain unchanged. The recursion converter is charged separately.
-No exponent-sized string expansion, encoding, recursion or column adjustment occurs.
-
-An 8,000,000 logical-work budget charges schema/filter names before casefold
-and normalized-key lookup, query content, visited rows, and both operands before
-comparison. Repeated comparisons spend repeated content units. These are
-Yadinassi limits, **not native maxima**, and do not raise an existing limit.
-All selected cells of a visited row are validated and charged before conjunction
-short-circuiting, so a false first predicate cannot hide an unsupported object.
-Unselected columns are not inspected. Resource/type failures return no partial
-result and never mutate the tree, filter, or older result arrays.
+Search visits the selected rows iteratively and rejects cycles. It validates
+all selected cells of a reached row before short-circuiting an AND. Decimal
+keys must be finite; unselected columns are not inspected. Invalid input
+never mutates the tree, filter or older results.
 
 Deleted child collections and rows remain invalid under existing tree lifetime
 policy; a saved result does not resurrect a removed row. The new probes did not

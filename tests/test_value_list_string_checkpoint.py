@@ -20,12 +20,15 @@ if __package__:
 else:
     from native_observations import read_observation
 
-from yadinassi import Interpreter, serialization
+from yadinassi import Interpreter
+from yadinassi.formats.storage import serialization
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
-from yadinassi.structures import BSLStructure
-from yadinassi.value_lists import BSLValueList, BSLValueListItem
-from yadinassi.values import BSLArray, HostFunction, NULL
+from yadinassi.collections.structures import BSLStructure
+from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
+from yadinassi.execution.codegen.direct_structure import _DirectStructure
+from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+from yadinassi.types.values import BSLArray, NULL
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'integrational_tests/tests/collections.bsl'
@@ -75,8 +78,12 @@ def observations():
 def plain(value):
     if type(value) is BSLArray:
         return [plain(item) for item in value.items]
+    if type(value) is PlainArray:
+        return [plain(item) for item in value]
     if type(value) is BSLStructure:
         return {pair.key: plain(pair.value) for pair in value}
+    if type(value) is _DirectStructure:
+        return {key: plain(item) for key, item in value.items()}
     return value
 
 
@@ -85,7 +92,7 @@ class Instrumentation:
         self.policy, self.fail = policy, fail
         # Identity-only logs must not make weakly owned items artificially live.
         self.events, self.adds, self.loads, self.outputs = [], [], [], []
-        self.vm = Interpreter(self.outputs.append)
+        self.vm = Interpreter(self.outputs.append, allow_extensions=True)
         self.vm.register_function('Строка', self.stringify, 'String')
         self.vm.register_function('ЗначениеВСтрокуВнутр', self.write, 'ValueToStringInternal')
         self.vm.execute(source().split('#Область МассивыИСтруктуры', 1)[0])
@@ -132,22 +139,20 @@ class Instrumentation:
 
     def __enter__(self):
         self.stack = ExitStack()
-        original = BSLValueList.get_method
         harness = self
-        def get_method(owner, name):
-            method = original(owner, name)
-            if name.casefold() in ('add', 'добавить'):
-                def add(*args):
-                    harness.adds.append((id(owner), args))
-                    return owner.add(*args)
-                return HostFunction(name, add)
-            if name.casefold() in ('loadvalues', 'загрузитьзначения'):
-                def load(values):
-                    harness.loads.append((id(owner), tuple(values.items)))
-                    return owner.load_values(values)
-                return HostFunction(name, load)
-            return method
-        self.stack.enter_context(patch.object(BSLValueList, 'get_method', get_method))
+
+        def add(owner, *args):
+            harness.adds.append((id(owner), args))
+            return owner.add(*args)
+
+        def load(owner, values):
+            harness.loads.append((id(owner), tuple(values)))
+            return owner.load_values(values)
+
+        for suffix in ('add', 'add_args', 'add_omitted'):
+            for mode in ('proc', 'value'):
+                self.stack.enter_context(patch.object(BSLValueList, f'_bsl_{mode}_{suffix}', add))
+        self.stack.enter_context(patch.object(BSLValueList, '_bsl_proc_loadvalues', load))
         return self
 
     def __exit__(self, *args):
@@ -330,14 +335,14 @@ class ValueListStringCheckpointTests(unittest.TestCase):
                 self.assertEqual([event[0] for event in h.events], ['scalar', 'item', 'list'])
 
     def test_fields_id_count_and_iteration_failures_are_independent(self):
-        original = BSLValueListItem.get_member
+        original = BSLValueListItem.__getitem__
         for field in ('value', 'presentation', 'check'):
             def get_member(item, name):
                 if name.casefold() == field:
                     raise ValueError('synthetic field failure')
                 return original(item, name)
             with self.subTest(field=field), Instrumentation() as h:
-                with patch.object(BSLValueListItem, 'get_member', get_member):
+                with patch.object(BSLValueListItem, '__getitem__', get_member):
                     state = h.run('ОдинТекстСписка(7)')['State']
                 row = state['Items'][0]
                 self.assertEqual(row[('value', 'presentation', 'check').index(field)], '[' + field + '-error]')
@@ -348,8 +353,8 @@ class ValueListStringCheckpointTests(unittest.TestCase):
                     self.assertEqual(row[4], '[value-read-error]')
                 else:
                     self.assertEqual(row[4]['Status'], 'ok')
-        for target, method, expected in [(BSLValueListItem, 'get_id', '[id-error]'),
-                                         (BSLValueList, 'count', '[error]'),
+        for target, method, expected in [(BSLValueListItem, '_bsl_value_getid', '[id-error]'),
+                                         (BSLValueList, '_bsl_value_count', '[error]'),
                                          (BSLValueList, '__iter__', '[iteration-error]')]:
             with self.subTest(method=method), Instrumentation() as h:
                 with patch.object(target, method, side_effect=ValueError('synthetic failure')):
@@ -357,7 +362,7 @@ class ValueListStringCheckpointTests(unittest.TestCase):
                 self.assertEqual(state['Text']['Status'], 'ok')
                 if method == '__iter__':
                     self.assertEqual(state['Items'], [expected])
-                elif method == 'count':
+                elif method == '_bsl_value_count':
                     self.assertEqual(state['Count'], expected)
                     self.assertEqual(len(state['Items']), 1)
                 else:

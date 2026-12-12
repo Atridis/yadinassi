@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
+from scripts.native_associative_order import compare_historical_collections
 from scripts.native_historical_replay import historical_collections_source, without_tree_findrows_probes
 
 from yadinassi import Interpreter
@@ -82,10 +83,10 @@ class ValueTableCheckpointTests(unittest.TestCase):
     def test_compact_formatter_preserves_scalar_bytes_and_container_kinds(self):
         # Local formatter contract, never a newly manufactured native golden.
         from decimal import Decimal
-        from yadinassi.serialization import value_to_string_internal
-        from yadinassi.structures import BSLStructure
-        from yadinassi.values import BSLArray, NULL
-        vm = Interpreter()
+        from yadinassi.formats.storage.serialization import value_to_string_internal
+        from yadinassi.collections.structures import BSLStructure
+        from yadinassi.types.values import BSLArray, NULL
+        vm = Interpreter(allow_extensions=True)
         vm.execute(parts()[1])
         scalars = [None, NULL, False, Decimal(0), '0', '',
                    'quotes " and delimiters ;[]= with \\n and CR\rLF\nTAB\t Я😀']
@@ -104,7 +105,7 @@ class ValueTableCheckpointTests(unittest.TestCase):
         self.assertEqual(len(set(representations)), 3)
 
         # Actual controls and their literal escape spellings must never collide.
-        from yadinassi.serialization import value_from_string_internal
+        from yadinassi.formats.storage.serialization import value_from_string_internal
         pairs = ['\n', r'\n', '\r', r'\r', '\\', '"', ';[]=', '\t', r'\t', '\x00']
         encoded = []
         for value in pairs:
@@ -213,12 +214,14 @@ class ValueTableCheckpointTests(unittest.TestCase):
 
     def test_compact_source_matches_owner_output_and_ordered_labels(self):
         messages = []
-        Interpreter(output=messages.append).execute(historical_collections_source(
-            SOURCE.read_bytes(),
-            (ROOT / 'tests/fixtures/native_windows/collections.out').read_bytes()).decode('utf-8-sig'))
+        replay = historical_collections_source(
+            SOURCE.read_bytes(), (ROOT / 'tests/fixtures/native_windows/collections.out').read_bytes())
+        Interpreter(output=messages.append).execute(replay.decode('utf-8-sig'))
         actual = '\n'.join(messages) + '\n'
         expected = (ROOT / 'tests/fixtures/native_windows/collections.out').read_text(encoding='utf-8-sig')
-        self.assertEqual(actual.replace('\r\n', '\n').replace('\r', '\n'), expected)
+        comparison = compare_historical_collections(
+            expected.encode('utf-8'), (actual.replace('\r\n', '\n').replace('\r', '\n')).encode('utf-8'), replay)
+        self.assertEqual(comparison['status'], 'equivalent', comparison)
         self.assertEqual(messages[-1], FINAL)
         import re
         labels = ['table.' + c.arguments[0].value for c in calls()] + ['table.checkpoint.complete']

@@ -8,20 +8,20 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from yadinassi import Interpreter
-from yadinassi.configuration_xml import import_configuration
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.queries import BSLQuery
-from yadinassi.sqlite_catalog import _View
+from yadinassi.configuration.configuration_xml import import_configuration
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.db.query.queries import BSLQuery
+from yadinassi.db.sqlite.sqlite_catalog import _View
 from sqlite_catalog_fixture import configuration_files
 
 
 class CatalogQueryTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, allow_extensions=False):
         self.temp = tempfile.TemporaryDirectory()
         self.context = SQLiteDBContext.create(Path(self.temp.name)/'owned.sqlite',
                                              import_configuration(configuration_files()))
         self.output = []
-        self.vm = Interpreter(database_context=self.context, output=self.output.append)
+        self.vm = Interpreter(database_context=self.context, output=self.output.append, allow_extensions=allow_extensions)
         self.vm.execute('''C=Catalogs.Categories.CreateItem();C.Code="01";C.Description="target";C.Write();
 For I=1 To 3 Do P=Catalogs.Products.CreateItem();P.Code=String(I);P.Description="item";
 P.Amount=I*10;P.Text="text";P.Active=I<>2;P.Stamp=Date(2024,2,29);P.Category=C.Ref;P.Write();EndDo;''')
@@ -93,13 +93,13 @@ R=Q.Выполнить();Message(R.Пустой());S=R.Выбрать();Message(
 S=Q.Execute().Select();Message(S.Next());Message(S.Code);Message(S.Next());''')
         self.assertEqual(self.output, ['Да','3','Нет'])
         query = BSLQuery(self.vm._catalogs)
-        for value in (None, object(), Decimal('NaN'), Decimal('1e1000')):
+        for value in (None, object(), Decimal('NaN')):
             with self.assertRaises((ValueError, TypeError)): query.set_parameter('X', value)
 
     def test_continuation_keeps_page_size_and_top_truncates_only_last_page(self):
         from dataclasses import replace
         from uuid import UUID
-        from yadinassi.catalog_backend import CatalogValuePage, CatalogValueRow, CatalogSelection
+        from yadinassi.db.catalog.catalog_backend import CatalogValuePage, CatalogValueRow, CatalogSelection
         manager = self.vm._catalogs.get_index('Products')
         view = manager._view()
         try:
@@ -121,15 +121,17 @@ S=Q.Execute().Select();Message(S.Next());Message(S.Code);Message(S.Next());''')
         self.vm.execute('O=Catalogs.Products.FindByCode("1").GetObject();O.Write();')
 
     def test_hostile_page_and_resources_refuse_and_close_read_view(self):
-        from yadinassi.catalog_backend import CatalogValuePage, BackendError
+        from yadinassi.db.catalog.catalog_backend import CatalogValuePage, BackendError
         query = BSLQuery(self.vm._catalogs, 'SELECT Code FROM Catalog.Products')
         for page in (CatalogValuePage((), object()), CatalogValuePage((), 'x'), CatalogValuePage((), 'a'*32)):
             with patch.object(_View, 'scan_catalog_values', return_value=page), self.assertRaises(BackendError):
                 query.execute()
             # A refused read never strands the one-active-view lease.
             view = self.context.backend.begin_read(); view.close()
-        with self.assertRaises(ValueError):
-            query.set_parameter('Large', Decimal('1'*20000))
+        large = Decimal('1'*20000)
+        query.set_member('Text', 'SELECT Code FROM Catalog.Products WHERE Amount > &Large')
+        query.set_parameter('Large', large)
+        self.assertEqual(query.execute()._rows, ())
 
     def test_date_boolean_and_reference_exact_predicates(self):
         self.vm.execute('''Q=New Query("SELECT Code FROM Catalog.Products WHERE Stamp>=&D AND Active=&A AND Ref<> &R ORDER BY Amount");
@@ -152,7 +154,7 @@ S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;''')
         with self.assertRaises(ValueError): rows.get_member('Code')
 
     def test_measured_nullable_scalar_metadata_and_exact_assignment(self):
-        from yadinassi.values import BSLType, NULL
+        from yadinassi.types.values import BSLType, NULL
         result = BSLQuery(self.vm._catalogs, 'SELECT Code,Amount,Active,Stamp FROM Catalog.Products ORDER BY Amount').execute()
         table = result.unload()
         self.assertEqual([c.name for c in table.columns.items], ['Код','Amount','Active','Stamp'])
@@ -170,7 +172,7 @@ S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;''')
         with self.assertRaises(ValueError): table.copy()
 
     def test_nullable_query_schema_does_not_admit_public_union_or_codec(self):
-        from yadinassi.type_descriptions import BSLTypeDescription, _query_nullable_description
+        from yadinassi.types.type_descriptions import BSLTypeDescription, _query_nullable_description
         query = BSLQuery(self.vm._catalogs, 'SELECT Amount FROM Catalog.Products')
         description = query.execute().unload().columns.items[0].value_type
         for source in ('Number,Null', description):
@@ -195,3 +197,61 @@ S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;''')
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class QueryParsingReuseTests(unittest.TestCase):
+    setUp = CatalogQueryTests.setUp
+    tearDown = CatalogQueryTests.tearDown
+
+    def test_execute_shares_syntax_but_not_values_across_queries_and_text_changes(self):
+        from yadinassi.db.query import query_parser as syntax
+
+        vm = self.vm
+        self.addCleanup(vm.close)
+        first = "SELECT &V AS Result FROM Catalog.Categories"
+        second = "SELECT &V + 10 AS Result FROM Catalog.Categories"
+        with patch.object(syntax, 'parse_package', wraps=syntax.parse_package) as parse:
+            vm.execute('''
+                Q = New Query("SELECT &V AS Result FROM Catalog.Categories");
+                Q.SetParameter("V", 1);
+                R = Q.Execute().Select();
+                R.Next();
+                A = R.Result;
+                Q = Новый Запрос("SELECT &V AS Result FROM Catalog.Categories");
+                Q.SetParameter("V", 2);
+                R = Q.ExecuteBatch()[0].Select();
+                R.Next();
+                B = R.Result;
+                Q.Text = "SELECT &V + 10 AS Result FROM Catalog.Categories";
+                R = Q.Execute().Select();
+                R.Next();
+                C = R.Result;
+            ''')
+            self.assertEqual([call.args[0] for call in parse.call_args_list], [first, second])
+        self.assertEqual(tuple(vm.variables[k] for k in ('a', 'b', 'c')), (1, 2, 12))
+
+    def test_query_syntax_is_lazy_and_catchable(self):
+        from yadinassi.db.query import query_parser as syntax
+
+        vm = self.vm
+        self.addCleanup(vm.close)
+        with patch.object(syntax, 'parse_package', wraps=syntax.parse_package) as parse:
+            vm.execute('Bad = New Query("not a query");')
+            self.assertEqual(parse.call_count, 0)
+            vm.execute('''
+                Caught = False;
+                Try
+                    Bad.Execute();
+                Except
+                    Caught = True;
+                EndTry;
+            ''')
+            self.assertEqual(parse.call_count, 1)
+        self.assertIs(vm.variables['caught'], True)
+
+    def test_large_query_text_literal_and_parameter_through_bsl(self):
+        literal, parameter = 'Ж' * 5000, 'я' * 5000
+        query_text = ' ' * 70000 + 'SELECT TOP 1 "' + literal + '" AS L,&P AS P FROM Catalog.Products'
+        result = self.vm.execute('Q=New Query; Q.Text="' + query_text.replace('"', '""') +
+            '"; Q.SetParameter("P","' + parameter + '"); Q.Execute()')
+        self.assertEqual(result._rows, ((literal, parameter),))

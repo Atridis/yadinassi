@@ -5,13 +5,11 @@ from datetime import datetime
 from hashlib import sha256
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 import test_inventory_application_reports as support
-from yadinassi.catalog_backend import CatalogDraft, CatalogKey, CatalogValuePage, BackendError
-from yadinassi.inventory_application_reports import InventoryReportChoiceSnapshot, InventoryReportFilter, UNAVAILABLE
-from yadinassi.sqlite_catalog import _View
-
-MODULE='yadinassi.inventory_application_reports.'
+from yadinassi.db.catalog.catalog_backend import CatalogDraft, CatalogKey, CatalogValuePage, CatalogValueRow, BackendError
+from yadinassi.configuration.demos.inventory_application_reports import InventoryReportChoiceSnapshot, InventoryReportFilter, UNAVAILABLE
+from yadinassi.db.sqlite.sqlite_catalog import _View
 
 class ChoiceSnapshotTests(unittest.TestCase):
     setUp=support.InventoryReportTests.setUp
@@ -44,13 +42,28 @@ class ChoiceSnapshotTests(unittest.TestCase):
         self.assertIsNone(self.backend._active)
         self.assertEqual(self.service.choices('StockStatement','Product').error,'too_many_matches')
 
-    def test_budget_overflow_has_no_partial_and_exact_recovers(self):
-        self.catalog('Products','P1','é');self.catalog('Products','P2','other')
-        with patch(MODULE+'MAX_CHOICE_SNAPSHOT_ROWS',1):
-            result=self.capture();self.assertEqual((result.rows,result.error),((),'snapshot_limit'))
-            self.assertEqual(len(self.capture('P1').rows),1)
-        with patch(MODULE+'MAX_CHOICE_SNAPSHOT_BYTES',66):
-            self.assertEqual(self.capture('P1').error,'snapshot_limit')
+
+
+    def test_complete_choice_snapshot_exceeds_old_row_and_byte_totals(self):
+        schema = self.catalogs['Products']
+        # This owned read fixture supplies the same ordered rows across
+        # 256-row pages, without a total row ceiling before pagination.
+        # Shape validation below is still per row.
+        with patch.object(_View,'scan_catalog_values',autospec=True) as scan:
+            description = 'x' * min(schema.description_length, 1024)
+            records = tuple(CatalogValueRow(CatalogKey(self.backend.database_id,schema.identity,UUID(int=i+1)),
+                                           (f'P{i:04}',description,False)) for i in range(8193))
+            def next_page(owner, identity, request, fields):
+                self.assertEqual((identity,fields),(schema.identity,('code','description','deletion_mark')))
+                start = int(request.continuation or '0',16)
+                end = min(start+256,len(records))
+                return CatalogValuePage(records[start:end],f'{end:032x}' if end<len(records) else None)
+            scan.side_effect = next_page
+            result=self.capture()
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.rows),8193)
+        self.assertEqual(result.rows[-1].code,'P8192')
+        self.assertEqual(scan.call_count,33)
         self.assertIsNone(self.backend._active)
 
     def test_deleted_choices_excluded_historical_filter_preserved(self):

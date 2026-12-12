@@ -2,9 +2,9 @@
 import unittest
 from decimal import Decimal
 from unittest.mock import patch
-from yadinassi.form_runtime import FormSession, FormLimitError
-from yadinassi.form_model import BSLFormAttribute
-from yadinassi.type_descriptions import BSLTypeDescription
+from yadinassi.forms.form_runtime import FormSession
+from yadinassi.forms.form_model import BSLFormAttribute
+from yadinassi.types.type_descriptions import BSLTypeDescription
 
 SOURCE = '''
 &AtServer
@@ -49,6 +49,30 @@ def make(source=SOURCE):
         bindings={'OnCreateAtServer':'Create','OnOpen':'Open','BeforeClose':'Before','OnClose':'Closed'})
 
 
+class FormExtensionRegistrationTests(unittest.TestCase):
+    def test_platform_bindings_do_not_enable_python_extensions(self):
+        from yadinassi.forms.form_runtime import FormServerBinding
+        session=FormSession('',server_bindings=(FormServerBinding('Read',lambda _:1),))
+        vm=session.interpreter
+        self.addCleanup(vm.close)
+        self.assertFalse(vm.allow_extensions)
+        self.assertIn('formattribute',vm.types)
+        self.assertIn('changeattributes',vm.functions)
+        self.assertIn('read',vm.functions)
+        with self.assertRaisesRegex(ValueError,'allow_extensions'):
+            vm.register_function('PythonHook',lambda:None)
+
+    def test_explicit_opt_in_is_preserved_by_form_activation(self):
+        session=FormSession('',allow_extensions=True)
+        vm=session.interpreter
+        self.addCleanup(vm.close)
+        child=vm._activation_interpreter()
+        self.addCleanup(child.close)
+        self.assertTrue(child.allow_extensions)
+        child.register_function('PythonHook',lambda:None)
+        self.assertIn('pythonhook',child.functions)
+
+
 class FormRuntimeTests(unittest.TestCase):
     def test_card_complete_workflow(self):
         session=make(); first=session.open()
@@ -62,6 +86,15 @@ class FormRuntimeTests(unittest.TestCase):
         self.assertEqual(dict(closed.attributes)['Dynamic'],'closed')
         self.assertEqual(dict(first.attributes)['Name'],'')
         with self.assertRaises(ValueError):session.dispatch('close',revision=4)
+
+    def test_ordinary_form_does_not_expire_after_ten_thousand_events(self):
+        session=make(); session.open()
+        for revision in range(1, 10002):
+            result=session.dispatch('change',revision=revision,control='NameField',value='still open')
+        self.assertEqual(dict(result.attributes)['Name'], 'still open')
+        with self.assertRaisesRegex(ValueError, 'устаревшая'):
+            session.dispatch('close',revision=1)
+        self.assertEqual(session.dispatch('close',revision=session.revision).state, 'closed')
 
     def test_cancel_close_and_revision(self):
         session=make();session.open()
@@ -101,12 +134,13 @@ class FormRuntimeTests(unittest.TestCase):
     def test_no_global_initialization_or_async(self):
         with self.assertRaises(ValueError):make(SOURCE+'\nMessage("not run");')
 
-    def test_execution_budget(self):
-        session=make(SOURCE.replace('ThisObject.Dynamic = ThisObject.Dynamic + ":open";', 'While True Do EndDo;'))
-        with patch('yadinassi.form_runtime.MAX_STEPS',100):
-            with self.assertRaises(FormLimitError):session.open()
+    def test_form_handler_can_run_more_than_one_hundred_thousand_steps(self):
+        source=SOURCE.replace('ThisObject.Dynamic = ThisObject.Dynamic + ":open";',
+            'I=0; While I<100001 Do I=I+1; EndDo; If I=100001 Then ThisObject.Dynamic="completed"; EndIf;')
+        session=make(source);result=session.open()
+        self.assertEqual(dict(result.attributes)['Dynamic'],'completed')
         self.assertFalse(session._busy)
-        self.assertTrue(session.closed)
+        self.assertFalse(session.closed)
 
     def test_exception_retains_state_and_advances_revision(self):
         source=SOURCE.replace('ThisObject.Dynamic = "command";', 'ThisObject.Dynamic = "changed-before-error"; Raise "stop";')
@@ -141,15 +175,43 @@ class FormIntegrityTests(unittest.TestCase):
         self.assertNotIn('good',session.form._attributes)
 
     def test_nocontext_cannot_access_form(self):
-        source=SOURCE.replace('ThisObject.Dynamic = "command";', 'Detached();')+'''
+        from yadinassi import BSLRuntimeError
+        from yadinassi.execution.invocation import InvocationBinding, InvocationPort, InvocationServer
+
+        # Use the documented client-to-NoContext binding, not a monolithic
+        # FormSession initializer (which refuses detached declarations).
+        source=SOURCE.replace('ThisObject.Dynamic = "command";', 'Detached();')
+        for statement, denied in (('Local = "safe";', False), ('ThisObject.Dynamic = "wrong";', True)):
+            with self.subTest(statement=statement):
+                session=make(source)
+                self.addCleanup(session.interpreter.close)
+                server=InvocationServer('''
 &AtServerNoContext
 Procedure Detached()
- ThisObject.Dynamic = "wrong";
+ Message("entered detached");
+ Try
+  '''+statement+'''
+ Except
+  Message(ErrorDescription());
+  Raise;
+ EndTry;
+ Message("finished detached");
 EndProcedure
-'''
-        session=make(source);session.open()
-        with self.assertRaises(Exception):session.dispatch('command',revision=1,control='ApplyButton')
-        self.assertEqual(dict(session.snapshot().attributes)['Dynamic'],'created:open')
+''', {1:'Detached'})
+                port=InvocationPort(server.exchange)
+                port.bind_form(session,InvocationBinding('Detached',1,(),False))
+                self.assertEqual(dict(session.open().attributes)['Dynamic'],'created:open')
+                if denied:
+                    with self.assertRaisesRegex(BSLRuntimeError,'server_error'):
+                        session.dispatch('command',revision=1,control='ApplyButton')
+                    entered, description=session.messages
+                    self.assertEqual(entered,'entered detached')
+                    self.assertTrue(description.endswith(
+                        'Переменная или функция не определена: ThisObject'),description)
+                else:
+                    session.dispatch('command',revision=1,control='ApplyButton')
+                    self.assertEqual(session.messages,('entered detached','finished detached'))
+                self.assertEqual(dict(session.snapshot().attributes)['Dynamic'],'created:open')
 
     def test_contextful_server_updates_form(self):
         source=SOURCE.replace('ThisObject.Dynamic = "command";', 'UpdateAtServer();')+'''
@@ -179,12 +241,19 @@ EndProcedure
             with self.assertRaises(ValueError):session.dispatch('change',revision=1,control='NameField',value='x')
             self.assertEqual(dict(session.snapshot().attributes)['Name'],'')
 
-    def test_allocation_ledger_and_no_partially_added_item(self):
-        session=make()
-        with patch('yadinassi.form_model.MAX_ALLOCATED',2):
-            with self.assertRaises(Exception):session.open()
-        self.assertEqual(session._allocated,2)
-        self.assertEqual(tuple(session.form.commands._values),())
+    def test_repeated_add_and_delete_does_not_exhaust_form_lifetime(self):
+        source = SOURCE.replace(' A = New Array;', '''
+        For I = 1 To 1025 Do
+            Temp = Items.Add("Temporary", Type("FormButton"));
+            Items.Delete(Temp);
+        EndDo;
+        A = New Array;''', 1)
+        session = make(source)
+        session.open()
+        self.assertGreater(session._allocated, 1024)
+        names = {item[0] for item in session.snapshot().items}
+        self.assertNotIn('Temporary', names)
+        self.assertIn('ApplyButton', names)
 
     def test_static_name_collision_and_subclass_admission(self):
         class Attr(BSLFormAttribute):pass
@@ -204,8 +273,8 @@ EndProcedure
         self.assertEqual(session.revision,1)
 
     def test_registry_codec_refusal(self):
-        from yadinassi import type_values
-        from yadinassi.values import BSLType
+        from yadinassi.types import type_values
+        from yadinassi.types.values import BSLType
         session=make();session.open()
         self.assertIs(type_values.type_of(session.form),BSLType.FORM)
         self.assertIs(type_values.type_of(session.form.items),BSLType.FORM_ITEMS)

@@ -5,17 +5,17 @@ separate admitted snapshots; the latter revalidates the selected typed keys.
 This module owns no database lease, transaction root, form or callback evaluator.
 """
 from dataclasses import dataclass
+from yadinassi.ui.protocol import MAX_COUNTER
 import secrets
 from uuid import UUID
 
-from ..catalog_backend import BackendError, CatalogKey
-from ..document_backend import DocumentKey
-from ..inventory_host_operations import canonical
-from ..inventory_application_reports import (InventoryReports, InventoryReportFilter,
+from yadinassi.db.catalog.catalog_backend import BackendError, CatalogKey
+from yadinassi.db.document.document_backend import DocumentKey
+from yadinassi.configuration.demos.inventory_host_operations import canonical
+from yadinassi.configuration.demos.inventory_application_reports import (InventoryReports, InventoryReportFilter,
     InventoryReportChoices, InventoryReportChoiceSnapshot, InventoryReportChoice, InventoryReportResult,
-    MAX_CHOICES, MAX_LABELS, MAX_LABEL_LENGTH, _statement_options)
+    _statement_options)
 
-MAX_GENERATION = 2147483647
 
 
 def _keys(value, names):
@@ -24,7 +24,7 @@ def _keys(value, names):
 
 
 def _text(value, limit):
-    if type(value) is not str or len(value) > limit or '\x00' in value:
+    if type(value) is not str or (limit is not None and len(value) > limit) or '\x00' in value:
         raise BackendError('invalid_input')
     try:
         value.encode('utf-8')
@@ -93,7 +93,7 @@ class InventoryReportControls:
         return grant
 
     def _ticket(self, kind):
-        if self._generation >= MAX_GENERATION:
+        if self._generation >= MAX_COUNTER:
             raise BackendError('unsupported')
         self._generation += 1
         return kind+'-'+self._nonce+'-'+str(self._generation)
@@ -118,7 +118,7 @@ class InventoryReportControls:
                 'choice':None if choice is None else {'filter':choice.dimension,'ticket':choice.ticket,
                     'code':choice.snapshot.code,'rows':[{'choice':token,'code':row.code,'description':row.description}
                         for token,row in zip(choice.tokens,choice.rows)],'error':choice.snapshot.error,
-                    'navigation':None if choice.snapshot.error else {'page':choice.page+1,
+                    'navigation':{'page':choice.page+1,
                         'pages':max(1,(choice.total+31)//32),'total':choice.total,'query':choice.query,
                         'previous':choice.previous,'next':choice.next}}}
 
@@ -148,19 +148,15 @@ class InventoryReportControls:
                 or type(snapshot.dimension_id) is not UUID or snapshot.dimension_id != field.dimension_id
                 or type(snapshot.catalog_id) is not UUID or snapshot.catalog_id != field.catalog_id
                 or type(snapshot.code) is not str or snapshot.code != code
-                or type(snapshot.rows) is not tuple or len(snapshot.rows) > 8192
-                or snapshot.error is not None and (type(snapshot.error) is not str or snapshot.error != 'snapshot_limit')
-                or snapshot.error is not None and snapshot.rows):
+                or type(snapshot.rows) is not tuple or snapshot.error is not None):
             raise BackendError('integrity')
-        seen = set(); size = 0
+        seen = set()
         for row in snapshot.rows:
             if (type(row) is not InventoryReportChoice
                     or not _catalog_key(row.key,self._binding[0],field.catalog_id)
                     or not row.key.record_id.int or row.key in seen):
                 raise BackendError('integrity')
             _text(row.code,64); _text(row.description,1024); seen.add(row.key)
-            size += 64 + len(row.code.encode('utf-8')) + len(row.description.encode('utf-8'))
-            if size > 4*1024*1024: raise BackendError('integrity')
         self._publish(field.dimension, snapshot, query, 0)
 
     def _publish(self, dimension, snapshot, query, page):
@@ -267,7 +263,7 @@ class InventoryReportControls:
                 or type(result.view) is not str or result.view != grant.view):
             raise BackendError('invalid_input')
         values = _statement_options(grant,result.periodicity,result.filters,self._binding)
-        if type(result.labels) is not tuple or len(result.labels) > MAX_LABELS:
+        if type(result.labels) is not tuple:
             raise BackendError('invalid_input')
         labels = {}
         for pair in result.labels:
@@ -278,7 +274,7 @@ class InventoryReportControls:
             if (any(type(v) is not UUID for v in (key.database_id,target,key.record_id))
                     or key.database_id != self._binding[0] or key in labels):
                 raise BackendError('invalid_input')
-            labels[key] = _text(label,MAX_LABEL_LENGTH)
+            labels[key] = _text(label,None)
         selected = {value.dimension_id:value.key for value in values}
         rendered = []
         for field in grant.filters:

@@ -8,9 +8,9 @@ from pathlib import Path
 import unittest
 
 from yadinassi import Interpreter
-from yadinassi.dates import date, BSLDate
-from yadinassi.number_in_words import number_in_words
-from yadinassi.period_presentation import period_presentation
+from yadinassi.temporal.dates import date, BSLDate
+from yadinassi.text.number_in_words import number_in_words
+from yadinassi.temporal.period_presentation import period_presentation
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'tests/fixtures/localized_presentation'
@@ -30,6 +30,16 @@ class LocalizedPresentationTests(unittest.TestCase):
     def test_number_in_words_exact_native_capture(self):
         self._replay('number-in-words', '433a8ee21a7fb9d33d981556c1d90ec36e0af9a81a911e650c75a4d7ad2bb73f',
                      '443c903ccea6670936ed3f83c1b58c7bb5012e38e8ea13a9157636a5bb84bb98', 29)
+
+    def test_native_integer_input_retains_numeric_format_and_magnitude_bounds(self):
+        for value in (0, 1, -2, 999_999_999, -999_999_999):
+            with self.subTest(value=value):
+                self.assertEqual(number_in_words(value, 2), number_in_words(Decimal(value), Decimal(2)))
+        for value in (10**9, -(10**9), 10**5000):
+            with self.assertRaises(ValueError):
+                number_in_words(value)
+        with self.assertRaises(TypeError):
+            number_in_words(True)
 
     def test_period_presentation_exact_native_capture(self):
         self._replay('period-presentation', '15d1986a4e9c08d2b0e76fd09f3ed6b6d4a8f0a91364119e1edcb6673ddb3e57',
@@ -67,6 +77,13 @@ class LocalizedPresentationTests(unittest.TestCase):
         class Hostile:
             def __str__(self): raise AssertionError('host callback must not execute')
         with self.assertRaises(TypeError): number_in_words(Hostile())
+
+    def test_period_format_ignores_padding_without_a_length_cap(self):
+        start, end = date('20270401000000'), date('20270630235959')
+        self.assertEqual(period_presentation(start, end, ' ' * 5000 + 'L=ru'),
+                         period_presentation(start, end, 'L=ru'))
+        with self.assertRaises(ValueError):
+            period_presentation(start, end, ' ' * 5000 + 'Unknown=yes')
 
     def test_period_calendar_classification(self):
         self.assertEqual(period_presentation(date('20270401000000'), date('20270630235959')), '2 квартал 2027 г.')

@@ -8,7 +8,7 @@ from decimal import Decimal as D
 import unittest
 from unittest.mock import patch
 from yadinassi import Interpreter, BSLError
-from yadinassi.value_trees import BSLValueTree
+from yadinassi.collections.value_trees import BSLValueTree
 
 FIXTURE = '''
 t=New ValueTree;
@@ -144,13 +144,6 @@ class CopyLocalSafetyTests(unittest.TestCase):
     def fixture(self):
         vm=Interpreter();vm.execute(FIXTURE);return vm.execute('t')
 
-    def test_local_existing_budgets_reject_over_limit_without_mutation(self):
-        for name,limit in [('_MAX_ROWS',3),('_MAX_COLUMNS',2),('_MAX_CELLS',11),('_MAX_DEPTH',1)]:
-            tree=self.fixture(); rows=tuple(tree.rows.items); registry=dict(tree._all_rows)
-            with self.subTest(name=name),patch('yadinassi.value_trees.'+name,limit):
-                with self.assertRaises((ValueError,TypeError)):tree.copy()
-            self.assertEqual(tuple(tree.rows.items),rows)
-            self.assertEqual(tree._all_rows,registry)
 
     def test_corrupt_graph_is_rejected_not_traversed_forever(self):
         def cycle(t):t.rows.items[0].rows.items.append(t.rows.items[0])
@@ -160,7 +153,10 @@ class CopyLocalSafetyTests(unittest.TestCase):
         def missing_registry(t):t._all_rows.clear()
         def duplicate_column(t):t.columns.items.append(t.columns.items[0])
         def missing_cell(t):t.rows.items[0].cells.clear()
-        for corrupt in (cycle,duplicate,wrong_parent,deleted,missing_registry,duplicate_column,missing_cell):
+        def detached_root(t):t.rows._columns_clear_forward=True
+        def detached_child(t):t.rows.items[0].rows._columns_clear_forward='delete'
+        for corrupt in (cycle,duplicate,wrong_parent,deleted,missing_registry,duplicate_column,
+                        missing_cell,detached_root,detached_child):
             tree=self.fixture();corrupt(tree)
             rows=tuple(tree.rows.items); columns=tuple(tree.columns.items); registry=dict(tree._all_rows)
             with self.subTest(corrupt=corrupt.__name__),self.assertRaises((ValueError,TypeError)):

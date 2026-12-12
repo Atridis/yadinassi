@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 from test_source_catalog_records import package
-from yadinassi.configuration_source import import_source
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.source_catalog_store import SourceCatalogStore
-from yadinassi.errors import BSLError
+from yadinassi.configuration.configuration_source import import_source
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
+from yadinassi.types.errors import BSLError
 
 CREATE='O=Catalogs.Items.CreateItem(); O.Code="A"; '
 
@@ -19,6 +19,18 @@ class SourceCatalogModuleTests(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.path=Path(tmp.name)/'objects.sqlite'
     def run_body(self,module,body):
         out=[];app=SourceApplication(source(module,body),scratch_database=self.path,source_catalog_records=True,output=out.append);self.addCleanup(app.close);app.start();return app,out
+    def test_object_metadata_direct_in_both_languages(self):
+        _, out = self.run_body('', CREATE +
+            'Message(O.Metadata().Name); Message(O.Метаданные().Name); O.Metadata();')
+        self.assertEqual(out, ['Items', 'Items'])
+
+    def test_declared_export_and_concrete_collection_share_a_name(self):
+        module = ('Procedure Add(V, Val S="changed") Export V=S; EndProcedure')
+        _, out = self.run_body(module, CREATE +
+            'A=New Array; A.Add(7); X="initial"; O.Add(X,); '
+            'Message(A[0]); Message(A.Count()); Message(X);')
+        self.assertEqual(out, ['7', '1', 'changed'])
+
     def test_beforewrite_persists_fields(self):
         _,out=self.run_body('Procedure BeforeWrite(Cancel) Description="before"; EndProcedure',CREATE+'O.Write(); Message(O.Ref.GetObject().Description);')
         self.assertEqual(out,['before'])
@@ -50,8 +62,8 @@ class SourceCatalogModuleTests(unittest.TestCase):
         _,out=self.run_body('Var Counter Export; Procedure Change() Export Counter=Counter+1; Description="changed"; EndProcedure Counter=0;',CREATE+'O.Change(); Message(O.Counter); O.Counter=5; Message(O.Counter); O.Write();')
         self.assertEqual(out,['1','5'])
     def test_export_calls_write_with_cancel(self):
-        app,out=self.run_body('Procedure Save() Export ThisObject.Write(); EndProcedure Procedure BeforeWrite(Cancel) Cancel=True; EndProcedure',CREATE+'Try O.Save(); Except Message(O.IsNew()); EndTry;')
-        self.assertEqual(out,['Да']);self.assertEqual(app.constant_store.read_records('Items'),[])
+        app,out=self.run_body('Procedure Save() Export ThisObject.Write(); EndProcedure Procedure BeforeWrite(Cancel) Message("handler-ran"); Cancel=True; EndProcedure',CREATE+'Try O.Save(); Except Message(O.IsNew()); EndTry;')
+        self.assertEqual(out,['handler-ran','Да']);self.assertEqual(app.constant_store.read_records('Items'),[])
     def test_private_export_unavailable(self):
         with self.assertRaises(BSLError):self.run_body('Procedure Secret() EndProcedure',CREATE+'O.Secret();')
     def test_handler_field_byref(self):

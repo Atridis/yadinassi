@@ -8,14 +8,14 @@ from unittest import mock
 from uuid import UUID
 import xml.etree.ElementTree as ET
 
-from yadinassi.catalog_backend import FieldSchema
-from yadinassi.configuration_accumulation import (PROFILE as SCALAR,
+from yadinassi.db.catalog.catalog_backend import FieldSchema
+from yadinassi.configuration.configuration_accumulation import (PROFILE as SCALAR,
     canonical as scalar_canonical, import_accumulation_configuration)
-from yadinassi.configuration_accumulation_references import (PROFILE as REFERENCES,
+from yadinassi.configuration.configuration_accumulation_references import (PROFILE as REFERENCES,
     canonical as reference_canonical, import_inventory_configuration)
-from yadinassi.configuration_inventory_enums import (PROFILE, FORMAT_VERSION, VALUE_PROFILE,
+from yadinassi.configuration.configuration_inventory_enums import (PROFILE, FORMAT_VERSION, VALUE_PROFILE,
     InventoryEnumConfiguration, canonical, import_inventory_enum_configuration)
-from yadinassi import configuration_xml as xml
+from yadinassi.configuration import configuration_xml as xml
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'scripts/inventory_enum_behavior/runtime_source'
@@ -344,7 +344,7 @@ class InventoryEnumSourceTests(unittest.TestCase):
                 if node.tag == MD+'Resource': nodes.remove(node)
         edit(self.files, REG, change); self.refused()
 
-    def test_register_dimension_count_remains_bounded(self):
+    def test_register_preserves_more_than_16_dimensions(self):
         def change(root):
             nodes = children(root); original = named(nodes, 'Dimension', 'Unit')
             count = len(nodes.findall(MD+'Dimension'))
@@ -352,16 +352,18 @@ class InventoryEnumSourceTests(unittest.TestCase):
                 item = deepcopy(original); item.set('uuid', str(UUID(int=9000+i)))
                 item.find(MD+'Properties/'+MD+'Name').text = 'Extra'+str(i)
                 nodes.append(item)
-        edit(self.files, REG, change); self.refused()
+        edit(self.files, REG, change)
+        self.assertEqual(len(self.load().registers[0].dimensions), 17)
 
-    def test_register_total_field_count_remains_bounded(self):
+    def test_register_preserves_more_than_64_fields(self):
         def change(root):
             nodes = children(root); original = named(nodes, 'Attribute', 'State')
             for i in range(65-len(nodes)):
                 item = deepcopy(original); item.set('uuid', str(UUID(int=9000+i)))
                 item.find(MD+'Properties/'+MD+'Name').text = 'Extra'+str(i)
                 nodes.append(item)
-        edit(self.files, REG, change); self.refused()
+        edit(self.files, REG, change)
+        self.assertEqual(len(self.load().registers[0].fields), 65)
 
     def test_catalog_enum_field_count_remains_bounded(self):
         def change(root):
@@ -372,7 +374,7 @@ class InventoryEnumSourceTests(unittest.TestCase):
                 nodes.append(item)
         edit(self.files, PRODUCT, change); self.refused()
 
-    def test_document_section_count_remains_bounded(self):
+    def test_document_import_preserves_more_than_16_sections(self):
         def change(root):
             nodes = children(root)
             for i in range(16):
@@ -380,7 +382,13 @@ class InventoryEnumSourceTests(unittest.TestCase):
                 props = ET.SubElement(section, MD+'Properties')
                 ET.SubElement(props, MD+'Name').text = 'Extra'+str(i)
                 ET.SubElement(section, MD+'ChildObjects')
-        edit(self.files, DOC, change); self.refused()
+        edit(self.files, DOC, change)
+        expected = {'Extra'+str(i) for i in range(16)}
+        document = next(d for d in self.load().documents
+                        if expected & {p.name for p in d.tabular_sections})
+        actual = {p.name for p in document.tabular_sections}
+        self.assertGreater(len(actual), 16)
+        self.assertLessEqual(expected, actual)
 
     def test_empty_enum_declaration_keeps_typed_target_without_values(self):
         edit(self.files, UNIT, lambda root: children(root).clear())

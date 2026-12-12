@@ -41,14 +41,9 @@ one-field Structure, not arbitrary object or serialization compatibility.
 
 ## Local safety/resource policy
 
-Existing whole-tree limits remain unchanged: at most 100000 rows and 4096
-columns. The method checks immediate-row and schema sizes before iteration,
-ordinary internal list/dict containers, live owned rows and live owned columns.
-Name normalization and numeric validation reuse the bounded search budget:
-1000000 text units, 8000000 work units and bounded finite Decimal coefficients.
-The result holds at most one reference per immediate row. It never recursively
-walks or serializes a cell; large numeric exponents cannot trigger unbounded
-integer allocation because range checking precedes integer conversion.
+The method checks live owned rows and columns, and ordinary list/dict storage.
+The result holds one reference per immediate row. It neither recurses nor
+serializes a cell. Numeric indices are checked against the schema before conversion.
 
 Missing/extra arguments and wrong receivers reject through existing dispatch.
 Local tests also cover malformed storage, hostile selector hooks, detached

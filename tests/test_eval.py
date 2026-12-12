@@ -5,10 +5,11 @@ import tempfile
 import unittest
 
 from yadinassi import Interpreter, BSLError
-from yadinassi.errors import BSLRuntimeError, IncompleteInput
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+from yadinassi.types.errors import BSLRuntimeError, IncompleteInput
+from yadinassi.types.values import BSLType
 from yadinassi.syntax.parser import parse_expression
-from yadinassi.runtime import EVAL_MAX_DEPTH, EVAL_MAX_SOURCE
-from yadinassi.serialization import value_to_string_internal, value_from_string_internal
+from yadinassi.formats.storage.serialization import value_to_string_internal, value_from_string_internal
 
 
 def quote(text):
@@ -142,8 +143,10 @@ class EvalTests(unittest.TestCase):
         self.vm.execute('array = New Array;')
         for text in ('__import__("os")', 'Eval.function', 'Eval.__class__',
                      'array.__class__', 'open("secret")', 'lambda: 1'):
-            with self.subTest(text=text), self.assertRaises(BSLRuntimeError):
+            with self.subTest(text=text), self.assertRaises((BSLRuntimeError, BoundaryViolation)):
                 self.evaluate(text)
+            self.assertEqual(self.vm.execute('array.Count()'), 0)
+            self.assertEqual(self.output, [])
         self.assertEqual(self.evaluate('2 + 3'), Decimal(5))
 
     def test_non_native_host_values_cannot_run_conversion_hooks(self):
@@ -156,11 +159,31 @@ class EvalTests(unittest.TestCase):
                 self.vm.execute('Eval(payload)')
 
     def test_eval_result_uses_existing_serialization_both_directions(self):
-        for text in ('12', 'True', '"Я😀"', 'Undefined', 'New Array'):
-            value = self.evaluate(text)
-            encoded = value_to_string_internal(value)
-            restored = value_from_string_internal(encoded)
-            self.assertEqual(value_to_string_internal(restored), encoded)
+        self.vm.execute('Items=New Array; Items.Add("Я😀"); Items.Add(12);')
+        cases = (
+            ('12', BSLType.NUMBER, 'Restored=12'),
+            ('True', BSLType.BOOLEAN, 'Restored=True'),
+            ('"Я😀"', BSLType.STRING, 'Restored="Я😀"'),
+            ('Undefined', BSLType.UNDEFINED, 'Restored=Undefined'),
+            ('New Array', BSLType.ARRAY, 'Restored.Count()=0'),
+            ('Items', BSLType.ARRAY, 'Restored.Count()=2 And Restored[0]="Я😀" And Restored[1]=12'),
+        )
+        for text, kind, expected in cases:
+            with self.subTest(text=text):
+                self.vm.execute(f'Result=Eval({quote(text)}); Wire=ValueToStringInternal(Result); '
+                                'Restored=ValueFromStringInternal(Wire);')
+                encoded = self.vm.execute('Wire')
+                self.assertIs(self.vm.execute('TypeOf(Result)'), kind)
+                self.assertIs(self.vm.execute('TypeOf(Restored)'), kind)
+                if text == 'Items':
+                    self.vm.execute('Items[0]="changed after round-trip";')
+                self.assertIs(self.vm.execute('(' + expected + ')'), True)
+                self.assertEqual(self.vm.execute('ValueToStringInternal(Restored)'), encoded)
+                # The wire is the same one accepted by the host reader.
+                # Test host encoding on the reader's canonical result, not
+                # directly on the compiler's in-memory Array representation.
+                restored = value_from_string_internal(encoded)
+                self.assertEqual(value_to_string_internal(restored), encoded)
 
     def test_standalone_module_scope_and_custom_function_shadowing(self):
         self.vm.execute('x = 9;')
@@ -184,29 +207,25 @@ class EvalTests(unittest.TestCase):
             self.assertEqual(self.vm.execute('shared'), Decimal(900))
 
     def test_source_resource_boundary_and_recovery(self):
-        self.assertEqual(self.evaluate('1' + ' ' * (EVAL_MAX_SOURCE - 1)), Decimal(1))
-        with self.assertRaisesRegex(BSLRuntimeError, 'предел текста'):
-            self.evaluate('1' + ' ' * EVAL_MAX_SOURCE)
+        self.assertEqual(self.evaluate('1' + ' ' * 70000), Decimal(1))
         self.assertEqual(self.vm._eval_depth, [0])
         self.assertEqual(self.evaluate('1'), Decimal(1))
 
     def test_recursive_eval_resource_guard_and_recovery(self):
         self.vm.execute('text = "Eval(text)";')
-        with self.assertRaisesRegex(BSLRuntimeError, 'предел вложенности'):
+        with self.assertRaises(BSLRuntimeError):
             self.vm.execute('Eval(text)')
         self.assertEqual(self.vm._eval_depth, [0])
         self.assertEqual(self.evaluate('1'), Decimal(1))
 
-    def test_exact_nesting_budget(self):
+    def test_eval_nesting_exceeds_old_budget(self):
         self.vm.execute('''
             Function Recurse(n)
                 If n = 0 Then Return 0; EndIf;
                 Return Eval("Recurse(n - 1)");
             EndFunction
         ''')
-        self.assertEqual(self.evaluate(f'Recurse({EVAL_MAX_DEPTH - 1})'), Decimal(0))
-        with self.assertRaisesRegex(BSLRuntimeError, 'предел вложенности'):
-            self.evaluate(f'Recurse({EVAL_MAX_DEPTH})')
+        self.assertEqual(self.evaluate('Recurse(24)'), Decimal(0))
         self.assertEqual(self.vm._eval_depth, [0])
 
     def test_deep_parse_and_deep_ast_errors_are_recoverable(self):

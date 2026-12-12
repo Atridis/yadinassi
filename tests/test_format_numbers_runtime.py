@@ -10,9 +10,9 @@ import sys
 import unittest
 
 from yadinassi import Interpreter, BSLError
-from yadinassi.formatting import format_value
-from yadinassi.values import NULL, to_string
-from yadinassi.dates import BSLDate
+from yadinassi.text.formatting import format_value
+from yadinassi.types.values import NULL, to_string
+from yadinassi.temporal.dates import BSLDate
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -121,7 +121,11 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
         self.assertEqual(format_value(Decimal('1.2300'), 'NG=0'), '1,23')
         self.assertEqual(format_value(Decimal('1E3'), 'NG=0'), '1000')
         self.assertEqual(format_value(Decimal('1E-324'), 'NG=0'), '0,' + '0' * 323 + '1')
-        self.assertEqual(format_value(Decimal('1'), 'NFD=324;NG=0'), '1,' + '0' * 324)
+        self.assertEqual(format_value(Decimal('1'), 'NFD=500;NG=0'), '1,' + '0' * 500)
+        self.assertEqual(format_value(Decimal('1E-500'), 'NG=0'), '0,' + '0' * 499 + '1')
+        self.assertEqual(format_value(Decimal('1E-999999999'), 'NFD=2'), '0,00')
+        self.assertEqual(format_value(Decimal('1'), 'NS=500;NFD=2'), '0,00')
+        self.assertEqual(format_value(Decimal('0.005'), 'NFD=2'), '0,01')
 
     def test_scanner_local_policy(self):
         self.assertEqual(format_value(Decimal('1.2345'), " nfd = 1 ; ЧДЦ=3;NDS=';';NG=0;"), '1;235')
@@ -130,24 +134,26 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
         self.assertEqual(format_value(Decimal('1'), "MYSTERY='a;b';NFD=2"), '1,00')
 
     def test_unsupported_or_malformed_is_not_plausible_fallback(self):
-        for mask in ('NLZ=', 'NN=5', 'ND=33', 'NS=325',
+        for mask in ('NLZ=', 'NN=5', 'ND=33',
                      'DLF=TD', 'L=en', 'Л=ru_RU',
-                     'NFD=-1', 'NFD=1.5', 'NFD=325', 'NFD=9999999', 'NFD=²',
+                     'NFD=-1', 'NFD=1.5', 'NFD=²',
                      'NDS=', 'NG=0,3', 'NG=3,2,1', 'NG=33', 'NG=-1',
                      "NZ='unterminated", "NZ='valid'junk", 'NFD', 'NFD=2;bad',
-                     'NFD=999;NFD=2', '=value', 'NＦD=2', 'ß=1'):
+                     'NFD=bad;NFD=2', '=value', 'NＦD=2', 'ß=1'):
             with self.subTest(mask=mask), self.assertRaises(ValueError):
                 format_value(Decimal(1), mask)
-        for value in ('NaN', 'sNaN', 'Infinity', '-Infinity', '1E10000000', '1E-10000000'):
+        for value in ('NaN', 'sNaN', 'Infinity', '-Infinity'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 format_value(Decimal(value))
 
-    def test_resource_limits_and_no_host_hooks(self):
-        for mask in ('x' * 4097, 'NZ=' + '😀' * 2048):
-            with self.assertRaises(ValueError):
-                format_value(Decimal(1), mask)
-        with self.assertRaises(ValueError):
-            format_value(Decimal('1E4095'))  # Grouped output exceeds text budget.
+    def test_long_text_mask_and_grouped_result(self):
+        literal = '😀' * 4097
+        self.assertEqual(format_value(Decimal(0), 'NZ=' + literal), literal)
+        self.assertEqual(format_value(literal), literal)
+        self.assertEqual(format_value(Decimal('1E4098')),
+                         '1' + '\u00a0000' * 1366)
+
+    def test_no_host_hooks(self):
         class Hostile:
             def __str__(self):
                 raise AssertionError('must not call arbitrary string hook')

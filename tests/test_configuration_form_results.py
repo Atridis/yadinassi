@@ -8,12 +8,12 @@ from unittest.mock import patch
 import weakref
 
 from configuration_form_results_fixture import sources, OPEN, OWNER_MODULE, CHILD_MODULE
-from yadinassi.configuration_application_profile import import_application_configuration
-from yadinassi.configuration_forms import load_configuration_forms
-from yadinassi.form_results import freeze_result, result_value
-from yadinassi.dates import date
-from yadinassi.values import NULL
-from yadinassi.structures import BSLStructure, BSLFixedStructure
+from yadinassi.configuration.configuration_application_profile import import_application_configuration
+from yadinassi.configuration.configuration_forms import load_configuration_forms
+from yadinassi.forms.form_results import freeze_result, result_value
+from yadinassi.temporal.dates import date
+from yadinassi.types.values import NULL
+from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
 from yadinassi.ui.configuration_app import ConfigurationBroker, ConfigurationController, PROTOCOL
 from yadinassi.ui.local_app import LocalTransportError
 from yadinassi.ui.protocol import decode_line, encode_line
@@ -24,8 +24,8 @@ class HostFixture:
         files = sources() if files is None else files
         database = None
         if business:
-            from yadinassi.configuration_business_profile import import_business_configuration
-            from yadinassi.sqlite_catalog import SQLiteCatalogBackend
+            from yadinassi.configuration.configuration_business_profile import import_business_configuration
+            from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
             temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
             database = Path(temporary.name)/'owned.sqlite'
             SQLiteCatalogBackend.create_business_application(database, files).close()
@@ -75,6 +75,28 @@ class HostFixture:
 
     def extra(self, app, owner):
         return app.sessions[owner][0].session.interpreter.variables['extra']
+
+    def completion_lifetime_refs(self, app, owner, record):
+        extra = self.extra(app, owner)
+        self.assertIs(record.callback.additional_parameters, extra)
+        # Direct Structure need not support weak references. A witness held
+        # only by the original Structure detects retention without wrapping it.
+        class LifetimeWitness:
+            pass
+        witness = LifetimeWitness()
+        extra.insert('LifetimeWitness', witness)
+        return weakref.ref(record.callback), weakref.ref(witness)
+
+    def assert_completion_released(self, vm, record, refs):
+        self.assertEqual(record.state, 'delivered')
+        self.assertEqual((record.callback, record.enrollment, record.result), (None, None, None))
+        # Source variables legitimately own these objects until explicitly released.
+        self.assertTrue(all(ref() is not None for ref in refs))
+        vm.variables['callback'] = None
+        vm.variables['extra'] = None
+        gc.collect()
+        self.assertIsNone(refs[0](), 'terminal delivery retained the callback')
+        self.assertIsNone(refs[1](), 'terminal delivery retained the additional Structure')
 
     def greeting(self, app, owner):
         return app.sessions[owner][0].session.form._data['greeting']
@@ -340,18 +362,15 @@ class OwnedFormHostTests(HostFixture, unittest.TestCase):
     def test_terminal_tombstone_drops_heavy_owner_capabilities(self):
         _, app, _, owner, child=self.pair()
         vm=app.sessions[owner][0].session.interpreter
-        callback_ref=weakref.ref(app.owned_results[child].callback)
-        extra_ref=weakref.ref(self.extra(app,owner))
+        refs = self.completion_lifetime_refs(app, owner, app.owned_results[child])
         self.event(app,child,'AcceptButton')
-        record=app.owned_results[child]
-        self.assertEqual(record.state,'delivered')
-        self.assertEqual((record.callback,record.enrollment,record.result),(None,None,None))
-        # Source-level module variables legitimately own both values until BSL
-        # releases them. The ledger must not extend that ownership. Full family
-        # VM lifetime is an independent runtime contract, not this tombstone.
-        vm.variables['callback']=None; vm.variables['extra']=None
-        gc.collect()
-        self.assertIsNone(callback_ref()); self.assertIsNone(extra_ref())
+        replay = self.rpc(app, 'form', session=child, request={
+            'jsonrpc': '2.0', 'id': 1, 'method': 'form.event',
+            'params': {'event': 'close', 'revision': 1},
+        })
+        self.assertEqual(replay['error'], 'retired_session')
+        self.assertEqual(self.extra(app, owner).get('Calls'), 1)
+        self.assert_completion_released(vm, app.owned_results[child], refs)
         self.event(app,owner,event='close'); self.assertIn(child,app.owned_results)
 
     def test_replaced_owner_enrollment_never_receives_callback(self):
@@ -377,11 +396,15 @@ class OwnedFormHostTests(HostFixture, unittest.TestCase):
             foreign.sessions[second][0].session.interpreter.callback_target(app.owned_results[child].callback)
 
     def test_idle_form_callback_cannot_bypass_event_gate(self):
-        _, app, _, owner, child=self.pair(); vm=app.sessions[owner][0].session.interpreter
-        routine=vm.routines['completed']
-        with self.assertRaisesRegex(ValueError,'trusted event'):
-            vm._scheduler.run_inline(vm.dispatch_callback(app.owned_results[child].callback,'idle',routine.token))
-        self.assertEqual(self.extra(app,owner).get('Calls'),0)
+        _, app, _, owner, child = self.pair()
+        # Only UI events are accepted from the client, not an exported callback name.
+        with self.assertRaisesRegex(ValueError, 'invalid form event'):
+            self.event(app, child, event='Completed')
+        self.assertEqual(self.event(app, owner, event='Completed')['error'], 'owned_child_open')
+        self.assertEqual(self.extra(app, owner).get('Calls'), 0)
+        # A real child result still reaches the owner exactly once.
+        self.assertIsNone(self.event(app, child, 'AcceptButton')['error'])
+        self.assertEqual(self.extra(app, owner).get('Calls'), 1)
 
     def test_nested_owner_chain_closes_leaf_then_parent_once(self):
         files=sources(accept='If Callback=Undefined Then Callback=New CallbackDescription("ChildDone",ThisObject); '+OPEN+' Else Close("done"); EndIf;',
@@ -487,21 +510,28 @@ class OwnedResultCodecTests(unittest.TestCase):
         source=BSLStructure('A,B',Decimal(1),'b'); fixed=BSLFixedStructure(source)
         raw=freeze_result(fixed); source.set('A',Decimal(2))
         result=result_value(raw)
-        self.assertIs(type(result),BSLStructure); self.assertEqual(result.get('A'),Decimal(1))
+        from yadinassi.execution.codegen.direct_structure import _DirectStructure
+        self.assertIs(type(result), _DirectStructure); self.assertEqual(result.get('A'), Decimal(1))
 
     def test_nested_or_capability_values_refused(self):
-        from yadinassi.callbacks import BSLCallbackDescription
+        from yadinassi.application.callbacks import BSLCallbackDescription
         for value in ([],{},object(),BSLCallbackDescription(),BSLStructure('Nested',BSLStructure())):
             with self.subTest(value=type(value).__name__),self.assertRaises((TypeError,ValueError)):
                 freeze_result(value)
 
-    def test_field_and_encoded_byte_limits(self):
+    def test_more_than_32_fields_and_64_kib_round_trip(self):
         value=BSLStructure()
-        for n in range(33): value.insert('F'+str(n),None)
-        with self.assertRaisesRegex(ValueError,'field limit'): freeze_result(value)
+        for n in range(33): value.insert('F'+str(n),n)
+        for n in range(17): value.set('F'+str(n),'x'*4096)
+        frozen=freeze_result(value)
+        self.assertGreater(len(frozen),65536)
+        restored=result_value(frozen)
+        self.assertEqual([restored.get('F'+str(n)) for n in range(33)],
+                         ['x'*4096]*17+list(range(17,33)))
+        # The shared packet codec's real frame limit is unchanged.
         for n in range(33): value.set('F'+str(n),'x'*4096)
-        value._items.pop('f32')
-        with self.assertRaises(ValueError): freeze_result(value)
+        with self.assertRaisesRegex(ValueError, 'message_limit'):
+            freeze_result(value)
 
 
 # User-facing lifecycle scenarios live on examples/demo in
@@ -530,22 +560,32 @@ class OwnedBusinessFormTests(HostFixture, unittest.TestCase):
         self.assertIsNone(broker.objects[owner].object._revision)
         self.assertEqual(self.extra(app,owner).get('Calls'),1)
         self.assertEqual([u['session'] for u in r['updates']],[owner])
-        # The historical nonposting profile guards unresolved save outcomes,
-        # not arbitrary dirty data. Do not silently import posting's policy.
-        owned=broker.objects[owner]
-        owned.pending_commit=True
-        try:
-            self.assertEqual(self.event(app,owner,event='close')['error'],'save_recovery_required')
-            self.assertEqual(app.sessions[owner][0].session.form._data[slot],'chosen')
-        finally:
-            owned.pending_commit=False
-        self.assertIsNone(self.event(app,owner,event='close')['error'])
+        return broker, app, owner, slot
 
     def test_catalog_owner_is_updated_without_implicit_write(self):
-        self.assert_business_completion('catalog')
+        broker, app, owner, _ = self.assert_business_completion('catalog')
+        owned = broker.objects[owner]
+        with patch.object(owned._backend, 'begin_write',
+                               side_effect=AssertionError('closing must not write')):
+            self.assertIsNone(self.event(app, owner, event='close')['error'])
+        self.assertNotIn(owner, broker.objects)
+        self.assertNotIn(owner, app.sessions)
+        self.assertIsNone(owned.object._revision)
 
     def test_document_owner_is_updated_without_implicit_write(self):
-        self.assert_business_completion('document')
+        broker, app, owner, slot = self.assert_business_completion('document')
+        # Unlike a catalog with an unknown commit, a document requiring save
+        # recovery stays open. Neither ordinary close implicitly writes changes.
+        owned = broker.objects[owner]
+        owned.pending_commit = True
+        try:
+            self.assertEqual(self.event(app, owner, event='close')['error'], 'save_recovery_required')
+            self.assertEqual(app.sessions[owner][0].session.form._data[slot], 'chosen')
+            self.assertIsNone(owned.object._revision)
+        finally:
+            owned.pending_commit = False
+        self.assertIsNone(self.event(app, owner, event='close')['error'])
+        self.assertIsNone(owned.object._revision)
 
     def test_catalog_explicit_callback_write_refreshes_visible_list(self):
         broker,app,_,owner,child=self.business_pair('catalog',save=True)
@@ -577,8 +617,8 @@ class OwnedBusinessFormTests(HostFixture, unittest.TestCase):
 
     def test_dedicated_posting_host_does_not_enroll_form_results(self):
         from test_configuration_posting_app import files, EXAMPLE
-        from yadinassi.configuration_posting_application import import_posting_application, PROFILE
-        from yadinassi.sqlite_catalog import SQLiteCatalogBackend
+        from yadinassi.configuration.configuration_posting_application import import_posting_application, PROFILE
+        from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
         from yadinassi.ui.configuration_app import load_application
         temporary=tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         path=Path(temporary.name)/'posting.sqlite'

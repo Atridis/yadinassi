@@ -2,8 +2,8 @@
 const __formClient = (() => {
 /** Bounded form-only renderer protocol. No runtime, BSL or storage dependency. */
 const PROTOCOL = 'yadinassi-form-ui/1';
-const LIMITS = Object.freeze({bytes: 131072, text: 8192, controls: 128, messages: 64,
-  counter: 2147483647, discardCommands: 64, tables: 4, columns: 8, rows: 32, rowIds: 4096, controlIds: 1024, cells: 256, dateTicks: '3155378975990000'});
+const LIMITS = Object.freeze({bytes: 131072, messages: 64,
+  counter: Number.MAX_SAFE_INTEGER, dateTicks: '3155378975990000'});
 const ERROR_MESSAGES = Object.freeze({
   reference_refused: 'The reference selection was refused. Review the current value and choose again.',
   invalid_request: 'The host rejected this request. The displayed state is authoritative.',
@@ -29,7 +29,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const keys = (value, names) => record(value) && Object.keys(value).length === names.length &&
   names.every(name => Object.hasOwn(value, name));
 const integer = value => Number.isInteger(value) && value >= 0 && value <= LIMITS.counter;
-function validText(value, maximum = LIMITS.text) {
+function validText(value, maximum = LIMITS.bytes) {
   if (typeof value !== 'string' || value.length > maximum) return false;
   // TextEncoder substitutes lone surrogates. Reject them instead of silently changing data.
   for (let index = 0; index < value.length; index++) {
@@ -151,7 +151,7 @@ function validateScalar(value) {
           typeof value.scope === 'string' && /^[0-9a-f]{32}$/.test(value.scope) &&
           Number.isInteger(value.target) && value.target >= 1 && value.target <= 128 &&
           (value.key === null || typeof value.key === 'string' && /^[0-9a-f]{32}$/.test(value.key)) &&
-          validText(value.text, 4096) && [...value.text].length <= 1024) return value;
+          validText(value.text)) return value;
       break;
     case 'Date':
       if (keys(value, ['type', 'ticks']) && typeof value.ticks === 'string' && value.ticks.length <= 19 &&
@@ -169,15 +169,14 @@ function validateSnapshot(state) {
       !['form', 'closed'].includes(state.kind) || !integer(state.revision) ||
       !['open', 'cancelled', 'closed', 'failed'].includes(state.lifecycle) ||
       !validText(state.title) || typeof state.uncertain !== 'boolean' ||
-      !Array.isArray(state.items) || state.items.length > LIMITS.controls ||
+      !Array.isArray(state.items) ||
       !Array.isArray(state.messages) || state.messages.length > LIMITS.messages ||
       state.messages.some(message => !validText(message))) throw new FormError('transport');
   if (Object.hasOwn(state, 'dirty') && typeof state.dirty !== 'boolean') throw new FormError('transport');
   if (Object.hasOwn(state, 'discardCommands') && (!Array.isArray(state.discardCommands) ||
-      state.discardCommands.length > LIMITS.discardCommands ||
       state.discardCommands.some(name => !validText(name) || !name.length) ||
       new Set(state.discardCommands).size !== state.discardCommands.length)) throw new FormError('transport');
-  const names = new Set(), tables = new Map(), controlIds = new Set(); let cells = 0;
+  const names = new Set(), tables = new Map(), controlIds = new Set();
   for (const item of state.items) {
     const table = item?.kind === 'table', group = item?.kind === 'group';
     const shape = group ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'parent', 'layoutKind', 'orientation', 'showTitle'] : table ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'tableId', 'columns', 'rows', 'currentRow']
@@ -190,7 +189,7 @@ function validateSnapshot(state) {
         ['visible', 'enabled', 'readOnly'].some(name => typeof item[name] !== 'boolean')) throw new FormError('transport');
     names.add(item.name);
     if (Object.hasOwn(item, 'controlId')) {
-      if (!integer(item.controlId) || !item.controlId || item.controlId > LIMITS.controlIds || controlIds.has(item.controlId)) throw new FormError('transport');
+      if (!integer(item.controlId) || !item.controlId || controlIds.has(item.controlId)) throw new FormError('transport');
       controlIds.add(item.controlId);
     }
     if (group) {
@@ -199,7 +198,7 @@ function validateSnapshot(state) {
         throw new FormError('transport');
     } else if (table) {
       if (!integer(item.tableId) || !item.tableId || !Array.isArray(item.columns) || !item.columns.length ||
-          item.columns.length > LIMITS.columns || !Array.isArray(item.rows) || item.rows.length > LIMITS.rows)
+          !Array.isArray(item.rows))
         throw new FormError('transport');
       const columns = new Set(), rows = new Set();
       for (const column of item.columns) {
@@ -212,7 +211,7 @@ function validateSnapshot(state) {
         columns.add(column.name);
       }
       for (const row of item.rows) {
-        if (!keys(row, ['id', 'values']) || !integer(row.id) || !row.id || row.id > LIMITS.rowIds || rows.has(row.id) ||
+        if (!keys(row, ['id', 'values']) || !Number.isSafeInteger(row.id) || row.id < 1 || rows.has(row.id) ||
             !Array.isArray(row.values) || row.values.length !== item.columns.length) throw new FormError('transport');
         rows.add(row.id);
         row.values.forEach((value, index) => {
@@ -221,10 +220,9 @@ function validateSnapshot(state) {
           if (Object.hasOwn(item.columns[index], 'editor')) validateEditor(item.columns[index].editor, item.columns[index].type, value);
         });
       }
-      if (item.currentRow !== null && (!integer(item.currentRow) || !rows.has(item.currentRow))) throw new FormError('transport');
+      if (item.currentRow !== null && (!Number.isSafeInteger(item.currentRow) || !rows.has(item.currentRow))) throw new FormError('transport');
       if (tables.has(item.tableId)) throw new FormError('transport');
-      tables.set(item.tableId, true); cells += item.rows.length * item.columns.length;
-      if (tables.size > LIMITS.tables || cells > LIMITS.cells) throw new FormError('transport');
+      tables.set(item.tableId, true);
     } else {
       if (!['input', 'checkbox', 'label'].includes(item.view)) throw new FormError('transport');
       if (item.kind === 'button') { if (item.value !== null) throw new FormError('transport'); }
@@ -236,7 +234,7 @@ function validateSnapshot(state) {
     }
   }
   const nested = state.items.some(item => item.kind === 'group');
-  const ancestors = new Map(), depths = new Map(), pageCounts = new Map();
+  const ancestors = new Map(), pageCounts = new Map();
   for (const item of state.items) {
     if (!nested) { if (Object.hasOwn(item, 'parent')) throw new FormError('transport'); continue; }
     if (!Object.hasOwn(item, 'parent') || !validText(item.parent)) throw new FormError('transport');
@@ -245,11 +243,9 @@ function validateSnapshot(state) {
         (item.layoutKind === 'page') !== (parent?.layoutKind === 'pages')) throw new FormError('transport');
     if (parent && (!parent.visible && item.visible || !parent.enabled && item.enabled || parent.readOnly && !item.readOnly))
       throw new FormError('transport');
-    const depth = (depths.get(item.parent) || 0) + 1;
-    if (depth > 8) throw new FormError('transport');
     if (item.layoutKind === 'pages') pageCounts.set(item.name, 0);
     if (item.layoutKind === 'page') pageCounts.set(item.parent, pageCounts.get(item.parent) + 1);
-    ancestors.set(item.name, item); depths.set(item.name, depth);
+    ancestors.set(item.name, item);
   }
   if ([...pageCounts.values()].some(count => count === 0)) throw new FormError('transport');
   if ((state.discardCommands || []).some(name => !state.items.some(item => item.name === name && item.kind === 'button')))
@@ -390,7 +386,7 @@ class FormClient {
         throw new FormError('invalid_input');
       const item = this.snapshot.items.find(candidate => candidate.name === values.control);
       if (item?.kind !== 'table' || !item.visible || !item.enabled || event === 'cell' && item.readOnly) throw new FormError('unavailable');
-      if (values.row !== null && (!integer(values.row) || !values.row || !item.rows.some(row => row.id === values.row)))
+      if (values.row !== null && (!Number.isSafeInteger(values.row) || values.row < 1 || !item.rows.some(row => row.id === values.row)))
         throw new FormError('invalid_input');
       params.control = item.name; params.row = values.row;
       if (event === 'cell') {
@@ -1066,7 +1062,7 @@ function createFormView(document, root, handlers) {
         const draft = cellDrafts.get(cell.key), text = draft ? draft.value : value.type === 'Boolean' ? value.value : scalarText(value, field.editor);
         if (input.type === 'checkbox') input.checked = text === true;
         else if (input.value !== text) input.value = text;
-        input.maxLength = value.type === 'Number' ? 144 : LIMITS.text;
+        input.maxLength = value.type === 'Number' ? 144 : LIMITS.bytes;
         input.inputMode = value.type === 'Number' ? 'decimal' : 'text';
       });
     });
@@ -1146,7 +1142,7 @@ function createFormView(document, root, handlers) {
         const value = draft ? draft.value : item.value.type === 'Boolean' ? item.value.value : scalarText(item.value, item.editor);
         if (input.type === 'checkbox') input.checked = value === true;
         else if (input.value !== value) input.value = value;
-        input.maxLength = item.value.type === 'Number' ? 144 : LIMITS.text;
+        input.maxLength = item.value.type === 'Number' ? 144 : LIMITS.bytes;
         input.inputMode = item.value.type === 'Number' ? 'decimal' : 'text';
         hint.textContent = inputHint(item);
         hint.hidden = !hint.textContent;
@@ -1513,7 +1509,6 @@ class ReferenceClient {
         result = validateReferenceReply(await this.exchange(request),request,this.state);
         for (const session of result.state.sessions) {
           if (this.issued.has(session.id) && !this.state?.sessions.some(prior => prior.id === session.id)) invalid();
-          if (!this.issued.has(session.id) && this.issued.size >= 256) invalid();
           this.issued.set(session.id,session);
         }
         if (result.form !== null) {

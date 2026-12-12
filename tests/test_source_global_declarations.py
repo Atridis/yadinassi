@@ -1,8 +1,8 @@
 import unittest
 from test_source_global_modules import configuration
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.source_global_declarations import exported_names
-from yadinassi.errors import BSLError
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.configuration.source_global_declarations import exported_names
+from yadinassi.types.errors import BSLError
 
 
 class SourceGlobalDeclarationTests(unittest.TestCase):
@@ -12,6 +12,11 @@ class SourceGlobalDeclarationTests(unittest.TestCase):
     def run_app(self, modules, code='Message(Answer());', server=False):
         output=[];app=SourceApplication(configuration(code,modules,server),output=output.append)
         self.addCleanup(app.close);app.start();return output
+
+    def test_export_after_two_thousand_private_routines_is_callable(self):
+        body = '\n'.join(f'Procedure Work{i}() EndProcedure' for i in range(2048))
+        body += '\nFunction Answer() Export Return 42; EndFunction'
+        self.assertEqual(self.run_app([('Tools', body, False)]), ['42'])
 
     def test_unused_body_parser_error_deferred(self):
         modules=[('A','Function Answer() Export\nReturn 42;\nEndFunction',False),

@@ -39,7 +39,7 @@ across executions if the final DESTROY is omitted.
   `ОБЪЕДИНИТЬ ВСЕ` retains them. A chain is evaluated left to right: a later UNION
   deduplicates the complete accumulated left result, including earlier ALL rows.
 - Each arm is an ordinary bounded SELECT with its own WHERE, joins, grouping,
-  HAVING, DISTINCT and optional TOP. At most 16 arms are admitted per statement.
+  HAVING, DISTINCT and optional TOP. There is no fixed arm-count quota.
 - The one optional ORDER BY follows the last arm and sorts the **whole union**.
   It accepts only unqualified first-arm output names, not source fields,
   ordinals, later-arm aliases or expressions. ORDER BY before another UNION is

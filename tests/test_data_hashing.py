@@ -7,15 +7,15 @@ import unittest
 from unittest import mock
 import zlib
 
-from yadinassi import Interpreter, serialization
-from yadinassi import data_hashing as api
-from yadinassi.data_hashing import BSLDataHashing as Hash, BSLHashFunction as Function
-from yadinassi.binary_streams import (BSLMemoryStream as Memory, BSLFileStream as File,
+from yadinassi import Interpreter
+from yadinassi.formats.storage import serialization
+from yadinassi.streams.data_hashing import BSLDataHashing as Hash, BSLHashFunction as Function
+from yadinassi.streams.binary_streams import (BSLMemoryStream as Memory, BSLFileStream as File,
     BSLBinaryDataBuffer as Buffer, BSLFileOpenMode as Mode, BSLFileAccess as Access,
     BSLPositionInStream as Origin)
-from yadinassi.file_io import BSLBinaryData as Binary
-from yadinassi.type_values import type_of
-from yadinassi.values import BSLType
+from yadinassi.streams.file_io import BSLBinaryData as Binary
+from yadinassi.types.type_values import type_of
+from yadinassi.types.values import BSLType, HostFunction
 
 
 def digest(value):
@@ -73,7 +73,6 @@ class DataHashingTests(unittest.TestCase):
                 stream=Binary.from_bytes(data).open_stream_for_read()
                 with self.assertRaisesRegex(ValueError,'пока не поддерживается'): value.append(stream,0)
                 self.assertEqual(stream.current_position(),0);self.assertEqual(digest(value),before)
-                self.assertEqual(value._total,6)
                 stream.close()
         value=Hash(Function.SHA256);stream=Memory();before=digest(value)
         value.append(stream)
@@ -105,8 +104,9 @@ class DataHashingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='hashing-test-') as directory:
             path=Path(directory)/'owned.bin'; path.write_bytes(b'abcd')
             value=Hash(Function.SHA256); value.append('x'); before=digest(value)
-            with mock.patch.object(api,'MAX_TOTAL_BYTES',3), self.assertRaises(ValueError):
-                value.append_file(str(path))
+            with mock.patch.object(value, '_updated', side_effect=ValueError('digest failure')):
+                with self.assertRaises(ValueError):
+                    value.append_file(str(path))
             self.assertEqual(digest(value),before); path.unlink()
             with self.assertRaises(ValueError): value.append_file(str(path))
             self.assertEqual(digest(value),before)
@@ -114,7 +114,7 @@ class DataHashingTests(unittest.TestCase):
     def test_local_file_boundary_rejects_before_open(self):
         for path in ('https://example.invalid/a','\\\\host\\share\\a','//host/share/a',
                      '\\\\.\\pipe\\a','name:stream','NUL'):
-            with mock.patch('yadinassi.binary_streams.os.open') as opened:
+            with mock.patch('yadinassi.streams.binary_streams.os.open') as opened:
                 with self.assertRaises((TypeError,ValueError)): Hash(Function.CRC32).append_file(path)
                 opened.assert_not_called()
 
@@ -141,20 +141,19 @@ class DataHashingTests(unittest.TestCase):
         for name in ('HashSum','ХешФункция'):
             with self.assertRaises((TypeError,ValueError)): value.set_member(name,1)
 
-    def test_budget_before_encoding_read_or_hash_mutation(self):
-        value=Hash(Function.SHA256); value.append('a'); before=digest(value)
-        stream=Memory(Buffer.from_bytes(b'bcde'))
-        with mock.patch.object(api,'MAX_TOTAL_BYTES',4):
-            with mock.patch.object(api,'_encoded') as encoded:
-                with self.assertRaises(ValueError): value.append('😀')
-                encoded.assert_not_called()
-            with mock.patch.object(stream,'_read_bytes', wraps=stream._read_bytes) as read:
-                with self.assertRaises(ValueError): value.append(stream)
-                read.assert_not_called()
-        self.assertEqual(stream.current_position(),0); self.assertEqual(digest(value),before)
-        with mock.patch.object(api,'MAX_BYTES',3), self.assertRaises(ValueError):
-            value.append(Binary.from_bytes(b'abcd'))
-        self.assertEqual(digest(value),before)
+    def test_feed_can_exceed_old_total_and_one_append_budgets(self):
+        value = Hash(Function.SHA256)
+        expected = hashlib.sha256()
+        chunk = b'x' * (8 * 1024 * 1024)
+        data = Binary.from_bytes(chunk)
+        for _ in range(9):
+            value.append(data)
+            expected.update(chunk)
+        # UTF-8 is encoded once and no resource counter spans calls.
+        text = '😀' * 1_048_577
+        value.append(text)
+        expected.update(text.encode('utf-8'))
+        self.assertEqual(digest(value), expected.digest())
 
     def test_read_or_digest_failure_rolls_back_cursor_and_hash(self):
         value=Hash(Function.SHA1); value.append('a'); before=digest(value)
@@ -177,6 +176,19 @@ Try New HashFunction; Except Message("no-constructor"); EndTry;''')
         self.assertEqual(out,['3421780262','Да','Да','Да','0','readonly','no-codec','no-constructor'])
         self.assertIs(type_of(Hash(Function.CRC32)),BSLType.DATA_HASHING)
         with self.assertRaises(ValueError): serialization.value_to_string_internal(Function.CRC32)
+
+    def test_direct_constructor_refuses_replaced_registration(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        for name in ('DataHashing', 'BinaryDataBuffer'):
+            with self.subTest(name=name):
+                vm = Interpreter(allow_extensions=True)
+                self.addCleanup(vm.close)
+                replacement = mock.Mock(side_effect=AssertionError('replaced factory ran'))
+                vm.types[name.casefold()] = HostFunction(name, replacement)
+                arguments = 'HashFunction.SHA256' if name == 'DataHashing' else '4'
+                with self.assertRaisesRegex(BoundaryViolation, 'canonical registration'):
+                    vm.execute(f'X=New {name}({arguments});')
+                replacement.assert_not_called()
 
     def test_dynamic_new_and_unknown_factory_omission_guard(self):
         out=[]; Interpreter(out.append).execute('''A=New Array; A.Add(HashFunction.SHA256);

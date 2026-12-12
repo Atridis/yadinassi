@@ -1,14 +1,15 @@
 """Synthetic models distinguish observations, never native Columns.Move answers."""
 from contextlib import contextmanager
+from contextvars import ContextVar
 from decimal import Decimal
 from pathlib import Path
+import re
 import runpy
 import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter
-from yadinassi.value_trees import BSLValueTreeColumnCollection as Columns, BSLValueTreeColumn, BSLValueTreeRow
-from yadinassi.values import HostFunction
+from yadinassi.collections.value_trees import BSLValueTreeColumn
 from scripts import native_1c_tree_columns_move_contract as wire
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,65 +17,131 @@ SOURCE = (ROOT / 'integrational_tests/measurements/tree_columns_move.bsl').read_
 HELPERS = SOURCE[:SOURCE.index('Сообщить("CM-C1:')]
 
 
-def emit():
-    out = []
-    Interpreter(out.append).execute(SOURCE)
-    return ('\n'.join(out) + '\n').encode('ascii')
+_ACTION = ContextVar('columns_move_synthetic_action', default=None)
 
 
 @contextmanager
+def observed_action(callback, returns_value=False):
+    token = _ACTION.set((callback, returns_value))
+    try:
+        yield
+    finally:
+        _ACTION.reset(token)
+
+
+@contextmanager
+def differing_position_reads():
+    changed = set()
+
+    def mark(receiver, _name, *_args):
+        changed.add(id(receiver.table))
+
+    def positional(row, index):
+        return Decimal(9) if id(row.tree) in changed else row.get(index)
+
+    with observed_action(mark):
+        yield positional
+
+
+def prepare(vm, source, *, sites=28, positional=None):
+    action = _ACTION.get()
+    if action is not None:
+        # The expression is quoted BSL. Keep its dynamic evaluation and
+        # replace just the action, not any of the surrounding probes.
+        expected = sites
+        if sites == 28:
+            dynamic = 'Выполнить("Result = T.Columns.Move(1, 1);")'
+            if source.count(dynamic) != 1:
+                raise AssertionError("expected one dynamic Move action")
+            source = source.replace(dynamic,
+                'Выполнить("Result = ObserveColumnMove(T.Columns, ""Move"", 1, 1);")', 1)
+            expected -= 1
+        source, count = re.subn(
+            r'T\.Columns\.(Move|Сдвинуть)\(',
+            lambda m: f'ObserveColumnMove(T.Columns, "{m[1]}"'
+                      + ('' if source[m.end()] == ')' else ', '), source)
+        if count != expected:
+            raise AssertionError(count)
+        vm.register_function('ObserveColumnMove', action[0], returns_value=action[1])
+    if positional is not None:
+        source, count = re.subn(r'Cell\(R\.Get\(I\), Registry\)',
+                                'Cell(ObserveColumnCell(R, I), Registry)', source)
+        if count != 1:
+            raise AssertionError("expected one positional snapshot read")
+        vm.register_function('ObserveColumnCell', positional)
+    vm.execute(source)
+
+
+def emit(source=SOURCE, *, sites=28, observer_error=False):
+    out = []
+    if observer_error:
+        marker = 'Point = "01";\n    Попытка'
+        if source.count(marker) != 1:
+            raise AssertionError("expected one snapshot entry")
+        source = source.replace(marker, marker + '\n        ВызватьИсключение "private observer failure";', 1)
+    vm = Interpreter(out.append, allow_extensions=_ACTION.get() is not None)
+    try:
+        prepare(vm, source, sites=sites)
+    finally:
+        vm.close()
+    return ('\n'.join(out) + '\n').encode('ascii')
+
+
 def model(mode='bounded', returns_value=False):
-    original = Columns.get_method
-    def get(receiver, name):
-        if name.casefold() not in ('move', 'сдвинуть'):
-            return original(receiver, name)
+    def action(receiver, name, *args):
         if mode == 'missing':
             raise ValueError('Метод не найден: ' + name)
-        def action(*args):
-            if mode == 'noop':
-                return None
-            if mode == 'partial':
-                receiver.items.reverse()
-                raise ValueError('private action failure')
-            if mode == 'replacement':
-                old = receiver.items[0]
-                new = BSLValueTreeColumn(receiver.table, old.name, old.value_type, old.title, old.width)
-                new.default = old.default
-                receiver.items[0] = new
-                for row in receiver.table._all_rows:
-                    row.cells[new] = row.cells.pop(old)
-                return None
-            if len(args) != 2:
-                raise ValueError('Неверное количество параметров')
-            column, offset = args
-            if type(column) is Decimal:
-                if not 0 <= column < len(receiver.items):
-                    raise ValueError('index')
-                index = int(column)
-            elif type(column) is BSLValueTreeColumn:
-                index = next((i for i, c in enumerate(receiver.items) if c is column), None)
-                if index is None:
-                    raise ValueError('foreign')
-            else:
-                raise ValueError('selector')
-            if type(offset) is not Decimal:
-                raise ValueError('offset')
-            destination = index + int(offset)
-            if mode == 'wrap':
-                destination %= len(receiver.items)
-            elif not 0 <= destination < len(receiver.items):
-                raise ValueError('destination')
-            receiver.items.insert(destination, receiver.items.pop(index))
-            return Decimal(1) if mode == 'result' else None
-        return HostFunction(name, action, returns_value=returns_value)
-    with patch.object(Columns, 'get_method', get):
-        yield
+        if mode == 'noop':
+            return None
+        if mode == 'partial':
+            receiver.items.reverse()
+            raise ValueError('private action failure')
+        if mode == 'replacement':
+            old = receiver.items[0]
+            new = BSLValueTreeColumn(receiver.table, old.name, old.value_type, old.title, old.width)
+            new.default = old.default
+            receiver.items[0] = new
+            for row in receiver.table._all_rows:
+                row.cells[new] = row.cells.pop(old)
+            return None
+        if len(args) != 2:
+            raise ValueError('Неверное количество параметров')
+        column, offset = args
+        if type(column) in (int, Decimal):
+            if not 0 <= column < len(receiver.items):
+                raise ValueError('index')
+            index = int(column)
+        elif type(column) is BSLValueTreeColumn:
+            index = next((i for i, c in enumerate(receiver.items) if c is column), None)
+            if index is None:
+                raise ValueError('foreign')
+        else:
+            raise ValueError('selector')
+        if type(offset) not in (int, Decimal):
+            raise ValueError('offset')
+        destination = index + int(offset)
+        if mode == 'wrap':
+            destination %= len(receiver.items)
+        elif not 0 <= destination < len(receiver.items):
+            raise ValueError('destination')
+        receiver.items.insert(destination, receiver.items.pop(index))
+        return Decimal(1) if mode == 'result' else None
+    # Missing callable resolution precedes procedure-vs-expression checks.
+    return observed_action(action, returns_value or mode == 'missing')
+
+
+def payload(source, routine, case, *, sites=28, positional=None):
+    vm = Interpreter(allow_extensions=_ACTION.get() is not None or positional is not None)
+    try:
+        prepare(vm, source, sites=sites, positional=positional)
+        return vm.execute(f'{routine}({case})').encode()
+    finally:
+        vm.close()
 
 
 class ColumnsMoveObserverTests(unittest.TestCase):
-    def probe(self, case):
-        vm = Interpreter(); vm.execute(HELPERS)
-        return wire.validate_payload(vm.execute(f'CMProbe({case})').encode(), case)
+    def probe(self, case, *, positional=None):
+        return wire.validate_payload(payload(HELPERS, 'CMProbe', case, positional=positional), case)
 
     def test_explicit_missing_method_model_is_not_available(self):
         with model('missing'):
@@ -127,20 +194,8 @@ class ColumnsMoveObserverTests(unittest.TestCase):
         self.assertEqual(before['nodes'], after['nodes'])
 
     def test_postaction_named_and_positional_disagreement_is_observed(self):
-        original_method=Columns.get_method
-        original_get=BSLValueTreeRow.get
-        changed=set()
-        def method(receiver,name):
-            if name.casefold() not in ('move','сдвинуть'):
-                return original_method(receiver,name)
-            def action(*args):
-                changed.add(id(receiver.table))
-            return HostFunction(name,action,returns_value=False)
-        def positional(row,index):
-            value=original_get(row,index)
-            return Decimal(9) if id(row.tree) in changed else value
-        with patch.object(Columns,'get_method',method),patch.object(BSLValueTreeRow,'get',positional):
-            record=self.probe(1)
+        with differing_position_reads() as positional:
+            record = self.probe(1, positional=positional)
         self.assertEqual(record['status'],'S')
         before,after=record['snapshots']
         self.assertEqual(before['schema'],after['schema'])
@@ -169,9 +224,8 @@ class ColumnsMoveObserverTests(unittest.TestCase):
         self.assertNotIn('private', raw.decode())
 
     def test_observer_failure_is_not_an_action_outcome(self):
-        with patch.object(Columns, 'get', side_effect=ValueError('private observer failure')):
-            with self.assertRaises(wire.ObservationError):
-                wire.validate_output(emit())
+        with self.assertRaises(wire.ObservationError):
+            wire.validate_output(emit(observer_error=True))
 
     def test_source_read_uses_explicit_utf8(self):
         original = Path.read_text

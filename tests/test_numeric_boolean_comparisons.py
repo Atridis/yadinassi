@@ -5,8 +5,8 @@ import operator
 import unittest
 
 from yadinassi import Interpreter
-from yadinassi.errors import BSLRuntimeError
-from yadinassi.values import BSLObject
+from yadinassi.types.errors import BSLRuntimeError
+from yadinassi.types.values import BSLObject
 
 
 OPERATORS = {'=': operator.eq, '<>': operator.ne, '<': operator.lt,
@@ -57,6 +57,8 @@ class NumericBooleanComparisonTests(unittest.TestCase):
                                        'Нет', 'Да', 'Да', '{"B",1}', '{"N",1}'])
 
     def test_operands_evaluate_once_in_order_and_errors_recover(self):
+        self.vm.close()
+        self.vm = Interpreter(self.output.append, allow_extensions=True)
         calls = []
         def left():
             calls.append('left')
@@ -89,12 +91,21 @@ class NumericBooleanComparisonTests(unittest.TestCase):
                             self.vm.execute(f'({left} {symbol} {right})')
 
     def test_host_int_float_and_decimal_subclasses_do_not_gain_conversion(self):
+        self.vm.close()
+        self.vm = Interpreter(self.output.append, allow_extensions=True)
         class HostDecimal(Decimal):
             pass
+        class HostInteger(int):
+            def __int__(self):
+                raise AssertionError('No host conversion')
         class HostObject(BSLObject):
             def __int__(self):
                 raise AssertionError('No host conversion')
-        for host in [1, 0, 1.0, 0.0, HostDecimal('1'), HostObject()]:
+        for native, expected in ((1, True), (0, False)):
+            self.vm.variables['host'] = native
+            self.assertIs(self.vm.execute('(Host = True)'), expected)
+            self.assertIs(self.vm.execute('(True = Host)'), expected)
+        for host in [HostInteger(1), HostInteger(0), 1.0, 0.0, HostDecimal('1'), HostObject()]:
             self.vm.variables['host'] = host
             for left, right in [('host', 'True'), ('True', 'host')]:
                 with self.subTest(host=type(host), left=left):

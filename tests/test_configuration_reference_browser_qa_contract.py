@@ -100,7 +100,7 @@ class ConfigurationReferenceBrowserContractTests(unittest.TestCase):
         self.requires("packet.method==='application.reference'", "'session revision action'", "'action control row column'",
                       "filter:'action ticket code',cancel:'action ticket',apply:'action ticket choice'",
                       "action.control==='CategoryInput'&&action.row===null&&action.column===null",
-                      "action.control==='LinesTable'", "action.column==='Product'", 'action.row<=4096',
+                      "action.control==='LinesTable'", "action.column==='Product'", 'Number.isSafeInteger(action.row)',
                       "'unissued_picker_ticket'", "'crossed_picker_owner'", "'unissued_choice'",
                       "'persistent_uuid_in_request'", "'persistent_uuid_in_reply'", "'type scope target key text'")
         request = self.source.split('function checkRequest(request){', 1)[1].split('async function scenario', 1)[0]
@@ -155,9 +155,9 @@ class ConfigurationReferenceBrowserContractTests(unittest.TestCase):
         self.assertNotIn('return value.error', diagnostic)
 
     def test_source_binding_includes_new_runtime_example_and_shared_application(self):
-        self.requires("'examples/configuration-reference-application'", "'yadinassi/configuration_reference_profile.py'",
-                      "'yadinassi/configuration_references.py'", "'yadinassi/configuration_reference_choice.py'",
-                      "'yadinassi/form_references.py'", "'yadinassi/ui/configuration_app.py'",
+        self.requires("'examples/configuration-reference-application'", "'yadinassi/configuration/configuration_reference_profile.py'",
+                      "'yadinassi/configuration/configuration_references.py'", "'yadinassi/configuration/configuration_reference_choice.py'",
+                      "'yadinassi/forms/form_references.py'", "'yadinassi/ui/configuration_app.py'",
                       "'frontend/form/src/attachment.mjs'", "'frontend/configuration/src/app.mjs'",
                       "'tests/test_configuration_reference_browser_qa_contract.py'", "'required_source_not_tracked'",
                       "tree:git('rev-parse','HEAD^{tree}')", 'source[name]=sha256(await readFile',

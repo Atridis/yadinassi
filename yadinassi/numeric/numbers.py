@@ -1,10 +1,10 @@
 """Decimal numeric helpers; no binary floats or ambient-context rounding."""
 
-from decimal import Decimal, ROUND_DOWN
+from decimal import Context, Decimal, MAX_EMAX, MIN_EMIN, ROUND_DOWN, getcontext, localcontext
 
-from ..values import number
+from yadinassi.types.values import number
 from .round_modes import BSLRoundMode
-from ..collation import string_key
+from yadinassi.text.collation import string_key
 
 
 def integer_part(value: object) -> Decimal:
@@ -27,6 +27,8 @@ def round_number(value: object, precision: object = Decimal(0),
     precision = number(precision).to_integral_value(rounding=ROUND_DOWN)
     if type(mode) is BSLRoundMode:
         increase_tie = mode is BSLRoundMode.ROUND15_AS20
+    elif type(mode) is int:
+        increase_tie = mode != 0
     elif type(mode) is Decimal and mode.is_finite():
         increase_tie = not mode.to_integral_value(rounding=ROUND_DOWN).is_zero()
     else:
@@ -66,7 +68,7 @@ def _extreme(first: object, rest: tuple[object, ...], *, maximum: bool) -> objec
     if all(type(value) is str for value in values):
         # min/max retain the original first argument on equal collation keys.
         return (max if maximum else min)(values, key=string_key)
-    numeric = all(type(value) in (Decimal, bool) for value in values)
+    numeric = all(type(value) in (Decimal, int, bool) for value in values)
     if not numeric:
         raise TypeError("Значения несовместимы для сравнения")
     if any(isinstance(value, Decimal) and not value.is_finite() for value in values):
@@ -89,18 +91,10 @@ def maximum(first: object, *rest: object) -> object:
     return _extreme(first, rest, maximum=True)
 
 
-# A local allocation bound, not an inferred maximum width of a native Number.
-# At most 4096 bits also fit the existing 4096-decimal-digit internal codec.
-_MAX_RADIX_BITS = 4096
-
-
 def _number_from_radix(value: object, *, base: int, prefix: str,
                        digits: str, name: str) -> Decimal:
     if type(value) is not str:
         raise TypeError(f"{name}: ожидается строка")
-    maximum = _MAX_RADIX_BITS if base == 2 else _MAX_RADIX_BITS // 4
-    if len(value) > maximum + 2:
-        raise ValueError(f"{name}: превышен предел Yadinassi ({maximum} цифр)")
     if not value.startswith(prefix) or len(value) == 2:
         raise ValueError(f"{name}: недопустимое представление числа")
     # Do not use Python's permissive int grammar: reject signs, whitespace,
@@ -128,3 +122,24 @@ BUILTINS = (("Цел", integer_part, "Int"), ("Мин", minimum, "Min"),
             ("Макс", maximum, "Max"), ("Окр", round_number, "Round"),
             ("ЧислоИзДвоичнойСтроки", number_from_binary_string, "NumberFromBinaryString"),
             ("ЧислоИзШестнадцатеричнойСтроки", number_from_hex_string, "NumberFromHexString"))
+
+
+def exact_sum(values, *, rounding=None):
+    if not values:
+        return Decimal(0)
+    if all(type(value) is int for value in values):
+        return Decimal(sum(values))
+    terms = [Decimal(value) if type(value) is int else value for value in values]
+    if any(type(value) is not Decimal or not value.is_finite() for value in terms):
+        raise ValueError("Ожидается конечное число")
+    if len(terms) == 1:
+        return terms[0]
+    # Required precision follows the actual coefficient span and possible carry.
+    precision = (max(value.adjusted() for value in terms)
+                 - min(value.as_tuple().exponent for value in terms)
+                 + 1 + len(str(len(terms))))
+    # Exact cancellation retains the operation's signed-zero policy.
+    context = Context(prec=max(1, precision), Emax=MAX_EMAX, Emin=MIN_EMIN,
+                      rounding=getcontext().rounding if rounding is None else rounding)
+    with localcontext(context):
+        return sum(terms[1:], terms[0])

@@ -7,12 +7,11 @@ describe interpreter safety boundaries, not native 1C resource limits.
 from decimal import Decimal as D
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
-from yadinassi import Interpreter, value_lists
-from yadinassi.sort_directions import BSLSortDirection as Direction
-from yadinassi.value_lists import BSLValueList
-from yadinassi.values import BSLArray
+from yadinassi import Interpreter
+from yadinassi.collections.sort_directions import BSLSortDirection as Direction
+from yadinassi.collections.value_lists import BSLValueList
+from yadinassi.types.values import BSLArray
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,29 +147,28 @@ class ValueListCopyTests(unittest.TestCase):
                 self.assertEqual(vm.execute('source.Add(50).GetID()'), D(4))
                 self.assertEqual(vm.execute('copied.Добавить(60).ПолучитьИдентификатор()'), D(2))
 
-    def test_local_copy_budgets_reject_without_source_mutation(self):
+    def test_copy_with_large_source_ids_does_not_change_source(self):
         source = deleted_reordered()
+        source._next_id = 2**32
+        source.add(D(50))
         originals, before = list(source), fields(source)
         lookup, next_id, revision = dict(source._by_id), source._next_id, source._revision
-        for limit in ("_MAX_ITEMS", "_MAX_ID"):
-            with self.subTest(limit=limit), patch.object(value_lists, limit, 1):
-                message = "предел ресурсов" if limit == "_MAX_ITEMS" else "идентификаторов"
-                with self.assertRaisesRegex(ValueError, message):
-                    source.copy()
-            self.assertEqual(list(source), originals)
-            self.assertEqual(fields(source), before)
-            self.assertEqual(source._by_id, lookup)
-            self.assertEqual((source._next_id, source._revision), (next_id, revision))
+        copy = source.copy()
+        self.assertEqual(fields(copy), before)
+        self.assertEqual([item.get_id() for item in copy], [0, 1, 2])
+        self.assertEqual(list(source), originals)
+        self.assertEqual(fields(source), before)
+        self.assertEqual(source._by_id, lookup)
+        self.assertEqual((source._next_id, source._revision), (next_id, revision))
 
-    def test_source_id_budget_does_not_block_fresh_copy_allocation(self):
+
+    def test_source_and_copy_allocate_independent_ids(self):
         source = deleted_reordered()
-        with patch.object(value_lists, "_MAX_ID", 4):
-            with self.assertRaisesRegex(ValueError, "идентификаторов"):
-                source.add(D(50))
-            other = source.copy()
-            self.assertEqual([item.get_id() for item in other], [0, 1])
-            self.assertEqual(other.add(D(60)).get_id(), D(2))
-        self.assertEqual(source.add(D(50)).get_id(), D(4))
+        source._next_id = 2**32
+        other = source.copy()
+        self.assertEqual(other.add(D(60)).get_id(), D(2))
+        self.assertEqual(source.add(D(50)).get_id(), D(2**32))
+
 
 
 if __name__ == "__main__":

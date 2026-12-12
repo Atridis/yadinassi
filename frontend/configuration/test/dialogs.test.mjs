@@ -25,7 +25,7 @@ test('forms-only negotiated host admits only empty dialogs without owned graph',
   value.result.dialogs=[descriptor()];assert.throws(()=>validateApplicationReply(value,req(),null));
 });
 test('dialog descriptors reject extra identity, unsafe strings and invented outcomes',()=>{
-  for(const patch of [{callback:'private'},{ticket:'x'},{title:'x'.repeat(257)},{text:'\u0000'},{text:'\ud800'},
+  for(const patch of [{callback:'private'},{ticket:'x'},{text:'\u0000'},{text:'\ud800'},
     {choices:['yes','yes']},{choices:['yes','no','retry']},{kind:'warning',choices:['ok']},{kind:'html'}]){
     assert.throws(()=>validateApplicationReply(envelope(req(),[descriptor(patch)]),req(),null));
   }
@@ -135,4 +135,20 @@ test('transport uncertainty locks all business yet leaves retained text and no r
   const yes=all(modal).find(n=>n.dataset.dialogAnswer==='yes');yes.emit('click');held.resolve();await app.client.tail;await Promise.resolve();
   yes.emit('click');await app.client.tail;assert.equal(seen.length,count+1);assert.equal(app.client.terminal,true);
   assert.equal(owner.mount.client.locked,true);assert.equal(input.value,'  unsent text  ');assert.equal(modal.getAttribute('aria-modal'),'false');
+});
+
+test('a long-lived session accepts new dialogs but rejects previously retired tickets',async()=>{
+ const number=n=>n.toString(16).padStart(32,'0');
+ let dialogs=[];const client=new ApplicationClient(async request=>envelope(request,dialogs));
+ await client.request('application.hello',hello);
+ for(let n=1;n<=257;n++){
+  dialogs=[descriptor({ticket:number(n)})];await client.request('application.snapshot',{});
+  dialogs=[];await client.request('application.snapshot',{});
+ }
+ dialogs=[descriptor({ticket:number(258)})];await client.request('application.snapshot',{});
+ assert.equal(client.dialogs[0].ticket,number(258));
+ await assert.rejects(client.request('application.answerDialog',{...answer,ticket:number(1)}),error=>error.preDispatch===true);
+ assert.equal(client.terminal,false);
+ dialogs=[descriptor({ticket:number(1)})];
+ await assert.rejects(client.request('application.snapshot',{}));assert.equal(client.terminal,true);
 });

@@ -5,7 +5,7 @@ export class MainDemoClient{
   constructor(exchange){this.exchange=exchange;this.state=null;this.pending=false;this.uncertain=false;this.counter=0;}
   async call(method,params,{read=false}={}){
     if(this.pending||this.uncertain&&!read)throw Error('Read current demo state before continuing');
-    if(this.counter>=2147483647)throw Error('Request limit');
+    if(this.counter>=Number.MAX_SAFE_INTEGER)throw Error('Request limit');
     this.pending=true;const id=++this.counter;
     try{
       const response=await this.exchange({jsonrpc:'2.0',id,method,params});

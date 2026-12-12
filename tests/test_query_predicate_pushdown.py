@@ -7,11 +7,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import test_catalog_queries as fixtures
-from yadinassi.catalog_backend import BackendError
-from yadinassi.queries import BSLQuery
-from yadinassi.relational_queries import _Plan
-from yadinassi.sqlite_catalog import _View
-from yadinassi.sqlite_catalog_layout import quote_identifier
+from yadinassi.db.catalog.catalog_backend import BackendError
+from yadinassi.db.query.queries import BSLQuery
+from yadinassi.db.query.relational_queries import _Plan
+from yadinassi.db.sqlite.sqlite_catalog import _View
+from yadinassi.db.sqlite.sqlite_catalog_layout import quote_identifier
 
 
 class InnerPredicatePushdownTests(unittest.TestCase):
@@ -73,6 +73,65 @@ class InnerPredicatePushdownTests(unittest.TestCase):
             self.execute('SELECT P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
                 'JOIN Catalog.Products AS Q ON P.Amount/0=Q.Amount WHERE P.Code="absent"')
 
+    def joined_candidates(self, text):
+        original=_Plan.test
+        count=depth=0
+        def test(plan,node,row,group=None):
+            nonlocal count,depth
+            if depth==0 and node is not None and len(row)==2: count+=1
+            depth+=1
+            try: return original(plan,node,row,group)
+            finally: depth-=1
+        with patch.object(_Plan,'test',test):
+            rows=self.execute(text)
+        return rows,count
+
+    def test_neutral_on_terms_keep_hash_join_for_every_join_kind(self):
+        for kind in ('INNER', 'LEFT', 'RIGHT', 'FULL'):
+            with self.subTest(kind=kind):
+                source = ('SELECT P.Code AS A, Q.Code AS B FROM Catalog.Products AS P '
+                          f'{kind} JOIN Catalog.Products AS Q ON ')
+                baseline = self.execute(source+'P.Code=Q.Code AND Q.Amount>=20 ORDER BY A,B')
+                result,count = self.joined_candidates(source+
+                    'NOT (1=1) OR (P.Code=Q.Code AND (NULL IS NULL AND Q.Amount>=20)) ORDER BY A,B')
+                self.assertEqual(result,baseline)
+                self.assertEqual(count,3)
+
+    def test_repeated_total_join_terms_keep_linear_candidates(self):
+        source = ('SELECT P.Code AS A, Q.Code AS B FROM Catalog.Products AS P '
+                  '{kind} JOIN Catalog.Products AS Q ON {condition} ORDER BY A,B')
+        for kind in ('INNER', 'LEFT', 'RIGHT', 'FULL'):
+            with self.subTest(kind=kind):
+                plain = self.execute(source.format(kind=kind, condition='P.Code=Q.Code'))
+                result,count = self.joined_candidates(source.format(kind=kind,
+                    condition='P.Code=Q.Code OR (Q.Код=P.Код OR P.Code=Q.Code)'))
+                self.assertEqual(result,plain)
+                self.assertEqual(count,3)
+
+    def test_normalized_join_preserves_unknown_and_reached_errors(self):
+        from yadinassi.types.values import NULL
+        prefix = ('SELECT P.Code AS A, R.Code AS B FROM Catalog.Products AS P '
+                  'LEFT JOIN Catalog.Products AS Q ON P.Code=Q.Code AND Q.Amount>30 '
+                  'LEFT JOIN Catalog.Products AS R ON ')
+        self.assertEqual(self.execute(prefix+'Q.Code=R.Code OR R.Code=Q.Code ORDER BY A'),
+                         (('1', NULL), ('2', NULL), ('3', NULL)))
+        source = ('SELECT COUNT(*) AS N FROM Catalog.Products AS P '
+                  'JOIN Catalog.Products AS Q ON ')
+        for terms in ('P.Code=Q.Code OR Q.Code=P.Code OR P.Amount/0=Q.Amount',
+                      'P.Amount/0=Q.Amount OR P.Code=Q.Code OR Q.Code=P.Code'):
+            with self.subTest(terms=terms), self.assertRaisesRegex(ValueError, 'division by zero'):
+                self.execute(source+terms)
+
+    def test_non_neutral_on_terms_do_not_enable_hash_pruning(self):
+        source = ('SELECT COUNT(*) AS N FROM Catalog.Products AS P '
+                  'JOIN Catalog.Products AS Q ON ')
+        self.assertEqual(self.execute(source+'P.Code=Q.Code OR Q.Amount=20'), ((Decimal(5),),))
+        self.assertEqual(self.execute(source+'P.Code=Q.Code OR NULL=NULL'), ((Decimal(3),),))
+        # The mismatching pair can raise before checking equality.
+        with self.assertRaisesRegex(ValueError, 'division by zero'):
+            self.execute(source+'(P.Code=Q.Code AND 1=0) OR '
+                         '(P.Amount/(Q.Amount-P.Amount+10)=0 AND (P.Code=Q.Code OR 1=0))')
+
     def test_earlier_residual_error_must_not_be_hidden_by_later_conjunct(self):
         with self.assertRaisesRegex(ValueError, 'division by zero'):
             self.execute('SELECT P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
@@ -95,22 +154,31 @@ class InnerPredicatePushdownTests(unittest.TestCase):
                 _, scans = self.scans(text)
                 self.assertTrue(all(predicate is None for predicate, _ in scans))
 
-    def test_unfiltered_join_still_obeys_intermediate_limit(self):
-        with patch('yadinassi.relational_queries.MAX_INTERMEDIATE_ROWS', 2):
-            with self.assertRaisesRegex(ValueError, 'intermediate'):
-                self.execute('SELECT TOP 1 P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
-                             'JOIN Catalog.Products AS Q ON P.Text=Q.Text')
+    def test_explicit_top_limits_output_not_join_cardinality(self):
+        rows = self.execute('SELECT TOP 1 P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
+                            'JOIN Catalog.Products AS Q ON P.Text=Q.Text ORDER BY A,B')
+        self.assertEqual(len(rows), 1)
 
     def test_hidden_corruption_is_not_removed_by_pushed_filter(self):
         backend = self.context.backend; schema = self.vm._catalogs.get_index('Products')._schema
         table = quote_identifier(backend._layout.table_name(schema.identity))
         field = next(f for f in schema.fields if f.name == 'Amount')
         column = quote_identifier(backend._layout.field_name(schema.identity, field.identity))
+        query = ('SELECT P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
+                 'JOIN Catalog.Products AS Q ON P.Text=Q.Text WHERE P.Code="1"')
+        rows, scans = self.scans(query)
+        self.assertEqual(sorted(rows), [('1', '1'), ('1', '2'), ('1', '3')])
+        self.assertIsNotNone(scans[0][0])
+        statement = 'UPDATE '+table+' SET '+column+'=? WHERE code=?'
+        invalid = ('invalid', '3')
         with closing(sqlite3.connect(self.context.path)) as connection, connection:
-            connection.execute('UPDATE '+table+' SET '+column+'=? WHERE code=?', ('invalid', '3'))
+            with self.assertRaisesRegex(sqlite3.IntegrityError, 'CHECK constraint failed'):
+                connection.execute(statement, invalid)
+            # Bypass the CHECK only on this disposable fixture connection.
+            connection.execute('PRAGMA ignore_check_constraints=ON')
+            connection.execute(statement, invalid)
         with self.assertRaisesRegex(BackendError, 'integrity'):
-            self.execute('SELECT P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
-                         'JOIN Catalog.Products AS Q ON P.Text=Q.Text WHERE P.Code="1"')
+            self.execute(query)
 
     def test_many_conjuncts_use_bounded_subset_not_new_storage_refusal(self):
         result, scans=self.scans('SELECT P.Code AS A,Q.Code AS B FROM Catalog.Products AS P '
@@ -131,13 +199,12 @@ class InnerPredicatePushdownTests(unittest.TestCase):
                 'JOIN Catalog.Products AS Q ON P.Ref=Q.Ref '
                 'WHERE P.Amount<100000000000000000000000000000000000000 AND P.Code="absent"')
 
-    def test_overflow_decimal_parameter_keeps_runtime_failure_order(self):
+    def test_wide_finite_decimal_parameter_keeps_filter_semantics(self):
         query=BSLQuery(self.vm._catalogs,'SELECT P.Code FROM Catalog.Products AS P '
             'JOIN Catalog.Products AS Q ON P.Ref=Q.Ref '
             'WHERE P.Amount<&Limit AND P.Code="absent"')
         query.set_parameter('Limit',Decimal('1e38'))
-        with self.assertRaisesRegex(ValueError,'range exceeded'):
-            query.execute()
+        self.assertEqual(query.execute()._rows, ())
 
     def test_late_bind_error_still_fails_before_any_scan(self):
         with patch.object(_View, 'scan_catalog_values', side_effect=AssertionError('scan')):
@@ -154,7 +221,7 @@ class DocumentPredicateBoundaryTests(unittest.TestCase):
     query=_Fixture.query
 
     def test_subsecond_date_is_not_truncated_in_single_or_join_pushdown(self):
-        from yadinassi.dates import BSLDate
+        from yadinassi.temporal.dates import BSLDate
         self.seed()
         base=self.vm.execute('Date(2026,11,1,12,30,5)')
         for source in ('Document.Orders AS D',

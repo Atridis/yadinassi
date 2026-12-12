@@ -59,6 +59,12 @@ test('page metadata is bounded and offsets cannot silently truncate a snapshot',
     const bad=result();edit(bad.page);assert.throws(()=>validateReports(state({report:bad}),null));
   }
 });
+test('last report page accepts a total above one thousand',()=>{
+  const report=result({page:{snapshot,cursor:cursor('b'),previous:cursor('a'),next:null,offset:1000,total:1001}});
+  assert.doesNotThrow(()=>validateReports(state({report}),null));
+  report.page.total=1002;
+  assert.throws(()=>validateReports(state({report}),null));
+});
 test('page tokens cannot be routed to another snapshot or unissued neighbor',()=>{
   const s=state({report:result()});assert.equal(validReportAction('application.reportPage',{snapshot,cursor:cursor('a')},s),true);
   assert.equal(validReportAction('application.reportPage',{snapshot,cursor:cursor('z')},s),false);
@@ -148,6 +154,7 @@ test('report pointer and focus boundaries preserve raw form draft without OnChan
 const pagedChoice=(total=65,page=1)=>({...choice(),rows:Array.from({length:Math.min(32,Math.max(0,total-(page-1)*32))},(_,i)=>({choice:(i+1).toString(16).padStart(32,'0'),code:'P'+i,description:'Product '+i})),navigation:{page,pages:Math.max(1,Math.ceil(total/32)),total,query:'',previous:page>1?'report-choice-page-'+'a'.repeat(32):null,next:page<Math.ceil(total/32)?'report-choice-page-'+'b'.repeat(32):null}});
 test('statement picker validates complete bounded navigation, not partial totals',()=>{
  const s=state({reportSetup:setup({choice:pagedChoice()})});assert.doesNotThrow(()=>validateReports(s,null));
+ assert.doesNotThrow(()=>validateReports(state({reportSetup:setup({choice:pagedChoice(8193,257)})}),null));
  for(const edit of [c=>c.navigation.total=8193,c=>c.navigation.page=true,c=>c.navigation.previous='report-choice-page-'+'a'.repeat(32),c=>c.rows.pop(),c=>c.navigation.extra='x']){
   const bad=structuredClone(s);edit(bad.reportSetup.choice);assert.throws(()=>validateReports(bad,null));
  }

@@ -11,8 +11,8 @@ import weakref
 
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
-from yadinassi.value_lists import BSLValueList, BSLValueListItem
-from yadinassi.values import BSLArray
+from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
+from yadinassi.types.values import BSLArray
 
 
 # Load the shared synthetic instrumentation without depending on unittest's
@@ -196,7 +196,7 @@ class ValueListStringEmptyCheckpointTests(unittest.TestCase):
     def test_item_owners_stay_live_without_logs_or_cache_retaining_them(self):
         with Instrumentation(initialize='item') as h:
             owner = BSLValueList()
-            item = owner.get_method('Add')('', '')
+            item = h.action(owner, 'Add', '', '')
             ref = weakref.ref(owner)
             self.assertEqual(h.stringify(item), '')
             self.assertEqual(h.stringify(owner), '')
@@ -230,15 +230,9 @@ class ValueListStringEmptyCheckpointTests(unittest.TestCase):
                     self.assertEqual(case['Second']['Status'], 'error' if failure == 'list' else 'ok')
 
     def test_field_read_errors_do_not_become_conversion_or_mutation_failures(self):
-        original = BSLValueListItem.get_member
         for index, field in enumerate(('value', 'presentation', 'check')):
-            def read(item, name):
-                if name.casefold() == field:
-                    raise ValueError('synthetic field read failure')
-                return original(item, name)
-            with self.subTest(field=field), Instrumentation() as h:
-                with patch.object(BSLValueListItem, 'get_member', read):
-                    result = h.run('ПустойРезультатКэшаСписка("Value")')
+            with self.subTest(field=field), Instrumentation(field_error=field) as h:
+                result = h.run('ПустойРезультатКэшаСписка("Value")')
                 for phase in ('Before', 'ValueState', 'PresentationState'):
                     self.assertEqual(result[phase]['Items'][0][index], '[' + field + '-error]')
                     self.assertEqual(result[phase]['Items'][0][3], 0)

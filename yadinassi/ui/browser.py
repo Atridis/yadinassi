@@ -17,7 +17,6 @@ class CatalogBrowserSession:
         self._closed = False
         self._busy = False
         self._last_id = 0
-        self._requests = 0
         self._revision = 0
         self._view = None
         self._card = None
@@ -61,10 +60,7 @@ class CatalogBrowserSession:
                 raise UIError('closed')
             if request_id <= self._last_id:
                 raise UIError('sequence')
-            if self._requests >= 4096:
-                raise UIError('request_limit')
             self._last_id = request_id
-            self._requests += 1
             messages, commit = self._request(request)
             encoded = tuple(encode_line(message) for message in messages)
             commit()

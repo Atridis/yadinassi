@@ -24,6 +24,7 @@ EXPORTS = {
     "lexer": ("KEYWORDS", "EXECUTION_DIRECTIVES", "Token", "Lexer"),
     "parser": (
         "PRECEDENCE", "Parser", "validate_async", "validate_labels", "parse",
+        "reject_loop_local_var", "validate_supplied_loop_declarations",
         "parse_expression", "parse_fragment", "PreparedBlock", "prepare_control_flow",
     ),
     "preprocessor": (
@@ -199,7 +200,7 @@ class SyntaxPackageTests(unittest.TestCase):
         self.run_python("""
             import sys
             import yadinassi
-            from yadinassi.errors import BSLError, BSLRuntimeError
+            from yadinassi.types.errors import BSLError, BSLRuntimeError
             from yadinassi.runtime import Interpreter
             assert yadinassi.__all__ == ["BSLError", "BSLRuntimeError", "Interpreter"]
             assert yadinassi.Interpreter is Interpreter

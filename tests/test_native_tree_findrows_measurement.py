@@ -1,5 +1,4 @@
 """Input/instrumentation/source contracts only: no native FindRows expected answers."""
-from contextlib import ExitStack
 from decimal import Decimal as D
 import hashlib
 import json
@@ -9,10 +8,11 @@ import re
 import unittest
 from unittest import mock
 
-from yadinassi import BSLError, Interpreter
+from native_tree_observer_fixture import SearchObserverFixture
+from yadinassi import BSLError
 from yadinassi.syntax.parser import parse
-from yadinassi.values import BSLArray, BSLFixedArray, HostFunction
-from yadinassi.value_trees import BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection
+from yadinassi.types.values import BSLArray, BSLFixedArray
+from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeRow
 from scripts.native_historical_replay import without_tree_find_probes, without_tree_findrows_probes, without_value_tree_probes
 import test_native_1c_full_stage as fixtures
 
@@ -52,25 +52,13 @@ def array(*rows):
     return value
 
 
-class TreeSearchInstrumentationTests(unittest.TestCase):
+class TreeSearchInstrumentationTests(SearchObserverFixture, unittest.TestCase):
     def setUp(self):
         self.output = []
-        self.vm = Interpreter(self.output.append)
-        self.vm.execute(PRESENT + fragments()[0])
+        self.install_observer(PRESENT + fragments()[0], ('FindRows', 'НайтиСтроки'), secondary=3)
 
     def probe(self, expression, kind='base', change='none'):
         return self.vm.execute('TreeSearchProbe(' + ', '.join(map(quoted, (expression, kind, change))) + ')')
-
-    def witness(self, callback):
-        stack = ExitStack()
-        for cls in (BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection):
-            original = cls.get_method
-            def method(receiver, name, original=original):
-                if name.casefold() in ('findrows', 'найтистроки'):
-                    return HostFunction(name, lambda *args: callback(receiver, name, args))
-                return original(receiver, name)
-            stack.enter_context(mock.patch.object(cls, 'get_method', method))
-        return stack
 
     def test_only_fixed_inputs_and_independent_fresh_setup(self):
         helpers, calls = fragments()
@@ -121,7 +109,7 @@ class TreeSearchInstrumentationTests(unittest.TestCase):
     def test_setup_distinguishes_creation_order_from_hierarchy_without_predicting_search(self):
         self.vm.execute('S = TreeSearchFresh("base");')
         s = self.vm.variables['s']
-        get = lambda name: s.get_member(name)
+        get = lambda name: s[name]
         self.assertEqual([get(name).get_member('Id') for name in ('A','B','B1','A1','A2','A11')], list(map(D,range(1,7))))
         self.assertIs(get('A1').parent, get('A'))
         self.assertIs(get('A2').parent, get('A'))
@@ -132,7 +120,7 @@ class TreeSearchInstrumentationTests(unittest.TestCase):
     def test_result_observer_preserves_order_type_and_rejects_unbounded_input(self):
         self.vm.execute('S = TreeSearchFresh("base");')
         s = self.vm.variables['s']
-        a, b = s.get_member('A'), s.get_member('B')
+        a, b = s['A'], s['B']
         for result, expected in ((array(a,b), 'array:2:1,2,'), (array(b,a), 'array:2:2,1,'),
                                  (array(), 'array:0:'), (BSLFixedArray(array(a)), 'fixed-array:1:1,'),
                                  (None, 'undefined'), (D(1), 'number'), (True, 'boolean'), ('x', 'string')):
@@ -147,12 +135,13 @@ class TreeSearchInstrumentationTests(unittest.TestCase):
 
     def test_complete_ascii_observer_bound_includes_state_and_two_results(self):
         self.vm.execute('S = TreeSearchFresh("base");')
-        setup = self.vm.variables['s']
+        assignments = []
+        long_text = '~' * 16
         for name in ('A', 'B', 'B1', 'A1', 'A2', 'A11'):
-            row = setup.get_member(name)
             for field in ('Id', 'Key', 'Group'):
-                row.set_member(field, '~' * 16)
-            row.set_member('Mark', 'from-source')
+                assignments.append(f'S.{name}.{field} = "{long_text}";')
+            assignments.append(f'S.{name}.Mark = "from-source";')
+        self.vm.execute('\n'.join(assignments))
         state = self.vm.execute('TreeSearchState(S)')
         # 7 one-digit local counts, 6 rows x 3 bounded ASCII cells + marks.
         self.assertEqual(len(state), 14 + 6 * (1 + 65 + 1 + 65 + 1 + 65 + 1 + 11))
@@ -164,7 +153,7 @@ class TreeSearchInstrumentationTests(unittest.TestCase):
         self.assertLessEqual(complete, 2048)
 
     def test_setup_action_change_and_observer_failures_are_distinct_and_continue(self):
-        with mock.patch.object(BSLValueTreeRowCollection, 'add', side_effect=ValueError('PRIVATE-setup')):
+        with self.failing_setup():
             self.assertEqual(self.probe('S.Tree.Rows.FindRows(Filter)'), 'setup-error')
         def failed(receiver, alias, args):
             receiver.tree.rows.items[0].rows.items[0].set_member('Mark','from-result')
@@ -196,13 +185,13 @@ class TreeSearchInstrumentationTests(unittest.TestCase):
             self.assertIn('|state=2,3,1,1,0,0,0,', value)
         calls = []
         def snapshots(receiver, alias, args):
-            calls.append(tuple(args[0]._items.items()))
+            calls.append(tuple(args[0].items()))
             return array(receiver.tree.rows.items[0]) if len(calls)==1 else array()
         with self.witness(snapshots):
             value = self.probe('S.Tree.Rows.FindRows(Filter)', change='filter-change')
         self.assertIn('|result=array:1:1,|second=array:0:|state=', value)
-        self.assertEqual(calls[0][0][1][1], 'hit')
-        self.assertEqual(calls[1][0][1][1], 'miss')
+        self.assertEqual(calls[0][0][1], 'hit')
+        self.assertEqual(calls[1][0][1], 'miss')
 
 
 class TreeSearchSourceContract(unittest.TestCase):

@@ -1,8 +1,8 @@
 """Source enum declarations preserve identity and isolate unsupported objects."""
 import unittest
 from uuid import uuid5, NAMESPACE_URL
-from yadinassi.configuration_source import import_source
-from yadinassi.configuration_source_enums import source_enum_definitions
+from yadinassi.configuration.configuration_source import import_source
+from yadinassi.configuration.configuration_source_enums import source_enum_definitions
 
 
 def identity(name):
@@ -41,6 +41,14 @@ class SourceEnumTests(unittest.TestCase):
         definitions, _, names = source_enum_definitions(package({n: xml('Enum', n) for n in ('Z', 'A')}))
         self.assertEqual(names, ('Z', 'A'))
         self.assertEqual(tuple(d.name for d in definitions), names)
+
+    def test_large_source_inventory_keeps_last_enum_and_value(self):
+        enums = {f'Enum{i}': xml('Enum', f'Enum{i}') for i in range(1024)}
+        enums['Wide'] = xml('Enum', 'Wide', ''.join(value(f'V{i}') for i in range(513)))
+        definitions, errors, names = source_enum_definitions(package(enums))
+        self.assertEqual(errors, {})
+        self.assertEqual(len(definitions), 1025)
+        self.assertEqual((names[-1], definitions[-1].values[-1].name), ('Wide', 'V512'))
 
     def test_real_synonyms_and_comments(self):
         description = '<Synonym><v8:item><v8:lang>en</v8:lang><v8:content>Enabled</v8:content></v8:item></Synonym><Comment>note</Comment>'
@@ -83,10 +91,6 @@ class SourceEnumTests(unittest.TestCase):
     def test_empty_enum_is_actual_empty_declaration(self):
         definitions, errors, _ = source_enum_definitions(package({'Empty': xml('Enum', 'Empty')}))
         self.assertFalse(errors); self.assertEqual(definitions[0].values, ())
-
-    def test_value_count_bounded(self):
-        definitions, errors, _ = source_enum_definitions(package({'Many': xml('Enum', 'Many', ''.join(value('V'+str(i)) for i in range(513)))}))
-        self.assertFalse(definitions); self.assertIn('inventory', errors['many'])
 
     def test_admitted_source_required(self):
         with self.assertRaises(TypeError): source_enum_definitions({})

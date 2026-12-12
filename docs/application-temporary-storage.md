@@ -14,14 +14,11 @@ cancelling an application releases storage. Independent server activations in
 one application share it; standalone interpreters do not gain ambient storage.
 
 Native same-server-context Put/Get retain mutable collection identity: later
-mutations through either alias remain visible. Immutable snapshots are used only
-for bounded shape validation/accounting, never substituted as stored values.
-Failed admission/replacement preserves the prior entry. Entry count is bounded;
-aggregate binary/text/node budgets are checked on Put and successful Get, including
-mutations through existing aliases. These are operation-time quotas, not a claim
-of intercepting every external collection mutation. Delete and close remain
-available to release over-budget state. Existing ValueStorage-compatible shapes
-are reused; references and authority-bearing objects remain rejected.
+mutations through either alias remain visible. A snapshot validates the value
+being put or fetched; it is never substituted for the original. A failed
+replacement preserves the prior entry. Put/Get do not recapture unrelated
+entries. Existing ValueStorage-compatible shapes are reused; references and
+authority-bearing objects remain rejected.
 
 Native observation covers exact scalar/collection roundtrips, copy isolation,
 replacement, deletion, stale addresses, missing/invalid address behavior and

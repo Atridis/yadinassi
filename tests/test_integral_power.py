@@ -5,7 +5,7 @@ import sys
 import unittest
 
 from yadinassi.numeric.powers import integral_power
-from yadinassi.values import divide
+from yadinassi.types.values import divide
 
 
 class IntegralPowerTests(unittest.TestCase):
@@ -85,31 +85,26 @@ class IntegralPowerTests(unittest.TestCase):
         self.assertEqual(integral_power(Decimal(2), Decimal(-28)),
                          Decimal('0.000000003725290298461914063'))
 
-    def test_digit_budget_boundaries_are_exact(self):
+    def test_powers_are_exact_beyond_the_old_digit_quota(self):
         for base, exponent, expected in [
-            ('10', '4095', Decimal('1e4095')),
-            ('0.1', '4096', Decimal('1e-4096')),
-            ('9' * 4096, '1', Decimal('9' * 4096)),
-            ('9' * 2048, '2', Decimal(int('9' * 2048) ** 2)),
-            ('2', '13606', Decimal(2 ** 13606)),
+            ('10', '5000', Decimal('1e5000')),
+            ('0.1', '5000', Decimal('1e-5000')),
+            ('9' * 5000, '1', Decimal('9' * 5000)),
+            ('9' * 2049, '2', Decimal(int('9' * 2049) ** 2)),
+            ('2', '15000', Decimal(2 ** 15000)),
         ]:
             with self.subTest(base_digits=len(base), exponent=exponent):
                 self.assertEqual(integral_power(Decimal(base), Decimal(exponent)), expected)
-        for base, exponent in [('10', '4096'), ('0.1', '4097'), ('2', '13607'),
-                               ('9' * 4097, '1'), ('9' * 2049, '2'),
-                               ('9' * 2048, '3')]:
-            with self.subTest(base_digits=len(base), exponent=exponent):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
-                    integral_power(Decimal(base), Decimal(exponent))
 
-    def test_huge_metadata_is_rejected_before_expansion(self):
+    def test_unrepresentable_power_and_compact_finite_powers(self):
         for base, exponent in [('2', '1e1000000'), ('2', '-1e1000000'),
-                               ('0.9', '1e1000000'), ('1e1000000', '1'),
-                               ('1e-1000000', '1'), ('1e1000000', '-1'),
-                               ('1e-1000000', '-1')]:
+                               ('0.9', '1e1000000')]:
             with self.subTest(base=base, exponent=exponent):
-                with self.assertRaisesRegex(ValueError, 'предел ресурсов Yadinassi'):
+                with self.assertRaisesRegex(ValueError, 'диапазон'):
                     integral_power(Decimal(base), Decimal(exponent))
+        for text in ('1e1000000','1e-1000000'):
+            value=Decimal(text)
+            self.assertEqual(integral_power(value,Decimal(1)),value)
 
     def test_independent_of_all_host_traps_limits_and_flags(self):
         cases = [(Decimal(base), Decimal(exponent), Decimal(expected))

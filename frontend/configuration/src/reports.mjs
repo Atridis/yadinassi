@@ -2,7 +2,7 @@
 import {FormError, validateScalar, scalarText} from '../../form/src/client.mjs';
 const keys = (v,names) => v !== null && typeof v === 'object' && !Array.isArray(v) &&
   Object.keys(v).length === names.length && names.every(n => Object.hasOwn(v,n));
-const text = (v,n=1152) => typeof v === 'string' && v.length <= n*2 && [...v].length <= n &&
+const text = (v,n) => typeof v === 'string' && (n === undefined || v.length <= n*2 && [...v].length <= n) &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v);
 const views = ['Movements','Balance','Turnovers','BalanceAndTurnovers'];
 const statement = value => value?.view==='BalanceAndTurnovers';
@@ -25,7 +25,7 @@ function choiceNavigation(choice) {
   const nav=choice.navigation;
   if(choice.error!==null)return choice.error==='snapshot_limit'&&nav===null&&choice.rows.length===0;
   if(!keys(nav,['page','pages','total','query','previous','next']) ||
-      !['page','pages','total'].every(k=>Number.isSafeInteger(nav[k])) || nav.total<0 || nav.total>8192 ||
+      !['page','pages','total'].every(k=>Number.isSafeInteger(nav[k])) || nav.total<0 ||
       nav.pages!==Math.max(1,Math.ceil(nav.total/32)) || nav.page<1 || nav.page>nav.pages || !text(nav.query,128) ||
       choice.rows.length!==Math.min(32,Math.max(0,nav.total-(nav.page-1)*32)) ||
       (nav.previous===null)!==(nav.page===1) || (nav.next===null)!==(nav.page===nav.pages))return false;
@@ -82,7 +82,7 @@ export function validReportAction(method,params,state) {
 }
 function pageValid(page,rows) {
   if(!keys(page,['snapshot','cursor','previous','next','offset','total']) || !/^report-[A-Za-z0-9_-]{32}-[1-9][0-9]{0,15}$/.test(page.snapshot) ||
-     !Number.isSafeInteger(page.offset) || !Number.isSafeInteger(page.total) || page.offset<0 || page.offset>page.total || page.total>1000 || rows.length>50 ||
+     !Number.isSafeInteger(page.offset) || !Number.isSafeInteger(page.total) || page.offset<0 || page.offset>page.total || rows.length>50 ||
      page.offset+rows.length>page.total || page.total>0 && !rows.length || (page.previous===null)!==(page.offset===0) || (page.next===null)!==(page.offset+rows.length===page.total))return false;
   const cursors=[page.cursor,...[page.previous,page.next].filter(v=>v!==null)];
   return cursors.every(v=>typeof v==='string' && /^page-[A-Za-z0-9_-]{32}$/.test(v)) && new Set(cursors).size===cursors.length;
@@ -110,7 +110,7 @@ export function validateReports(state,previous) {
   if (!keys(result,['report','view','at','start','end','columns','rows',...extra]) || !declared || declared.view!==result.view ||
       !validReportRequest(request,{...state,choice:null,posting:[],uncertain:false}) ||
       !Array.isArray(result.columns) || !result.columns.length || result.columns.length>32 ||
-      !Array.isArray(result.rows) || result.rows.length>1000 || result.rows.length*result.columns.length>25000 ||
+      !Array.isArray(result.rows) ||
       statement(declared) && (!filterValues(result.filters,declared) || !pageValid(result.page,result.rows) ||
         result.filters.some((f,i)=>f.id!==state.reportSetup.filters[i].id || f.mode!==state.reportSetup.filters[i].mode))) throw new FormError('transport');
   for (const column of result.columns) {

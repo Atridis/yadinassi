@@ -73,3 +73,19 @@ test('multiline String preserves untouched CRLF bytes instead of HTML input sani
  x.find(n=>n.dataset.inputAction==='accept').emit('click');x.held.resolve();await x.app.client.tail;
  assert.deepEqual(x.seen.filter(r=>r.method==='application.answerInput')[0].params.value,original);
 });
+
+test('a long-lived session accepts new inputs but rejects previously retired tickets',async()=>{
+ const number=n=>n.toString(16).padStart(32,'0');
+ let inputs=[];const client=new ApplicationClient(async request=>envelope(request,inputs));
+ await client.request('application.hello',hello);
+ for(let n=1;n<=257;n++){
+  inputs=[descriptor({ticket:number(n)})];await client.request('application.snapshot',{});
+  inputs=[];await client.request('application.snapshot',{});
+ }
+ inputs=[descriptor({ticket:number(258)})];await client.request('application.snapshot',{});
+ assert.equal(client.inputs[0].ticket,number(258));
+ await assert.rejects(client.request('application.answerInput',{...answer,ticket:number(1)}),error=>error.preDispatch===true);
+ assert.equal(client.terminal,false);
+ inputs=[descriptor({ticket:number(1)})];
+ await assert.rejects(client.request('application.snapshot',{}));assert.equal(client.terminal,true);
+});

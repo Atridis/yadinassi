@@ -1,22 +1,21 @@
 """Negotiated host dialogs using real BSL/replicas. No synthetic native claims."""
 from decimal import Decimal
-import gc
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-import weakref
 
 from test_configuration_form_results import HostFixture
 from configuration_form_results_fixture import OWNER_MODULE, OPEN
 from configuration_dialog_fixture import sources, QUESTION, WARNING
 from yadinassi import Interpreter, BSLError
-from yadinassi.configuration_application_profile import import_application_configuration
-from yadinassi.configuration_forms import load_configuration_forms
-from yadinassi.form_dialogs import DIALOG_CAPABILITY, DialogReturnCode, QuestionDialogMode
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+from yadinassi.configuration.configuration_application_profile import import_application_configuration
+from yadinassi.configuration.configuration_forms import load_configuration_forms
+from yadinassi.forms.form_dialogs import DIALOG_CAPABILITY, DialogReturnCode, QuestionDialogMode
 from yadinassi.ui.configuration_app import ConfigurationBroker, ConfigurationController, PROTOCOL
 from yadinassi.ui.protocol import encode_line, decode_line
-from yadinassi.values import BSLType
+from yadinassi.types.values import BSLType
 
 
 class DialogFixture(HostFixture):
@@ -24,8 +23,8 @@ class DialogFixture(HostFixture):
         files=sources() if files is None else files
         database=None
         if business:
-            from yadinassi.configuration_business_profile import import_business_configuration
-            from yadinassi.sqlite_catalog import SQLiteCatalogBackend
+            from yadinassi.configuration.configuration_business_profile import import_business_configuration
+            from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
             temporary=tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
             database=Path(temporary.name)/'dialogs.sqlite'
             SQLiteCatalogBackend.create_business_application(database,files).close()
@@ -163,8 +162,17 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
                 self.assertIsNone(self.answer(app,owner,d,'dismiss' if warning else 'yes')['error'])
 
     def test_nonexistent_english_aliases_are_not_invented(self):
-        for showing in (QUESTION.replace('ShowQueryBox','ShowQuestion'),WARNING.replace('ShowMessageBox','ShowWarning')):
-            with self.subTest(showing=showing): self.refused(sources(showing=showing))
+        for source, supported, unknown in (
+            (QUESTION, 'ShowQueryBox', 'ShowQuestion'),
+            (WARNING, 'ShowMessageBox', 'ShowWarning'),
+        ):
+            with self.subTest(alias=unknown):
+                _, app, _ = self.host(sources(showing=source.replace(supported, unknown)))
+                owner = self.open(app)
+                with self.assertRaisesRegex(BoundaryViolation, f'unsupported configuration service: {unknown}$'):
+                    self.event(app, owner)
+                self.assertFalse(app.owner_dialogs)
+                self.assertFalse(app.dialogs)
 
     def test_explicit_unsupported_timeout_default_and_extra_slots_fail(self):
         bad=['ShowQueryBox(Callback,"x",QuestionDialogMode.OK,1,Undefined,"t");',
@@ -271,14 +279,22 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
 
     def test_terminal_tombstone_releases_callback_and_additional(self):
         _,app,_,owner,d=self.pending(); vm=app.sessions[owner][0].session.interpreter
-        cbref=weakref.ref(app.dialogs[d['ticket']].callback); extra=weakref.ref(self.extra(app,owner))
-        self.answer(app,owner,d); record=app.dialogs[d['ticket']]
-        self.assertEqual((record.callback,record.enrollment,record.result),(None,None,None))
-        vm.variables['callback']=None; vm.variables['extra']=None; gc.collect()
-        self.assertIsNone(cbref()); self.assertIsNone(extra())
+        refs = self.completion_lifetime_refs(app, owner, app.dialogs[d['ticket']])
+        self.answer(app,owner,d)
+        self.assertEqual(self.answer(app, owner, d)['error'], 'dialog_retired')
+        self.assertEqual(self.extra(app, owner).get('Calls'), 1)
+        self.assert_completion_released(vm, app.dialogs[d['ticket']], refs)
 
-    def test_capacity_refuses_before_publication_or_handler(self):
-        with patch('yadinassi.ui.configuration_app.MAX_DIALOGS',0): self.refused(sources())
+    def test_completed_dialogs_do_not_exhaust_owner_capacity(self):
+        _, app, _, owner, first = self.pending()
+        dialog = first
+        for _ in range(256):
+            self.assertIsNone(self.answer(app, owner, dialog)['error'])
+            result = self.event(app, owner)
+            self.assertIsNone(result['form']['result']['error'])
+            dialog = result['dialogs'][0]
+        self.assertNotEqual(dialog['ticket'], first['ticket'])
+        self.assertEqual(self.answer(app, owner, first)['error'], 'dialog_retired')
 
     def test_ticket_collision_does_not_replace_existing_receipt(self):
         _,app,_,owner,d=self.pending(); sibling=self.open(app,token='sibling')
@@ -287,11 +303,12 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
         self.assertIsNotNone(r['form']['result']['error']); self.assertEqual(len(app.dialogs),1)
         self.assertEqual(app.dialogs[d['ticket']].owner,owner)
 
-    def test_text_title_and_control_character_budgets(self):
-        for showing in (QUESTION.replace('Continue?','x'*4097),
-                        'ShowQueryBox(Callback,"x",QuestionDialogMode.OK,Undefined,Undefined,"'+'t'*257+'");',
-                        QUESTION.replace('"Continue?"', '"bad" + Char(0) + "text"')):
-            with self.subTest(length=len(showing)): self.refused(sources(showing=showing))
+    def test_long_dialog_strings_and_control_character_validation(self):
+        prompt, title = 'x' * 4097, 't' * 257
+        _, _, _, _, dialog = self.pending(sources(showing=(
+            f'ShowQueryBox(Callback,"{prompt}",QuestionDialogMode.OK,Undefined,Undefined,"{title}");')))
+        self.assertEqual((dialog['text'],dialog['title']), (prompt,title))
+        self.refused(sources(showing=QUESTION.replace('"Continue?"', '"bad" + Char(0) + "text"')))
 
     def test_missing_negotiation_rejects_answer_endpoint(self):
         _,app,_=self.host(negotiated=False); owner=self.open(app)
@@ -349,10 +366,15 @@ class DialogHostTests(DialogFixture,unittest.TestCase):
         self.assertFalse(app.owner_dialogs); self.assertFalse(app.dialogs); self.assertTrue(app.uncertain)
 
     def test_source_dialog_common_module_delegation_preserves_owner(self):
-        files=sources(showing='Tools.Ask(Callback);')
-        files['CommonModules/Tools/Ext/Module.bsl']+=b'\nProcedure Ask(Val Completion) Export ShowQueryBox(Completion,"via common",QuestionDialogMode.YesNo); EndProcedure'
-        _,app,_,owner,d=self.pending(files)
-        self.assertEqual(d['text'],'via common'); self.assertIsNone(self.answer(app,owner,d)['error'])
+        for mode in ('QuestionDialogMode.YesNo', 'РежимДиалогаВопрос.ДаНет'):
+            with self.subTest(mode=mode):
+                files=sources(showing='Tools.Ask(Callback);')
+                files['CommonModules/Tools/Ext/Module.bsl']+=(
+                    f'\nProcedure Ask(Val Completion) Export '
+                    f'ShowQueryBox(Completion,"via common",{mode}); EndProcedure').encode('utf-8')
+                _,app,_,owner,d=self.pending(files)
+                self.assertEqual(d['text'],'via common')
+                self.assertIsNone(self.answer(app,owner,d)['error'])
 
     def test_server_activation_cannot_invoke_client_dialog_service(self):
         files=sources(showing='ServerAsk();')
@@ -438,7 +460,7 @@ class DialogValueTests(unittest.TestCase):
         with self.assertRaises(BSLError): vm.execute('DialogReturnCode.Yes=1;')
 
     def test_types_have_no_invented_internal_codecs(self):
-        from yadinassi import serialization
+        from yadinassi.formats.storage import serialization
         vm=Interpreter(output=lambda value:None); self.addCleanup(vm.close)
         for kind,expression in [(BSLType.QUESTION_DIALOG_MODE,'QuestionDialogMode.OK'),(BSLType.DIALOG_RETURN_CODE,'DialogReturnCode.OK')]:
             self.assertIn(kind,serialization._UNSUPPORTED_CODEC_TYPES); self.assertNotIn(kind,serialization._TYPE_IDS)
@@ -447,7 +469,7 @@ class DialogValueTests(unittest.TestCase):
             with self.assertRaises(BSLError): vm.execute('String('+expression+');')
 
     def test_enum_is_not_a_scalar_form_or_invocation_packet(self):
-        from yadinassi.invocation import _encode_scalar
+        from yadinassi.execution.invocation import _encode_scalar
         for value in (QuestionDialogMode.OK,DialogReturnCode.OK):
             with self.assertRaises((TypeError,ValueError)): _encode_scalar(value)
 

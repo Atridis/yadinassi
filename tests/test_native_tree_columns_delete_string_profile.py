@@ -13,19 +13,22 @@ import tempfile
 import unittest
 from unittest import mock
 from yadinassi import Interpreter
-from yadinassi.native_targets import LINUX_8_3_27_1508
+from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
 from functools import lru_cache
 import test_native_tree_profile_budget as budget
 from test_native_tree_profile_host import synthetic_producer_reader
 from test_native_1c_smoke import bootstrap_report
 from test_native_tree_columns_delete_string_contract import maximum_output as maximum_observation_output
 
-from test_native_tree_columns_delete_string_measurement import emit, model
+from test_native_tree_columns_delete_string_measurement import emit
 
 @lru_cache(maxsize=3)
 def maximum_output(status="S"):
-    if status=="S":return emit()
-    with model('missing' if status=='M' else 'noop'):return emit()
+    if status == 'S':
+        return emit()
+    # The host gate consumes encoded records, not monkeypatched ValueTrees.
+    # A success header with identical snapshots is a syntactically valid no-op.
+    return maximum_observation_output('M' if status == 'M' else 'S')
 
 
 host, tree, full, smoke = budget.host, budget.tree, budget.suite, budget.smoke
@@ -123,7 +126,7 @@ class DeleteStringProfileTests(unittest.TestCase):
         source=(ROOT/spec().source).read_text(encoding='utf-8').encode()
         module=tree.client_module(source,(ROOT/full.CLIENT_SOURCE).read_text(encoding='utf-8').encode(),profile=PROFILE)
         vm=Interpreter(native_target=LINUX_8_3_27_1508);vm.execute(module.decode('utf-8-sig'));vm.execute('Result = ВычислитьПробу();')
-        self.assertEqual(('\n'.join(vm.variables['result'].items)+'\n').encode(),emit())
+        self.assertEqual(('\n'.join(vm.variables['result'])+'\n').encode(),emit())
         raw=maximum_output();hashes={spec().source:spec().source_sha256};runner=mock.Mock(return_value=(0,raw,b''))
         with tempfile.TemporaryDirectory() as tmp, budget.synthetic_inventory_reader():
             root=Path(tmp).resolve(strict=True);path=root/spec().source;path.parent.mkdir(parents=True)

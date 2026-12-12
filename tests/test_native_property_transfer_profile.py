@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from yadinassi import Interpreter
-from yadinassi.native_targets import LINUX_8_3_27_1508
+from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
 import test_native_tree_profile_budget as budget
 from test_native_tree_profile_host import synthetic_producer_reader
 from test_native_1c_smoke import bootstrap_report
@@ -85,10 +85,13 @@ class PropertyTransferProfileTests(unittest.TestCase):
         def failure(*args):
             raise ValueError('synthetic private action error')
         for action in (noop, failure):
-            vm = Interpreter(native_target=LINUX_8_3_27_1508)
-            configure(vm, action)
-            vm.execute(module.decode('utf-8-sig')); vm.execute('Result = ВычислитьПробу();')
-            self.assertEqual(('\n'.join(vm.variables['result'].items)+'\n').encode(), emit(action))
+            vm = Interpreter(native_target=LINUX_8_3_27_1508, allow_extensions=True)
+            try:
+                configure(vm, action, module.decode('utf-8-sig'))
+                result = vm.execute('ВычислитьПробу()')
+                self.assertEqual(('\n'.join(result.items)+'\n').encode(), emit(action))
+            finally:
+                vm.close()
         for bad in (source+b'\n', source.replace(b'\n', b'\r\n')):
             with self.assertRaises(full.FullError):
                 tree.client_module(bad, template, profile=PROFILE)

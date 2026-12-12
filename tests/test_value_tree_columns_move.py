@@ -2,9 +2,9 @@
 from decimal import Decimal as D, Inexact, Rounded, localcontext
 import unittest
 from unittest.mock import patch
-from yadinassi.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, target_context
-from yadinassi.value_trees import BSLValueTree, BSLValueTreeColumnCollection as Columns
-from yadinassi.values import NULL
+from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, target_context
+from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeColumnCollection as Columns
+from yadinassi.types.values import NULL
 
 
 class Poison:
@@ -101,20 +101,13 @@ class ColumnsMovePolicyTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(list(map(id, tree.columns.items)), list(map(id, (columns[0], columns[2], columns[1]))))
 
-    def test_numeric_text_and_work_budgets_before_conversion(self):
+    def test_invalid_values_and_real_index_bounds(self):
         for value in (D('NaN'), D('sNaN'), D('Infinity'), D('-Infinity'),
                       D('1e999999999'), D('-1e999999999'), D('1' * 5000)):
             self.reject(self.fixture().columns, value, D(0))
             self.reject(self.fixture().columns, D(0), value)
         for text in ('1' * 5000, 'bad', 'NaN', 'Infinity', '1e999999999'):
             self.reject(self.fixture().columns, D(0), text)
-        tree = self.fixture()
-        with patch('yadinassi.value_trees._MAX_COLUMNS', 2):
-            self.reject(tree.columns, D(0), D(1))
-        with patch('yadinassi.value_trees._MAX_SEARCH_WORK', 1):
-            self.reject(self.fixture().columns, D(0), D(1))
-        with patch('yadinassi.value_trees._MAX_SEARCH_TEXT', 2):
-            self.reject(self.fixture().columns, D(0), D(1))
 
     def test_decimal_context_is_not_modified(self):
         tree = self.fixture()

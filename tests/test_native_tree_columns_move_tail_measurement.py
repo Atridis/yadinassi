@@ -1,55 +1,47 @@
 """Competing synthetic tail/conversion models, not native semantics."""
-from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 import runpy
 import unittest
 from unittest.mock import patch
-from yadinassi import Interpreter
-from yadinassi.value_trees import BSLValueTreeColumnCollection as Columns, BSLValueTreeColumn, BSLValueTreeRow
-from yadinassi.values import HostFunction
+from yadinassi.collections.value_trees import BSLValueTreeColumn
 from scripts import native_1c_tree_columns_move_tail_contract as wire
-from test_native_tree_columns_move_measurement import model as original_model
+from test_native_tree_columns_move_measurement import (
+    differing_position_reads, emit as emit_cases, model as original_model,
+    observed_action, payload,
+)
 
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=(ROOT/'integrational_tests/measurements/tree_columns_move_tail.bsl').read_text(encoding='utf-8')
 HELPERS=SOURCE[:SOURCE.index('Сообщить("CT-C1:')]
 
 
-def emit():
-    out=[];Interpreter(out.append).execute(SOURCE)
-    return ('\n'.join(out)+'\n').encode('ascii')
+def emit(*, observer_error=False):
+    return emit_cases(SOURCE, sites=6, observer_error=observer_error)
 
 
-@contextmanager
 def model(policy='noop'):
-    """Competing hypothetical implementations, not claims about native 1C."""
-    original=Columns.get_method
-    def get(receiver,name):
-        if name.casefold() not in ('move','сдвинуть'):
-            return original(receiver,name)
-        def action(column,offset):
-            deleted=type(column) is BSLValueTreeColumn and column.table is receiver.table and column._deleted
-            if deleted:
-                if policy=='noop':return
-                if policy=='reject':raise ValueError('synthetic deleted selector')
-                if policy=='reinsert':
-                    column._deleted=False
-                    receiver.items.insert(int(offset)-1,column)
-                    for row in receiver.table._all_rows:row.cells[column]=Decimal(0)
-                    return
-                raise ValueError('synthetic policy')
-            if type(column) is Decimal:index=int(column)
-            else:index=next(i for i,c in enumerate(receiver.items) if c is column)
-            receiver.items.insert(index+int(offset),receiver.items.pop(index))
-        return HostFunction(name,action,returns_value=False)
-    with patch.object(Columns,'get_method',get):yield
+    def action(receiver, name, column, offset):
+        deleted=type(column) is BSLValueTreeColumn and column.table is receiver.table and column._deleted
+        if deleted:
+            if policy=='noop':return
+            if policy=='reject':raise ValueError('synthetic deleted selector')
+            if policy=='reinsert':
+                column._deleted=False
+                receiver.items.insert(int(offset)-1,column)
+                for row in receiver.table._all_rows:row.cells[column]=Decimal(0)
+                return
+            raise ValueError('synthetic policy')
+        if type(column) in (int, Decimal):index=int(column)
+        else:index=next(i for i,c in enumerate(receiver.items) if c is column)
+        receiver.items.insert(index+int(offset),receiver.items.pop(index))
+    return observed_action(action)
 
 
 class TailObserverTests(unittest.TestCase):
-    def probe(self,case):
-        vm=Interpreter();vm.execute(HELPERS)
-        return wire.validate_payload(vm.execute(f'CTProbe({case})').encode(),case)
+    def probe(self, case, *, positional=None):
+        return wire.validate_payload(payload(HELPERS, 'CTProbe', case, sites=6,
+                                             positional=positional), case)
 
     def test_explicit_missing_method_model_has_all6_full_fresh_fixtures_not_availability(self):
         with original_model('missing'):raw=emit()
@@ -86,11 +78,10 @@ class TailObserverTests(unittest.TestCase):
         # Four columns are outside this probe's explicit three-column domain.
         # This cannot prove absence of reinsertion: it must fail acquisition.
         with model('reinsert'):
-            vm=Interpreter();vm.execute(HELPERS)
             for case in range(3,7):
-                payload=vm.execute(f'CTProbe({case})').encode()
-                self.assertEqual(payload,b'XO')
-                with self.assertRaises(wire.ObservationError):wire.validate_payload(payload,case)
+                raw_case = payload(HELPERS, 'CTProbe', case, sites=6)
+                self.assertEqual(raw_case, b'XO')
+                with self.assertRaises(wire.ObservationError):wire.validate_payload(raw_case,case)
             raw=emit()
         with self.assertRaises(wire.ObservationError):wire.require_available(raw)
 
@@ -103,14 +94,8 @@ class TailObserverTests(unittest.TestCase):
         self.assertNotIn('private',str(first))
 
     def test_postaction_named_positional_discrepancy_is_successfully_observed(self):
-        original_get=BSLValueTreeRow.get;original_method=Columns.get_method;changed=set()
-        def get(receiver,name):
-            if name.casefold() not in ('move','сдвинуть'):return original_method(receiver,name)
-            return HostFunction(name,lambda *args:changed.add(id(receiver.table)),returns_value=False)
-        def positional(row,index):
-            value=original_get(row,index)
-            return Decimal(9) if id(row.tree) in changed else value
-        with patch.object(Columns,'get_method',get),patch.object(BSLValueTreeRow,'get',positional):record=self.probe(1)
+        with differing_position_reads() as positional:
+            record = self.probe(1, positional=positional)
         self.assertEqual(record['status'],'S')
         for old,new in zip(record['snapshots'][0]['nodes'],record['snapshots'][1]['nodes']):
             self.assertEqual(old.cells,old.named_cells);self.assertEqual(old.named_cells,new.named_cells)
@@ -119,8 +104,7 @@ class TailObserverTests(unittest.TestCase):
     def test_error_capture_order_and_observer_failure_are_fail_closed(self):
         self.assertIn('Исключение\n            OriginalErrorDescription = ОписаниеОшибки();\n            Status = CTError(OriginalErrorDescription);',SOURCE)
         self.assertIn('Исключение\n        OriginalObserverErrorDescription = ОписаниеОшибки();',SOURCE)
-        with patch.object(Columns,'get',side_effect=ValueError('private observer failure')):
-            raw=emit()
+        raw = emit(observer_error=True)
         self.assertNotIn(b'private',raw)
         with self.assertRaises(wire.ObservationError):wire.validate_output(raw)
 

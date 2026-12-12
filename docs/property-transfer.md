@@ -136,15 +136,11 @@ EndDo;
 The document example requires an admitted document configuration and its existing
 backend capabilities; it does not enable an unavailable document/schema surface.
 
-## Local limits and existing compatibility
+## Validation and existing compatibility
 
-Local admission bounds are 4,096 entries per property/schema collection, 256
-UTF-16 units per property name, 1,000,000 shared UTF-16 name units across endpoint
-schema checks and selection lists, 65,536 UTF-16 units and 4,096 tokens per list.
-Owner-row membership checks are bounded at 100,000 entries; target table indexes
-are bounded at 256 definitions and 4,096 total column positions. Existing typed
-setters and owners retain their own limits. Values are not stringified or
-recursively inspected merely to perform a shallow transfer.
+Transfer checks field names, endpoint ownership and typed setters, without
+additional quotas on property count, names, selector lists or owner rows.
+Values are not stringified or recursively inspected for a shallow transfer.
 
 The original Structure-to-Structure path is unchanged. Its platform-specific
 INCLUDE/EXCLUDE ordering, historical partial-failure cases, fixed-target no-op,

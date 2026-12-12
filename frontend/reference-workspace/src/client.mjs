@@ -81,7 +81,6 @@ export class ReferenceClient {
         result = validateReferenceReply(await this.exchange(request),request,this.state);
         for (const session of result.state.sessions) {
           if (this.issued.has(session.id) && !this.state?.sessions.some(prior => prior.id === session.id)) invalid();
-          if (!this.issued.has(session.id) && this.issued.size >= 256) invalid();
           this.issued.set(session.id,session);
         }
         if (result.form !== null) {

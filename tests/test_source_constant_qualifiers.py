@@ -7,11 +7,11 @@ import unittest
 from test_source_defined_type_constants import package as defined_package
 from test_source_session_parameters import declaration
 from test_source_constant_store import configuration
-from yadinassi.configuration_source import import_source
-from yadinassi.configuration_source_constants import source_constant_definitions
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.source_constant_store import SourceConstantStore
-from yadinassi.dates import BSLDate,TICKS_PER_SECOND
+from yadinassi.configuration.configuration_source import import_source
+from yadinassi.configuration.configuration_source_constants import source_constant_definitions
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.metadata.source_constant_store import SourceConstantStore
+from yadinassi.temporal.dates import BSLDate,TICKS_PER_SECOND
 
 
 def string(length,allowed='Variable'):
@@ -40,10 +40,15 @@ class ConstantQualifierTests(unittest.TestCase):
     def test_unlimited_string_roundtrip(self):
         store=self.store(string(0));text='hello '*1000;store.set('Choice',text);self.assertEqual(store.get('Choice'),text)
 
-    def test_unlimited_string_byte_bound_not_disabled(self):
-        store=self.store(string(0));store.set('Choice','old')
-        with self.assertRaises(ValueError):store.set('Choice','я'*40000)
-        self.assertEqual(store.get('Choice'),'old')
+    def test_unlimited_string_roundtrips_above_old_text_and_encoded_size_limits(self):
+        store=self.store(string(0))
+        text='я'*70_000
+        store.set('Choice',text)
+        self.assertEqual(store.get('Choice'),text)
+        store.close()
+        reopened=SourceConstantStore.reopen(self.path,package(string(0)))
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.get('Choice'),text)
 
     def test_unlimited_rejects_nonstring(self):
         with self.assertRaises(TypeError):self.store(string(0)).set('Choice',True)

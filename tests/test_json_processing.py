@@ -6,22 +6,24 @@ import os
 import json
 import random
 import unittest
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 
 from yadinassi import BSLError, Interpreter
-from yadinassi.json_processing import (
+from yadinassi.execution.codegen.direct_structure import new_structure
+from yadinassi.execution.direct.python_direct_plain_map import PlainMap, PlainFixedMap
+from yadinassi.formats.json.json_processing import (
     BSLJSONReader, BSLJSONWriter, BSLJSONWriterSettings, BSLJSONLineBreak,
     BSLJSONValueType as T, read_json, write_json,
 )
-from yadinassi.values import BSLArray, BSLFixedArray, NULL
-from yadinassi.structures import BSLStructure, BSLFixedStructure
-from yadinassi.maps import BSLMap, BSLFixedMap
+from yadinassi.types.values import BSLArray, BSLFixedArray, NULL
+from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
+from yadinassi.collections.maps import BSLMap, BSLFixedMap
 
 
 class JSONFamilyTests(unittest.TestCase):
     def setUp(self):
-        self.vm = Interpreter(lambda _: None)
+        self.vm = Interpreter(lambda _: None, allow_extensions=True)
 
     def read(self, text, mapping=False):
         r = BSLJSONReader(); r.set_string(text)
@@ -31,6 +33,17 @@ class JSONFamilyTests(unittest.TestCase):
         w = BSLJSONWriter(); w.set_string(BSLJSONWriterSettings(BSLJSONLineBreak.NONE))
         write_json(w, value)
         return w.close()
+
+    def test_valid_json_does_not_run_the_trailing_comma_scan(self):
+        with patch('yadinassi.formats.json.json_processing._without_array_trailing_commas',
+                   side_effect=AssertionError('ordinary JSON must parse directly')):
+            value = self.read('{"A":[", ]",-1.25,true,null]}')
+            self.assertEqual(list(value.get_member('A')), [', ]', D('-1.25'), True, None])
+        value = self.read('{"A":[", ]",-1.25,true,null, \n]}')
+        self.assertEqual(list(value.get_member('A')), [', ]', D('-1.25'), True, None])
+        for invalid in ('[1,,]', '[,]', '{"A":1,}', '[NaN,]'):
+            with self.subTest(text=invalid), self.assertRaises(ValueError):
+                self.read(invalid)
 
     def test_bilingual_end_to_end(self):
         for reader, writer, read, write, setstring, close in (
@@ -75,6 +88,41 @@ class JSONFamilyTests(unittest.TestCase):
             self.assertEqual(self.write(self.read(self.write(value), True)), self.write(value))
         mapping.insert(D(3), 'invalid')
         with self.assertRaises(TypeError): self.write(mapping)
+
+    def test_direct_fixed_map_writes_detached_snapshot_with_string_keys(self):
+        self.vm.execute('''M=New Map; M.Insert("Name", "ёж"); M.Insert("name", 7);
+            F=New FixedMap(M); M.Clear();
+            W=New JSONWriter; W.SetString(New JSONWriterSettings(JSONLineBreak.None));
+            WriteJSON(W,F); S=W.Close();''')
+        self.assertEqual(self.vm.variables['s'], '{"Name":"ёж","name":7}')
+        for key in (D(0), False):
+            with self.subTest(key=key):
+                mapping = PlainMap()
+                mapping[key] = 'not a string property'
+                writer = BSLJSONWriter()
+                writer.set_string()
+                with self.assertRaisesRegex(TypeError, 'ожидается Строка'):
+                    write_json(writer, PlainFixedMap(mapping))
+                write_json(writer, D(3))
+                self.assertEqual(writer.close(), '3')
+
+    def test_direct_fixed_map_codec_uses_native_slots_not_foreign_mappings(self):
+        class ForeignMapping:
+            def __getitem__(self, key): raise AssertionError('getitem hook')
+            def __iter__(self): raise AssertionError('iterator hook')
+            def __len__(self): raise AssertionError('length hook')
+            def items(self): raise AssertionError('items hook')
+
+        mapping = PlainMap()
+        mapping['a'] = D(1)
+        fixed = PlainFixedMap(mapping)
+        fixed._items = MappingProxyType(ForeignMapping())
+        with patch.object(PlainFixedMap, '__iter__', ForeignMapping.__iter__), \
+             patch.object(PlainFixedMap, '__getattribute__', ForeignMapping.__getitem__):
+            self.assertEqual(self.write(fixed), '{"a":1}')
+        fixed._snapshot = MappingProxyType(ForeignMapping())
+        with self.assertRaisesRegex(TypeError, 'недопустимый снимок'):
+            self.write(fixed)
 
     def test_nested_document_roundtrips(self):
         rng = random.Random(20261031)
@@ -169,7 +217,52 @@ class JSONFamilyTests(unittest.TestCase):
                             'r=New JSONReader;r.OpenFile("' + path + '",);x=ReadJSON(r);r.Close();')
             self.assertEqual(self.vm.execute('s'), '')
             self.assertEqual(self.vm.execute('x.name'), 'Привет')
-            self.assertTrue(Path(tmp, 'данные.json').read_bytes().startswith(b'\xef\xbb\xbf'))
+            self.assertEqual(Path(tmp, 'данные.json').read_bytes(),
+                             b'\xef\xbb\xbf' + '{"name":"Привет"}'.encode())
+
+    def test_direct_structure_write_keeps_original_names_and_order(self):
+        inner = new_structure('MixedCase', 'Привет')
+        inner['MIXEDCASE'] = 'Новое'
+        structure = new_structure('Nested,Second', inner, 'text')
+        self.assertEqual(self.write(structure), '{"Nested":{"MixedCase":"Новое"},"Second":"text"}')
+
+    def test_direct_structure_write_rejects_cycles(self):
+        structure = new_structure('Self')
+        structure['self'] = structure
+        with self.assertRaisesRegex(ValueError, 'циклическая коллекция'):
+            self.write(structure)
+
+    def test_callback_free_file_omissions_use_canonical_json_defaults(self):
+        for writer, reader, settings, open_file, write, read, close in (
+            ('JSONWriter','JSONReader','JSONWriterSettings','OpenFile','WriteJSON','ReadJSON','Close'),
+            ('ЗаписьJSON','ЧтениеJSON','ПараметрыЗаписиJSON','ОткрытьФайл','ЗаписатьJSON','ПрочитатьJSON','Закрыть'),
+        ):
+            with self.subTest(writer=writer), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'test.json'
+                name = str(path).replace('"','""')
+                self.vm.execute(
+                    f's=New {settings}(, "  "); w=New {writer}; w.{open_file}("{name}",,True,s);'
+                    f'{write}(w,"Привет"); w.{close}();'
+                    f'r=New {reader}; r.{open_file}("{name}",); result={read}(r); r.{close}();'
+                )
+                self.assertEqual(path.read_bytes(), b'\xef\xbb\xbf' + '"Привет"'.encode())
+                self.assertEqual(self.vm.variables['result'], 'Привет')
+                opts = self.vm.variables['s']
+                self.assertIs(opts.new_lines, BSLJSONLineBreak.AUTO)
+                self.assertEqual(opts.padding_symbols, '  ')
+
+    def test_json_file_omission_rejects_missing_path_and_arity_before_actual_effects(self):
+        self.vm.execute('Function Tick() Raise "unexpected argument effect"; Return "utf-8"; EndFunction')
+        self.vm.execute('r=New JSONReader; w=New JSONWriter;')
+        for source, regex in (
+            ('r.OpenFile(,Tick());','обязательного аргумента'),
+            ('w.OpenFile(,Tick());','обязательного аргумента'),
+            ('r.OpenFile(Tick(),,);','количество аргументов'),
+            ('w.OpenFile(Tick(),,,,);','количество аргументов'),
+            ('s=New JSONWriterSettings(Tick(),,);','от 0 до 2 аргументов'),
+        ):
+            with self.subTest(source=source), self.assertRaisesRegex(BSLError,regex):
+                self.vm.execute(source)
 
     def test_explicit_internal_codec_refusal(self):
         for expression in ('New JSONReader', 'New JSONWriter', 'New JSONWriterSettings',
@@ -187,6 +280,21 @@ class JSONFamilyTests(unittest.TestCase):
                      's=New JSONWriterSettings(JSONLineBreak.None);s.NewLines=JSONLineBreak.Auto'):
             with self.subTest(code=code), self.assertRaises(BSLError): self.vm.execute(code)
 
+    def test_streaming_primitives_do_not_start_the_collection_encoder(self):
+        writer = BSLJSONWriter()
+        writer.set_string(BSLJSONWriterSettings(BSLJSONLineBreak.NONE))
+        writer.write_start_array()
+        with patch('yadinassi.formats.json.json_processing.encode_json_events',
+                   side_effect=AssertionError('unexpected collection encoder')):
+            for value in (None, False, True, 'ёж\u2028\u2029"\\', 4, D('1.250')):
+                writer.write_value(value)
+            writer.write_value(D('1.25E+9'), True)
+            with self.assertRaises(ValueError):
+                writer.write_value(D('Infinity'))
+            writer.write_value(D('1E+150'), True)
+            writer.write_end_array()
+        self.assertEqual(writer.close(), '[null,false,true,"ёж\\u2028\\u2029\\"\\\\",4,1.250,1.25E9,1E150]')
+
     def test_bad_writer_sequences_and_reuse(self):
         w = BSLJSONWriter()
         with self.assertRaises(ValueError): w.write_value(D(1))
@@ -199,18 +307,26 @@ class JSONFamilyTests(unittest.TestCase):
         self.assertEqual(self.write(self.read(w.close())), '{"a":1}')
         w.set_string(); w.write_value(True); self.assertEqual(w.close(), 'true')
 
-    def test_cycles_resource_bounds_and_no_host_hooks(self):
+    def test_cycles_and_no_host_hooks(self):
         a = BSLArray(); a.add(a)
         with self.assertRaises(ValueError): self.write(a)
         class Hostile:
             def __str__(self): raise AssertionError('host hook')
         with self.assertRaises(TypeError): self.write(Hostile())
-        with patch('yadinassi.json_processing.MAX_TEXT', 100):
-            a = BSLArray(); a.add('x' * 80); a.add('x' * 80)
-            with self.assertRaises(ValueError): self.write(a)
-            with self.assertRaises(ValueError): BSLJSONReader().set_string(' ' * 101)
-        with self.assertRaises(ValueError): self.write(D('1E1000000'))
-        with self.assertRaises(ValueError): self.read('[' * 130 + '0' + ']' * 130)
+        with self.assertRaises(ValueError): self.write(D('Infinity'))
+
+    def test_ordinary_json_above_former_text_token_and_depth_quotas(self):
+        text = 'Я' * 1_000_001
+        self.assertEqual(self.read(self.write(text)), text)
+        writer = BSLJSONWriter()
+        writer.set_string()
+        writer.write_value(text)
+        self.assertEqual(self.read(writer.close()), text)
+        data = self.read('[' + ','.join(['0'] * 100_001) + ']')
+        self.assertEqual(len(data.items), 100_001)
+        self.assertEqual(self.write(data), '[' + ','.join(['0'] * 100_001) + ']')
+        text = '[' * 130 + '0' + ']' * 130
+        self.assertEqual(self.write(self.read(text)), text)
 
     def test_procedure_semantics_and_private_surface(self):
         self.vm.execute('w=New JSONWriter;w.SetString();')
@@ -222,7 +338,7 @@ class JSONFamilyTests(unittest.TestCase):
     def test_auto_layout_preserves_host_separator_and_quoted_newlines(self):
         import os
         from unittest import mock
-        import yadinassi.json_processing as json_processing
+        import yadinassi.formats.json.json_processing as json_processing
         for separator in ('\n', '\r\n'):
             with self.subTest(separator=repr(separator)):
                 host_os = SimpleNamespace(**vars(os))

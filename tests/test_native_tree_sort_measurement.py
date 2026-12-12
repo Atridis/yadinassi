@@ -1,13 +1,15 @@
 """Synthetic distinguishing models and observer faults, NOT native Sort answers."""
 from contextlib import contextmanager
+from contextvars import ContextVar
 from decimal import Decimal
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter
-from yadinassi.value_trees import BSLValueTreeRowCollection as Rows
-from yadinassi.values import HostFunction
+from yadinassi.collections.value_trees import BSLValueTreeRowCollection as Rows
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from scripts import native_1c_tree_sort_contract as wire
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,70 +17,102 @@ SOURCE = (ROOT / 'integrational_tests/measurements/tree_sort.bsl').read_text(enc
 HELPERS = SOURCE[:SOURCE.index('Сообщить("TS-C1:')]
 
 
-def emit():
-    out = []
-    Interpreter(out.append).execute(SOURCE)
-    return ('\n'.join(out) + '\n').encode('ascii')
+_ACTION = ContextVar('tree_sort_synthetic_action', default=None)
 
 
 @contextmanager
+def observed_action(callback, returns_value=False):
+    token = _ACTION.set((callback, returns_value))
+    try:
+        yield
+    finally:
+        _ACTION.reset(token)
+
+
+def prepare(vm, source):
+    action = _ACTION.get()
+    if action is not None:
+        # Substitute only the operation under test, including the expression
+        # probe inside Execute. All setup, snapshots and error handling are BSL.
+        site = 'Выполнить("Result = T.Rows.Sort(""Key"");")'
+        if source.count(site) != 1:
+            raise AssertionError("expected one dynamic Sort action")
+        source = source.replace(site,
+            'Выполнить("Result = ObserveRowsSort(T.Rows, ""Sort"", ""Key"");")', 1)
+        source, count = re.subn(
+            r'(T\.Rows(?:\.Get\(0\)\.Rows)?)\.(Sort|Сортировать)\(',
+            lambda m: f'ObserveRowsSort({m[1]}, "{m[2]}"'
+                      + ('' if source[m.end()] == ')' else ', '), source,
+        )
+        if count != 20:
+            raise AssertionError(count)
+        vm.register_function('ObserveRowsSort', action[0], returns_value=action[1])
+    vm.execute(source)
+
+
+def emit():
+    out = []
+    vm = Interpreter(out.append, allow_extensions=_ACTION.get() is not None)
+    try:
+        prepare(vm, SOURCE)
+    finally:
+        vm.close()
+    return ('\n'.join(out) + '\n').encode('ascii')
+
+
 def model(mode='recursive', returns_value=False):
-    original = Rows.get_method
-    def get(receiver, name):
-        if name.casefold() not in ('sort', 'сортировать'):
-            return original(receiver, name)
+    def action(receiver, name, *args):
         if mode == 'missing':
             raise ValueError('Метод не найден: ' + name)
-        def action(*args):
-            if mode == 'noop':
-                return None
-            if mode == 'replace_rows':
-                saved = [tuple(row.get_member(field) for field in ('Key','Secondary','Tag')) for row in receiver.items]
-                receiver.clear()
-                for cells in saved:
-                    row = receiver.add()
-                    for field,value in zip(('Key','Secondary','Tag'),cells):
-                        row.set_member(field,value)
-                return None
-            if mode == 'partial':
-                receiver.items.reverse()
-                raise ValueError('synthetic action failure must stay private')
-            if not args or len(args) > 3 or type(args[0]) is not str:
-                raise ValueError('Неверное количество параметров')
-            if len(args) > 1 and type(args[1]) is not bool:
-                raise ValueError('Неверные параметры')
-            if len(args) > 2 and args[2] is not None:
-                raise ValueError('Неверные параметры')
-            if not args[0] or 'Missing' in args[0]:
-                raise ValueError('synthetic selector failure')
-            fields = []
-            for item in args[0].split(','):
-                words = item.split()
-                fields.append((words[0], len(words) > 1 and words[1].casefold() in ('desc', 'убыв')))
-            def sort(rows):
-                # Deliberately separate plausible models; no native claim.
-                for field, descending in reversed(fields):
-                    rows.items.sort(key=lambda r: r.get_member(field), reverse=descending)
-                if mode == 'unstable':
-                    groups = []
-                    for row in rows.items:
-                        key = tuple(row.get_member(field) for field, _ in fields)
-                        if not groups or groups[-1][0] != key:
-                            groups.append((key, []))
-                        groups[-1][1].append(row)
-                    rows.items[:] = [r for _, group in groups for r in reversed(group)]
-                if mode != 'flat' and len(args) > 1 and args[1]:
-                    for row in rows.items:
-                        sort(row.rows)
-            sort(receiver)
-        return HostFunction(name, action, returns_value=returns_value)
-    with patch.object(Rows, 'get_method', get):
-        yield
+        if mode == 'noop':
+            return None
+        if mode == 'replace_rows':
+            saved = [tuple(row.get_member(field) for field in ('Key','Secondary','Tag')) for row in receiver.items]
+            receiver.clear()
+            for cells in saved:
+                row = receiver.add()
+                for field,value in zip(('Key','Secondary','Tag'),cells):
+                    row.set_member(field,value)
+            return None
+        if mode == 'partial':
+            receiver.items.reverse()
+            raise ValueError('synthetic action failure must stay private')
+        if not args or len(args) > 3 or type(args[0]) is not str:
+            raise ValueError('Неверное количество параметров')
+        if len(args) > 1 and type(args[1]) is not bool:
+            raise ValueError('Неверные параметры')
+        if len(args) > 2 and args[2] is not None:
+            raise ValueError('Неверные параметры')
+        if not args[0] or 'Missing' in args[0]:
+            raise ValueError('synthetic selector failure')
+        fields = []
+        for item in args[0].split(','):
+            words = item.split()
+            fields.append((words[0], len(words) > 1 and words[1].casefold() in ('desc', 'убыв')))
+        def sort(rows):
+            # Deliberately separate plausible models; no native claim.
+            for field, descending in reversed(fields):
+                rows.items.sort(key=lambda r: r.get_member(field), reverse=descending)
+            if mode == 'unstable':
+                groups = []
+                for row in rows.items:
+                    key = tuple(row.get_member(field) for field, _ in fields)
+                    if not groups or groups[-1][0] != key:
+                        groups.append((key, []))
+                    groups[-1][1].append(row)
+                rows.items[:] = [r for _, group in groups for r in reversed(group)]
+            if mode != 'flat' and len(args) > 1 and args[1]:
+                for row in rows.items:
+                    sort(row.rows)
+        sort(receiver)
+    return observed_action(action, returns_value or mode == "missing")
 
 
 class SortObserverTests(unittest.TestCase):
     def probe(self, case):
-        vm = Interpreter(); vm.execute(HELPERS)
+        vm = Interpreter(allow_extensions=_ACTION.get() is not None)
+        self.addCleanup(vm.close)
+        prepare(vm, HELPERS)
         return wire.validate_payload(vm.execute(f'TSProbe({case})').encode(), case)
 
     def test_source_read_is_independent_of_windows_default_codepage(self):
@@ -180,32 +214,37 @@ class SortObserverTests(unittest.TestCase):
         self.assertEqual(len(result['identities']),41)
 
     def test_observer_fault_not_reclassified_as_action_error(self):
-        original = Rows.get_method
-        def get(receiver, name):
-            if name.casefold() in ('sort','сортировать'):
-                def corrupt(*args):
-                    receiver.items[0].cells[receiver.tree.columns.items[0]] = Decimal(100)
-                return HostFunction(name, corrupt, returns_value=False)
-            return original(receiver,name)
-        vm = Interpreter(); vm.execute(HELPERS)
-        with patch.object(Rows,'get_method',get):
+        def corrupt(receiver, _name, *args):
+            receiver.items[0].cells[receiver.tree.columns.items[0]] = Decimal(100)
+
+        with observed_action(corrupt):
+            vm = Interpreter(allow_extensions=True)
+            self.addCleanup(vm.close)
+            prepare(vm, HELPERS)
             payload = vm.execute('TSProbe(1)').encode()
         self.assertEqual(payload,b'XO')
         with self.assertRaises(wire.ObservationError):
             wire.validate_payload(payload,1)
 
     def test_schema_and_row_metadata_changes_are_observed(self):
-        vm = Interpreter(); vm.execute(HELPERS)
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        observed = {}
+        vm.register_function('ObserveSortLevel', lambda row: observed.get(row, row.level()))
+        site = 'TSNum(R.Level())'
+        self.assertEqual(HELPERS.count(site), 1)
+        vm.execute(HELPERS.replace(site, 'TSNum(ObserveSortLevel(R))', 1))
         vm.execute('T=TSFixture(1); Registry=Новый Массив; Before=TSSnapshot(T,Registry);')
         tree = vm.variables['t']; row = tree.rows.items[0]
         tree.columns.items[0].title = 'Q'
         tree.columns.items[0].width = Decimal(9)
-        row.depth = 3
+        observed[row] = 3
         # Preserve the old identity in the registry while replacing one real row.
-        import copy
-        replacement = copy.copy(tree.rows.items[1].rows.items[1])
-        replacement.rows = Rows(tree, replacement)
-        tree.rows.items[1].rows.items[1] = replacement
+        sibling_rows = tree.rows.items[1].rows
+        previous = sibling_rows.get(1)
+        replacement = sibling_rows.insert(1)
+        replacement.cells.update(previous.cells)
+        sibling_rows.delete(previous)
         vm.execute('After=TSSnapshot(T,Registry);')
         decoded = wire.validate_payload(('O/'+vm.variables['before']+'/'+vm.variables['after']).encode(),1)
         before, after = decoded['snapshots']
@@ -213,6 +252,12 @@ class SortObserverTests(unittest.TestCase):
         self.assertEqual(after['nodes'][0].level, 3)
         self.assertNotEqual(before['nodes'][7].row, after['nodes'][7].row)
         self.assertEqual(before['nodes'][0].children_owner, after['nodes'][0].children_owner)
+        # Corrupting the real depth is a separate, rejected owner invariant;
+        # it must not be needed to test what the wire observer records.
+        row.depth = 3
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('TSSnapshot(T,Registry)')
+
 
     def test_rowcollection_wrappers_never_enter_identity_registry(self):
         # Only Rows iteration, Count and Parent are observed: identity is its owner.

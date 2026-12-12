@@ -6,8 +6,8 @@ import unittest
 from yadinassi import Interpreter
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse, parse_expression
-from yadinassi.errors import BSLError
-from yadinassi.values import BSLObject, HostFunction
+from yadinassi.types.errors import BSLError
+from yadinassi.types.values import BSLObject
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'integrational_tests/tests/values.bsl'
@@ -50,10 +50,10 @@ class TypeReceiverCheckpointTests(unittest.TestCase):
     def test_compact_formatter_preserves_scalar_bytes_and_container_kinds(self):
         # Local formatter contract, never a newly manufactured native golden.
         from decimal import Decimal
-        from yadinassi.serialization import value_to_string_internal
-        from yadinassi.structures import BSLStructure
-        from yadinassi.values import BSLArray, NULL
-        vm = Interpreter()
+        from yadinassi.formats.storage.serialization import value_to_string_internal
+        from yadinassi.collections.structures import BSLStructure
+        from yadinassi.types.values import BSLArray, NULL
+        vm = Interpreter(allow_extensions=True)
         vm.execute(helpers())
         scalars = [None, NULL, False, Decimal(0), '0', '',
                    'quotes " and delimiters ;[]= with \\n and CR\rLF\nTAB\t Я😀']
@@ -71,7 +71,7 @@ class TypeReceiverCheckpointTests(unittest.TestCase):
         self.assertEqual(len(set(representations)), 3)
 
         # Actual controls and their literal escape spellings must never collide.
-        from yadinassi.serialization import value_from_string_internal
+        from yadinassi.formats.storage.serialization import value_from_string_internal
         pairs = ['\n', r'\n', '\r', r'\r', '\\', '"', ';[]=', '\t', r'\t', '\x00']
         encoded = []
         for value in pairs:
@@ -156,7 +156,7 @@ class TypeReceiverCheckpointTests(unittest.TestCase):
 
     def test_observer_recovers_after_each_error(self):
         output = []
-        vm = Interpreter(output=output.append)
+        vm = Interpreter(output=output.append, allow_extensions=True)
         vm.register_function('UnknownHost', lambda: object())
         vm.execute(helpers() + '''
 НаблюдатьДополнениеТипов("missing", "NoSuchFunction()");
@@ -171,18 +171,16 @@ class TypeReceiverCheckpointTests(unittest.TestCase):
     def test_default_helper_really_calls_receiver_methods_without_arguments(self):
         seen = []
         class SyntheticDescription(BSLObject):
-            def get_member(self, name):
-                def default():
-                    seen.append(name)
-                    return 'synthetic'
-                return HostFunction(name, default)
-        vm = Interpreter()
+            def _bsl_value_adjustvalue(self):
+                seen.append('AdjustValue')
+                return 'synthetic'
+        vm = Interpreter(allow_extensions=True)
         vm.register_function('SyntheticDescription', SyntheticDescription)
         vm.execute(helpers())
         result = vm.execute('УмолчаниеТипаДополнения(SyntheticDescription())')
         self.assertEqual(result.get('Value'), 'synthetic')
         self.assertEqual(result.get('Russian'), 'synthetic')
-        self.assertEqual(seen, ['AdjustValue', 'ПривестиЗначение'])
+        self.assertEqual(seen, ['AdjustValue', 'AdjustValue'])
 
     def test_full_program_reaches_native_marker_with_all_labels(self):
         output = []

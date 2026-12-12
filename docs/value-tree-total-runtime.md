@@ -59,11 +59,9 @@ policy. It runs inside a fresh Decimal Context after method-local validation,
 so caller precision, exponent limits, rounding, flags and traps do not affect
 or leak from the sum. Coefficient bounds are checked before tuple expansion.
 
-Traversal is iterative, with at most100000 visited rows,1000000 visited cells,
-4096 schema columns and tree depth256. There is an8000000 logical-work budget,
-4096-digit numeric/conversion bounds, absolute adjusted exponent4096, and
-16384 aggregate precision limit. Summation charges row-count×required precision
-before arithmetic. These are **Yadinassi limits**, not platform limits.
+Traversal is iterative with no fixed tree size or depth quota. The same
+holds for numeric totals: their precision follows the coefficient span and
+possible carry, not a fixed local ceiling.
 
 Deleted/foreign/fabricated receivers and columns, malformed row ownership,
 depth, duplicate references or cycles are rejected. Root/child receiver identity

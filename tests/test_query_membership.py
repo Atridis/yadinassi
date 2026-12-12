@@ -3,11 +3,11 @@ from decimal import Decimal
 from unittest.mock import patch
 import unittest
 
-from yadinassi import query_parser as syntax
-from yadinassi.queries import BSLQuery
-from yadinassi.query_packages import BSLTempTablesManager
-from yadinassi.values import BSLArray, BSLFixedArray, NULL
-from yadinassi.relational_queries import _compare
+from yadinassi.db.query import query_parser as syntax
+from yadinassi.db.query.queries import BSLQuery
+from yadinassi.db.query.query_packages import BSLTempTablesManager
+from yadinassi.types.values import BSLArray, BSLFixedArray, NULL
+from yadinassi.db.query.relational_queries import _compare
 import test_catalog_queries as fixtures
 import test_document_queries as document_fixtures
 
@@ -46,6 +46,20 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (Amount+0,0)'), (('1',),('2',),('3',)))
         self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (&A,30)', [('A', Decimal(10))]), (('1',),('3',)))
 
+    def test_literal_membership_beyond_old_list_and_query_token_caps(self):
+        members = ','.join(map(str, range(1000, 2300))) + ',20'
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN ('+members+')'),
+                         (('2',),))
+
+    def test_more_than_sixteen_independent_membership_subqueries(self):
+        base = 'SELECT Amount FROM Catalog.Products WHERE Amount=20'
+        terms = ' AND '.join(['Amount IN ('+base+')'] * 17)
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE '+terms), (('2',),))
+
+    def test_flat_where_does_not_have_a_comparison_quota(self):
+        terms = ' AND '.join(['Amount>=10'] * 130 + ['Amount=20'])
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE '+terms), (('2',),))
+
     def test_russian_membership_and_negation(self):
         self.assertEqual(self.rows('ВЫБРАТЬ Code ИЗ Справочник.Products ГДЕ НЕ Amount В (10,20)'), (('3',),))
         self.assertEqual(self.rows('ВЫБРАТЬ Code ИЗ Справочник.Products ГДЕ Amount НЕ МЕЖДУ 10 И 20'), (('3',),))
@@ -56,7 +70,7 @@ class MembershipTests(unittest.TestCase):
         with self.assertRaises(TypeError): self.rows('SELECT Code FROM Catalog.Products WHERE Active IN (0)')
 
     def test_array_and_fixed_array_parameters(self):
-        for value in (array(Decimal(10), Decimal(30)), BSLFixedArray(array(Decimal(10), Decimal(30)))):
+        for value in (array(Decimal(10), Decimal(30)), BSLFixedArray(array(Decimal(10), Decimal(30))), [Decimal(10),Decimal(30)]):
             with self.subTest(type=type(value).__name__):
                 self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &Values', [('Values', value)]), (('1',),('3',)))
 
@@ -64,7 +78,7 @@ class MembershipTests(unittest.TestCase):
         values = array(Decimal(10))
         query = self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &Values', [('Values', values)])
         values.items.append(Decimal(20))
-        from yadinassi.sqlite_catalog import _View
+        from yadinassi.db.sqlite.sqlite_catalog import _View
         original = _View.scan_catalog_values
         def scan(view, *args, **kwargs):
             values.items[:] = [Decimal(30)]
@@ -72,6 +86,19 @@ class MembershipTests(unittest.TestCase):
         with patch.object(_View, 'scan_catalog_values', scan):
             self.assertEqual(query.execute()._rows, (('1',),('2',)))
         self.assertEqual(query.execute()._rows, (('3',),))
+
+    def test_native_list_snapshot_observes_pre_execute_not_mid_scan_changes(self):
+        values=[Decimal(10)]
+        query=self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &Values',[('Values',values)])
+        values.append(Decimal(20))
+        from yadinassi.db.sqlite.sqlite_catalog import _View
+        original=_View.scan_catalog_values
+        def scan(view,*args,**kwargs):
+            values[:]=[Decimal(30)]
+            return original(view,*args,**kwargs)
+        with patch.object(_View,'scan_catalog_values',scan):
+            self.assertEqual(query.execute()._rows,(('1',),('2',)))
+        self.assertEqual(query.execute()._rows,(('3',),))
 
     def test_empty_and_null_list_truth(self):
         self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &V', [('V', array())]), ())
@@ -100,12 +127,12 @@ class MembershipTests(unittest.TestCase):
             with self.subTest(predicate=predicate), self.assertRaises(TypeError):
                 self.rows('SELECT Code FROM Catalog.Products WHERE Code="missing" AND '+predicate)
 
-    def test_bad_array_types_and_bounds(self):
+    def test_bad_array_types_and_large_membership(self):
         for value in (array(Decimal(1), '1'), array(array(Decimal(1))), array(object()), array(Decimal('NaN'))):
             with self.subTest(value=type(value).__name__), self.assertRaises((TypeError,ValueError)):
                 self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &V', [('V', value)])
-        with self.assertRaises(ValueError):
-            self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &V', [('V', array(*([Decimal(1)]*10001)))])
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &V',
+            [('V', array(*([Decimal(1)]*10000+[Decimal(10)])))]), (('1',),))
 
     def test_scalar_and_table_parameters_are_not_membership_lists(self):
         for value in (Decimal(10), '10', True):
@@ -172,28 +199,28 @@ class MembershipTests(unittest.TestCase):
 
     def test_subquery_sources_share_one_view(self):
         backend=self.context.backend
-        original=backend.begin_read
-        with patch.object(backend,'begin_read',wraps=original) as begin:
+        with patch.object(backend,'begin_query_read',wraps=backend.begin_query_read) as begin, \
+             patch.object(backend,'begin_read',side_effect=AssertionError('nested object read')):
             self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount FROM Catalog.Products WHERE Amount IN (SELECT Amount FROM Catalog.Products))'),(('1',),('2',),('3',)))
-            self.assertEqual(begin.call_count,1)
+            begin.assert_called_once_with(query_language=True)
+        self.assertIsNone(backend._active)
 
-    def test_membership_work_limit(self):
-        import yadinassi.relational_queries as relational
-        with patch.object(relational,'MAX_MEMBERSHIP_WORK',1):
-            with self.assertRaisesRegex(ValueError,'work limit'):
-                self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (10,20,30)')
-        self.assertEqual(len(self.rows('SELECT Code FROM Catalog.Products')),3)
-
-    def test_resource_budget_shared_across_subqueries(self):
-        import yadinassi.queries as queries
-        with patch.object(queries,'_MAX_CELLS',5):
-            with self.assertRaisesRegex(ValueError,'resource limit'):
-                self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount FROM Catalog.Products)')
-        self.assertEqual(len(self.rows('SELECT Code FROM Catalog.Products')),3)
+    def test_membership_returns_every_matching_row(self):
+        self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (10,20,30) ORDER BY Code'),
+                         (('1',),('2',),('3',)))
 
     def test_bsl_array_parameter_end_to_end(self):
         self.vm.execute('A=New Array;A.Add(10);A.Add(30);Q=New Query("SELECT Code FROM Catalog.Products WHERE Amount IN &List ORDER BY Code");Q.SetParameter("List",A);S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;')
         self.assertEqual(self.output,['1','3'])
+
+    def test_plain_array_registration_keeps_live_buffer_until_snapshot(self):
+        values = self.vm.execute('A=New Array; A.Add(10); A')
+        query = self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &V', [('V', values)])
+        self.assertIs(query._parameters['v'], values)
+        self.vm.execute('A[0]=30;')
+        self.assertEqual(query.execute()._rows, (('3',),))
+        self.assertEqual(values[0], 30)
+        self.assertIs(type(values[0]), int)
 
     def test_external_source_nested_in_membership(self):
         self.vm.execute('T=New ValueTable;T.Columns.Add("N",New TypeDescription("Number",New NumberQualifiers(12,2)));R=T.Add();R.N=20;Q=New Query("SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT N FROM &Input)");Q.SetParameter("Input",T);S=Q.Execute().Select();While S.Next() Do Message(S.Code);EndDo;')
@@ -211,30 +238,32 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(len(self.rows('SELECT Code FROM Catalog.Products')),3)
 
     def test_parameter_lists_are_frozen_for_entire_package(self):
-        values=array(Decimal(10))
-        q=self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &V ORDER BY Code; SELECT Code FROM Catalog.Products WHERE Amount IN &V ORDER BY Code',[('V',values)])
-        from yadinassi.sqlite_catalog import _View
+        from yadinassi.db.sqlite.sqlite_catalog import _View
         original=_View.scan_catalog_values
-        def scan(view,*args,**kwargs):
-            values.items[:]=[Decimal(30)]
-            return original(view,*args,**kwargs)
-        with patch.object(_View,'scan_catalog_values',scan):
-            output=q.execute_batch()
-        self.assertEqual([x._rows for x in output.items],[(('1',),),(('1',),)])
+        direct = self.vm.execute('A=New Array; A.Add(10); A')
+        for values, items, replacement in ((direct, direct, 30), (array(Decimal(10)), None, Decimal(30))):
+            with self.subTest(kind=type(values).__name__):
+                buffer = values.items if items is None else items
+                q=self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &V ORDER BY Code; SELECT Code FROM Catalog.Products WHERE Amount IN &V ORDER BY Code',[('V',values)])
+                def scan(view,*args,**kwargs):
+                    buffer[:]=[replacement]
+                    return original(view,*args,**kwargs)
+                with patch.object(_View,'scan_catalog_values',scan):
+                    output=q.execute_batch()
+                self.assertEqual([x._rows for x in output.items],[(('1',),),(('1',),)])
 
-    def test_grammar_limits_and_closed_shapes(self):
+    def test_closed_shapes_and_membership_above_old_depth(self):
         for text in (
             'SELECT Code FROM Catalog.Products WHERE Amount IN ()',
             'SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount INTO T FROM Catalog.Products)',
             'SELECT Code FROM Catalog.Products WHERE Amount NOT=10',
             'SELECT Code FROM Catalog.Products WHERE Amount IN (SELECT Amount FROM Catalog.Products; DESTROY T)',
-            'SELECT Code FROM Catalog.Products WHERE Amount IN ('+','.join(['1']*257)+')',
-            'SELECT Code FROM Catalog.Products WHERE '+'NOT '*34+'Amount=1',
         ):
             with self.subTest(text=text),self.assertRaises(ValueError): syntax.parse_query(text)
         inner='SELECT Amount FROM Catalog.Products'
         for _ in range(9): inner='SELECT Amount FROM Catalog.Products WHERE Amount IN ('+inner+')'
-        with self.assertRaisesRegex(ValueError,'subquery budget'): syntax.parse_query(inner)
+        self.assertIsInstance(syntax.parse_query(inner).predicate, syntax.Membership)
+        self.assertEqual(syntax.parse_query('SELECT Code FROM Catalog.Products WHERE ' + 'NOT ' * 34 + 'Amount=1').predicate.kind, 'not')
 
 
 class DocumentMembershipTests(unittest.TestCase):
@@ -268,7 +297,7 @@ class RegisterMembershipTests(unittest.TestCase):
     query=periodic_fixtures.PeriodicRegisterTests.query
 
     def test_periodic_slice_subquery_on_same_snapshot(self):
-        from yadinassi.dates import literal_date
+        from yadinassi.temporal.dates import literal_date
         self.seed()
         q=self.query('SELECT Item,Price FROM InformationRegister.Prices.SliceLast(&At) WHERE Price IN (SELECT Price FROM InformationRegister.Prices WHERE Price>=20)',literal_date('20240102120000'))
         with patch.object(self.context.backend,'begin_query_read',wraps=self.context.backend.begin_query_read) as begin:

@@ -36,7 +36,7 @@ class DocumentBrowserContractTests(unittest.TestCase):
         for text in ["'yadinassi-configuration-app/3'","'application.catalog'","'application.openRecord'",
             '/^record-[1-9][0-9]{0,8}$/','/^open-[0-9a-f]{32}-[1-9][0-9]*$/',
             "cell:'event revision control row column value'","select:'event revision control row'",
-            "['Label','Quantity','Checked']",'event.row<=4096','if(rpc>=180)']:self.assertIn(text,self.source)
+            "['Label','Quantity','Checked']",'Number.isSafeInteger(event.row)','if(rpc>=180)']:self.assertIn(text,self.source)
         self.assertNotIn("page.evaluate(async",self.source)
         for text in ["launchURL(match[0].slice(0,-13))", "parsed.pathname==='/attachment'",
             "'action generation pending'", "'yadinassi-browser-attachment/1'", "tokens.push(token)",

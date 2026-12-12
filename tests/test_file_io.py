@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from yadinassi import Interpreter, BSLError
-from yadinassi import file_io as f
+from yadinassi.streams import file_io as f
 
 
 class FileIOTests(unittest.TestCase):
@@ -33,6 +33,37 @@ class FileIOTests(unittest.TestCase):
             self.assertTrue(self.vm.execute(f'(TypeOf(d)=Type("{binary}"))'))
             self.assertTrue(self.vm.execute('f.Exists()'))
             self.assertEqual(self.vm.execute('f.Size()'), D(len(self.path.read_bytes())))
+
+    def test_direct_file_and_binary_methods(self):
+        payload = bytes(range(256))
+        self.path.write_bytes(payload)
+        target = self.root / 'out.bin'
+        for prepared in (False, True):
+            for names in (
+                    ('File', 'BinaryData', 'Size', 'Exists', 'IsFile', 'IsDirectory', 'Write'),
+                    ('Файл', 'ДвоичныеДанные', 'Размер', 'Существует', 'ЭтоФайл', 'ЭтоКаталог', 'Записать')):
+                with self.subTest(prepared=prepared, names=names):
+                    file, binary, size, exists, is_file, is_directory, write = names
+                    vm = Interpreter()
+                    self.addCleanup(vm.close)
+                    vm.variables.update(p=str(self.path), target=str(target), root=str(self.root))
+                    source = (
+                        f'F=New {file}(p); Dir=New {file}(root); '
+                        f'FS=F.{size}(); Present=F.{exists}(); Regular=F.{is_file}(); '
+                        f'Directory=Dir.{is_directory}(); '
+                        f'B=New {binary}(p); BS=B.{size}(); B.{write}(target);'
+                    )
+                    target.write_bytes(b'x' * (len(payload) + 1))
+                    if prepared:
+                        vm.execute_prepared(vm.prepare(source))
+                    else:
+                        vm.execute(source)
+                    self.assertEqual(vm.variables['fs'], len(payload))
+                    self.assertEqual(vm.variables['bs'], len(payload))
+                    self.assertTrue(vm.variables['present'])
+                    self.assertTrue(vm.variables['regular'])
+                    self.assertTrue(vm.variables['directory'])
+                    self.assertEqual(target.read_bytes(), payload)
 
     def test_file_metadata_find_copy_move_delete(self):
         self.path.write_bytes(b'abc')
@@ -101,6 +132,22 @@ class FileIOTests(unittest.TestCase):
         self.path.write_bytes(b''); r.open(str(self.path)); self.assertIsNone(r.read_line())
         for bad in (D(-1), D('NaN'), D('.5'), True):
             with self.assertRaises(TypeError): r.read(bad)
+
+    def test_reader_bsl_integer_size_and_non_integral_rejection(self):
+        self.path.write_bytes(b'abc')
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.variables['path'] = str(self.path)
+        for prepared in (False, True):
+            vm.execute('R = New TextReader(Path, "UTF-8");')
+            run = (lambda source: vm.execute_prepared(vm.prepare(source))) if prepared else vm.execute
+            self.assertEqual(run('R.Read(0)'), '')
+            for bad in ('True', '-1', '0.5'):
+                with self.subTest(prepared=prepared, size=bad), self.assertRaises(BSLError):
+                    run(f'R.Read({bad})')
+            self.assertEqual(run('R.Read(1)'), 'a')
+            self.assertEqual(run('R.Read(9999999999999999999999999999999)'), 'bc')
+            self.assertIsNone(run('R.Read(1)'))
 
     def test_failed_open_preserves_previous_reader(self):
         self.path.write_bytes(b'abc'); r=f.BSLTextReader(str(self.path),'UTF-8')

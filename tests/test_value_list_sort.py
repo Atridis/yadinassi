@@ -9,14 +9,15 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from yadinassi import BSLError, Interpreter, value_list_sort
-from yadinassi.dates import BSLDate
-from yadinassi.maps import BSLMap
-from yadinassi.search_directions import BSLSearchDirection
-from yadinassi.sort_directions import BSLSortDirection as Direction
-from yadinassi.structures import BSLStructure
-from yadinassi.value_lists import BSLValueList, BSLValueListItem
-from yadinassi.values import BSLArray, BSLType, NULL
+from yadinassi import BSLError, Interpreter
+from yadinassi.collections import value_list_sort
+from yadinassi.temporal.dates import BSLDate
+from yadinassi.collections.maps import BSLMap
+from yadinassi.collections.search_directions import BSLSearchDirection
+from yadinassi.collections.sort_directions import BSLSortDirection as Direction
+from yadinassi.collections.structures import BSLStructure
+from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
+from yadinassi.types.values import BSLArray, BSLType, NULL
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +52,44 @@ class NativeValueListSortTests(unittest.TestCase):
         self.assertEqual("\n".join(outputs) + "\n", expected[start:end])
         self.assertEqual(len(outputs), 28)
         self.assertEqual(outputs[-1], "table.list.sort.checkpoint.complete: [ok]")
+
+
+    def test_direct_distinct_non_scalar_families_match_native(self):
+        self._assert_direct_archived_records("table.list.sort.value.objects",
+                                             "table.list.sort.value.types",
+                                             "table.list.sort.value.enums")
+
+    def test_direct_unobserved_family_mixes_and_nonempty_objects_reject_atomically(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        for keys in (('New Array', '0'),
+                     ('Type("Number")', 'SortDirection.Asc'),
+                     ('New Array(1)', 'New Structure'),
+                     ('New Structure("A", 1)', 'New Array')):
+            with self.subTest(keys=keys):
+                vm.execute(f'L=New ValueList; A=L.Add({keys[0]}); B=L.Add({keys[1]});')
+                for direction in ('Asc', 'Desc'):
+                    with self.assertRaises(BSLError):
+                        vm.execute(f'L.SortByValue(SortDirection.{direction});')
+                    self.assertIs(vm.variables['l'][0], vm.variables['a'])
+                    self.assertIs(vm.variables['l'][1], vm.variables['b'])
+                    self.assertEqual([item.get_id() for item in vm.variables['l']], [0, 1])
+
+    def _assert_direct_archived_records(self, *labels):
+        source = (ROOT / "integrational_tests/tests/collections.bsl").read_text(encoding="utf-8-sig")
+        archive = (ROOT / "tests/fixtures/native_windows/collections.out").read_text(encoding="utf-8")
+        outputs = []
+        vm = Interpreter(outputs.append)
+        self.addCleanup(vm.close)
+        vm.execute(source.split("#Область МассивыИСтруктуры", 1)[0])
+        for label in labels:
+            with self.subTest(label=label):
+                command, = (line for line in source.splitlines()
+                            if line.startswith(f'НаблюдатьТаблицы("{label[6:]}",'))
+                expected, = (line for line in archive.splitlines() if line.startswith(label + ": "))
+                vm.execute_prepared(vm.prepare(command))
+                self.assertEqual(outputs.pop(), expected)
+                self.assertEqual(outputs, [])
 
     def assert_orders(self, values, ascending, descending, *, presentation=False):
         for direction, expected in ((None, ascending), (Direction.ASC, ascending),
@@ -252,33 +291,33 @@ class ValueListSortBoundaryTests(unittest.TestCase):
         owner.sort_by_value()
         self.assertEqual([item.value for item in owner.items], [D(1), D(2)])
 
-    def test_unicode_and_numeric_local_boundaries_are_atomic(self):
+    def test_unsupported_types_and_nonfinite_numbers_are_rejected_atomically(self):
         unsupported = ("中", "!", "a\t", "a\n", "😂", "a😀", "😁a", "\ue000x",
-                       "éx", "é ", "éx", "ßa", "İx", "\ud800", "x" * 4097)
+                       "éx", "é ", "éx", "ßa", "İx", "\ud800")
         for value in unsupported:
             for presentation in (False, True):
                 owner = list_for("b", "a", value, presentations=("b", "a", value))
                 method = owner.sort_by_presentation if presentation else owner.sort_by_value
                 self.assert_atomic_rejection(owner, method)
         for value in (D("NaN"), D("sNaN"), D("Infinity"), D("-Infinity"),
-                      D("1e5000"), D("1e-5000"), D("0e5000"), D("9" * 4097),
                       BSLDate(0, True)):
             owner = list_for(D(2), D(1), None)
             owner.items[-1].value = value
             self.assert_atomic_rejection(owner, owner.sort_by_value)
 
-    def test_all_resource_limits_are_checked_before_commit(self):
+    def test_sort_accepts_large_numbers_and_strings(self):
+        values = (D("1e5000"), D("9" * 4097), D("1e-5000"), D("0e5000"))
+        owner = list_for(*values)
+        original = list(owner.items)
+        owner.sort_by_value()
+        self.assertEqual(order(owner, original), [3, 2, 1, 0])
         for presentation in (False, True):
-            for constant, limit in (("_MAX_SORT_ITEMS", 1), ("_MAX_SORT_TEXT", 3),
-                                    ("_MAX_KEY_WEIGHTS", 1)):
-                owner = list_for("bb", "aa", presentations=("bb", "aa"))
-                method = owner.sort_by_presentation if presentation else owner.sort_by_value
-                with patch.object(value_list_sort, constant, limit):
-                    self.assert_atomic_rejection(owner, method)
-            owner = list_for("áá", "aa", presentations=("áá", "aa"))
+            values = ("á" * 9000, "a" * 8999)
+            owner = list_for(*values, presentations=values)
+            original = list(owner.items)
             method = owner.sort_by_presentation if presentation else owner.sort_by_value
-            with patch.object(value_list_sort.collation, "MAX_NORMALIZED_LENGTH", 3):
-                self.assert_atomic_rejection(owner, method)
+            method()
+            self.assertEqual(order(owner, original), [1, 0])
 
     def test_pinned_collation_failure_is_atomic(self):
         for presentation in (False, True):
@@ -288,13 +327,14 @@ class ValueListSortBoundaryTests(unittest.TestCase):
                               side_effect=ValueError("missing/corrupt pinned table")):
                 self.assert_atomic_rejection(owner, method)
 
-    def test_string_length_budget_includes_spaces_before_trimming(self):
+    def test_long_trailing_spaces_do_not_change_stable_value_sort(self):
         owner = list_for("a" + " " * 4095, "A")
         original = list(owner.items)
         owner.sort_by_value(Direction.DESC)
         self.assertEqual(owner.items, original)
         owner.items[0].value += " "
-        self.assert_atomic_rejection(owner, owner.sort_by_value)
+        owner.sort_by_value()
+        self.assertEqual(owner.items, original)
 
     def test_numeric_keys_do_not_round_or_depend_on_host_decimal_context(self):
         values = (D("1.000000000000000000000000000001"), D("-0"), D("0"),
@@ -324,7 +364,7 @@ class ValueListSortBoundaryTests(unittest.TestCase):
         values = ["a", "A", "a ", "á", "a1", "a10", "a2", "е", "Е", "ё", "Ё",
                   "é", "é", "SS", "ß", "İ", "i", "😁", "😀"]
         for presentation in (False, True):
-            keys = [value_list_sort._string_key(value, [0, 0], by_presentation=presentation)
+            keys = [value_list_sort._string_key(value, by_presentation=presentation)
                     for value in values]
             for a in keys:
                 for b in keys:

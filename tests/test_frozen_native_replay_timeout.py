@@ -44,7 +44,7 @@ class FrozenNativeReplayTimeoutTests(unittest.TestCase):
             result = self.output(argv, **kwargs)
             if Path(argv[1]).stem == 'collections-historical': result.stdout += 'unexpected\n'
             return result
-        with self.assertRaisesRegex(AssertionError, 'Frozen native output mismatch: collections'):
+        with self.assertRaisesRegex(AssertionError, r'^Frozen Collections mismatch \(native file\): invalid_framing$'):
             self.invoke(run)
 
     def test_collection_timeout_is_not_swallowed(self):

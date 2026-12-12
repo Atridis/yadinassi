@@ -6,11 +6,10 @@ Each process reads only its side's two fixed UTF-8 files at startup.
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..form_model import BSLFormAttribute, name
-from ..form_runtime import MAX_SOURCE
-from ..form_tables import FormTableSchema, FormTableColumn, MAX_TABLES, MAX_TABLE_COLUMNS
-from ..invocation import InvocationBinding, _decode_scalar
-from ..type_descriptions import BSLTypeDescription
+from yadinassi.forms.form_model import BSLFormAttribute, name
+from yadinassi.forms.form_tables import FormTableSchema, FormTableColumn
+from yadinassi.execution.invocation import InvocationBinding, _decode_scalar
+from yadinassi.types.type_descriptions import BSLTypeDescription
 from .protocol import decode_document, MAX_LINE_BYTES, bounded_text
 
 PACKAGE_PROTOCOL = 'yadinassi-form-app/0'
@@ -23,17 +22,17 @@ def _keys(value, keys):
         raise ValueError('invalid form package')
 
 
-def _list(value, limit):
-    if type(value) is not list or len(value) > limit:
+def _list(value, limit=None):
+    if type(value) is not list or (limit is not None and len(value) > limit):
         raise ValueError('invalid form package inventory')
     return value
 
 
-def _read(directory, filename, limit):
+def _read(directory, filename, limit=None):
     # Finite local host inputs, never names received through the UI/replica wire.
     with (Path(directory) / filename).open('rb') as stream:
-        raw = stream.read(limit + 1)
-    if not raw or len(raw) > limit:
+        raw = stream.read() if limit is None else stream.read(limit + 1)
+    if not raw or (limit is not None and len(raw) > limit):
         raise ValueError('invalid form package file')
     return raw
 
@@ -80,7 +79,7 @@ def load_client(directory):
     _keys(manifest, 'protocol handlers bindings' + (' discardCommands dirtyAttribute' if protocol == OBJECT_PACKAGE_PROTOCOL else ''))
     if protocol not in (PACKAGE_PROTOCOL, TABLE_PACKAGE_PROTOCOL, OBJECT_PACKAGE_PROTOCOL):
         raise ValueError('invalid form package version')
-    source = _read(directory, 'client.bsl', MAX_SOURCE).decode('utf-8')
+    source = _read(directory, 'client.bsl').decode('utf-8')
     handlers = _bindings(manifest['handlers'], handler=True)
     policies = []
     for row in _list(manifest.get('discardCommands', []), 64):
@@ -108,7 +107,7 @@ def load_server(directory, *, owned_choices=False):
         raise ValueError('unknown trusted form application')
     if application in ('reference-orders/1', 'catalog-choice/1') and not owned_choices:
         raise ValueError('owned choice application requires its workspace broker')
-    source = _read(directory, 'server.bsl', MAX_SOURCE).decode('utf-8')
+    source = _read(directory, 'server.bsl').decode('utf-8')
     endpoints = {}
     for row in _list(manifest['endpoints'], 64):
         _keys(row, 'endpoint routine')
@@ -127,14 +126,14 @@ def load_server(directory, *, owned_choices=False):
             title=bounded_text(row['title'], 1024)))
         initial[key] = _decode_scalar(row['value'])
     tables = []
-    for row in _list(manifest.get('tables', []), MAX_TABLES):
+    for row in _list(manifest.get('tables', [])):
         _keys(row, 'name title columns')
         key = name(row['name'])
         if key.casefold() in names:
             raise ValueError('duplicate form table name')
         names.add(key.casefold())
         columns = []
-        for column in _list(row['columns'], MAX_TABLE_COLUMNS):
+        for column in _list(row['columns']):
             _keys(column, 'name type title readOnly')
             if column['type'] not in ('String', 'Number', 'Boolean', 'Date'):
                 raise ValueError('invalid form table column type')

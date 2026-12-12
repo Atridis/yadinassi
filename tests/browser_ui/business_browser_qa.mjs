@@ -144,7 +144,7 @@ const action=name=>active().getByRole('button',{name,exact:true});
 const catalog=()=>page.locator('.configuration-catalog');
 function createDatabase(){
   const script=`from pathlib import Path
-from yadinassi.sqlite_catalog import SQLiteCatalogBackend
+from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
 import sys
 root=Path(sys.argv[1]); target=Path(sys.argv[2])
 assert not target.exists()
@@ -211,7 +211,7 @@ function checkRequest(request){
       assert.ok(Object.hasOwn(keys,event.event),'wire_event');exactKeys(event,keys[event.event]);
       assert.ok(Number.isSafeInteger(event.revision)&&event.revision>=0,'wire_revision');
       if(event.event==='cell'||event.event==='select'){
-        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1&&event.row<=4096,'opaque_row');
+        assert.ok(event.row===null&&event.event==='select'||Number.isSafeInteger(event.row)&&event.row>=1,'opaque_row');
         if(event.event==='cell')assert.ok(['Label','Quantity','Checked'].includes(event.column),'declared_column');
       }
       if(event.event==='change'||event.event==='cell'){

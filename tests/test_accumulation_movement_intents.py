@@ -6,14 +6,14 @@ from enum import Enum
 import unittest
 from uuid import UUID, uuid4
 
-from yadinassi.accumulation_movements import (
+from yadinassi.db.registers.accumulation_movements import (
     AccumulationDirection, AccumulationMovementRow, AccumulationRegisterKind,
     AccumulationRegisterSchema, AccumulationReplacement, mutation_identity,
     validate_replacement, validate_schema,
 )
-from yadinassi.catalog_backend import BackendError, FieldSchema
-from yadinassi.document_backend import DocumentKey
-from yadinassi.document_movements import RecorderReplacement, mutation_identity as recorder_identity
+from yadinassi.db.catalog.catalog_backend import BackendError, FieldSchema
+from yadinassi.db.document.document_backend import DocumentKey
+from yadinassi.db.document.document_movements import RecorderReplacement, mutation_identity as recorder_identity
 
 
 class AccumulationIntentTests(unittest.TestCase):
@@ -165,6 +165,13 @@ class AccumulationIntentTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(BackendError):
                 validate_schema(replace(self.schema, **changes))
 
+    def test_schema_accepts_more_than_256_distinct_recorders(self):
+        documents = (self.doc,) + tuple(uuid4() for _ in range(256))
+        schema = replace(self.schema, recorder_documents=documents)
+        recorder = replace(self.request.recorder, document_id=documents[-1])
+        request = replace(self.request, recorder=recorder)
+        self.assertIs(self.check(request, schema), request)
+
     def test_zero_dimensions_are_a_host_storage_shape_not_a_query_claim(self):
         schema = replace(self.schema, dimensions=())
         request = replace(self.request, rows=(replace(self.row, dimensions=()),))
@@ -178,12 +185,10 @@ class AccumulationIntentTests(unittest.TestCase):
             with self.subTest(request=request), self.assertRaises(BackendError):
                 self.check(request)
 
-    def test_row_and_field_budgets_are_checked(self):
-        from unittest.mock import patch
-        with patch('yadinassi.accumulation_movements.MAX_MOVEMENT_ROWS', 0), self.assertRaises(BackendError):
-            self.check()
-        with patch('yadinassi.accumulation_movements.MAX_FIELDS', 1), self.assertRaises(BackendError):
-            validate_schema(self.schema)
+    def test_duplicate_dimension_is_still_refused(self):
+        duplicate = self.schema.dimensions[0]
+        with self.assertRaises(BackendError):
+            validate_schema(replace(self.schema, dimensions=(duplicate, duplicate)))
 
     def test_mutation_domain_is_separate_and_recorder_scoped(self):
         other = replace(self.request, recorder=replace(self.request.recorder, record_id=uuid4()))

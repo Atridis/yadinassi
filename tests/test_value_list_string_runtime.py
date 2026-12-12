@@ -16,10 +16,13 @@ import unittest
 from unittest.mock import patch
 
 from tests.native_observations import extract_payload, read_observation
-from yadinassi import Interpreter, serialization, value_lists
-from yadinassi.structures import BSLStructure
-from yadinassi.value_lists import BSLValueList, BSLValueListItem
-from yadinassi.values import BSLArray, NULL, to_string
+from yadinassi import Interpreter
+from yadinassi.formats.storage import serialization
+from yadinassi.collections.structures import BSLStructure
+from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
+from yadinassi.collections.plain_value_list import PlainValueList
+from yadinassi.temporal.dates import BSLDate, UnsupportedDateRange, literal_date
+from yadinassi.types.values import BSLArray, NULL, to_string
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -264,38 +267,62 @@ class LinuxFinalValueListStringTests(unittest.TestCase):
 
 
 class ValueListStringBoundaryTests(unittest.TestCase):
-    def test_actual_join_budget_includes_fallbacks_and_exact_separators(self):
-        cases = (
-            ((), ""),
-            (("",), ""),
-            (("abcd",), "abcd"),
-            (("", "ab", ""), "; ab; "),
-            (("Я😀", "a\nb"), "Я😀; a\nb"),
+    def test_plain_list_cold_date_text_requires_known_inert_ticks(self):
+        known = literal_date("20240229040506")
+        owner = PlainValueList()
+        owner.add(known)
+        with patch.object(BSLDate, "__str__", side_effect=AssertionError("generic Date rendering")):
+            self.assertEqual(str(owner), "29.02.2024 4:05:06")
+
+        owner = PlainValueList()
+        owner.add(BSLDate(0, True))
+        with self.assertRaisesRegex(UnsupportedDateRange, "выхода за диапазон"):
+            str(owner)
+
+        malformed = BSLDate(0)
+        object.__setattr__(malformed, 'boundary', None)
+        owner = PlainValueList()
+        item = owner.add(malformed)
+        with self.assertRaisesRegex(ValueError, "недопустимое внутреннее значение"):
+            str(owner)
+        item.set_member("Presentation", "label")
+        self.assertEqual(str(owner), "label")
+
+    def test_plain_value_sort_preserves_singleton_text_on_scalar_fallback(self):
+        # The Linux short-sorts observation measures a Number. Apply the
+        # shared admitted singleton/no-permutation rule to Date and Undefined.
+        for value in (literal_date("20240229040506"), None):
+            with self.subTest(kind=type(value)):
+                owner = PlainValueList()
+                item = owner.add(value, "warm")
+                self.assertEqual(str(owner), "warm")
+                item.set_member("Presentation", "current")
+                owner.sort_by_value()
+                self.assertEqual(str(owner), "warm")
+                self.assertEqual(str(item), "current")
+                # Multi-item fallback still updates text in sorted order.
+                if value is not None:
+                    owner.add(None, "undefined")
+                    self.assertEqual(str(owner), "current; undefined")
+                    owner.sort_by_value()
+                    self.assertEqual(str(owner), "undefined; current")
+
+    def test_join_preserves_fallbacks_and_exact_separators(self):
+        long = "я" * 500_000
+        for values, expected in (
+            ((), ""), (("",), ""), (("abcd",), "abcd"),
+            (("", "ab", ""), "; ab; "), (("Я😀", "a\nb"), "Я😀; a\nb"),
             ((None, NULL), "<Пустое значение>; <Пустое значение>"),
             ((D("1234.5"), D("1234.5")), "1\u00a0234,5; 1\u00a0234,5"),
-        )
-        for values, expected in cases:
-            with self.subTest(values=values):
-                owner = BSLValueList()
-                for value in values:
-                    owner.add(value)
-                with patch.object(value_lists, "_MAX_TEXT", len(expected)):
-                    self.assertEqual(str(owner), expected)
-                    self.assertEqual(str(owner), expected)
-                if expected:
-                    cached = owner._text_cache
-                    with patch.object(value_lists, "_MAX_TEXT", len(expected) - 1):
-                        with self.assertRaisesRegex(ValueError, "предел ресурсов"):
-                            str(owner)
-                    self.assertIs(owner._text_cache, cached)
-                    other = owner.copy()
-                    with patch.object(value_lists, "_MAX_TEXT", len(expected) - 1):
-                        with self.assertRaisesRegex(ValueError, "предел ресурсов"):
-                            str(other)
-                    self.assertIsNone(other._text_cache)
-                    self.assertEqual(str(other), expected)
+            ((long, long), long + "; " + long),
+        ):
+            owner = BSLValueList()
+            for value in values:
+                owner.add(value)
+            self.assertEqual(str(owner), expected)
+            self.assertEqual(str(owner), expected)
 
-    def test_budget_rejects_before_later_items_and_does_not_cache_partial_text(self):
+    def test_join_renders_items_in_order_and_caches_complete_text(self):
         owner = BSLValueList()
         for value in ("aa", "bb", "cc"):
             owner.add(value)
@@ -305,29 +332,9 @@ class ValueListStringBoundaryTests(unittest.TestCase):
             rendered.append(item)
             return original(item)
         with patch.object(BSLValueListItem, "__str__", tracked):
-            with patch.object(value_lists, "_MAX_TEXT", 5):
-                with self.assertRaisesRegex(ValueError, "предел ресурсов"):
-                    str(owner)
-        self.assertEqual(rendered, owner.items[:2])
-        self.assertIsNone(owner._text_cache)
-        owner.items[0].set_member("Value", "")
-        self.assertEqual(str(owner), "; bb; cc")
-
-    def test_item_count_budget_applies_to_cold_and_warm_conversion(self):
-        owner = BSLValueList()
-        owner.add("a")
-        owner.add("b")
-        with patch.object(value_lists, "_MAX_ITEMS", 1):
-            with self.assertRaisesRegex(ValueError, "предел ресурсов"):
-                str(owner)
-        self.assertIsNone(owner._text_cache)
-        with patch.object(value_lists, "_MAX_ITEMS", 2):
-            self.assertEqual(str(owner), "a; b")
-        cached = owner._text_cache
-        with patch.object(value_lists, "_MAX_ITEMS", 1):
-            with self.assertRaisesRegex(ValueError, "предел ресурсов"):
-                str(owner)
-        self.assertIs(owner._text_cache, cached)
+            self.assertEqual(str(owner), "aa; bb; cc")
+            self.assertEqual(str(owner), "aa; bb; cc")
+        self.assertEqual(rendered, owner.items)
 
     def test_failed_rebuild_does_not_publish_stale_or_partial_text(self):
         owner = BSLValueList()
@@ -347,7 +354,7 @@ class ValueListStringBoundaryTests(unittest.TestCase):
     def test_failed_value_render_is_not_cached_and_labels_can_recover(self):
         cycle = BSLArray()
         cycle.items.append(cycle)
-        for value in (cycle, BSLValueList(), D("1e1000000000")):
+        for value in (cycle, BSLValueList(), D("1." + "3" * 325)):
             owner = BSLValueList()
             owner.add("prefix")
             item = owner.add(value)
@@ -434,7 +441,7 @@ class ValueListStringBoundaryTests(unittest.TestCase):
         self.assertEqual(str(owner), "")
         item.set_member("Value", BSLArray())
         cached = owner._text_cache
-        with patch.object(value_lists, "_MAX_TEXT", 0), patch.object(
+        with patch.object(
                 BSLValueListItem, "__str__", side_effect=AssertionError("warm render")):
             self.assertEqual(str(owner), "")
         self.assertIs(owner._text_cache, cached)
@@ -463,9 +470,7 @@ class ValueListStringBoundaryTests(unittest.TestCase):
                 self.assertEqual(str(owner), "start")
                 self.assertEqual(str(item), "after")
                 getattr(owner, method)()
-                with patch.object(value_lists, "_MAX_TEXT", 4):
-                    with self.assertRaisesRegex(ValueError, "предел ресурсов"):
-                        str(owner)
+                self.assertEqual(str(owner), "start")
                 owner.add(D(8), "new")
                 self.assertEqual(str(owner), "after; new")
 
@@ -495,7 +500,7 @@ class ValueListStringBoundaryTests(unittest.TestCase):
                 with self.assertRaises(TypeError):
                     getattr(owner, method)("invalid")
                 if method == "sort_by_value":
-                    item.set_member("Value", D("1e1000000000"))
+                    item.set_member("Value", array(D(1)))
                 else:
                     item.set_member("Presentation", "outside\nalphabet")
                 fields = state(owner)

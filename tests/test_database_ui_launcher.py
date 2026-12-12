@@ -35,6 +35,82 @@ class Snapshot:
 
 
 class UnifiedDispatchTests(unittest.TestCase):
+    def test_plain_cli_does_not_import_ui_families(self):
+        import subprocess
+        for flags, expected in (([], 0), (['--execution-backend', 'python-direct'], 0),
+                                (['--legacy'], 2)):
+            with self.subTest(flags=flags):
+                arguments = flags + ['-c', 'r=1;']
+                source = (
+                    'import sys\nfrom yadinassi.launcher import main\n'
+                    f'try:\n    code = main({arguments!r})\n'
+                    'except SystemExit as error:\n    code = error.code\n'
+                    f'if code != {expected}:\n    raise SystemExit(f"unexpected CLI status: {{code}}")\n'
+                    'if any(name.startswith("yadinassi.ui") for name in sys.modules):\n'
+                    '    raise SystemExit("plain CLI imported the UI")\n'
+                )
+                result = subprocess.run([sys.executable, '-c', source], cwd=ROOT,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if flags == ['--legacy']:
+                    self.assertIn('unrecognized arguments: --legacy', result.stderr)
+
+    def test_plain_cli_does_not_import_sqlite_storage(self):
+        import subprocess
+        source = """
+import sys
+from yadinassi.launcher import main
+
+if main(['-c', 'R=1+2;Message(R);']) != 0:
+    raise SystemExit('plain CLI failed')
+unexpected = [name for name in sys.modules
+              if name.startswith('yadinassi.db.sqlite.sqlite_')]
+if unexpected:
+    raise SystemExit('plain CLI loaded SQLite storage: ' + ', '.join(unexpected))
+"""
+        flags = ['-O'] if sys.flags.optimize else []
+        result = subprocess.run([sys.executable, *flags, '-c', source], cwd=ROOT,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '3')
+
+    def test_plain_cli_loads_property_support_only_for_code_with_properties(self):
+        import subprocess
+        source = """
+import sys
+from yadinassi.launcher import main
+
+receiver = 'yadinassi.execution.codegen.direct_property_receiver'
+importers = {
+    'yadinassi.configuration.configuration_profile_import',
+    'yadinassi.configuration.configuration_main_demo',
+    'yadinassi.configuration.configuration_accumulation',
+    'yadinassi.configuration.configuration_posting_application',
+}
+if main(['-c', 'R=1+2;Message(R);']) != 0 or receiver in sys.modules or importers.intersection(sys.modules):
+    raise SystemExit('arithmetic unexpectedly loaded property support')
+if main(['-c', 'S=New Structure("N",3);S.N=4;Message(S.N);']) != 0 or receiver not in sys.modules:
+    raise SystemExit('property support was not loaded when needed')
+"""
+        flags = ['-O'] if sys.flags.optimize else []
+        result = subprocess.run([sys.executable, *flags, '-c', source], cwd=ROOT,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['3', '4'])
+
+    def test_private_modes_dispatch_selected_family(self):
+        from yadinassi.ui import form_app
+        for mode, module, arguments in (
+            ('--catalog-ui-runtime', editor_stdio, ['x']),
+            ('--form-ui', form_app, ['x']),
+            ('--form-ui-runtime', form_app, ['--runtime', 'x']),
+            ('--configuration-ui', configuration_app, ['x']),
+            ('--configuration-ui-runtime', configuration_app, ['--runtime', 'x']),
+        ):
+            with self.subTest(mode=mode), mock.patch.object(module, 'main', return_value=8) as run:
+                self.assertEqual(launcher.main([mode, 'x']), 8)
+                run.assert_called_once_with(arguments)
+
     def test_ui_first_argument(self):
         with mock.patch.object(ui, 'main', return_value=7) as launch:
             self.assertEqual(launcher.main(['--ui', '--f', 'owned']), 7)

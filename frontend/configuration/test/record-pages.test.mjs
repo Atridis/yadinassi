@@ -12,6 +12,12 @@ test('page projection validates totals topology and closed cursor schema',()=>{
  const r={id:1,method:'application.hello',params:{}};const c=catalog();validateApplicationReply(reply(r,c),r,null);
  for(const patch of [{total:50},{page:0},{previous:next},{query:false},{next:'arbitrary'}, {extra:true}])assert.throws(()=>validateApplicationReply(reply(r,{...c,navigation:{...c.navigation,...patch}}),r,null));
 });
+test('browser accepts a partial final page above the old snapshot ceiling',()=>{
+ const request={id:1,method:'application.hello',params:{}},c=catalog();
+ const last={...c,rows:c.rows.slice(0,43),navigation:{...c.navigation,total:8193,page:164,pages:164,previous:next,next:null}};
+ validateApplicationReply(reply(request,last),request,null);
+ assert.throws(()=>validateApplicationReply(reply(request,{...last,rows:c.rows}),request,null));
+});
 test('retired snapshot or cursor is refused before dispatch',async()=>{
  const calls=[],c=catalog(),client=new ApplicationClient(async r=>{calls.push(r);return reply(r,c);});
  await client.request('application.hello',{});

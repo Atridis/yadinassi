@@ -48,13 +48,13 @@ class ObjectFormPreflightBrowserContractTests(unittest.TestCase):
     def test_fixture_hash_and_python_syntax(self):
         ast.parse(self.fixture)
         self.assertEqual(hashlib.sha256(self.fixture.encode()).hexdigest(),
-            '1c9b76113c02246d0c8a7221ad243acf17a7017f1adc50ae02587d45d63ee39f')
+            '591d11327558bdcad308412e8d7b092610bead3283f9b2c47761662982bb8804')
         self.assertIn("print('{\"error\":\"owned_preflight_fixture_failed\"}',file=sys.stderr)", self.fixture)
 
     def test_seed_is_typed_explicit_and_before_chromium(self):
         self.contains('SQLiteDBContext.create_inventory_application(database,config)',
             'backend.begin_write(uuid4())', 'owner.create(CatalogDraft(', 'assert len(owner.commit())==2',
-            "[('R52',52,'Post'),('R1',1,'Write')]", 'InventoryRootOperations(context,config)',
+            "[('R52',52,'Post'),('R1',1,'Write'),('RLarge',400,'Write')]", 'InventoryRootOperations(context,config)',
             "form='Document.Receipt.Form.Card',command=command", "receipt.state=='committed' and receipt.accepted",
             'TabularRow(uuid4(),(cards[\'Products\'],Decimal(i),Decimal(i*10)))')
         self.assertLess(self.source.index("inventoryFixture('create')"), self.source.index('browser=await chromium.launch'))
@@ -84,11 +84,11 @@ class ObjectFormPreflightBrowserContractTests(unittest.TestCase):
         for forbidden in ('begin_write(', 'InventoryRootOperations(', 'operations.execute(', 'create_inventory('):
             self.assertNotIn(forbidden, audit)
 
-    def test_audit_exact_53_saved_rows_and_52_movements(self):
-        self.contains("card.posted is (card.number=='R52')", "len(rows)==(52 if card.number=='R52' else 1)",
-            'len(documents)==2 and recorder is not None', 'len(partition.rows)==52',
+    def test_audit_exact_453_saved_rows_and_52_movements(self):
+        self.contains("card.posted is (card.number=='R52')", "len(rows)=={'R1':1,'R52':52,'RLarge':400}[card.number]",
+            'len(documents)==3 and recorder is not None', 'len(partition.rows)==52',
             "resources=={'Quantity':Decimal(i),'Amount':Decimal(i*10)}", 'movements==list(range(1,53))',
-            'quantity==Decimal(1378) and amount==Decimal(13780)', "'rows':53,'movements':52")
+            'quantity==Decimal(1378) and amount==Decimal(13780)', "'rows':453,'movements':52")
 
     def test_audit_file_bytes_and_fingerprint_unchanged(self):
         self.contains('before=sha256(database.read_bytes()).digest()',
@@ -102,7 +102,7 @@ class ObjectFormPreflightBrowserContractTests(unittest.TestCase):
             "result.session,null,'capacity_allocated_form'", "result.form,null,'capacity_allocated_form'",
             "result.state.sessions,expectedSessions,'capacity_changed_sessions'",
             "result.state.kind,'application','capacity_locked'", "result.state.uncertain,false,'capacity_locked'",
-            "'This saved document exceeds the editor row or cell limit. Nothing was opened or changed. Other forms and reports remain available.'")
+            "'This saved document does not fit the editor data limit. Nothing was opened or changed. Other forms and reports remain available.'")
 
     def test_raw_draft_owner_pinned_not_arbitrary_sibling(self):
         self.contains('owner=opened.result.session', 'ownerSessions=structuredClone(opened.result.state.sessions)',
@@ -136,7 +136,7 @@ class ObjectFormPreflightBrowserContractTests(unittest.TestCase):
             "await smallOpen('form-1')", "await value('Quantity, row 1','1.000')",
             "await value('Amount, row 1','10.00')", "locator('.form-table tbody tr').count(),1",
             "!closed.state.sessions.some(s=>s.id===result.session)")
-        self.assertIn('exact 32-row boundary is', self.docs)
+        self.assertIn('encoded table data', self.docs)
         self.assertNotIn('selectNumber(\'R32\')', self.source)
 
     def test_readonly_old_three_reports_only(self):
@@ -205,8 +205,8 @@ class ObjectFormPreflightBrowserContractTests(unittest.TestCase):
         self.assertIn('timeout-minutes: 5', self.workflow)
 
     def test_source_manifest_and_fixed_diagnostics(self):
-        self.contains("'yadinassi/configuration_document.py'", "'yadinassi/inventory_application_sessions.py'",
-            "'yadinassi/configuration_posting_document.py'", "'tests/test_document_open_preflight.py'",
+        self.contains("'yadinassi/configuration/configuration_document.py'", "'yadinassi/configuration/demos/inventory_application_sessions.py'",
+            "'yadinassi/configuration/configuration_posting_document.py'", "'tests/test_document_open_preflight.py'",
             "'docs/object-form-preflight-browser-qa.md'", "'tracked_checkout_dirty'", "'source_binding_changed'",
             'const wireStages=', 'const wireReasons=', 'report.wire={stage:', 'requestBytes:byteCount(',
             'const diagnosticPhases=', 'const diagnosticReasons=', 'report.failureClass=', 'report.observerFailure=')

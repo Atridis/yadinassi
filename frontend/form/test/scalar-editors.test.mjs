@@ -55,8 +55,8 @@ test('authoritative values cannot contradict their editor qualifiers or hide dat
 });
 
 test('optional scalar IDs share the table identity budget and cannot appear on buttons', () => {
-  assert.doesNotThrow(() => validateSnapshot(state(0, {items: [date('dateTime', '0', {controlId: 2}), dates(date())]})));
-  for (const controlId of [0, true, 1.5, 1025, '2'])
+  assert.doesNotThrow(() => validateSnapshot(state(0, {items: [date('dateTime', '0', {controlId: 1025}), dates(date())]})));
+  for (const controlId of [0, true, 1.5, Number.MAX_SAFE_INTEGER + 1, '2'])
     assert.throws(() => validateSnapshot(snapshot({...date(), controlId})), {code: 'transport'});
   for (const items of [[{...date(), controlId: 1}, dates(date())], [{...date(), controlId: 2}, {...string(), controlId: 2}],
     [{...button(), controlId: 2}]]) assert.throws(() => validateSnapshot(state(0, {items})), {code: 'transport'});
@@ -167,8 +167,8 @@ test('string preflight uses UTF-16 units without truncating, padding or splittin
 
 test('String length zero is unqualified and the separate UTF-8 transport limit still applies', () => {
   assert.equal(typedInput(string(0), 'x'.repeat(8192)).value.length, 8192);
-  invalid(() => typedInput(string(0), 'x'.repeat(8193)));
-  invalid(() => typedInput(string(65536), '😀'.repeat(2049)));
+  invalid(() => typedInput(string(0), 'x'.repeat(131073)));
+  invalid(() => typedInput(string(65536), '😀'.repeat(32769)));
   assert.equal(typedInput(string(65536), '😀'.repeat(2048)).value.length, 4096);
 });
 
@@ -182,7 +182,7 @@ test('fields and table cells share exactly the same trusted editor and typed inp
 });
 
 test('FormClient sends ordinary exact Date change and cell events without descriptors', async () => {
-  const requests = [], initial = state(0, {items: [date('dateTime', '0', {controlId: 2}), dates(date())]});
+  const requests = [], initial = state(0, {items: [date('dateTime', '0', {controlId: 1025}), dates(date())]});
   const client = new FormClient(async request => { requests.push(request); return reply(request, {...initial, revision: requests.length - 1}); });
   await client.hello();
   await client.event('change', {control: 'When', value: typedInput(date(), '0001-01-01T00:00:01')});

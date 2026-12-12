@@ -2,8 +2,8 @@
 from pathlib import Path
 import tempfile
 import unittest
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.configuration_import import load_configuration_directory
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.configuration.configuration_import import load_configuration_directory
 from yadinassi.ui.orders_workspace import OrdersBroker, WorkspaceController, WorkspaceProcess, PROTOCOL
 from yadinassi.ui.protocol import decode_line, encode_line
 from test_order_workbench import seed
@@ -62,13 +62,15 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.open(token='same')['error'], 'retired_session')
         self.assertNotEqual(self.open()['session'], sid)
 
-    def test_capacity_and_stale_selection(self):
-        for _ in range(4):
-            self.assertIsNone(self.open()['error'])
-        self.assertEqual(self.open()['error'], 'capacity')
-        self.assertEqual(len(self.broker.sessions), 4)
-        self.rpc('list', {'code': ''})
-        self.assertEqual(self.rpc('open', {'revision': 1, 'row': 1, 'request': 'stale'})['error'], 'capacity')
+    def test_fifth_live_form_does_not_change_the_existing_sessions(self):
+        sessions = []
+        for _ in range(5):
+            result = self.open()
+            self.assertIsNone(result['error'])
+            sessions.append(result['session'])
+        self.assertEqual(len(set(sessions)), 5)
+        self.assertEqual(set(self.broker.sessions), set(sessions))
+        self.assertEqual(set(self.controller.sessions), set(sessions))
 
     def test_stale_selection_refuses_without_new_context(self):
         self.rpc('list', {'code': ''})

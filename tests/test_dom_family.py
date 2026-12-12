@@ -5,12 +5,12 @@ import tempfile
 import unittest
 from unittest import mock
 from yadinassi import Interpreter
-from yadinassi import dom_nodes as n
-from yadinassi.dom_io import BSLDOMBuilder, BSLDOMWriter
-from yadinassi.xml_io import BSLXMLReader, BSLXMLReaderSettings
-from yadinassi.xml_writer import BSLXMLWriter, BSLXMLWriterSettings
-from yadinassi.type_values import type_of
-from yadinassi.values import BSLType
+from yadinassi.formats.xml import dom_nodes as n
+from yadinassi.formats.xml.dom_io import BSLDOMBuilder, BSLDOMWriter
+from yadinassi.formats.xml.xml_io import BSLXMLReader, BSLXMLReaderSettings
+from yadinassi.formats.xml.xml_writer import BSLXMLWriter, BSLXMLWriterSettings
+from yadinassi.types.type_values import type_of
+from yadinassi.types.values import BSLType
 
 
 class DOMFamilyTests(unittest.TestCase):
@@ -128,7 +128,7 @@ class DOMFamilyTests(unittest.TestCase):
         self.assertIs(reader._settings,settings);self.assertTrue(settings.ignore_comments);self.assertFalse(reader.read())
         regular=BSLXMLReader();regular.set_string('<r><!--c--></r>');kinds=[]
         while regular.read():kinds.append(regular._current['kind'])
-        from yadinassi.xml_io import T
+        from yadinassi.formats.xml.xml_io import T
         self.assertNotIn(T.COMMENT,kinds)
         declaration=BSLXMLReader();declaration.set_string('<?xml version="1.0" encoding="UTF-8"?><r/>')
         BSLDOMBuilder().read(declaration)
@@ -140,25 +140,29 @@ class DOMFamilyTests(unittest.TestCase):
         other=self.doc();r.set_attribute('k','v')
         self.assertEqual(other.import_node(r,False).get_attribute('k'),'v')
 
-    def test_budget_before_creation_clone_or_text_mutation(self):
-        d=self.doc();r=d.document_element();r.append_child(d.create_text_node('a'));before=(d._allocated,d._units)
-        with mock.patch.object(n,'MAX_NODES',d._allocated):
-            with self.assertRaises(ValueError):d.create_element('more')
-            with self.assertRaises(ValueError):r.clone_node(True)
-        self.assertEqual((d._allocated,d._units),before)
-        with mock.patch.object(n,'MAX_UNITS',d._units):
-            with self.assertRaises(ValueError):r.set_member('TextContent','replacement')
-        self.assertEqual(r.text_content(),'a');self.assertEqual((d._allocated,d._units),before)
+    def test_large_tree_and_text_roundtrip_without_a_document_ledger(self):
+        doc=self.doc();root=doc.document_element()
+        for _ in range(10001):
+            root.append_child(doc.create_element('a'))
+        value='x'*4_200_000
+        root.append_child(doc.create_text_node(value))
+        copied=root.clone_node(True)
+        self.assertTrue(root.is_equal_node(copied))
+        self.assertEqual(copied.text_content(),value)
+        writer=BSLXMLWriter();writer.set_string()
+        BSLDOMWriter().write(doc,writer)
+        reader=BSLXMLReader();reader.set_string(writer.close())
+        self.assertEqual(BSLDOMBuilder().read(reader).document_element().text_content(),value)
 
-    def test_depth_guard_and_iterative_subtree_work_budget(self):
-        d=self.doc();r=d.document_element();a=d.create_element('a');b=d.create_element('b');a.append_child(b)
-        with mock.patch.object(n,'MAX_DEPTH',2):
-            with self.assertRaises(ValueError):r.append_child(a)
-        self.assertIsNone(a._parent);self.assertEqual(a._children,[b])
-        r.append_child(a)
-        with mock.patch.object(n,'MAX_WORK',2):
-            with self.assertRaises(ValueError):r.clone_node(True)
-        self.assertEqual(r._children,[a])
+    def test_deep_subtree_is_kept_but_cyclic_reattachment_is_rejected(self):
+        doc=self.doc();root=doc.document_element();parent=root
+        for _ in range(140):
+            child=doc.create_element('x')
+            parent.append_child(child)
+            parent=child
+        with self.assertRaises(ValueError):
+            parent.append_child(root)
+        self.assertTrue(root.is_equal_node(root.clone_node(True)))
 
     def test_xml_read_settings_preserved_and_borrowed_reader(self):
         reader=BSLXMLReader();reader.set_string('<r><![CDATA[x]]><!--c--><?task z?></r>',BSLXMLReaderSettings(ignore_comments=False,cdata_as_text=False))

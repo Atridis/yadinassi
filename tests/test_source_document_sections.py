@@ -3,11 +3,11 @@ import unittest
 from uuid import uuid4
 import test_source_document_records as base
 import test_source_catalog_definitions as catalog
-from yadinassi.source_document_section_store import SourceDocumentSectionStore
-from yadinassi.source_document_store import SourceDocumentStore
-from yadinassi.source_document_definitions import source_document_definitions
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.errors import BSLError
+from yadinassi.db.document.source_document_section_store import SourceDocumentSectionStore
+from yadinassi.db.document.source_document_store import SourceDocumentStore
+from yadinassi.db.document.source_document_definitions import source_document_definitions
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.types.errors import BSLError
 
 SECTION='<TabularSection uuid="00000000-0000-0000-0000-000000000099"><Properties><Name>Lines</Name></Properties><ChildObjects>'+catalog.attribute('Flag')+'</ChildObjects></TabularSection>'
 def package(body='',children=SECTION,**kwargs):return base.package(body,children=children,**kwargs)
@@ -26,6 +26,53 @@ class SourceDocumentSectionTests(unittest.TestCase):
     def test_bundle_reopen(self):
         source=package();s=self.store(source);rid=uuid4();s.write_document_bundle('Invoice',rid,0,self.values(),{'lines':({'flag':True},)});s.close()
         other=SourceDocumentSectionStore.reopen(self.path,source);self.addCleanup(other.close);self.assertEqual(other.read_document_bundle('Invoice',rid)[3],{'lines':({'flag':True},)})
+    def test_large_bundle_and_database_reopen(self):
+        # 268k per section, 1.34M per document, 17M across the database.
+        text_type = ('<v8:Type>xs:string</v8:Type><v8:StringQualifiers>'
+                     '<v8:Length>2048</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength>'
+                     '</v8:StringQualifiers>')
+        names = [f'Part{i}' for i in range(5)]
+        parts = ''.join(
+            f'<TabularSection uuid="{uuid4()}"><Properties><Name>{name}</Name></Properties>'
+            f'<ChildObjects>{catalog.attribute("Text" + name, text_type)}</ChildObjects></TabularSection>'
+            for name in names
+        )
+        source = package(children=parts)
+        store = self.store(source)
+        sections = {name.lower(): ({('Text' + name).lower(): 'x' * 2048},) * 132
+                    for name in names}
+        for _ in range(13):
+            rid = uuid4()
+            store.write_document_bundle('Invoice', rid, 0, self.values(str(rid)[:8]), sections)
+        count, total, maximum = store._connection.execute(
+            'SELECT count(*), sum(length(payload)), max(length(payload)) FROM source_document_section'
+        ).fetchone()
+        self.assertEqual(count, 65)
+        self.assertGreater(maximum, 262144)
+        self.assertGreater(total, 16777216)
+        store.close()
+        other = SourceDocumentSectionStore.reopen(self.path, source)
+        self.addCleanup(other.close)
+        self.assertEqual(other.read_document_bundle('Invoice', rid)[3], sections)
+
+    def test_more_than_16_sections_write_and_reopen(self):
+        names = [f'Lines{i}' for i in range(17)]
+        parts = ''.join(SECTION.replace('00000000-0000-0000-0000-000000000099',str(uuid4()))
+                       .replace('<Name>Lines</Name>',f'<Name>{name}</Name>')
+                        for name in names)
+        # The source forms a unique field identity in every table.
+        import re
+        parts = re.sub(r'(<Attribute uuid=")[^"]+', lambda m: m[1]+str(uuid4()), parts)
+        source=package(children=parts)
+        definition,errors=source_document_definitions(source,allow_sections=True)
+        self.assertFalse(errors)
+        self.assertEqual([part.name for part in definition['invoice'].sections],names)
+        store=self.store(source);rid=uuid4()
+        expected={name.lower():({'flag':i%2==0},) for i,name in enumerate(names)}
+        store.write_document_bundle('Invoice',rid,0,self.values(),expected);store.close()
+        other=SourceDocumentSectionStore.reopen(self.path,source);self.addCleanup(other.close)
+        self.assertEqual(other.read_document_bundle('Invoice',rid)[3],expected)
+
     def test_scalar_write_cannot_drop_sections(self):
         s=self.store()
         with self.assertRaises(ValueError):s.write_document('Invoice',uuid4(),0,self.values())
@@ -61,6 +108,22 @@ class SourceDocumentSectionTests(unittest.TestCase):
         with self.assertRaises(BSLError):self.run_body('S=D.Lines; SetSafeMode(True); S.Add();')
     def test_reorder_numbers(self):
         _,out=self.run_body('A=D.Lines.Add(); A.Flag=True; B=D.Lines.Add(); B.Flag=False; D.Lines.Delete(0); Message(B.LineNumber);');self.assertEqual(out,['1'])
+    def test_line_numbers_follow_loaded_and_remaining_rows(self):
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Flag=True;
+            B=D.Lines.Add(); B.Flag=False;
+            C=D.Lines.Add(); C.Flag=True;
+            D.Write(); O=D.Ref.GetObject();
+            A=O.Lines[0]; B=O.Lines[1]; C=O.Lines[2];
+            Message(C.LineNumber);
+            O.Lines.Delete(B);
+            Message(C.НомерСтроки);
+            Try Message(B.LineNumber); Except Message("detached"); EndTry;
+            O.Lines.Delete(0); Message(C.LineNumber);
+            O.Lines.Clear(); R=O.Lines.Add(); Message(R.LineNumber);
+        """)
+        self.assertEqual(out, ['3', '2', 'detached', '1', '1'])
+
     def test_iteration_modification(self):
         _,out=self.run_body('A=D.Lines.Add(); A.Flag=True; B=D.Lines.Add(); B.Flag=False; Try For Each R In D.Lines Do D.Lines.Clear(); EndDo; Except Message("changed"); EndTry;');self.assertEqual(out,['changed'])
     def test_empty_bundle(self):

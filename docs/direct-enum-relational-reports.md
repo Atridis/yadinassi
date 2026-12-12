@@ -25,13 +25,12 @@ this source into an existing demo or infer a migration.
 
 ## Closed contract
 
-Each Execute freezes exact Array/FixedArray buffers once. The direct16 bound is
-256 members per parameter, including unused parameters and duplicates. Every
-enum member must belong to the current canonical issuer. Catalog parameters
+Each Execute freezes exact Array/FixedArray buffers once, with no fixed member
+count per parameter. Even for unused parameters and duplicates, each enum
+member must belong to the current canonical issuer. Catalog parameters
 retain exact type, metadata and bound-callback ownership checks; there is no
-existence lookup. Existing shared input, intermediate, join, membership, cell,
-text, parser and stock validation budgets remain in force before deduplication
-or filtering. Legacy global array limits are unchanged.
+existence lookup. Value admission and ownership checks run before deduplication or filtering.
+Predicate nesting and numeric type rules are unchanged.
 
 Array membership requires parentheses. A single parenthesized scalar parameter is admitted only as an owned enum
 singleton or the separately supported NULL absence, not as an Array. Measured

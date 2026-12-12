@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from yadinassi import BSLError, Interpreter
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.syntax.parser import parse_fragment
 
 
@@ -36,6 +37,13 @@ class ExecuteTests(unittest.TestCase):
             for text in ('fresh', 'Eval("fresh")', 'Execute("saved = fresh;");'):
                 with self.assertRaises(BSLError):
                     self.vm.execute(text)
+            self.vm.execute(
+                'evalCaught = False; executeCaught = False; '
+                'Try saved = Eval("fresh"); Except evalCaught = True; EndTry; '
+                'Try Execute("saved = fresh;"); Except executeCaught = True; EndTry;')
+            self.assertIs(self.vm.variables['evalcaught'], True)
+            self.assertIs(self.vm.variables['executecaught'], True)
+            self.assertEqual(self.vm.execute('saved'), Decimal(37))
             self.assertIsNone(self.vm.locals)
 
     def test_nested_scope_is_live_but_new_names_do_not_escape(self):
@@ -117,8 +125,9 @@ class ExecuteTests(unittest.TestCase):
                      'saved.__class__;'):
             self.vm.variables['code'] = code
             self.vm.execute('saved = 5;')
-            with self.assertRaises(BSLError):
+            with self.subTest(code=code), self.assertRaises((BSLError, BoundaryViolation)):
                 self.vm.execute('Execute(code);')
+            self.assertEqual(self.vm.execute('saved'), 5)
 
     def test_outer_control_flow_does_not_cross_fragment(self):
         for code in ('Return;', 'Return 77;', 'Break;', 'Continue;',
@@ -160,11 +169,10 @@ class ExecuteTests(unittest.TestCase):
     def test_source_and_depth_limits_reset_after_failures(self):
         self.vm.variables['code'] = ' ' * 65536
         self.vm.execute('Execute(code);')
-        self.vm.variables['code'] += ' '
-        with self.assertRaisesRegex(BSLError, 'предел текста'):
-            self.vm.execute('Execute(code);')
+        self.vm.variables['code'] += ' '*5000
+        self.vm.execute('Execute(code);')
         self.vm.variables['code'] = 'Execute(code);'
-        with self.assertRaisesRegex(BSLError, 'предел вложенности'):
+        with self.assertRaises(BSLError):
             self.vm.execute('Execute(code);')
         self.assertEqual(self.vm._execute_depth[0], 0)
         self.assertIsNone(self.vm.locals)

@@ -55,14 +55,14 @@ test('UI /1 sends exact cell and row-selection shapes with exact decimal strings
 
 test('table snapshots reject closed-shape, identity, row, column and selection violations', () => {
   const invalid = [
-    {...table(), extra: true}, {...table(), controlId: 0}, {...table(), controlId: 1025}, {...table(), controlId: true},
+    {...table(), extra: true}, {...table(), controlId: 0}, {...table(), controlId: Number.MAX_SAFE_INTEGER + 1}, {...table(), controlId: true},
     {...table(), tableId: 0}, {...table(), tableId: LIMITS.counter + 1}, {...table(), tableId: 1.2},
     {...table(), currentRow: 3}, {...table(), currentRow: true}, {...table(), currentRow: 0},
     {...table(), columns: []}, {...table(), columns: [column(), column()]},
     {...table(), columns: [column('X', 'ValueTable')]}, {...table(), columns: [column('X', 'String', {readOnly: 1})]},
     {...table(), columns: [column('X', 'String', {extra: true})]},
     {...table(), rows: [{id: 0, values: table().rows[0].values}]},
-    {...table(), rows: [{id: 4097, values: table().rows[0].values}]},
+    {...table(), rows: [{id: Number.MAX_SAFE_INTEGER + 1, values: table().rows[0].values}]},
     {...table(), rows: [{id: true, values: table().rows[0].values}]},
     {...table(), rows: [table().rows[0], table().rows[0]]},
     {...table(), rows: [{...table().rows[0], extra: true}]},
@@ -75,16 +75,14 @@ test('table snapshots reject closed-shape, identity, row, column and selection v
     assert.throws(() => validateSnapshot(state(0, {items: [table(), duplicate]})), {code: 'transport'});
 });
 
-test('all table count budgets accept boundaries and reject overflow', () => {
-  const big = table({columns: Array.from({length: 8}, (_, i) => column('C' + i)),
-    rows: Array.from({length: 32}, (_, i) => ({id: i + 1, values: Array.from({length: 8}, () => ({type: 'String', value: ''}))}))});
-  assert.doesNotThrow(() => validateSnapshot(tableState(0, big)));
-  assert.throws(() => validateSnapshot(tableState(0, {...big, rows: [...big.rows, {...big.rows[0], id: 33}]})));
-  assert.throws(() => validateSnapshot(tableState(0, {...big, columns: [...big.columns, column('C9')]})));
-  assert.throws(() => validateSnapshot(state(0, {items: [big, table({name: 'Other', tableId: 2, controlId: 2})]})));
-  const items = Array.from({length: 4}, (_, i) => table({name: 'T' + i, tableId: i + 1, controlId: i + 1, rows: []}));
+test('table inventory, width and row count are limited by the actual frame', () => {
+  const big = table({columns: Array.from({length: 9}, (_, i) => column('C' + i)),
+    rows: Array.from({length: 33}, (_, i) => ({id: 4097 + i, values: Array.from({length: 9}, () => ({type: 'String', value: ''}))})),
+    currentRow: 4097});
+  const items = [big, ...Array.from({length: 4}, (_, i) => table({name: 'T' + i, tableId: i + 2, controlId: i + 2, rows: []}))];
   assert.doesNotThrow(() => validateSnapshot(state(0, {items})));
-  assert.throws(() => validateSnapshot(state(0, {items: [...items, table({name: 'T4', tableId: 5, controlId: 5, rows: []})]})));
+  assert.throws(() => validateSnapshot(tableState(0, {...big, rows: [{...big.rows[0], id: Number.MAX_SAFE_INTEGER + 1}]})), {code: 'transport'});
+  assert.throws(() => validateSnapshot(tableState(0, {...big, columns: [...big.columns, column('Missing')]})), {code: 'transport'});
 });
 
 test('table scalar values include display-only empty and date tags and respect frame bytes', () => {

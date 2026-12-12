@@ -1,7 +1,7 @@
 import unittest
 from test_configuration_source_runtime import source
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.errors import BSLError
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.types.errors import BSLError
 
 
 def package(body='', extra=None):
@@ -27,6 +27,60 @@ class SourceEnumerationRuntimeTests(unittest.TestCase):
     def test_type_and_description_use_same_snapshot(self):
         _, output = self.run_source('Message(TypeOf(Enums.Status.Active)=Type("EnumRef.Status")); D=New TypeDescription("EnumRef.Status"); Message(D.ContainsType(TypeOf(Enums.Status.Active)));')
         self.assertEqual(output, ['Да', 'Да'])
+
+    def test_type_description_calls_class_for_enum_and_scalar_with_omission(self):
+        from collections import Counter
+        from sys import getprofile, setprofile
+        from yadinassi.configuration.configuration_source_runtime import _SourceInterpreter
+        from yadinassi.execution.direct.source import python_direct_source_query as bridge
+        from yadinassi.types.type_descriptions import BSLTypeDescription
+
+        calls = Counter()
+        tracked = {
+            BSLTypeDescription.__init__.__code__: 'class',
+            _SourceInterpreter._new_type_description.__code__: 'factory',
+            bridge.resolve_constructor.__code__: 'resolver',
+        }
+
+        def record(frame, event, arg):
+            if event == 'call' and frame.f_code in tracked:
+                calls[tracked[frame.f_code]] += 1
+
+        previous = getprofile()
+        setprofile(record)
+        try:
+            _, out = self.run_source(
+                'D=New TypeDescription("EnumRef.Status"); '
+                'S=Новый ОписаниеТипов("String", , Новый КвалификаторыСтроки(7)); '
+                'Message(D.ContainsType(TypeOf(Enums.Status.Active))); '
+                'Message(S.StringQualifiers.Length);')
+        finally:
+            setprofile(previous)
+
+        self.assertEqual(out, ['Да', '7'])
+        self.assertEqual(calls, {'class': 2})
+
+    def test_direct_type_description_denies_constructor_replacement_around_argument(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation, SOURCE_FRAME
+
+        for trigger, expected in (('before', ['before']), ('arg', ['before', 'arg'])):
+            with self.subTest(trigger=trigger):
+                observed = []
+
+                def sink(value):
+                    observed.append(value)
+                    if value == trigger:
+                        SOURCE_FRAME.get().vm.types['typedescription'].function = lambda *args: None
+
+                body = (
+                    b'Function Arg() Message("arg"); Return "String"; EndFunction\n'
+                    b'Procedure OnStart() Message("before"); D=New TypeDescription(Arg()); '
+                    b'Message("after"); EndProcedure')
+                app = SourceApplication(source(body), output=sink)
+                self.addCleanup(app.close)
+                with self.assertRaises(BoundaryViolation):
+                    app.start()
+                self.assertEqual(observed, expected)
 
     def test_bilingual_namespace_and_index(self):
         _, output = self.run_source('Message(Перечисления["Status"]["Active"]=Enums.Status.Active);')

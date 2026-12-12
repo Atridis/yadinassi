@@ -5,7 +5,7 @@ import unittest
 from decimal import Decimal
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from yadinassi.query_parser import parse_query, Parameter, Predicate, MAX_TEXT
+from yadinassi.db.query.query_parser import parse_query, Parameter, Predicate
 
 
 class QueryParserTests(unittest.TestCase):
@@ -39,14 +39,27 @@ class QueryParserTests(unittest.TestCase):
             'DELETE FROM Catalog.Products',
             'SELECT Code FROM Catalog.Products WHERE Code = (SELECT Code FROM Catalog.Categories)',
             'SELECT Code FROM Catalog.Products WHERE Code LIKE "A%"',
-            'SELECT P.Category.Code FROM Catalog.Products AS P',
+            'SELECT P.Category.Parent.Code FROM Catalog.Products AS P',
         ]
         for text in variants:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 parse_query(text)
 
+    def test_reference_paths_and_existing_qualifiers_keep_all_segments(self):
+        q = parse_query('SELECT P.Code, Category.Description, P.Category.Code AS CategoryCode '
+                        'FROM Catalog.Products AS P ORDER BY Category.Description, CategoryCode')
+        self.assertEqual(tuple(part.field.parts for part in q.projections),
+                         (('P','Code'),('Category','Description'),('P','Category','Code')))
+        self.assertEqual(tuple(part.alias for part in q.projections),
+                         ('Code','Description','CategoryCode'))
+        self.assertEqual(tuple(part.field.parts for part in q.order),
+                         (('Category','Description'),('CategoryCode',)))
+        q = parse_query('ВЫБРАТЬ П.Ссылка.Номер ИЗ Документ.Заказы КАК П')
+        self.assertEqual(q.projections[0].field.parts, ('П','Ссылка','Номер'))
+        self.assertEqual(q.projections[0].alias, 'Номер')
+
     def test_relational_extension_accepts_previously_unsupported_shapes(self):
-        from yadinassi.query_parser import Aggregate, Field
+        from yadinassi.db.query.query_parser import Aggregate, Field
         materialized = parse_query('SELECT Code INTO Temp FROM Catalog.Products')
         self.assertEqual(materialized.into, 'Temp')
         temporary = parse_query('SELECT Code FROM Temp')
@@ -80,17 +93,29 @@ class QueryParserTests(unittest.TestCase):
     def test_duplicate_projection_and_invalid_top(self):
         for text in ('SELECT Code, Code FROM Catalog.Products',
                      'SELECT Code AS X, Description AS x FROM Catalog.Products',
-                     *('SELECT TOP '+n+' Code FROM Catalog.Products' for n in ('0','10001','1.1','-1'))):
+                     *('SELECT TOP '+n+' Code FROM Catalog.Products' for n in ('0','1.1','-1'))):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 parse_query(text)
 
-    def test_resource_bounds_and_host_types(self):
+    def test_large_explicit_top_is_not_capped(self):
+        self.assertEqual(parse_query('SELECT TOP 10001 Code FROM Catalog.Products').limit, 10001)
+
+    def test_number_precision_and_host_types(self):
         with self.assertRaises(TypeError): parse_query(object())
-        for text in (' ' * (MAX_TEXT+1),
-                     'SELECT Code FROM Catalog.Products WHERE Amount = '+'1'*10000,
-                     'SELECT Code FROM Catalog.Products WHERE '+'('*34+'Code="x"'+')'*34,
-                     'SELECT Code FROM Catalog.Products WHERE Code="'+'x'*5000+'"'):
+        for text in (' ' * 70000,
+                     'SELECT Code FROM Catalog.Products WHERE Amount = '+'1'*10000):
             with self.assertRaises(ValueError): parse_query(text)
+
+    def test_query_nesting_beyond_old_quotas(self):
+        arithmetic = '(' * 48 + 'Amount' + ')' * 48
+        predicate = '(' * 48 + 'Code = "x"' + ')' * 48
+        plan = parse_query(f'SELECT {arithmetic} AS Amount FROM Catalog.Products WHERE {predicate}')
+        self.assertEqual(plan.projections[0].field.parts, ('Amount',))
+        self.assertEqual(plan.predicate.value, 'x')
+        query = 'SELECT Code FROM Catalog.Products'
+        for _ in range(10):
+            query = f'SELECT Code FROM ({query}) AS Nested'
+        self.assertIsNotNone(parse_query(query))
 
 
 if __name__ == '__main__': unittest.main()

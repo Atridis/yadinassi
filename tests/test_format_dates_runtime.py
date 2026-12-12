@@ -6,9 +6,9 @@ from pathlib import Path
 import unittest
 
 from yadinassi import Interpreter
-from yadinassi.dates import BSLDate, date, UnsupportedDateRange
-from yadinassi.formatting import format_value
-from yadinassi.values import to_string
+from yadinassi.temporal.dates import BSLDate, date, UnsupportedDateRange
+from yadinassi.text.formatting import format_value
+from yadinassi.types.values import to_string
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'tests/fixtures/format_dates'
@@ -97,10 +97,10 @@ class FormatDatesRuntimeTests(unittest.TestCase):
         self.assertEqual(format_value(Decimal('1234.5'),'NFD=1;NG=0;l=en'),'1234,5')
         self.assertEqual(format_value(value, 'nd=2'), to_string(value))
 
-    def test_resource_boundaries_and_numeric_context_preserved(self):
+    def test_long_masks_and_numeric_context_preserved(self):
         value=date('20260102030405')
-        with self.assertRaises(ValueError):format_value(date('20261030123456'),"DF='"+'d/'*2000+"'")
-        with self.assertRaises(ValueError):format_value(BSLDate(0),'DE='+'😀'*2049)
+        self.assertEqual(format_value(date('20261030123456'),"DF='"+'d/'*2000+"'"), '30/'*2000)
+        self.assertEqual(format_value(BSLDate(0),'DE='+'😀'*2049), '😀'*2049)
         with localcontext() as ctx:
             ctx.prec=1;ctx.rounding=ROUND_DOWN
             for sig in ctx.traps:ctx.traps[sig]=True

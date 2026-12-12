@@ -11,21 +11,21 @@ same reviewed commit before acquisition. Only a push to
 
 Before Chromium starts, a fresh owned SQLite database receives two catalog cards
 (Product `P1` / Widget and Warehouse `W1` / Main warehouse) in one explicit typed
-catalog transaction. Two exact source-granted root operations create Receipt
-`R52` with 52 rows through `Post` and Receipt `R1` with one row through `Write`.
+catalog transaction. Exact source-granted root operations create Receipt
+`R52` with 52 rows through `Post`, and drafts `R1` (one row) and `RLarge`
+(400 rows) through `Write`.
 The rows use exact catalog keys, unique row identities and Decimal quantities
-1 through 52 with amounts ten times quantity. R1 is not posted. These are fixture
+1 through the row count of each document with amounts ten times quantity. Only R52 is posted. These are fixture
 setup writes, not effects performed by the browser. No SQL writes, interpreter
 source generation or mocked backend are used. A separate core-only profile15
 source remains denied by `launch_snapshot()`.
 
-The 52-row document is valid persisted/core data but exceeds the unchanged
-`MAX_TABLE_ROWS=32` editor limit. It must not be edited or partially displayed.
-The one-row document is the normal-open control; the exact 32-row boundary is
-already covered by Python, not this browser acquisition. No limit is increased.
+The large draft is valid persisted/core data but its encoded table data does not fit
+the editor packet. It is never partially shown. The one-row document is the
+normal-open control; Python also covers opening the saved 52-row document.
 
 An independent, read-only typed audit verifies the full stored source, profile,
-metadata, database/generation binding, all cards and revisions, all 53 saved rows
+metadata, database/generation binding, all cards and revisions, all 453 saved rows
 and all 52 accumulation movements. All business audit rows share one read lease.
 Only R52 is posted: saved totals are exactly 1378.000 and 13780.00. The audit uses
 neither the report service nor Query/BSL and hashes the typed snapshot. It also
@@ -36,8 +36,8 @@ UUIDs, record keys, source bytes and mutable drafts never leave the audit helper
 ## Three scenarios, 20 business RPCs
 
 1. **Known refusal retains a raw sibling (4 RPCs).** Open Warehouse W1; type
-   `RAW DRAFT` without submitting it. Select Receipt R52 through the real catalog
-   UI and return to the exact retained owner tab. Opening R52 returns HTTP 200
+   `RAW DRAFT` without submitting it. Select Receipt RLarge through the real catalog
+   UI and return to the exact retained owner tab. Opening RLarge returns HTTP 200
    with the closed `form_capacity` application error, no form/session allocation,
    unchanged session identities and no unknown/terminal lock. The UI explains
    that nothing was opened or changed and other forms/reports remain available.
@@ -53,7 +53,7 @@ UUIDs, record keys, source bytes and mutable drafts never leave the audit helper
 3. **Natural shutdown/restart (9 RPCs).** Restore Warehouse Description locally
    to its original value without Enter, then genuinely Close it. No OnChange,
    Save, command or write RPC occurs. Naturally close the application and restart
-   through `--ui --f`; R52 is still a known refusal, R1 opens as fresh `form-1`,
+   through `--ui --f`; RLarge is still a known refusal, R1 opens as fresh `form-1`,
    closes normally and both reports still work. Finish with natural shutdown.
 
 The exact plan is 4 / 7 / 9 business RPCs, plus two application hellos and three
@@ -72,7 +72,7 @@ covering runtime, generated assets, UI source, source configuration, helper,
 contract and workflow. A clean checkout is required before and after the run.
 Real source-derived form/record capabilities are checked but not exported.
 Reports expose readonly labels, not write/reference capabilities. No statement
-API, user SQL, direct browser UUID, root receipt resolution or backend fault
+API, user SQL, direct browser UUID, replay or backend fault
 injection is part of this acquisition.
 
 The ordinary non-root Linux runner uses pinned Playwright 1.64.1 Chromium with

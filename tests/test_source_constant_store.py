@@ -8,10 +8,10 @@ import unittest
 
 from test_configuration_source_runtime import source
 from test_source_session_parameters import declaration
-from yadinassi.configuration_source import import_source
-from yadinassi.configuration_source_constants import source_constant_definitions
-from yadinassi.source_constant_store import SourceConstantStore
-from yadinassi.dates import BSLDate, TICKS_PER_SECOND
+from yadinassi.configuration.configuration_source import import_source
+from yadinassi.configuration.configuration_source_constants import source_constant_definitions
+from yadinassi.db.metadata.source_constant_store import SourceConstantStore
+from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND
 
 
 def configuration(extra=None):
@@ -48,6 +48,12 @@ class SourceConstantStoreTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db, db:
             row = db.execute('SELECT profile,source_sha256,configuration_uuid FROM source_binding').fetchone()
         self.assertEqual(row, ('source-scalar-constants-extensions-v3', store.source_sha256, str(store.config_uuid)))
+
+    def test_embedded_source_has_no_fixed_file_count(self):
+        extra = {f'Extra/Module{i}.bsl': b'' for i in range(50_001)}
+        package = configuration(extra=extra)
+        self.store(package).close()
+        self.assertEqual(SourceConstantStore.load_source(self.path), package)
 
     def test_existing_file_never_overwritten(self):
         self.path.write_bytes(b'owner data')
@@ -101,16 +107,13 @@ class SourceConstantStoreTests(unittest.TestCase):
                 store.set('Amount', value)
         self.assertEqual(store.get('Amount'), Decimal('42'))
 
-    def test_numeric_text_bound_preserves_previous_value_without_transaction(self):
-        store = self.store(); store.set('Amount', Decimal('42'))
-        accepted = Decimal('1.' + '0' * 254)
+    def test_long_exact_numeric_text_keeps_qualifiers_without_codec_ceiling(self):
+        store = self.store()
+        accepted = Decimal('1.' + '0' * 300)
         store.set('Amount', accepted)
         self.assertEqual(store.get('Amount').as_tuple(), accepted.as_tuple())
-        statements = []
-        store._connection.set_trace_callback(statements.append)
-        with self.assertRaisesRegex(ValueError, 'Number text bound'):
-            store.set('Amount', Decimal('1.' + '0' * 255))
-        self.assertFalse(any(sql.upper().startswith('BEGIN') for sql in statements))
+        with self.assertRaises(ValueError):
+            store.set('Amount', Decimal('1.' + '0' * 299 + '1'))
         self.assertEqual(store.get('Amount').as_tuple(), accepted.as_tuple())
 
     def test_date_boundary_and_fractional_ticks_rejected(self):

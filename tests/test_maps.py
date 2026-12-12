@@ -13,15 +13,15 @@ import tempfile
 import unittest
 
 from yadinassi import BSLError, Interpreter
-from yadinassi.errors import BSLRuntimeError
-from yadinassi.structures import BSLStructure
-from yadinassi.values import BSLArray
+from yadinassi.types.errors import BSLRuntimeError
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+from yadinassi.types.values import HostFunction
 
 
 class MapTests(unittest.TestCase):
     def setUp(self):
         self.output = []
-        self.vm = Interpreter(output=self.output.append)
+        self.vm = Interpreter(output=self.output.append, allow_extensions=True)
 
     def test_empty_constructors_bilingual_and_case_insensitive(self):
         for expression in ['Новый Соответствие', 'New Map',
@@ -218,22 +218,28 @@ class MapTests(unittest.TestCase):
             def __eq__(self, other):
                 raise AssertionError('Map keys must not invoke host equality')
 
-        keys = [[], [], {}, {}, Unhashable(), Unhashable()]
-        self.vm.execute('m = New Map;')
-        for index, key in enumerate(keys):
-            self.vm.variables.update(key=key, value=Decimal(index))
-            self.vm.execute('m[key] = value;')
-        keys[0].append('changed')
-        keys[2]['changed'] = 1
-        self.assertEqual(self.vm.execute('m.Count()'), Decimal(len(keys)))
-        for index, key in enumerate(keys):
-            self.vm.variables['key'] = key
-            self.assertEqual(self.vm.execute('m.Get(key)'), Decimal(index))
-        self.vm.variables['key'] = keys[-1]
-        self.vm.execute('m.Delete(key);')
-        self.assertIsNone(self.vm.execute('m[key]'))
-        self.vm.variables['key'] = keys[-2]
-        self.assertEqual(self.vm.execute('m[key]'), Decimal(len(keys) - 2))
+        first, second = [], []
+        self.vm.variables.update(first=first, second=second)
+        self.vm.execute('m = New Map; m[first] = 1; m[second] = 2;')
+        # The embedded list is an array value. Its key is stable under mutation.
+        first.append('changed')
+        self.assertEqual(self.vm.execute('m[first]'), Decimal(1))
+        self.assertEqual(self.vm.execute('m[second]'), Decimal(2))
+        self.assertEqual(self.vm.execute('m.Count()'), Decimal(2))
+        self.vm.execute('m.Delete(first);')
+        self.assertIsNone(self.vm.execute('m[first]'))
+        self.assertEqual(self.vm.execute('m[second]'), Decimal(2))
+        self.assert_foreign_map_keys_refused(({}, Unhashable()), 'm[key] = 3;')
+
+    def assert_foreign_map_keys_refused(self, keys, code):
+        self.vm.execute('m = New Map; m["kept"] = 7;')
+        for key in keys:
+            with self.subTest(key_type=type(key).__name__):
+                self.vm.variables['key'] = key
+                with self.assertRaises(BSLRuntimeError):
+                    self.vm.execute(code)
+                self.assertEqual(self.vm.execute('m.Count()'), Decimal(1))
+                self.assertEqual(self.vm.execute('m["kept"]'), Decimal(7))
 
     def test_host_hashable_objects_do_not_control_map_identity(self):
         class HostValue:
@@ -243,14 +249,8 @@ class MapTests(unittest.TestCase):
             def __eq__(self, other):
                 raise AssertionError('Map must not invoke arbitrary host equality')
 
-        first, second = HostValue(), HostValue()
-        self.vm.variables.update(first=first, second=second)
-        self.vm.execute('''
-            m = New Map; m[first] = 1; m[second] = 2;
-            Message(m.Get(first)); Message(m[second]); Message(m.Count());
-            m[first] = 3; m.Delete(second); Message(m[first]); Message(m.Count());
-        ''')
-        self.assertEqual(self.output, ['1', '2', '2', '3', '1'])
+        self.assert_foreign_map_keys_refused((HostValue(), HostValue()), 'm.Get(key);')
+        self.assert_foreign_map_keys_refused((HostValue(),), 'm.Delete(key);')
 
     def test_host_metaclass_equality_and_hash_are_not_used_for_identity_keys(self):
         class HostileMeta(type):
@@ -263,35 +263,21 @@ class MapTests(unittest.TestCase):
         class HostValue(metaclass=HostileMeta):
             pass
 
-        first, second = HostValue(), HostValue()
-        self.assertTrue(_same_key(first, first))
-        self.assertFalse(_same_key(first, second))
-        self.vm.variables.update(first=first, second=second)
-        self.vm.execute('''
-            m = New Map; m.Insert(first, 1); m[second] = 2;
-            Message(m.Get(first)); Message(m[second]); Message(m.Count());
-            m[first] = 3; m.Insert(second, 4);
-            Message(m[first]); Message(m.Get(second)); Message(m.Count());
-            m.Delete(first); Message(m[first] = Undefined); Message(m[second]);
-            m.Delete(second); m.Delete(first); Message(m.Count());
-        ''')
-        self.assertEqual(self.output, ['1', '2', '2', '3', '4', '2', 'Да', '4', '0'])
+        self.assert_foreign_map_keys_refused((HostValue(), HostValue()), 'm.Insert(key, 4);')
 
     def test_host_integers_are_identity_keys_and_do_not_coerce_to_bsl_numbers(self):
-        # Only language scalar types have value equality. Host integers are
-        # intentionally outside that set, even when they compare equal in Python.
+        # The direct translator represents ordinary BSL integers as Python int.
+        # An embedded int, an integral Decimal and a literal share one key.
         first, second = int("123456789"), int("123456789")
         self.assertIsNot(first, second)
-        self.vm.variables.update(first=first, second=second)
+        self.vm.variables.update(first=first, second=second, fractional=Decimal('123456789.0'))
         self.vm.execute('''
-            m = New Map; m[first] = "first host"; m[second] = "second host";
+            m = New Map; m[first] = "first"; m[second] = "second";
             m[123456789] = "BSL number";
-            Message(m[first]); Message(m[second]); Message(m[123456789]);
-            Message(m.Count()); m.Delete(first); Message(m[second]);
-            Message(m[123456789]);
+            Message(m[first]); Message(m[second]); Message(m[fractional]);
+            Message(m.Count()); m.Delete(fractional); Message(m[123456789] = Undefined);
         ''')
-        self.assertEqual(self.output, ['first host', 'second host', 'BSL number',
-                                       '3', 'second host', 'BSL number'])
+        self.assertEqual(self.output, ['BSL number', 'BSL number', 'BSL number', '1', 'Да'])
 
     def test_collection_values_and_host_calls_preserve_identity(self):
         observed = []
@@ -596,19 +582,22 @@ class MapTests(unittest.TestCase):
         self.assertEqual(self.output, ['2', '2'])
 
     def test_python_attributes_are_not_exposed_on_maps_pairs_or_methods(self):
-        self.vm.execute('m = New Map; m["key"] = 7; For Each pair In m Do EndDo; method = Message;')
+        self.vm.register_function('MethodValue', lambda: HostFunction('Method', lambda: None))
+        self.vm.execute('m = New Map; m["key"] = 7; For Each pair In m Do EndDo; method = MethodValue();')
+        with self.assertRaises(BSLRuntimeError):
+            self.vm.execute('Builtin = Message;')
         for receiver in ['m', 'pair', 'method']:
             for name in ['__class__', '__dict__', '__str__', '_items', '_version',
                          'items', 'function', 'get_member', 'get_method', 'set_member',
                          'reference_parameters', 'parameters']:
                 for suffix in ['', '()']:
                     code = f'{receiver}.{name}{suffix}'
-                    with self.subTest(code=code), self.assertRaises(BSLError):
+                    with self.subTest(code=code), self.assertRaises((BSLError, BoundaryViolation)):
                         self.vm.execute(code)
 
     def test_runtime_diagnostics_preserve_explicit_source_line_and_column(self):
         self.vm.execute('m = New Map; m["kept"] = 7;')
-        for code, column in [('m.Get();', 3), ('m.Missing;', 4), ('m.Count(1);', 3)]:
+        for code, column in [('m.Get();', 8), ('m.Missing;', 4), ('m.Count(1);', 10)]:
             with self.subTest(code=code), self.assertRaises(BSLRuntimeError) as caught:
                 self.vm.execute('\n  ' + code, 'map-error.bsl')
             self.assertEqual((caught.exception.source, caught.exception.line,
@@ -652,21 +641,26 @@ class MapTests(unittest.TestCase):
 def _same_key(left, right):
     """Independent reference equality: typed primitives, object identity otherwise."""
     kind = type(left)
-    if kind is type(None) or kind is bool or kind is Decimal or kind is str:
-        return type(left) is type(right) and left == right
+    if kind is int or kind is Decimal:
+        other = type(right)
+        return (other is int or other is Decimal) and left == right
+    if kind is type(None) or kind is bool or kind is str:
+        return kind is type(right) and left == right
     return left is right
 
 
 class MapReferenceModelTests(unittest.TestCase):
     def test_deterministic_randomized_operations_match_reference_model(self):
-        vm = Interpreter(output=lambda text: None)
-        vm.execute('m = New Map; another = New Map;')
-        first_array, second_array = BSLArray(), BSLArray()
-        first_structure, second_structure = BSLStructure(), BSLStructure()
-        keys = [None, False, True, Decimal(0), Decimal('-0.00'), Decimal(1),
+        vm = Interpreter(output=lambda text: None, allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.execute('m = New Map; another = New Map; a = New Array; b = New Array; '
+                   's = New Structure; t = New Structure;')
+        first_array, second_array, first_structure, second_structure = (
+            vm.variables[name] for name in ('a', 'b', 's', 't'))
+        keys = [None, False, True, 0, 1, Decimal(0), Decimal('-0.00'), Decimal(1),
                 Decimal('1.00'), Decimal('-7.5'), '', 'key', 'Key', ' key ',
                 'ёж', 'Ёж', first_array, second_array, first_structure,
-                second_structure, vm.variables['m'], vm.variables['another'], [], [], {}, {}]
+                second_structure, vm.variables['m'], vm.variables['another']]
         values = [None, False, True, Decimal(0), Decimal('123.45'), '', 'value',
                   first_array, first_structure, vm.variables['m'], {}]
         model = []
@@ -742,8 +736,8 @@ class MapReferenceModelTests(unittest.TestCase):
                 else:
                     first_array.add(Decimal(step))
                     first_structure.insert('Step', Decimal(step))
-                    keys[-4].append(step)
-                    keys[-2]['step'] = step
+                    second_array.append(step)
+                    second_structure.insert('Step', Decimal(step))
                 verify()
 
 

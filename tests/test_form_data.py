@@ -4,8 +4,8 @@ from dataclasses import FrozenInstanceError
 from decimal import Decimal
 from uuid import UUID
 
-from yadinassi.catalog_backend import FieldSchema
-from yadinassi.form_data import ScalarFormData, ScalarFormField, ScalarFormBinding
+from yadinassi.db.catalog.catalog_backend import FieldSchema
+from yadinassi.forms.form_data import ScalarFormData, ScalarFormField, ScalarFormBinding
 
 
 def field(name, kind='string', qualifiers=(16,), aliases=(), writable=True, identity=1):
@@ -107,7 +107,7 @@ class ScalarFormDataTests(unittest.TestCase):
 
     def test_malformed_unicode_rejected_before_truncation(self):
         data = make(); before = data.snapshot()
-        for value in ('a\x00b', 'a' * 17 + '\ud800', 'x' * 65537):
+        for value in ('a\x00b', 'a' * 17 + '\ud800'):
             with self.assertRaises(ValueError): data.set_member('Description', value)
         self.assertEqual(data.snapshot(), before)
 
@@ -134,14 +134,15 @@ class ScalarFormDataTests(unittest.TestCase):
         with self.assertRaises(ValueError): data.set_member('Code', '02')
         self.assertEqual(data.get_member('Code'), '01')
 
-    def test_total_bound_and_atomic_rebalancing(self):
+    def test_large_scalar_snapshot_and_atomic_validation(self):
         fields = tuple(field('F' + str(i), qualifiers=(65536,), identity=i + 1) for i in range(5))
         data = ScalarFormData(fields, tuple((f.schema.name, 'x' * 65536 if i < 4 else '') for i, f in enumerate(fields)))
         before = data.snapshot()
-        with self.assertRaises(ValueError): data.patch((('F4', 'x'),), revision=0)
+        with self.assertRaises(ValueError): data.patch((('F4', 'x'), ('Missing', 'bad')), revision=0)
         self.assertEqual(data.snapshot(), before)
-        data.patch((('F4', 'x' * 65536), ('F0', '')), revision=0)
-        self.assertEqual(data.get_member('F0'), '')
+        data.patch((('F4', 'x' * 65536),), revision=0)
+        self.assertEqual(data.get_member('F4'), 'x' * 65536)
+        self.assertEqual(sum(len(v) for _, v in data.snapshot().values), 5 * 65536)
 
 
 if __name__ == '__main__':

@@ -5,11 +5,11 @@ from enum import Enum
 import unittest
 from uuid import uuid4
 
-from yadinassi.accumulation_movements import (
-    AccumulationDirection, AccumulationRegisterSchema, MAX_FIELDS,
-    MAX_MOVEMENT_ROWS, _sum_resource_vectors,
+from yadinassi.db.registers.accumulation_movements import (
+    AccumulationDirection, AccumulationRegisterSchema,
+    _sum_resource_vectors,
 )
-from yadinassi.catalog_backend import BackendError, FieldSchema
+from yadinassi.db.catalog.catalog_backend import BackendError, FieldSchema
 
 
 def _schema(*qualifiers):
@@ -43,14 +43,13 @@ class AccumulationResourceArithmeticTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             result[0] = Decimal(0)
 
-    def test_full_row_budget_is_exact_for_precision38_and_heterogeneous_scales(self):
+    def test_large_sum_is_exact_for_precision38_and_heterogeneous_scales(self):
         scales = (0, 19, 38)
         schema = _schema(*((38, scale, 'Any') for scale in scales))
         vector = tuple(Decimal((0, (9,) * 38, -scale)) for scale in scales)
-        result = _sum_resource_vectors(schema, (vector,) * MAX_MOVEMENT_ROWS,
-                                       (1,) * MAX_MOVEMENT_ROWS)
+        result = _sum_resource_vectors(schema, (vector,) * 10000 + ((Decimal(0),) * len(scales),),
+                                       (1,) * 10001)
         # 10000 occurrences require 42 coefficient digits, not Decimal's 28.
-        self.assertEqual(MAX_MOVEMENT_ROWS, 10000)
         expected = tuple(Decimal((0, (9,) * 38 + (0,) * 4, -scale)) for scale in scales)
         self.assertEqual(tuple(value.as_tuple() for value in result),
                          tuple(value.as_tuple() for value in expected))
@@ -155,18 +154,15 @@ class AccumulationResourceArithmeticTests(unittest.TestCase):
                 _sum_resource_vectors(replace(self.schema, resources=(resource,)), (), ())
             self.assertEqual(caught.exception.code, 'unsupported')
 
-    def test_row_field_and_decimal_budgets_refuse_without_mutating_inputs(self):
+    def test_resource_schema_and_exact_large_operand(self):
         row = (Decimal(1), Decimal(1))
-        self.reject(self.schema, (row,) * (MAX_MOVEMENT_ROWS + 1), (1,) * (MAX_MOVEMENT_ROWS + 1))
-        schema = _schema(*((38, 0, 'Any'),) * MAX_FIELDS)
-        self.assertEqual(_sum_resource_vectors(schema, (), ()), (Decimal(0),) * MAX_FIELDS)
-        self.reject(_schema(*((38, 0, 'Any'),) * (MAX_FIELDS + 1)), (), ())
-        # Numerically valid, but its oversized stored coefficient must not be
-        # silently reduced before the existing Decimal allocation budget check.
+        schema = _schema(*((38, 0, 'Any'),) * 65)
+        self.assertEqual(_sum_resource_vectors(schema, (), ()), (Decimal(0),) * 65)
+        # Coefficient storage does not change the numeric value or qualifiers.
         oversized = Decimal('1.' + '0' * 10000)
         vectors, weights = (row, (oversized, Decimal(1))), (1, 1)
         before = oversized.as_tuple()
-        self.reject(self.schema, vectors, weights)
+        self.assertEqual(_sum_resource_vectors(self.schema, vectors, weights), (Decimal(2), Decimal(2)))
         self.assertEqual(oversized.as_tuple(), before)
         self.assertIs(vectors[0], row)
         self.assertIs(vectors[1][0], oversized)

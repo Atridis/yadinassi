@@ -1,6 +1,6 @@
 """Closed presentation-only stock statement envelopes; no database authority."""
 import re
-from ..invocation import _decode_scalar, _encode_scalar
+from yadinassi.execution.invocation import _decode_scalar, _encode_scalar
 
 
 def _keys(value, fields):
@@ -9,7 +9,7 @@ def _keys(value, fields):
 
 
 def _text(value, limit):
-    if type(value) is not str or len(value) > limit:
+    if type(value) is not str or (limit is not None and len(value) > limit):
         return False
     try:
         value.encode('utf-8')
@@ -48,7 +48,7 @@ def _filters(values, grant):
     for value, declared in zip(values, grant.filters):
         _keys(value, 'id mode text')
         if (value['id'] != declared.dimension or value['mode'] not in ('all', 'empty', 'selected')
-                or not _text(value['text'], 1152)
+                or not _text(value['text'], None)
                 or value['mode'] == 'all' and value['text'] != ''
                 or value['mode'] == 'empty' and value['text'] != '(empty reference)'):
             raise ValueError('invalid typed report filter')
@@ -79,7 +79,7 @@ def validate_setup(value, configuration, report=None):
         else:
             _keys(nav,'page pages total query previous next')
             if (any(type(nav[k]) is not int for k in ('page','pages','total'))
-                    or not 0 <= nav['total'] <= 8192 or nav['pages'] != max(1,(nav['total']+31)//32)
+                    or nav['total'] < 0 or nav['pages'] != max(1,(nav['total']+31)//32)
                     or not 1 <= nav['page'] <= nav['pages'] or not _text(nav['query'],128)
                     or len(choice['rows']) != min(32,max(0,nav['total']-(nav['page']-1)*32))
                     or (nav['previous'] is None) != (nav['page']==1)
@@ -101,7 +101,7 @@ def validate_page(value, rows):
     _keys(value, 'snapshot cursor previous next offset total')
     if (type(value['snapshot']) is not str or re.fullmatch(r'report-[A-Za-z0-9_-]{32}-[1-9][0-9]{0,15}', value['snapshot']) is None
             or type(value['offset']) is not int or type(value['total']) is not int
-            or not 0 <= value['offset'] <= value['total'] <= 1000
+            or not 0 <= value['offset'] <= value['total'] < 2**53
             or not 0 <= len(rows) <= 50 or value['offset'] + len(rows) > value['total']
             or value['total'] > 0 and not rows
             or (value['previous'] is None) != (value['offset'] == 0)
@@ -125,8 +125,7 @@ def validate_projection(result, configuration, request, *, paged=True):
           + (' page' if statement and paged else ''))
     if (result['view'] != grant.view or any(result[k] != request[k] for k in request)
             or type(result['columns']) is not list or not 1 <= len(result['columns']) <= 32
-            or type(result['rows']) is not list or len(result['rows']) > 1000
-            or len(result['rows']) * len(result['columns']) > 25000):
+            or type(result['rows']) is not list):
         raise ValueError('invalid report projection')
     if statement:
         if result['periodicity'] not in grant.periodicities or not _ticket(result['setup'], 'setup'):
@@ -134,7 +133,7 @@ def validate_projection(result, configuration, request, *, paged=True):
         _filters(result['filters'], grant)
         if paged:
             validate_page(result['page'], result['rows'])
-    from ..inventory_application_reports import _columns
+    from yadinassi.configuration.demos.inventory_application_reports import _columns
     schema = next(s for s in configuration.registers if s.identity == grant.register_id)
     kinds = {'string': 'String', 'number': 'Number', 'boolean': 'Boolean', 'datetime': 'Date',
              'catalog_ref': 'Catalog', 'document_ref': 'Document', 'accumulation_direction': 'String'}
@@ -158,7 +157,7 @@ def validate_projection(result, configuration, request, *, paged=True):
                                or type(value['recorder']) is not str
                                or re.fullmatch(r'recorder-[0-9a-f]{32}', value['recorder']) is None):
                     raise ValueError('invalid recorder link')
-                if not _text(value['text'], 1152):
+                if not _text(value['text'], None):
                     raise ValueError('invalid report presentation')
             elif _encode_scalar(_decode_scalar(value)) != value:
                 raise ValueError('noncanonical report scalar')

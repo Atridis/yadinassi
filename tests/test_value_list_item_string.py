@@ -6,21 +6,16 @@ The original integration source and output are never rewritten by these tests.
 """
 
 from decimal import Decimal as D, localcontext
-from pathlib import Path
-import subprocess
-import sys
 import unittest
 from unittest.mock import patch
 
-from yadinassi import BSLError, Interpreter, value_lists
-from yadinassi.dates import BSLDate, literal_date
-from yadinassi.maps import BSLMap
-from yadinassi.structures import BSLStructure
-from yadinassi.value_lists import BSLValueList, BSLValueListItem
-from yadinassi.values import BSLArray, BSLType, NULL, to_string
-
-
-ROOT = Path(__file__).resolve().parents[1]
+from yadinassi import BSLError, Interpreter
+from yadinassi.collections import value_lists
+from yadinassi.temporal.dates import BSLDate, literal_date
+from yadinassi.collections.maps import BSLMap
+from yadinassi.collections.structures import BSLStructure
+from yadinassi.collections.value_lists import BSLValueList, BSLValueListItem
+from yadinassi.types.values import BSLArray, BSLType, NULL, to_string
 
 
 class ValueListItemStringTests(unittest.TestCase):
@@ -158,32 +153,18 @@ class ValueListItemStringTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "пока не поддерживается"):
                     str(item)
 
-    def test_rendered_text_budget_covers_fallbacks_and_labels(self):
+    def test_long_item_text_for_label_and_fallback(self):
         owner = BSLValueList()
-        for value, label, expected in (
-                (None, "", "<Пустое значение>"),
-                (NULL, "", "<Пустое значение>"),
-                (False, "", "Нет"),
-                (D("1234.5"), "", "1\u00a0234,5"),
-                ("Я😀\n", "", "Я😀\n"),
-                (BSLDate(0), "", "01.01.0001 0:00:00"),
-                (BSLArray(), "label", "label")):
+        text = "я" * 1_000_001
+        for value, label in ((text, ""), (None, text)):
             item = owner.add(value, label)
             before = item.__dict__.copy()
-            with self.subTest(value=value, label=label):
-                with patch.object(value_lists, "_MAX_TEXT", len(expected)):
-                    self.assertEqual(str(item), expected)
-                with patch.object(value_lists, "_MAX_TEXT", len(expected) - 1):
-                    with self.assertRaisesRegex(ValueError, "предел ресурсов"):
-                        str(item)
-                self.assertEqual(item.__dict__, before)
-        with patch.object(value_lists, "_MAX_TEXT", 0):
-            self.assertEqual(str(owner.add("")), "")
+            self.assertEqual(str(item), text)
+            self.assertEqual(item.__dict__, before)
 
     def test_numeric_and_date_rejections_preserve_values_and_labels_bypass_them(self):
         owner = BSLValueList()
         for value in (D("NaN"), D("sNaN"), D("Infinity"), D("-Infinity"),
-                      D("1" * 4097), D("1e4096"), D("1e-4097"),
                       D("1." + "0" * 324 + "1"),
                       D("0." + "0" * 324 + "5"), BSLDate(0, boundary=True)):
             item = BSLValueListItem(owner, 0, value)
@@ -197,9 +178,9 @@ class ValueListItemStringTests(unittest.TestCase):
     def test_supported_numeric_limits_and_context_are_preserved(self):
         owner = BSLValueList()
         cases = (
-            (D("1e4095"), "1" + "\u00a0000" * 1365),
-            (D("1" * 4096), "1" + "\u00a0111" * 1365),
-            (D("1e-4096"), "0"),
+            (D("1e4098"), "1" + "\u00a0000" * 1366),
+            (D("1" * 4099), "1" + "\u00a0111" * 1366),
+            (D("1e-4097"), "0"),
             (D("0e1000000000"), "0"),
             (D("-0e-1000000000"), "0"),
             (D("0." + "1" * 324 + "6"), "0," + "1" * 323 + "2"),
@@ -219,29 +200,6 @@ class ValueListItemStringTests(unittest.TestCase):
                 self.assertEqual(value.as_tuple(), before)
             self.assertFalse(any(context.flags.values()))
 
-    def test_huge_numeric_exponents_reject_without_expansion(self):
-        program = """
-from decimal import Decimal
-from yadinassi.value_lists import BSLValueList
-owner = BSLValueList()
-for spelling in ('1e1000000000', '-1e1000000000', '1e-1000000000'):
-    item = owner.add(Decimal(spelling))
-    try:
-        str(item)
-    except ValueError as error:
-        assert 'предел ресурсов' in str(error)
-    else:
-        raise AssertionError('unbounded number accepted')
-    item.presentation = 'safe'
-    assert str(item) == 'safe'
-print('guarded')
-"""
-        completed = subprocess.run([sys.executable, "-c", program], cwd=ROOT,
-                                   capture_output=True, text=True, timeout=5)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout, "guarded\n")
-        self.assertEqual(completed.stderr, "")
-
     def test_bilingual_string_dispatch_and_catchable_object_boundary(self):
         output = []
         vm = Interpreter(output.append)
@@ -258,6 +216,44 @@ print('guarded')
         self.assertEqual(output[-1], "array label")
         self.assertEqual(vm.execute("item.GetID()"), D(0))
         self.assertEqual(vm.execute("owner.Count()"), D(1))
+
+    def test_direct_scalar_and_opaque_item_text_have_no_host_fallback(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('L=New ValueList; N=L.Add(1234); Empty=L.Add(Null); '
+                   'D=L.Add(Date(2024,2,29)); B=L.Add(True); S=L.Add(" "); '
+                   'Texts=New Array; For Each I In L Do Texts.Add(Строка(I)); EndDo;')
+        self.assertEqual(list(vm.variables['texts']),
+                         ["1\u00a0234", "<Пустое значение>", "29.02.2024 0:00:00", "Да", " "])
+        # Using the exact item string endpoint directly exercises its stored
+        # value rather than the separate policy for arbitrary String arguments.
+        called = []
+        class Opaque:
+            def __repr__(self):
+                called.append('repr')
+                return 'opaque'
+            def __str__(self):
+                called.append('str')
+                return 'opaque'
+        owner = vm.variables['l']
+        count = owner.count()
+        with self.assertRaisesRegex(ValueError, 'тип значения'):
+            owner.add(Opaque())
+        self.assertEqual(owner.count(), count)
+
+        # A supported collection can be stored without promising a String
+        # representation of that value (or calling its Python text hook).
+        from unittest.mock import patch
+        vm.execute('Stored=New Array;Item=L.Add(Stored);')
+        item = vm.variables['item']
+        stored = vm.variables['stored']
+        self.assertIs(item.value, stored)
+        with patch.object(type(stored), '__str__', lambda self: called.append('stored') or 'python'):
+            with self.assertRaisesRegex(ValueError, 'строковое представление'):
+                str(item)
+            item.set_member('Presentation', ' ')
+            self.assertEqual(str(item), ' ')
+        self.assertEqual(called, [])
 
 
 if __name__ == "__main__":

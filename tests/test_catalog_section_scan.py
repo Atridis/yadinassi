@@ -7,12 +7,12 @@ from unittest.mock import patch
 
 import test_sqlite_catalog_sections as fixtures
 from test_sqlite_catalog_sections import ConnectionFault
-from yadinassi.catalog_backend import (
+from yadinassi.db.catalog.catalog_backend import (
     BackendError, CatalogComparison, CatalogOrder, CatalogPredicate,
     CatalogScanRequest, CatalogSectionPage, CatalogSectionRecord, CatalogKey,
     CatalogDraft, TabularRow, TabularSectionRows,
 )
-from yadinassi.sqlite_catalog_layout import quote_identifier
+from yadinassi.db.sqlite.sqlite_catalog_layout import quote_identifier
 
 
 class CatalogSectionScanTests(unittest.TestCase):
@@ -177,14 +177,14 @@ class CatalogSectionScanTests(unittest.TestCase):
         assignments = (
             ('row_id', 'not-a-uuid'), ('row_id', str(uuid4()).upper()),
             ('row_id', str(UUID(int=0))), ('row_number', 9),
-            (self.field(1), 'NaN'), (self.field(1), '1.001'),
+            (self.field(1), 'NaN'), (self.field(1), 10**12),
             (self.field(3), 'not-a-date'), (self.field(4), str(uuid4())),
         )
         for column, value in assignments:
             previous = self.sql('SELECT '+column+' FROM '+self.table()+' WHERE owner_id=? AND row_number=2',
                                 (str(bad.key.record_id),))[0][0]
             self.sql('UPDATE '+self.table()+' SET '+column+'=? WHERE owner_id=? AND row_number=2',
-                     (value, str(bad.key.record_id)))
+                     (value, str(bad.key.record_id)), corrupt=True)
             view = self.backend.begin_read()
             try:
                 with self.subTest(column=column, value=value), self.assertRaises(BackendError):
@@ -201,37 +201,26 @@ class CatalogSectionScanTests(unittest.TestCase):
         with self.assertRaises(BackendError):
             self.scan(view, CatalogScanRequest(CatalogComparison(self.lines.fields[0].identity, 'eq', 'absent'), page_size=1))
 
-    def assert_preflight_refusal(self, limit, value, section=None):
-        view = self.backend.begin_read(); section = section or self.lines
-        table = self.table(section)
-        # Aggregate/shape checks may touch fields, but payload rows must not be fetched.
-        def guard(connection, sql, parameters):
-            normalized = sql.upper().replace(' ', '')
-            if table in sql and normalized.startswith(('SELECTOWNER_ID,ROW_ID', 'SELECTROW_ID,ROW_NUMBER')):
-                raise AssertionError('section payload read before budget refusal')
-            return connection.execute(sql, parameters)
-        view._connection = ConnectionFault(view._connection, guard)
-        try:
-            with patch('yadinassi.sqlite_catalog.'+limit, value):
-                with self.assertRaises(BackendError):
-                    self.scan(view, CatalogScanRequest(page_size=1), section)
-        finally: view.close()
-
-    def test_source_row_and_byte_budgets_refuse_before_payload(self):
-        self.seed(2, '10'); self.seed(2, '20')
-        self.assert_preflight_refusal('_MAX_ROWS', 3)
-        self.assert_preflight_refusal('_MAX_CONFIG_BYTES', 1)
-
-    def test_per_owner_row_and_byte_budgets_refuse_before_payload(self):
-        self.seed(3)
-        self.assert_preflight_refusal('_MAX_SECTION_ROWS', 2)
-        self.assert_preflight_refusal('_MAX_ROW_BYTES', 1)
-
-    def test_persisted_actual_owner_payload_above_one_mib_is_refused(self):
-        notes = tuple(TabularRow(uuid4(), ('small',)) for unused in range(17))
-        self.create(self.draft((TabularSectionRows(self.notes.identity, notes),)))
-        self.sql('UPDATE '+self.table(self.notes)+' SET '+self.field(0, self.notes)+'=?', ('x'*65536,))
-        with self.assertRaises(BackendError): self.scan(self.view(), section=self.notes)
+    def test_section_scans_past_old_owner_and_table_byte_limits(self):
+        # 272 real rows of 64 KiB: over 1 MiB per owner and 16 MiB overall.
+        payload = 'x' * 65536
+        owners = []
+        for i in range(16):
+            notes = tuple(TabularRow(uuid4(), (payload,)) for _ in range(17))
+            draft = self.draft((TabularSectionRows(self.notes.identity, notes),), code=str(i))
+            self.create(draft)
+            owners.append(draft.key)
+        view = self.view()
+        predicate = CatalogComparison('ref', 'eq', owners[-1])
+        request = CatalogScanRequest(predicate, page_size=10)
+        first = self.scan(view, request, self.notes)
+        self.assertIsNotNone(first.continuation)
+        second = self.scan(view, replace(request, continuation=first.continuation), self.notes)
+        self.assertEqual([len(page.rows) for page in (first, second)], [10, 7])
+        self.assertIsNone(second.continuation)
+        for record in first.rows + second.rows:
+            self.assertEqual(record.owner, owners[-1])
+            self.assertEqual(record.row.values, (payload,))
 
     def test_owner_and_reference_order_are_deterministic(self):
         owners = [self.seed(2, code)[0] for code in ('10', '20')]

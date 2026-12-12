@@ -3,6 +3,9 @@ from pathlib import Path
 import re
 import unittest
 
+from scripts.native_1c_map_contract import _records
+from scripts.native_associative_order import HISTORICAL_PAYLOAD_LABELS, equivalent
+
 from yadinassi import Interpreter
 from yadinassi.syntax import ast
 from yadinassi.syntax.parser import parse
@@ -79,7 +82,22 @@ class NumericBitsCheckpointTests(unittest.TestCase):
                 encoding='utf-8-sig')).splitlines()
             native_prefix = native[:native.index(marker) + 1]
             actual_prefix, _ = self.output_parts(name)
-            self.assertEqual(actual_prefix, native_prefix, name)
+            if name != 'collections':
+                self.assertEqual(actual_prefix, native_prefix, name)
+                continue
+            expected_records, actual_records = (
+                _records(('\n'.join(lines) + '\n').encode('utf-8'), expected_count=None)
+                for lines in (native_prefix, actual_prefix)
+            )
+            self.assertEqual([record[0] for record in actual_records],
+                             [record[0] for record in expected_records])
+            for (label, native_bytes, native_payload), (_, actual_bytes, actual_payload) in zip(
+                    expected_records, actual_records):
+                with self.subTest(label=label):
+                    if label in HISTORICAL_PAYLOAD_LABELS:
+                        self.assertTrue(equivalent(native_payload, actual_payload))
+                    else:
+                        self.assertEqual(actual_bytes, native_bytes)
 
     def test_all_cases_reach_final_sentinels_without_raw_diagnostics(self):
         for name, (_, prefix, count) in SCENARIOS.items():

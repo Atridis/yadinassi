@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from yadinassi.configuration_xml import import_configuration
+from yadinassi.configuration.configuration_xml import import_configuration
 from sqlite_catalog_fixture import configuration_files
 
 MD = 'http://v8.1c.ru/8.3/MDClasses'
@@ -264,13 +264,23 @@ class ConfigurationDumpInfoTests(unittest.TestCase):
             with self.subTest(content=content), self.assertRaises(ValueError):
                 import_configuration(source)
 
-    def test_structure_and_file_byte_limits_remain_in_force(self):
-        for content in (b'<x>'*33+b'</x>'*33,
-                        b'<x>'+b'<y/>'*20000+b'</x>', b' '*((1024*1024)+1)):
+    def test_large_dump_info_is_not_rejected_by_generic_xml_limits(self):
+        source = with_dump_info()
+        source[PATH] += b' ' * 1_048_577
+        self.assertNotIn(BLOCKED, import_configuration(source).activation_issues)
+
+    def test_large_unknown_dump_info_remains_inert(self):
+        for content in (b'<x>' * 33 + b'</x>' * 33,
+                        b'<x>' + b'<y/>' * 20_001 + b'</x>'):
             source = with_dump_info()
             source[PATH] = content
-            with self.subTest(length=len(content)), self.assertRaises(ValueError):
-                import_configuration(source)
+            self.assertIn(BLOCKED, import_configuration(source).activation_issues)
+
+    def test_non_xml_content_is_rejected_even_without_file_byte_quota(self):
+        source = with_dump_info()
+        source[PATH] = b' ' * 1_048_577
+        with self.assertRaises(ValueError):
+            import_configuration(source)
 
     def test_matching_inventory_does_not_clear_module_execution_guard(self):
         source = with_dump_info()

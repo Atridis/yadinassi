@@ -4,21 +4,19 @@
 В navigation нет идентификаторов базы/записей; capabilities строк выдаёт broker.
 """
 from dataclasses import dataclass
+from yadinassi.ui.protocol import MAX_COUNTER
 from datetime import datetime, date
 from hashlib import sha256
 import secrets
 import re
 from uuid import UUID
 
-from ..catalog_backend import (BackendError, CatalogKey, CatalogSchema, CatalogScanRequest,
+from yadinassi.db.catalog.catalog_backend import (BackendError, CatalogKey, CatalogSchema, CatalogScanRequest,
     CatalogOrder, CatalogValuePage, CatalogValueRow)
-from ..document_backend import (DocumentSchema, DocumentKey, DocumentScanRequest,
+from yadinassi.db.document.document_backend import (DocumentSchema, DocumentKey, DocumentScanRequest,
     DocumentValuePage, DocumentValueRow)
 
-MAX_RECORDS = 8192
-MAX_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 50
-MAX_GENERATION = 2147483647
 
 
 DEFAULT_FILTERS = ('all', 'all', '', '', False)
@@ -96,13 +94,13 @@ def validate_navigation(navigation, *, document, row_count):
     filters = record_filters(n.get('filters'), document=document)
     if 'filters' in n and filters == DEFAULT_FILTERS: raise BackendError('invalid_input')
     if (any(type(n[k]) is not int for k in ('page','pages','total')) or type(row_count) is not int
-            or not 0 <= n['total'] <= MAX_RECORDS
+            or not 0 <= n['total'] < 2**53
             or n['pages'] != max(1,(n['total']+PAGE_SIZE-1)//PAGE_SIZE)
             or not 1 <= n['page'] <= n['pages']
             or row_count != min(PAGE_SIZE,max(0,n['total']-(n['page']-1)*PAGE_SIZE))
             or type(n['snapshot']) is not str
-            or re.fullmatch(r'records-[0-9a-f]{32}-[1-9][0-9]{0,9}',n['snapshot']) is None
-            or int(n['snapshot'].rsplit('-',1)[1]) > MAX_GENERATION):
+            or re.fullmatch(r'records-[0-9a-f]{32}-[1-9][0-9]{0,15}',n['snapshot']) is None
+            or int(n['snapshot'].rsplit('-',1)[1]) > MAX_COUNTER):
         raise BackendError('invalid_input')
     _text(n['query'],128)
     if type(n['order']) is not str or n['order'] not in (('date','number') if document else ('code','description')):
@@ -151,20 +149,18 @@ def _row(row, document, database, schema_id):
     if type(target) is not UUID or target != schema_id: raise BackendError('integrity')
     values = row.values
     if len(values) != (4 if document else 3): raise BackendError('integrity')
-    size = 64 + _text(values[0], 1024)
+    _text(values[0], 1024)
     if document:
         if (type(values[1]) is not datetime or values[1].tzinfo is not None
                 or values[1].microsecond or values[1].fold or type(values[3]) is not bool):
             raise BackendError('integrity')
-        size += 32
-    else: size += _text(values[1], 1152)
+    else: _text(values[1], 1152)
     if type(values[2]) is not bool: raise BackendError('integrity')
-    return size
 
 
 def load_record_snapshot(backend, schema, *, document=False, source_files):
-    from ..sqlite_catalog import SQLiteCatalogBackend
-    from ..database_transactions import require_admission, current
+    from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
+    from yadinassi.db.database_transactions import require_admission, current
     require_admission()
     if (type(backend) is not SQLiteCatalogBackend or type(document) is not bool
             or type(schema) is not (DocumentSchema if document else CatalogSchema)
@@ -174,7 +170,7 @@ def load_record_snapshot(backend, schema, *, document=False, source_files):
     if backend.export_configuration() != source_files: raise BackendError('schema_changed')
     identity = (backend.database_id, backend.configuration_generation)
     view = backend.begin_document_read() if document else backend.begin_read()
-    rows, seen, tokens, size = [], set(), set(), 0
+    rows, seen, tokens = [], set(), set()
     try:
         if (view.database_id, view.configuration_generation) != identity:
             raise BackendError('schema_changed')
@@ -196,10 +192,9 @@ def load_record_snapshot(backend, schema, *, document=False, source_files):
             for value in page.rows:
                 if type(value) is not row_type: raise BackendError('integrity')
                 row = RecordRow(value.key, value.values)
-                size += _row(row, document, identity[0], schema.identity)
+                _row(row, document, identity[0], schema.identity)
                 if row.key in seen: raise BackendError('integrity')
                 seen.add(row.key); rows.append(row)
-                if len(rows) > MAX_RECORDS or size > MAX_BYTES: raise BackendError('unsupported')
             token = page.continuation
             if token is None: break
             if (type(token) is not str or len(token) != 32 or token in tokens or not page.rows
@@ -236,7 +231,7 @@ class RecordPages:
 
     def capture(self, context, entry, catalog_schema=None, document_schema=None,
                 query='', order=None, page=0, filters=None):
-        from ..database_context import SQLiteDBContext
+        from yadinassi.db.database_context import SQLiteDBContext
         if (type(context) is not SQLiteDBContext or (catalog_schema is None) == (document_schema is None)
                 or type(page) is not int or page < 0):
             raise BackendError('invalid_input')
@@ -254,7 +249,7 @@ class RecordPages:
             raise
 
     def _verify_context(self, context):
-        from ..database_context import SQLiteDBContext
+        from yadinassi.db.database_context import SQLiteDBContext
         if (type(context) is not SQLiteDBContext or context.backend is not self._backend
                 or self._snapshot is None):
             raise BackendError('schema_changed')
@@ -268,16 +263,18 @@ class RecordPages:
     def replace(self, snapshot, *, entry, query='', order=None, preserve_page=False, filters=None):
         if (type(snapshot) is not RecordSnapshot or type(entry) is not int or entry < 1
                 or type(preserve_page) is not bool or type(snapshot.document) is not bool
-                or type(snapshot.rows) is not tuple or len(snapshot.rows) > MAX_RECORDS
+                or type(snapshot.rows) is not tuple
                 or type(snapshot.database_id) is not UUID or not snapshot.database_id.int
                 or type(snapshot.schema_id) is not UUID or not snapshot.schema_id.int
                 or type(snapshot.generation) is not int or snapshot.generation < 1
                 or type(snapshot.source_digest) is not str or len(snapshot.source_digest) != 64
                 or any(c not in '0123456789abcdef' for c in snapshot.source_digest)):
             raise BackendError('invalid_input')
-        size = sum(_row(row,snapshot.document,snapshot.database_id,snapshot.schema_id) for row in snapshot.rows)
-        if size > MAX_BYTES or len({r.key for r in snapshot.rows}) != len(snapshot.rows):
-            raise BackendError('unsupported')
+        seen = set()
+        for row in snapshot.rows:
+            _row(row,snapshot.document,snapshot.database_id,snapshot.schema_id)
+            if row.key in seen: raise BackendError('unsupported')
+            seen.add(row.key)
         _text(query, 128)
         order = order or ('date' if snapshot.document else 'code')
         if type(order) is not str or order not in (('date','number') if snapshot.document else ('code','description')):
@@ -305,7 +302,7 @@ class RecordPages:
             if snapshot.document: return (b,a,row.key.record_id.int) if order=='date' else (a.casefold(),b,row.key.record_id.int)
             return (a.casefold(),b.casefold(),row.key.record_id.int) if order=='code' else (b.casefold(),a.casefold(),row.key.record_id.int)
         rows = tuple(sorted(rows,key=sort,reverse=descending))
-        if self._generation >= MAX_GENERATION: raise BackendError('unsupported')
+        if self._generation >= MAX_COUNTER: raise BackendError('unsupported')
         self._generation += 1
         self._snapshot,self._entry,self._query,self._order = snapshot,entry,query,order
         self._rows = rows

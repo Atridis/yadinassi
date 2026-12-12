@@ -8,11 +8,11 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from ..catalog_backend import (BackendError, Capabilities, CatalogCard, CatalogKey,
+from yadinassi.db.catalog.catalog_backend import (BackendError, Capabilities, CatalogCard, CatalogKey,
                                CatalogSchema, CatalogSelection, FieldSchema, Revision,
                                CatalogScanRequest, CatalogOrder, CatalogValuePage, CatalogValueRow)
-from ..dates import BSLDate, TICKS_PER_SECOND
-from .protocol import CatalogRef, MAX_PAGE, UIError, bounded_text, encode_value, uuid_text
+from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND
+from .protocol import CatalogRef, UIError, bounded_text, encode_value, uuid_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +72,7 @@ class CatalogView:
 
     def page(self, offset=0, limit=8):
         if (type(offset) is not int or type(limit) is not int or
-                not 0 <= offset <= len(self.cards) or not 1 <= limit <= MAX_PAGE):
+                not 0 <= offset <= len(self.cards) or limit < 1):
             raise UIError('page')
         return {'catalog': self.catalog.identity, 'catalogName': self.catalog.name,
                 'offset': offset, 'limit': limit, 'total': len(self.cards),
@@ -83,8 +83,6 @@ class CatalogView:
                          for card in self.cards[offset:offset + limit]]}
 
 
-MAX_SUMMARY_ROWS = 8192
-MAX_SUMMARY_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,7 +299,7 @@ class CatalogRepository:
                 raise UIError('metadata_unavailable')
             fields = temporary._summary_fields(schema)
             cards, seen, cursors = [], set(), set()
-            size, cursor = 0, None
+            cursor = None
             while True:
                 page = scan(schema.identity, CatalogScanRequest(
                     order=(CatalogOrder('code'),), page_size=256, continuation=cursor),
@@ -322,10 +320,6 @@ class CatalogRepository:
                     for value, bound in ((code, schema.code_length), (description, schema.description_length)):
                         if '\x00' in value or len(value.encode('utf-16-le')) // 2 > bound:
                             raise UIError('unsupported_value')
-                        size += len(value.encode('utf-8'))
-                    size += 64
-                    if len(cards) >= MAX_SUMMARY_ROWS or size > MAX_SUMMARY_BYTES:
-                        raise UIError('message_limit')
                     seen.add(record)
                     cards.append(CatalogCardSnapshot(CatalogRef(identity, record), info.name, fields, row.values))
                 cursor = page.continuation
@@ -352,7 +346,7 @@ class CatalogRepository:
 
     def capabilities(self):
         return {'mode': 'read-only', 'canWrite': False, 'canEdit': False,
-                'formRuntime': False, 'actual1CForms': False, 'maxPage': MAX_PAGE,
+                'formRuntime': False, 'actual1CForms': False,
                 'rowSupport': 'checked-on-selection', 'consistency': 'transaction-snapshot'}
 
     def close(self):

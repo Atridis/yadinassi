@@ -73,10 +73,13 @@ resource or execution failures leave the manager as it was before the package,
 including tables destroyed earlier in the failed package. This is an in-memory
 package guarantee, not a persistent database transaction/write API.
 
-All catalog reads in one package share one logical CatalogReadView snapshot;
-read views close on success and failure. Temporary-only packages do not open a
-database read view. The executor continues to use the logical read port, not SQL
-or backend table names.
+All catalog reads in one package share one logical CatalogReadView snapshot.
+SQLite pins a read transaction for composed packages that fetch more than one
+stored source, or borrows the existing writer snapshot during an explicit
+transaction. Independent native single-statement reads stay in autocommit;
+there is no new schema validation step. The view closes on success or failure.
+Temporary-only packages do not open a database read view. The executor
+continues to use the logical read port, not SQL or backend table names.
 
 Materialized columns retain scalar kinds and qualifiers, NULL values, and catalog
 reference identity even when a table has no rows. Temporary references therefore
@@ -91,12 +94,9 @@ invalidate an already returned result.
 
 ## Bounds and deferred features
 
-A package admits at most 32 statements and a manager at most 16 tables. Each
-temporary table admits at most 10,000 rows. Manager and package output budgets
-are 100,000 scalar cells and 8,000,000 string characters. Existing per-query
-projection, source, join-work and expression-depth limits continue to apply.
-Resource overflow fails explicitly; materialization must not silently turn a
-partial scan into a successful intermediate table.
+Packages and temporary table managers do not impose fixed statement or table count quotas. Query expression-depth rules
+continue to apply. Materialization must not turn a partial scan into a successful
+intermediate table.
 
 The [UNION and external source extension](query-unions-external-sources.md) adds
 combined report sets and typed scalar ValueTable inputs. Arbitrary subqueries,
@@ -106,4 +106,4 @@ of package command results and lifetime details remains future calibration.
 
 `tests/test_query_packages.py` covers multi-stage catalog/section reports, typed
 Unload, reference joins over empty tables, manager isolation, failure rollback,
-one-view snapshots, no-backend temporary-only execution and resource limits.
+one-view snapshots, no-backend temporary-only execution and large results.

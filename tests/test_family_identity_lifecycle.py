@@ -9,32 +9,50 @@ from unittest.mock import Mock, patch
 import weakref
 
 from yadinassi import Interpreter, BSLRuntimeError
+from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi import cli
-from yadinassi.async_runtime import _HostFault
-from yadinassi.configuration_runtime import ConfigurationApplication
-from yadinassi.configuration_xml import import_configuration
-from yadinassi.configuration_modules import MODULE_RUNTIME
-from yadinassi.database_context import SQLiteDBContext
+from yadinassi.application.async_runtime import _HostFault
+from yadinassi.configuration.configuration_runtime import ConfigurationApplication
+from yadinassi.configuration.configuration_xml import import_configuration
+from yadinassi.configuration.configuration_modules import MODULE_RUNTIME
+from yadinassi.db.database_context import SQLiteDBContext
 from configuration_runtime_fixture import module_files
 
 
 class FamilyIdentityTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
-        self.files = module_files([('Tools', 'Function Ref() Export Return Catalogs.Categories.EmptyRef(); EndFunction', {})])
+        self.files = module_files([
+            ('Tools', 'Function Ref() Export Return Catalogs.Categories.EmptyRef(); EndFunction', {}),
+            ('Probe', '''
+Function CatalogName() Export
+    Ref = Tools.Ref();
+    P = Catalogs.Products.CreateItem();
+    P.Category = Ref;
+    If P.Category <> Ref Then Raise "reference did not survive assignment"; EndIf;
+    Q = New Query("SELECT Code FROM Catalog.Products WHERE Category=&Ref");
+    Q.SetParameter("Ref", Ref);
+    R = Q.Execute();
+    If R.IsEmpty() Then Raise "reference did not match the stored product"; EndIf;
+    T = TypeOf(Ref);
+    M = Metadata.FindByType(T);
+    Return M.Name;
+EndFunction''', {}),
+        ])
         self.path = Path(self.temp.name) / 'data.sqlite'
         self.context = SQLiteDBContext.create(self.path, import_configuration(self.files, module_runtime=MODULE_RUNTIME))
         self.addCleanup(self.context.close)
-        self.root = Interpreter(database_context=self.context); self.addCleanup(self.root.close)
+        self.root = Interpreter(database_context=self.context, allow_extensions=True); self.addCleanup(self.root.close)
 
     def test_common_module_assignment_query_and_metadata(self):
-        app = ConfigurationApplication.from_files(self.files, database_context=self.context, side='client')
-        self.addCleanup(app.close); app.start()
-        app.execute('P=Catalogs.Products.CreateItem(); P.Category=Tools.Ref(); '
-                    'Q=New Query("SELECT Code FROM Catalog.Products WHERE Category=&Ref"); '
-                    'Q.SetParameter("Ref",Tools.Ref()); R=Q.Execute(); '
-                    'T=TypeOf(Tools.Ref()); M=Metadata.FindByType(T);')
-        self.assertEqual(app.interpreter.variables['m'].get_member('Name'), 'Categories')
+        self.root.execute(
+            'P=Catalogs.Products.CreateItem(); P.Code="RefProbe"; P.Description="Reference probe"; P.Write();')
+        app = ConfigurationApplication.from_database(self.context)
+        self.addCleanup(app.close, force=True)
+        self.assertTrue(app.start())
+        self.assertEqual(app.execute('Probe.CatalogName()'), 'Categories')
+        with self.assertRaisesRegex(BoundaryViolation, 'scalar modules'):
+            app.execute('Tools.Ref()')
 
     def test_file_module_assignment_and_query(self):
         helper=Path(self.temp.name)/'Helper.bsl'
@@ -79,11 +97,24 @@ class FamilyIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError): child.execute('X=1;')
 
     def test_cancel_preserves_scope_and_children(self):
-        child=Interpreter(database_context=self.context,family_owner=self.root)
-        self.addCleanup(child.close)
-        old=child._catalogs.get_index('Categories').empty_ref()
-        self.root.cancel_pending(); child.execute('X=1;')
-        obj=self.root._catalogs.get_index('Products').create_item(); obj.set_member('Category',old)
+        helper = self.path.parent / 'Helper.bsl'
+        helper.write_text('Function Ref() Export Return Catalogs.Categories.EmptyRef(); EndFunction',
+                          encoding='utf-8')
+        source = str(self.path.parent / 'main.bsl')
+        old = self.root.execute('// #Import Helper.bsl\nHelper.Ref()', source)
+        imported = self.root.imports['helper']
+        self.assertIs(imported.interpreter.database_context, self.context)
+
+        self.root.cancel_pending()
+        new = self.root.execute('Helper.Ref()', source)
+        self.assertIs(self.root.imports['helper'], imported)
+        self.assertIs(new.value_type, old.value_type)
+        self.assertEqual(new, old)
+
+        self.root.variables['before_cancel'] = old
+        result = self.root.execute('P=Catalogs.Products.CreateItem();'
+                                   'P.Category=Before_Cancel;P.Category;', source)
+        self.assertEqual(result, new)
 
     def test_document_reference_type_and_query_share_family_scope(self):
         from test_document_configuration_xml import document_files
@@ -126,7 +157,7 @@ class FamilyIdentityTests(unittest.TestCase):
 
 class HostFailureLifetimeTests(unittest.TestCase):
     def test_repeated_await_does_not_keep_caller_frames(self):
-        vm=Interpreter(); self.addCleanup(vm.close)
+        vm=Interpreter(allow_extensions=True); self.addCleanup(vm.close)
         def fail(): raise RuntimeError('host fault') from KeyError('cause')
         vm.register_function('HostFail',fail)
         vm.execute('Var p; Async Function F() Await 0; HostFail(); EndFunction '
@@ -182,8 +213,8 @@ class HostFailureLifetimeTests(unittest.TestCase):
         self.assertEqual(calls,[])
 
     def test_failed_await_does_not_read_custom_class_attribute(self):
-        from yadinassi.async_runtime import Scheduler, AwaitRequest
-        from yadinassi.native_targets import WINDOWS_8_3_27_2342
+        from yadinassi.application.async_runtime import Scheduler, AwaitRequest
+        from yadinassi.execution.codegen.native_targets import WINDOWS_8_3_27_2342
         calls=[]
         class Fault(RuntimeError):
             def __getattribute__(self,name):
@@ -230,7 +261,7 @@ class ReplCancellationTests(unittest.TestCase):
     def test_interrupt_keeps_import_and_repeat_import_usable(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'Helper.bsl';path.write_text('Function F() Export Return 42; EndFunction',encoding='utf-8')
-            vm=Interpreter();self.addCleanup(vm.close)
+            vm=Interpreter(allow_extensions=True);self.addCleanup(vm.close)
             vm.execute('// #Import Helper.bsl\n', str(path.parent/'main.bsl'))
             handle=vm.imports['helper']
             def interrupt(): raise KeyboardInterrupt()

@@ -8,9 +8,9 @@ from main_demo_interactions_fixture import sources
 from test_main_demo_configuration import source, ROOT
 from test_main_demo_runtime import SEED
 from yadinassi import Interpreter, BSLError
-from yadinassi.configuration_main_demo import PROFILE, import_main_demo_configuration
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.form_dialogs import DIALOG_CAPABILITY
+from yadinassi.configuration.configuration_main_demo import PROFILE, import_main_demo_configuration
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.forms.form_dialogs import DIALOG_CAPABILITY
 from yadinassi.ui.configuration_app import load_application, ConfigurationBroker, ConfigurationController, PROTOCOL
 from yadinassi.ui.protocol import encode_line, decode_line
 
@@ -60,21 +60,50 @@ class MainDemoInteractionHostTests(authored.OperationDraftTests):
         return app, owner, child
 
     def test_common_form_no_db_query_write_or_foreign_transaction_authority(self):
-        app, owner, child = self.setup_draft()
-        for controller in (app.sessions[owner][0], self.broker.sessions[owner][0]):
-            vm = controller.session.interpreter
-            for code in ('BeginTransaction();', 'Q=New Query("SELECT Code FROM Catalog.Склады");Q.Execute();',
-                         'Catalogs.Склады.CreateItem().Write();'):
-                with self.subTest(code=code), self.assertRaises(BSLError):
-                    vm.execute(code)
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+        from yadinassi.forms.form_runtime import FormSession
+
+        app, _, _ = self.setup_draft()
+        cases = (
+            ('BeginTransaction();', BSLError, 'Transactions require synchronous execution'),
+            ('Q=New Query("SELECT Code FROM Catalog.Склады"); Q.Execute();',
+             BoundaryViolation, 'unsupported configuration service: new:query'),
+            ('Catalogs.Склады.CreateItem().Write();', BSLError, 'не определена: Catalogs'),
+        )
+        for runtime, side, parameters, event in (
+            (app.application, 'Client', 'Cancel', 'OnOpen'),
+            (self.broker.application, 'Server', 'Cancel, StandardProcessing', 'OnCreateAtServer'),
+        ):
+            def session(code):
+                form = FormSession(
+                    f'&At{side}\nProcedure Probe({parameters})\n{code}\nEndProcedure',
+                    bindings={event: 'Probe'}, interpreter_factory=runtime.form_interpreter_factory,
+                )
+                self.addCleanup(form.interpreter.close)
+                self.assertIsNone(form.interpreter.database_context)
+                return form
+
+            ordinary = session('X=1;')
+            ordinary.open()
+            self.assertEqual(ordinary.state, 'open')
+            for code, exception, reason in cases:
+                with self.subTest(side=side, code=code):
+                    form = session(code)
+                    with self.assertRaisesRegex(exception, reason):
+                        form.open()
+                    self.assertEqual(form.state, 'failed')
         with SQLiteDBContext(self.path) as foreign:
             with patch.object(foreign.backend, 'begin_unit_of_work') as begin:
-                with self.assertRaises((ValueError, BSLError)):
-                    vm = self.broker.application.interpreter_factory(lambda value: None, database_context=foreign)
-                    try:
-                        vm.execute('BeginTransaction();')
-                    finally:
-                        vm.close()
+                form = FormSession(
+                    '&AtServer\nProcedure Probe(Cancel, StandardProcessing) BeginTransaction(); EndProcedure',
+                    bindings={'OnCreateAtServer': 'Probe'},
+                    interpreter_factory=self.broker.application.form_interpreter_factory,
+                    database_context=foreign,
+                )
+                self.addCleanup(form.interpreter.close)
+                self.assertIs(form.interpreter.database_context, foreign)
+                with self.assertRaisesRegex(BSLError, 'Transactions require synchronous execution'):
+                    form.open()
                 begin.assert_not_called()
 
     def test_child_completion_cannot_replay_after_owner_close(self):
@@ -107,7 +136,7 @@ L=D.Lines.Add();L.Product=Карточка.Ссылка;L.Quantity=3;L.Amount=12
         opened = self.rpc(app, 'openRecord', entry=entry, record=record, request='receipt')
         self.assertIsNone(opened['error'], opened)
         sid = opened['session']; owned = broker.objects[sid]
-        from yadinassi.inventory_enum_runtime import binding
+        from yadinassi.configuration.demos.inventory_enum_runtime import binding
         domain = binding(owned.operations._interpreter._metadata)
         self.assertIsNotNone(domain)
         self.assertFalse(owned.object.get_member('State').is_empty())

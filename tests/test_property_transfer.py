@@ -6,20 +6,20 @@ import unittest
 from unittest import mock
 
 from yadinassi import Interpreter, BSLError
-from yadinassi import property_transfer as policy
-from yadinassi.catalog_backend import BackendError
-from yadinassi.catalogs import BSLCatalogObject
-from yadinassi.configuration_xml import import_configuration
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.dates import date
-from yadinassi.documents import BSLDocumentObject
-from yadinassi.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, target_context
-from yadinassi.structures import BSLStructure, BSLFixedStructure, fill_property_values
-from yadinassi.type_descriptions import BSLTypeDescription
-from yadinassi.type_qualifiers import BSLNumberQualifiers, BSLStringQualifiers, BSLAllowedLength
-from yadinassi.value_tables import BSLValueTable, BSLValueTableRow
-from yadinassi.value_trees import BSLValueTree
-from yadinassi.values import BSLArray
+from yadinassi.collections import property_transfer as policy
+from yadinassi.db.catalog.catalog_backend import BackendError
+from yadinassi.db.catalog.catalogs import BSLCatalogObject
+from yadinassi.configuration.configuration_xml import import_configuration
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.temporal.dates import date
+from yadinassi.db.document.documents import BSLDocumentObject
+from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, target_context
+from yadinassi.collections.structures import BSLStructure, BSLFixedStructure, fill_property_values
+from yadinassi.types.type_descriptions import BSLTypeDescription
+from yadinassi.types.type_qualifiers import BSLNumberQualifiers, BSLStringQualifiers, BSLAllowedLength
+from yadinassi.collections.value_tables import BSLValueTable, BSLValueTableRow
+from yadinassi.collections.value_trees import BSLValueTree
+from yadinassi.types.values import BSLArray
 from catalog_sections_fixture import configuration_files_with_sections
 from test_document_configuration_xml import document_files
 
@@ -48,6 +48,26 @@ class PropertyTransferRowTests(unittest.TestCase):
                 fill_property_values(target, source)
                 self.assertEqual((target.get_member('Text'), target.get_member('Amount')), ('new', D(4)))
                 self.assertEqual(len(target.cells), 2)
+
+    def test_table_fill_accepts_rows_beyond_former_owner_limit(self):
+        table = BSLValueTable()
+        table.columns.add('Amount')
+        first = table.add()
+        first.set(0, D(7))
+        for _ in range(99_999):
+            table.add()
+        last = table.add()
+        fill_property_values(last, first)
+        self.assertEqual(last.get_member('Amount'), D(7))
+        self.assertEqual(table.count(), D(100_001))
+
+    def test_table_fill_accepts_columns_beyond_former_width_limit(self):
+        table = BSLValueTable()
+        for i in range(4097):
+            table.columns.add(f'C{i}')
+        target = table.add()
+        fill_property_values(target, BSLStructure('C4096', D(7)))
+        self.assertEqual(target.get(4096), D(7))
 
     def test_both_row_families_to_structure_without_adding_properties(self):
         for family in ('table', 'tree'):
@@ -226,27 +246,22 @@ class PropertyTransferSelectionTests(unittest.TestCase):
             for include, excluded in ((value, None), (None, value)):
                 with self.assertRaises(TypeError): fill_property_values(row(), BSLStructure('Text'), include, excluded)
 
-    def test_list_count_length_and_schema_name_budgets(self):
-        target = row(); source = BSLStructure('Text,Amount', 'new', D(1))
-        for constant, limit, include in (('MAX_LIST_NAMES', 1, 'Text,Amount'),
-                                         ('MAX_LIST_UNITS', 3, 'Text')):
-            with mock.patch.object(policy, constant, limit), self.assertRaises(ValueError):
-                fill_property_values(target, source, include)
-        with mock.patch.object(policy, 'MAX_FIELDS', 1), self.assertRaises(ValueError):
-            fill_property_values(target, source)
-        with mock.patch.object(policy, 'MAX_NAME_UNITS', 3), self.assertRaises(ValueError):
-            fill_property_values(target, source)
-        with mock.patch.object(policy, 'MAX_SCHEMA_UNITS', 19), self.assertRaises(ValueError):
-            fill_property_values(target, source)
-        self.assertEqual(target.get_member('Text'), 'old')
+    def test_large_names_and_explicit_property_lists(self):
+        label = '𐐀' * 140
+        target = row(names=(label,), values=(0,))
+        source = BSLStructure(label, 1)
+        fill_property_values(target, source, ' ' * 70_000 + label)
+        self.assertEqual(target.get(D(0)), 1)
 
-    def test_real_list_boundary_and_utf16_names(self):
+    def test_utf16_names_are_not_limited_by_code_units(self):
         target = row(names=('𐐀' * 128,), values=(0,))
         source = BSLStructure('𐐀' * 128, 1)
         fill_property_values(target, source)
         self.assertEqual(target.get(D(0)), 1)
-        target.table.columns.items[0].name += 'a'
-        with self.assertRaises(ValueError): fill_property_values(target, source)
+        longer = '𐐀' * 129
+        target = row(names=(longer,), values=(0,))
+        fill_property_values(target, BSLStructure(longer, 2))
+        self.assertEqual(target.get(D(0)), 2)
 
 
 class PropertyTransferLinuxRowTests(unittest.TestCase):
@@ -376,16 +391,10 @@ class PropertyTransferLinuxRowTests(unittest.TestCase):
                 fill_property_values(target, BSLStructure('Text,Amount', 'new', BSLArray()), 'Amount,Text')
             self.assertEqual((target.get_member('Text'), target.get_member('Amount')), ('new', D(0)))
 
-    def test_schema_alias_and_list_guards_still_precede_linux_assignments(self):
+    def test_duplicate_schema_alias_still_precedes_linux_assignments(self):
         target, source = self.fixture('tree')
         source.insert('Parent', None); source.insert('Родитель', None)
         with self.assertRaises(ValueError): fill_property_values(target, source, 'First,Last')
-        self.assertEqual(target.get_member('Last'), 'old')
-        target, source = self.fixture('table')
-        with mock.patch.object(policy, 'MAX_LIST_NAMES', 1), self.assertRaises(ValueError):
-            fill_property_values(target, source, 'First,Last')
-        with mock.patch.object(policy, 'MAX_FIELDS', 1), self.assertRaises(ValueError):
-            fill_property_values(target, source, '')
         self.assertEqual(target.get_member('Last'), 'old')
 
     def test_windows_and_default_profile_is_not_reinterpreted_as_linux(self):
@@ -399,7 +408,7 @@ class PropertyTransferLinuxRowTests(unittest.TestCase):
             self.assertEqual(target.get_member('First'), D(10))
 
     def test_interpreter_linux_target_selects_measured_order_without_new_dispatch(self):
-        vm = Interpreter(native_target=LINUX_8_3_27_1508)
+        vm = Interpreter(native_target=LINUX_8_3_27_1508, allow_extensions=True)
         vm.execute('T=New ValueTable;T.Columns.Add("First");T.Columns.Add("Last");'
                    'R=T.Add();R.First=1;R.Last="old";S=New Structure("First,Last",10,"new");'
                    'Try ЗаполнитьЗначенияСвойств(R,S,"First,Missing,Last");Except Caught=True;EndTry;')
@@ -425,10 +434,10 @@ class PropertyTransferHostSafetyTests(unittest.TestCase):
         class Derived(BSLValueTableRow):
             def get_member(self, name): raise AssertionError('host getter')
         table = BSLValueTable(); table.columns.add('Text')
-        hostile = Derived(table)
+        hostile = Derived(table, table._storage.schema)
         with self.assertRaises(TypeError): fill_property_values(row(), hostile)
         target = row()
-        target._live = lambda: (_ for _ in ()).throw(AssertionError('host hook'))
+        target.set_member = lambda *args: (_ for _ in ()).throw(AssertionError('host hook'))
         with self.assertRaises(ValueError): fill_property_values(target, BSLStructure('Text', 'new'))
 
     def test_hostile_structure_internal_mapping_is_rejected_before_iteration(self):
@@ -442,20 +451,44 @@ class PropertyTransferHostSafetyTests(unittest.TestCase):
             target = row()
             if change == 'owner': target.table = object()
             elif change == 'column_owner': target.table.columns.items[0].table = BSLValueTable()
-            elif change == 'column_name': target.table.columns.items[0].name = object()
-            elif change == 'column_duplicate': target.table.columns.items.append(target.table.columns.items[0])
-            elif change == 'cells': target.cells.clear()
+            # Public name/column/cell providers already protect these edits;
+            # damage the exact current backing storage to reach the boundary.
+            elif change == 'column_name': target.table.columns._items[0]._name = object()
+            elif change == 'column_duplicate': target.table.columns._items.append(target.table.columns._items[0])
+            elif change == 'cells': list.clear(target)
             elif change == 'detached': target.table.rows.clear()
             else: target.table.columns.items[0].value_type = object()
             with self.subTest(change=change), self.assertRaises((ValueError, TypeError)):
                 fill_property_values(target, BSLStructure('Text', 'new'))
 
     def test_target_index_hooks_and_foreign_columns_are_not_called(self):
-        for change in ('hook', 'foreign'):
-            target = row(); index = target.table.indexes.add('Amount')
-            if change == 'hook': index._key = lambda *args: (_ for _ in ()).throw(AssertionError('host index'))
-            else: index.columns[:] = [row().table.columns.items[0]]
-            with self.assertRaises(ValueError): fill_property_values(target, BSLStructure('Amount', D(2)))
+        target = row()
+        index = target.table.indexes.add('Amount')
+        def old_hook(*args):
+            raise AssertionError('retired index callback')
+        index._key = old_hook
+        fill_property_values(target, BSLStructure('Amount', D(2)))
+        self.assertEqual(target.get_member('Amount'), D(2))
+        self.assertIs(target.table.find_rows(BSLStructure('Amount', D(2)))[0], target)
+
+        # The public handle owns column identity; the row write uses the
+        # separate search state. Test both actual boundaries.
+        clean_columns = index._columns
+        index._columns = (row().table.columns.items[0],)
+        with self.assertRaisesRegex(ValueError, 'foreign index column'):
+            index.get_index(0)
+        index._columns = clean_columns
+
+        schema = target.schema
+        search = schema._index_search
+        schema._index_search = object()
+        try:
+            with self.assertRaisesRegex(ValueError, 'noncanonical index declarations'):
+                fill_property_values(target, BSLStructure('Amount', D(3)))
+            self.assertEqual(target.get_member('Amount'), D(2))
+        finally:
+            schema._index_search = search
+        self.assertIs(target.table.find_rows(BSLStructure('Amount', D(2)))[0], target)
 
     def test_exact_qualifier_state_is_checked_without_storage_policy(self):
         class Hostile:
@@ -561,11 +594,10 @@ class PropertyTransferObjectTests(unittest.TestCase):
 
     def test_catalog_tabular_rows_use_typed_setters_and_dirty_bookkeeping(self):
         section = self.catalog.get_member('Lines'); target = section.add()
-        section._dirty = False; old_bytes = section._bytes
+        section._dirty = False
         fill_property_values(target, BSLStructure('Text,Amount', 'longer caption', D('3.456')))
         self.assertEqual(target.get_member('Amount'), D('3.46'))
-        self.assertTrue(section._dirty); self.assertGreater(section._bytes, old_bytes)
-        self.assertEqual(section._bytes, sum(item._bytes for item in section._rows))
+        self.assertTrue(section._dirty)
         self.assertIs(target._section, section)
         self.assertEqual(target.get_member('LineNumber'), D(1))
 
@@ -675,7 +707,7 @@ class PropertyTransferObjectTests(unittest.TestCase):
 
 class PropertyTransferInterpreterTests(unittest.TestCase):
     def test_bilingual_calls_omissions_and_identity_dispatch(self):
-        vm = Interpreter()
+        vm = Interpreter(allow_extensions=True)
         vm.execute('T=New ValueTable;T.Columns.Add("Text");R=T.Add();S=New Structure("Text","new");'
                    'FillPropertyValues(R,S,,);ЗаполнитьЗначенияСвойств(S,R,Undefined,Undefined);')
         self.assertEqual(vm.variables['r'].get_member('Text'), 'new')

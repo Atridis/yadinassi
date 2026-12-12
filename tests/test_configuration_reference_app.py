@@ -5,11 +5,11 @@ import tempfile
 import unittest
 
 from test_configuration_reference_profile import sources
-from yadinassi.catalogs import BSLCatalogs
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.metadata import BSLCatalogMetadataCollection, BSLMetadata
-from yadinassi.documents import BSLDocuments
-from yadinassi.sqlite_catalog import SQLiteCatalogBackend
+from yadinassi.db.catalog.catalogs import BSLCatalogs
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.configuration.metadata import BSLCatalogMetadataCollection, BSLMetadata
+from yadinassi.db.document.documents import BSLDocuments
+from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
 from yadinassi.ui.configuration_app import ConfigurationProcess, ConfigurationController, PROTOCOL, load_application
 
 
@@ -106,7 +106,7 @@ class ReferenceApplicationTests(unittest.TestCase):
             manager=BSLDocuments(metadata._documents,context,catalogs).get_index('Orders')
             view=manager._view()
             try:
-                from yadinassi.document_backend import DocumentSelection
+                from yadinassi.db.document.document_backend import DocumentSelection
                 card=view.select_documents(manager._schema.identity,DocumentSelection())[0]
                 stored=view.read_document(card.key)
             finally:view.close()
@@ -170,14 +170,14 @@ class ReferenceApplicationTests(unittest.TestCase):
     def test_reference_callback_write_refreshes_list_even_after_later_error(self):
         self.app.close();self.process.close();files=sources()
         key='Catalogs/Products/Forms/Card/Ext/Form/Module.bsl'
-        callback=b'''Procedure Changed(Element)
+        callback='''Procedure Changed(Element)
  If Element.Name = "CategoryInput" Then
   SelectedCategory = Object.Category;
   Object.Description = "Saved from reference callback";
   If SelectedCategory.IsEmpty() Then Object.Description = "Cleared and saved"; EndIf;
   SaveAtServer();
-  If SelectedCategory.IsEmpty() Then Raise "after saved"; EndIf;
- EndIf;'''
+  If SelectedCategory.Пустая() Then Raise "after saved"; EndIf;
+ EndIf;'''.encode('utf-8')
         files[key]=files[key].replace(b'Procedure Changed(Element)',callback)
         self.setup_application(files)
         entry=self.app.names['catalog.products.form.card'];self.rpc('catalog',entry=entry)

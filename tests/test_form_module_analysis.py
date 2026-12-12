@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
-from yadinassi import form_module_analysis as fm
-from yadinassi.configuration_xml import import_configuration
+from yadinassi.forms import form_module_analysis as fm
+from yadinassi.configuration.configuration_xml import import_configuration
 from sqlite_catalog_fixture import configuration_files
 
 
@@ -121,10 +121,10 @@ class FormModuleAnalysisTests(unittest.TestCase):
                 self.reject(**{key: value})
 
     def test_source_and_metadata_byte_types_and_budgets(self):
-        for raw in ('text', bytearray(SOURCE), b'', b'x' * (fm.MAX_SOURCE_BYTES + 1)):
+        for raw in ('text', bytearray(SOURCE), b'', b'x' * 17000):
             self.reject(source=raw, bound=binding())
         for key in ('catalog', 'form', 'definition'):
-            self.reject(**{key: b'x' * (fm.MAX_XML_BYTES + 1)}, bound=binding())
+            self.reject(**{key: b'x' * 33000}, bound=binding())
 
     def test_invalid_encoding_and_xml(self):
         self.reject(source=b'\xff')
@@ -233,25 +233,14 @@ class FormModuleAnalysisTests(unittest.TestCase):
                          ('"At least three characters"', 'Объект.Наименование')):
             self.reject(source=self.mutate(old, new))
 
-    def test_long_messages_and_empty_messages_rejected(self):
-        for message in ('', 'x' * (fm.MAX_TEXT + 1)):
-            self.reject(source=self.mutate('At least three characters', message))
+    def test_long_messages_are_admitted_but_empty_text_is_not(self):
+        self.reject(source=self.mutate('At least three characters', ''))
+        self.analyze(source=self.mutate('At least three characters', 'x' * 17000))
 
-    def test_token_ast_and_xml_budgets(self):
-        for constant in ('MAX_TOKENS', 'MAX_AST_NODES', 'MAX_XML_NODES', 'MAX_DEPTH'):
-            with patch.object(fm, constant, 1): self.reject()
-        with self.assertRaisesRegex(fm.FormModuleAnalysisError, 'token budget'):
-            self.analyze(source=SOURCE + b'x;' * fm.MAX_TOKENS)
-        with self.assertRaisesRegex(fm.FormModuleAnalysisError, 'AST budget'):
-            self.analyze(source=SOURCE + b'x;' * 110)
-        with self.assertRaisesRegex(fm.FormModuleAnalysisError, 'XML budget'):
-            self.analyze(catalog=CATALOG.replace(b'</Properties>', b'<Extra/>' * fm.MAX_XML_NODES + b'</Properties>'))
-
-    def test_deep_source_rejected_before_parser(self):
-        source = SOURCE.replace('СтрДлина(Объект.Наименование)'.encode(),
-            ('(' * 40 + '3' + ')' * 40).encode())
-        with patch.object(fm, 'Parser', side_effect=AssertionError('parsed')):
-            self.reject(source=source)
+    def test_padding_does_not_invalidate_a_known_shape(self):
+        self.analyze(source=SOURCE + b' '*20000, catalog=CATALOG + b' '*40000)
+        self.reject(source=SOURCE+b'x;'*520)
+        self.reject(catalog=CATALOG.replace(b'</Properties>', b'<Extra/>'*260+b'</Properties>'))
 
     def test_no_interpreter_execution_or_activation(self):
         with patch('yadinassi.runtime.Interpreter.execute', side_effect=AssertionError('executed')), \

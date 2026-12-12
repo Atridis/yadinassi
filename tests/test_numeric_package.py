@@ -26,7 +26,7 @@ EXPORTS = {
     ),
     "numbers": (
         "integer_part", "round_number", "minimum", "maximum",
-        "number_from_binary_string", "number_from_hex_string", "BUILTINS",
+        "number_from_binary_string", "number_from_hex_string", "exact_sum", "BUILTINS",
     ),
     "round_modes": ("BSLRoundMode", "BSLRoundModes", "ROUND_MODES"),
 }
@@ -139,7 +139,7 @@ class NumericPackageTests(unittest.TestCase):
         self.run_python("""
             import sys
             import yadinassi
-            from yadinassi.errors import BSLError, BSLRuntimeError
+            from yadinassi.types.errors import BSLError, BSLRuntimeError
             from yadinassi.runtime import Interpreter
             assert yadinassi.__all__ == ["BSLError", "BSLRuntimeError", "Interpreter"]
             assert yadinassi.Interpreter is Interpreter
@@ -165,7 +165,7 @@ class NumericPackageTests(unittest.TestCase):
         from types import ModuleType
         from yadinassi import runtime
         from yadinassi.numeric import binary_exp, elementary, math_conversion, powers
-        from yadinassi.values import divide, number
+        from yadinassi.types.values import divide, number
 
         self.assertIsInstance(binary_exp, ModuleType)
         self.assertIs(runtime.elementary, elementary)
@@ -181,13 +181,13 @@ class NumericPackageTests(unittest.TestCase):
         self.assertIs(binary_exp.binary_exp.__globals__, vars(binary_exp))
 
     def test_canonical_numeric_globals_and_runtime_builtins(self):
-        from yadinassi import collation, runtime, type_descriptions, values
+        from yadinassi.text import collation
+        from yadinassi import runtime
+        from yadinassi.types import type_descriptions, values
         from yadinassi.numeric import bits, elementary, numbers, round_modes
 
         self.assertIs(runtime.bits, bits)
         self.assertIs(runtime.numbers, numbers)
-        self.assertIs(runtime.BSLRoundModes, round_modes.BSLRoundModes)
-        self.assertIs(runtime.ROUND_MODES, round_modes.ROUND_MODES)
         self.assertIs(type_descriptions.round_number, numbers.round_number)
         self.assertIs(numbers.number, values.number)
         self.assertIs(numbers.string_key, collation.string_key)
@@ -195,7 +195,7 @@ class NumericPackageTests(unittest.TestCase):
         self.assertEqual(round_modes.BSLRoundModes.__bases__, (values.BSLObject,))
         self.assertIs(numbers.round_number.__defaults__[1],
                       round_modes.BSLRoundMode.ROUND15_AS20)
-        vm = runtime.Interpreter()
+        vm = runtime.Interpreter(allow_extensions=True)
         for module in (bits, elementary, numbers):
             for name, function, alias in module.BUILTINS:
                 with self.subTest(module=module.__name__, function=function.__name__):
@@ -211,16 +211,17 @@ class NumericPackageTests(unittest.TestCase):
     def test_fresh_consumer_first_imports_preserve_round_mode_registries_and_codec(self):
         # Importing any submodule runs the eager package initializer first. These
         # are requested-import orders, not claims about class creation order.
-        for consumer in ("runtime", "serialization", "type_values", "value_checks",
-                         "type_descriptions"):
+        for consumer in ("runtime", "formats.storage.serialization", "types.type_values",
+                         "types.value_checks", "types.type_descriptions"):
             with self.subTest(consumer=consumer):
                 self.run_python(f"""
                     import importlib
                     importlib.import_module("yadinassi." + {consumer!r})
                     from yadinassi.numeric.round_modes import BSLRoundMode, BSLRoundModes, ROUND_MODES
-                    from yadinassi import serialization, type_values, value_checks
+                    from yadinassi.formats.storage import serialization
+                    from yadinassi.types import type_values, value_checks
                     from yadinassi.numeric import numbers, round_modes as canonical
-                    from yadinassi.values import BSLType
+                    from yadinassi.types.values import BSLType
 
                     assert BSLRoundMode is canonical.BSLRoundMode
                     assert BSLRoundModes is canonical.BSLRoundModes

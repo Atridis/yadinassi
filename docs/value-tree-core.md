@@ -102,12 +102,9 @@ five type displays above are the separately measured exception.
 feature. The [API inventory and negative regression](value-tree-fill-measurement.md)
 explain the corrected scope; no invented tree method is added.
 
-## Resource limits (Yadinassi limits, not platform limits)
+## Structure and traversal
 
-Whole-tree maxima: 100,000 rows, 4,096 columns, 1,000,000 cells; maximum row level
-256. Aggregate immutable string-default content is capped at 1,000,000 characters
-across columns; padded defaults are shared by rows rather than reallocated. These include all descendants, including trees with no columns. Add and
-column insertion check budgets before mutation. Shared-schema operations and
-subtree deletion are iterative; no host recursion follows tree depth. Existing
-column text/type-conversion limits are retained. No limits or security checks
-were loosened.
+Tree cardinality and depth are not subject to fixed runtime quotas. Traversals
+and subtree deletion are iterative; malformed topology and invalid ownership
+are still rejected. Rows share immutable string defaults. Column qualifiers
+retain their own type semantics.

@@ -65,8 +65,11 @@ are not silently delegated to arbitrary host codecs.
   Close to release the snapshot while leaving the stream open. This distinction
   is explicit because Open documentation does not repeat the constructor rule.
 - TextWriter writes at the current position without truncating or appending
-  implicitly. JSON/XML writers retain their existing bounded whole-document
-  assembly and publish on Close, returning an empty string for stream mode.
+  implicitly. JSON/XML writers assemble the document and publish on Close,
+  returning an empty string for stream mode. Ordinary XML writer events have
+  no separate document-size, depth or event-count ceiling. Output byte limits
+  at the stream boundary and limits on validated raw XML fragments and
+  source-owned XDTO codecs still apply.
   External repositioning before publication changes the destination position;
   callers must not interleave unrelated writes into an active document.
 - Requested BOM bytes are written once at the writer's attachment/publication

@@ -1,5 +1,5 @@
 """Owned SQLite catalog section runtime; these are not native 1C parity tests."""
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 import sys
@@ -10,11 +10,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from yadinassi import Interpreter
-from yadinassi.catalog_backend import BackendError
-from yadinassi.configuration_xml import import_configuration
-from yadinassi.database_context import SQLiteDBContext
-from yadinassi.errors import BSLRuntimeError
-from yadinassi.sqlite_catalog import _View
+from yadinassi.db.catalog.catalog_backend import BackendError
+from yadinassi.configuration.configuration_xml import import_configuration
+from yadinassi.db.database_context import SQLiteDBContext
+from yadinassi.types.errors import BSLRuntimeError
+from yadinassi.db.sqlite.sqlite_catalog import _View
 from catalog_sections_fixture import configuration_files_with_sections
 
 
@@ -109,7 +109,8 @@ Message(O.Lines.Count()); Message(O.Lines[0].Text);'''),
         unused, unused_section, row = self.new_row()
         row.set_member('Text', 'keep')
         row.set_member('Amount', Decimal('1.25'))
-        for name, value in [('Text', Decimal(1)), ('Amount', True), ('Amount', 1),
+        class ForeignInteger(int): pass
+        for name, value in [('Text', Decimal(1)), ('Amount', True), ('Amount', ForeignInteger(1)),
                             ('Amount', Decimal('NaN')), ('Amount', Decimal('Infinity')),
                             ('Active', Decimal(1)), ('Stamp', '2024-01-01'),
                             ('Category', None), ('Missing', 'bad')]:
@@ -184,54 +185,39 @@ Message(O.Lines[0].Text); Message(O.Lines[1].Text);'''), ['edited', 'edited'])
         else:
             self.fail('iteration visited rows appended after iteration started: %r' % remaining)
 
-    def test_row_limit_is_shared_across_sections_and_delete_frees_capacity(self):
+    def test_tabular_buffer_adds_rows_above_the_former_quota(self):
         self.vm.execute('''O=Catalogs.Products.CreateItem();
-For I=1 To 999 Do O.Lines.Add(); EndDo; O.Notes.Add();''')
-        with self.assertRaises(Exception):
-            self.vm.execute('O.Notes.Add();')
-        with self.assertRaises(Exception):
-            self.vm.execute('O.Lines.Add();')
+For I=1 To 1001 Do O.Lines.Add(); EndDo; O.Notes.Add();''')
         self.assertEqual(self.execute('''O.Lines.Delete(0); O.Notes.Add();
-Message(O.Lines.Count()); Message(O.Notes.Count());'''), ['998', '2'])
+Message(O.Lines.Count()); Message(O.Notes.Count());'''), ['1\xa0000', '2'])
 
-    def test_uncertain_commit_freezes_nested_intent_and_resolves_without_recommit(self):
-        obj, section, row = self.new_row()
+    def test_uncertain_commit_freezes_buffer_and_preserves_committed_sections(self):
+        obj, _, row = self.new_row()
         row.set_member('Text', 'original')
         self.vm.execute('N=O.Notes.Add(); N.Text="note";')
         commit = _View.commit
 
-        def lose_response(tx):
-            commit(tx)
+        def lose_response(tx, **kwargs):
+            commit(tx, **kwargs)
             raise BackendError('uncertain_commit')
 
         with patch.object(_View, 'commit', lose_response), self.assertRaises(BackendError):
             obj.write()
         self.assertTrue(obj.is_new())
         self.assertTrue(obj.get_member('Ref').is_empty())
-        pending = obj._pending_write
-        self.assertIsNotNone(pending)
-        draft = pending[0]
-        self.assertIsInstance(draft.tabular_sections, tuple)
-        self.assertTrue(all(isinstance(part.rows, tuple) for part in draft.tabular_sections))
-        stored_row = draft.tabular_sections[0].rows[0]
-        self.assertIsInstance(stored_row.values, tuple)
-        with self.assertRaises((FrozenInstanceError, AttributeError)):
-            stored_row.values = ()
         for code in ('R.Text="changed";', 'O.Lines.Add();', 'O.Lines.Delete(0);',
                      'O.Lines.Clear();', 'O.Notes.Add();', 'N.Text="changed";',
                      'O.Description="changed";'):
             with self.subTest(code=code), self.assertRaisesRegex(BSLRuntimeError, 'uncertain_commit'):
                 self.vm.execute(code)
-        self.assertEqual(obj._pending_write, pending)
-        with patch.object(_View, 'commit', side_effect=AssertionError('must not recommit')):
+        with patch.object(_View, 'commit', side_effect=AssertionError('must not recommit')), self.assertRaisesRegex(BackendError, 'uncertain_commit'):
             obj.write()
-        self.assertFalse(obj.is_new())
+        self.assertTrue(obj.is_new())
         self.assertEqual(self.execute('''P=Catalogs.Products.FindByCode("10").GetObject();
 Message(P.Lines.Count()); Message(P.Lines[0].Text); Message(P.Notes.Count()); Message(P.Notes[0].Text);'''),
                          ['1', 'original', '1', 'note'])
-        row.set_member('Text', 'next')
-        obj.write()
-        self.assertEqual(self.vm.execute('O.Ref.GetObject().Lines[0].Text'), 'next')
+        self.vm.execute('P.Lines[0].Text="next"; P.Write();')
+        self.assertEqual(self.vm.execute('P.Ref.GetObject().Lines[0].Text'), 'next')
 
     def test_direct_reference_and_selection_parts_require_getobject(self):
         self.vm.execute('''O=Catalogs.Products.CreateItem(); O.Code="10"; O.Lines.Add(); O.Write();
@@ -265,21 +251,21 @@ Try R[0]="bad"; Except Message("nonstring"); EndTry;
 Try R["Missing"]="bad"; Except Message("unknown"); EndTry;
 Message(R.Text);'''), ['indexed', 'Да', 'nonstring', 'unknown', 'indexed'])
 
-    def test_buffer_limit_refuses_add_and_assignment_atomically(self):
-        obj, section, row = self.new_row()
-        row.set_member('Text', 'keep')
-        self.vm.execute('N=O.Notes.Add(); N.Text="note";')
-        size = obj._section_buffer_bytes()
-        with patch('yadinassi.catalog_sections._MAX_BUFFER_BYTES', size):
-            for code in ('O.Lines.Add();', 'O.Notes.Add();',
-                         'R.Text="longer";', 'N.Text="longer";'):
-                with self.subTest(code=code), self.assertRaisesRegex(BSLRuntimeError, 'buffer limit'):
-                    self.vm.execute(code)
-                self.assertEqual(obj._section_buffer_bytes(), size)
-            self.assertEqual(self.execute('''Message(O.Lines.Count()); Message(O.Notes.Count());
-Message(R.Text); Message(N.Text);'''), ['1', '1', 'keep', 'note'])
-            self.vm.execute('O.Lines.Clear(); O.Lines.Add();')
-            self.assertLessEqual(obj._section_buffer_bytes(), size)
+    def test_tabular_buffer_does_not_account_for_payload_size_on_assignment(self):
+        from contextlib import closing
+
+        files = dict(self.files)
+        name = 'Catalogs/Products.xml'
+        files[name] = files[name].replace(b'<v8:Length>128</v8:Length>', b'<v8:Length>4096</v8:Length>')
+        with SQLiteDBContext.create(Path(self.temp.name) / 'wide.sqlite', import_configuration(files)) as db:
+            with closing(Interpreter(database_context=db)) as vm:
+                obj = vm.execute('Catalogs.Products.CreateItem()')
+                section = obj.get_member('Notes')
+                text = 'a' * 4096
+                for _ in range(1025):
+                    section.add().set_member('Text',text)
+                self.assertEqual(section.count(),Decimal(1025))
+                self.assertEqual(section.get(Decimal(1024)).get_member('Text'),text)
 
     def test_numeric_precision_is_adjusted_before_buffer_and_write(self):
         obj, section, row = self.new_row()

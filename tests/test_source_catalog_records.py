@@ -5,17 +5,32 @@ from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 from test_source_catalog_definitions import config, attribute, BASE
-from yadinassi.configuration_source import import_source
-from yadinassi.configuration_source_runtime import SourceApplication
-from yadinassi.source_catalog_store import SourceCatalogStore
-from yadinassi.source_constant_store import SourceConstantStore
-from yadinassi.errors import BSLError
+from yadinassi.configuration.configuration_source import import_source
+from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
+from yadinassi.db.metadata.source_constant_store import SourceConstantStore
+from yadinassi.types.errors import BSLError
 
 
-def package(body='', **kwargs):
+def package(body='', *, session_routines='', **kwargs):
     source=config(**kwargs);files={e.path:e.content for e in source.files}
-    if body:files['Ext/SessionModule.bsl']=('Procedure SessionParametersSetting(Names) '+body+' EndProcedure').encode()
+    if body:
+        module = 'Procedure SessionParametersSetting(Names) ' + body + ' EndProcedure'
+        if session_routines:
+            module += '\n' + session_routines
+        files['Ext/SessionModule.bsl'] = module.encode()
     return import_source(files)
+
+def wide_attributes():
+    kind = ('<v8:Type>xs:string</v8:Type><v8:StringQualifiers>'
+            '<v8:Length>4096</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength>'
+            '</v8:StringQualifiers>')
+    return ''.join(attribute(f'Text{i}', kind=kind) for i in range(17))
+
+
+def wide_values():
+    return {f'text{i}': 'x' * 4096 for i in range(17)}
+
 
 class SourceCatalogRecordTests(unittest.TestCase):
     def setUp(self):
@@ -117,9 +132,22 @@ class SourceCatalogRecordTests(unittest.TestCase):
         with redirect_stdout(out),redirect_stderr(io.StringIO()):
             result=main(['--open-source-scratch-db',str(self.path),'--source-catalog-records','--run-startup'])
         self.assertEqual(result,0);self.assertIn('Да',out.getvalue())
-    def test_aggregate_payload_budget_rolls_back(self):
-        from unittest.mock import patch
-        store=self.store()
-        with patch('yadinassi.source_catalog_store._MAX_RECORD_BYTES',1):
-            with self.assertRaisesRegex(ValueError,'bounds'):store.write_record('Items',uuid4(),0,self.values())
-        self.assertEqual(store.read_records('Items'),[])
+    def test_large_payload_roundtrips_without_aggregate_quota(self):
+        source = package(children=wide_attributes())
+        store = self.store(source)
+        expected = wide_values()
+        first = uuid4()
+        store.begin_transaction()
+        store.write_record('Items', first, 0, self.values(code='0', **expected))
+        for i in range(1, 245):
+            store.write_record('Items', uuid4(), 0, self.values(code=str(i), **expected))
+        store.commit_transaction()
+        store.close()
+        with closing(sqlite3.connect(self.path)) as connection:
+            total, narrowest = connection.execute(
+                'SELECT sum(length(payload)),min(length(payload)) FROM source_catalog_record').fetchone()
+        self.assertGreater(total, 16 * 1024 * 1024)
+        self.assertGreater(narrowest, 65536)
+        reopened = SourceCatalogStore.reopen(self.path, source)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.read_records('Items', first)[0][2], self.values(code='0', **expected))

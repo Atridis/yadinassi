@@ -6,10 +6,8 @@ The finite literal below is captured native output, not generated expected behav
 import hashlib
 from pathlib import Path
 import unittest
-from unittest import mock
 from yadinassi import Interpreter
-from yadinassi.native_targets import LINUX_8_3_27_1508
-from yadinassi.value_trees import BSLValueTreeRowCollection
+from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508
 from scripts.native_1c_tree_move_contract import validate_payload
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,20 +57,23 @@ class NativeMoveTests(unittest.TestCase):
                 self.assertEqual(('\n'.join(output)+'\n').encode(),NATIVE_RECORD)
 
     def test_all_prior1021_messages_unchanged_on_both_targets(self):
-        original=BSLValueTreeRowCollection.get_method
-        def missing(receiver,name):
-            if name.casefold() in ('move','сдвинуть'):
-                raise ValueError('synthetic old missing method')
-            return original(receiver,name)
+        original = source()
+        call = 'Показать("TM", TreeMoveObservations());'
+        self.assertEqual(original.count(call), 1)
+        prefix_only = original.replace(call, '', 1)
         for target in (None, LINUX_8_3_27_1508):
             with self.subTest(target=target):
-                outputs=[]
-                for old in (True,False):
-                    result=[];vm=Interpreter(result.append,**({} if target is None else {'native_target':target}))
-                    if old:
-                        with mock.patch.object(BSLValueTreeRowCollection,'get_method',missing): vm.execute(source())
-                    else: vm.execute(source())
+                outputs = []
+                for script in (prefix_only, original):
+                    result = []
+                    options = {} if target is None else {'native_target': target}
+                    vm = Interpreter(result.append, **options)
+                    try:
+                        vm.execute(script)
+                    finally:
+                        vm.close()
                     outputs.append(result)
-                self.assertEqual(len(outputs[0]),1022);self.assertEqual(len(outputs[1]),1022)
-                self.assertEqual(outputs[0][:1021],outputs[1][:1021])
-                self.assertEqual((outputs[1][-1]+'\n').encode(),NATIVE_RECORD)
+                self.assertEqual(len(outputs[0]), 1021)
+                self.assertEqual(len(outputs[1]), 1022)
+                self.assertEqual(outputs[0], outputs[1][:1021])
+                self.assertEqual((outputs[1][-1] + '\n').encode(), NATIVE_RECORD)

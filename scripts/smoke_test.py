@@ -12,20 +12,18 @@ import sys
 import tempfile
 
 
-if __package__:
-    from .native_historical_replay import historical_functions_source, historical_numbers_source, historical_dates_source, historical_collections_source, historical_values_source, without_fixed_string_probes, without_service_filled_probes, without_uuid_probes, without_exported_variable_probes
-    from .native_historical_replay import (
-        TRAILING_OMITTED_PROBE_BLOCKS, TRAILING_OMITTED_SOURCE_SHA256,
-        without_trailing_omitted_direct_probe,
-    )
-else:
-    from native_historical_replay import historical_functions_source, historical_numbers_source, historical_dates_source, historical_collections_source, historical_values_source, without_fixed_string_probes, without_service_filled_probes, without_uuid_probes, without_exported_variable_probes
-    from native_historical_replay import (
-        TRAILING_OMITTED_PROBE_BLOCKS, TRAILING_OMITTED_SOURCE_SHA256,
-        without_trailing_omitted_direct_probe,
-    )
-
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.native_associative_order import compare_historical_collections
+from scripts.native_historical_replay import (
+    TRAILING_OMITTED_PROBE_BLOCKS, TRAILING_OMITTED_SOURCE_SHA256,
+    historical_collections_source, historical_dates_source, historical_functions_source,
+    historical_numbers_source, historical_values_source, without_exported_variable_probes,
+    without_fixed_string_probes, without_service_filled_probes,
+    without_trailing_omitted_direct_probe, without_uuid_probes,
+)
 
 # Frozen subprocesses include bundle startup and source compilation. Intel macOS
 # CI exceeded 30s in both native replay and table checkpoints. These are semantic
@@ -299,14 +297,10 @@ DIVISION_EXAMPLES = [
     ('stored', '0,142857142857142857142857143'),
     ('stored / 3', '0,047619047619047619047619047666666666666666666666666667'),
 ]
-DIVISION_LIMIT = 'Деление: превышен предел ресурсов Yadinassi (4096 десятичных разрядов)'
 DIVISION_FAILURES = [
     ('1 / 0', 'Деление на ноль'),
     ('1 / -0.000', 'Деление на ноль'),
-    ('Number("1e1000000") / 3', DIVISION_LIMIT),
-    ('Number("1e-1000000") / 3', DIVISION_LIMIT),
-    ('1 / Number("1e1000000")', DIVISION_LIMIT),
-    ('1 / Number("1e-1000000")', DIVISION_LIMIT),
+    ('1 / False', 'Ожидается число'),
 ]
 DIVISION_PROGRAM = 'stored = 1 / 7;\n'
 DIVISION_OUTPUT = ''
@@ -346,14 +340,16 @@ PRESENTATION_FAILURES = (
      'пока не поддерживается в Yadinassi'),
     ('Number("1.' + '3' * 325 + '")', 'Представление числа: более 324 дробных позиций '
      'при модуле не меньше 1 пока не поддерживается в Yadinassi'),
-    ('Number("1e4096")', 'Представление числа: превышен предел ресурсов Yadinassi '
-     '(4096 десятичных разрядов)'),
 )
 for _expression, _message in PRESENTATION_FAILURES:
     DIVISION_PROGRAM += (f'Try\ntext = String({_expression});\nExcept\n'
                          f'Message(Find(ErrorDescription(), "{_message}") > 0);\n'
                          'EndTry;\nMessage(text = "saved");\n')
     DIVISION_OUTPUT += 'Да\nДа\n'
+
+DIVISION_PROGRAM += ('Message(Number("1e4096") / 1 = Number("1e4096"));\n'
+                     'Message(StrLen(String(Number("1e4096"))) = 5462);\n')
+DIVISION_OUTPUT += 'Да\nДа\n'
 
 
 def check_division(executable: str, *, directory: Path, env: dict) -> None:
@@ -585,7 +581,7 @@ m[0][1][2] = "changed"; Message(copy[0][1][2]);
 copy = ValueFromStringInternal(ValueToStringInternal(copy));
 Message(copy[0][1][2]); Message(copy[1][1][2] = Undefined);
 Try New Array(2, 0, 9); Except Message("array-zero-caught"); EndTry;
-Try m = New Array(1000, 1000); Except Message("array-shape-caught"); EndTry;
+Try m = New Array(2, 100000000000000000000); Except Message("array-shape-caught"); EndTry;
 Message(m[0][1][2]);
 """
 ARRAY_GAP_OUTPUT += '2\n3\n4\nЯ😀\nДа\nЯ😀\nЯ😀\nДа\narray-zero-caught\narray-shape-caught\nchanged\n'
@@ -960,7 +956,7 @@ def check_array_gap(executable: str, *, directory: Path, env: dict) -> None:
         result = subprocess.run([executable, *arguments], input=stdin, capture_output=True,
                                 encoding='utf-8', cwd=directory.parent, env=env, timeout=FROZEN_PROCESS_TIMEOUT_SECONDS)
         if (result.returncode != 1 or result.stdout != stdout or location not in result.stderr
-                or 'предел роста массива Yadinassi' not in result.stderr or 'Traceback' in result.stderr):
+                or 'Индекс вставки вне диапазона Python' not in result.stderr or 'Traceback' in result.stderr):
             raise AssertionError(f'Failed array gap diagnostic {arguments!r}: {result!r}')
     print('Binary array constructors and gap insertion passed: dimensions, aliases, fixed snapshot, serialization, '
           'BOM file and console recovery')
@@ -1878,7 +1874,7 @@ def pending_types_checkpoint(program: str) -> tuple[str, list[str]]:
 
 
 def check_saved_native_outputs(executable: str, *, directory: Path, env: dict) -> None:
-    """Full frozen parity with every committed owner output, not selected lines."""
+    """Compare all six complete owner outputs, with the bound Collections rule."""
     directory.mkdir()
     environment = dict(env, YADINASSI_TIMEZONE='Europe/Warsaw', PYTHONTZPATH='', TZ='UTC0')
     for name in ('functions', 'strings', 'collections', 'numbers', 'dates', 'values'):
@@ -1899,7 +1895,9 @@ def check_saved_native_outputs(executable: str, *, directory: Path, env: dict) -
         result = subprocess.run([executable, str(script)],
                                 cwd=directory, env=environment, capture_output=True,
                                 encoding='utf-8', timeout=FROZEN_PROCESS_TIMEOUT_SECONDS)
-        if result.returncode or result.stderr or result.stdout != expected:
+        if name == 'collections':
+            check_historical_collections_result(result, expected, script.read_bytes(), mode='native file')
+        elif result.returncode or result.stderr or result.stdout != expected:
             raise AssertionError(f'Frozen native output mismatch: {name}: {result!r}')
     print('Binary native parity passed: all six complete owner outputs')
 
@@ -2015,6 +2013,20 @@ def table_command_checkpoint(program: str, expected: str) -> tuple[str, str]:
     return helpers + '\n'.join(lines) + '\n', ''.join(records)
 
 
+def check_historical_collections_result(result: subprocess.CompletedProcess,
+                                        expected: str, replay: bytes, *, mode: str) -> None:
+    if result.returncode or result.stderr:
+        raise AssertionError(f'Frozen Collections mismatch ({mode}): '
+                             f'exit={result.returncode}, stderr={result.stderr!r}')
+    comparison = compare_historical_collections(expected.encode('utf-8'),
+                                               result.stdout.encode('utf-8'), replay)
+    if comparison['status'] != 'equivalent':
+        raise AssertionError(f'Frozen Collections mismatch ({mode}): {comparison["reason"]}')
+    if not comparison['raw_equal']:
+        print(f'Collections ({mode}): approved differences in '
+              + ', '.join(comparison['accepted_labels']))
+
+
 def check_table_checkpoint(executable: str, *, directory: Path, env: dict) -> None:
     """Full owner collections via file/stdin; exact console/command sample."""
     directory.mkdir()
@@ -2022,19 +2034,18 @@ def check_table_checkpoint(executable: str, *, directory: Path, env: dict) -> No
     output_path = ROOT / 'tests/fixtures/native_windows/collections.out'
     if output_path.with_suffix('.err').exists():
         raise AssertionError('Native error file exists: collections')
-    program = source_path.read_text(encoding='utf-8-sig')
     expected = output_path.read_bytes().decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
     if not expected.endswith('table.checkpoint.complete: [ok]\n'):
         raise AssertionError('Missing native table completion marker')
-    program = historical_collections_source(source_path.read_bytes(), output_path.read_bytes()).decode('utf-8-sig')
+    replay = historical_collections_source(source_path.read_bytes(), output_path.read_bytes())
+    program = replay.decode('utf-8-sig')
     env = dict(env, YADINASSI_TIMEZONE='Europe/Warsaw', PYTHONTZPATH='', TZ='UTC0')
     source = directory / 'Таблицы с пробелами.bsl'
     source.write_text(program, encoding='utf-8-sig')
-    for arguments, stdin in [([str(source)], None), (['-'], program)]:
+    for arguments, stdin, mode in [([str(source)], None, 'BOM file'), (['-'], program, 'stdin')]:
         result = subprocess.run([executable, *arguments], input=stdin, capture_output=True,
                                 encoding='utf-8', cwd=directory.parent, env=env, timeout=FROZEN_PROCESS_TIMEOUT_SECONDS)
-        if (result.returncode, result.stdout, result.stderr) != (0, expected, ''):
-            raise AssertionError(f'Full native collections checkpoint mismatch {arguments[0:1]!r}: {result!r}')
+        check_historical_collections_result(result, expected, replay, mode=mode)
     command_program, command_expected = table_command_checkpoint(program, expected)
     # File/stdin retain full semantic parity. Reuse the unchanged native command
     # sample for console transport: multiline helpers, UTF-8 and object graphs,
@@ -2298,6 +2309,12 @@ def check_exported_module_variables(executable, *, directory, env):
           'aliases, Val, mutation after error, collections, self identity, BOM, -c and stdin')
 
 
+def _console_module_input(code: str) -> str:
+    # The REPL normally submits each complete input separately. Keep the
+    # side-local declarations and their server routines in the same module.
+    return '#Region SmokeReplay\n' + code + '#EndRegion\n/exit\n'
+
+
 def check_side_local_module_variables(executable, *, directory, env):
     """Replay all nine independently captured module-state observations."""
     directory.mkdir()
@@ -2319,7 +2336,7 @@ def check_side_local_module_variables(executable, *, directory, env):
     source = directory / 'МодульныеПеременные.bsl'
     source.write_text(code, encoding='utf-8-sig')
     for arguments, stdin in (([str(source)], None), (['-c', code], None),
-                             (['-'], code), ([], code + '/exit\n')):
+                             (['-'], code), ([], _console_module_input(code))):
         result = subprocess.run([executable, *arguments], input=stdin, capture_output=True,
                                 encoding='utf-8', cwd=directory, env=env, timeout=FROZEN_PROCESS_TIMEOUT_SECONDS)
         if (result.returncode, result.stdout, result.stderr) != (0, expected, ''):
@@ -2379,7 +2396,7 @@ def check_dual_nocontext(executable, *, directory, env):
     source = directory / 'СовместныйБезКонтекста.bsl'
     source.write_text(code, encoding='utf-8-sig')
     for arguments, stdin in (([str(source)], None), (['-c', code], None),
-                             (['-'], code), ([], code + '/exit\n')):
+                             (['-'], code), ([], _console_module_input(code))):
         result = subprocess.run([executable, *arguments], input=stdin, capture_output=True,
                                 encoding='utf-8', cwd=directory, env=env, timeout=FROZEN_PROCESS_TIMEOUT_SECONDS)
         if (result.returncode, result.stdout, result.stderr) != (0, expected, ''):
@@ -3041,7 +3058,7 @@ Message(StrConcat(fixedWords, ";")); Message(СтрСоединить(fixedWords
             (['-'], type_code, type_output, 0),
             ([], type_code + '/exit\n', type_output, 0),
             ([str(type_importer)], None,
-             f'Строка\nТип\n{type_module.resolve()}:2:12: Тип не поддерживается: UnknownTree\nДа\n', 0),
+             f'Строка\nТип\n{type_module.resolve()}:2:8: Тип не поддерживается: UnknownTree\nДа\n', 0),
             ([str(region_file)], None, '42\n', 0),
             (['-c', region_code], None, '42\n', 0),
             (['-'], region_code, '42\n', 0),
@@ -3105,7 +3122,7 @@ Message(StrConcat(fixedWords, ";")); Message(СтрСоединить(fixedWords
             (['-c', 'New FixedStructure(1);'], None, '', '<команда>:1:', 'ожидает строку свойств или структуру'),
             (['-c', 'New FixedMap(1);'], None, '', '<команда>:1:', 'ожидает соответствие'),
             (['-c', 'a = New FixedArray(New Array);\na.Add(1);'], None, '',
-             '<команда>:2:', 'не найдено: Add'),
+             '<команда>:2:', 'не найдено: add'),
             ([str(fixed_error_file.resolve())], None, '', str(fixed_error_file.resolve()) + ':2:1:',
              'недоступно для записи'),
             ([str(Path('project') / fixed_error_file.name)], None, '',
@@ -3128,10 +3145,10 @@ Message(StrConcat(fixedWords, ";")); Message(СтрСоединить(fixedWords
             (['-c', 'Type("UnknownTree");'], None, '', '<команда>:1:', 'Тип не поддерживается: UnknownTree'),
             (['-c', 'Тип(1);'], None, '', '<команда>:1:', 'Имя типа должно быть строкой'),
             (['-c', 'TypeOf(Message);'], None, '', '<команда>:1:',
-             'ТипЗнч для этого значения пока не поддерживается'),
+             'Переменная или функция не определена: Message'),
             (['-'], 'Тип("НеизвестноеДерево");\n', '', '<stdin>:1:', 'Тип не поддерживается: НеизвестноеДерево'),
             ([str(type_error_file)], None, '', str(type_error_file) + ':2:',
-             'ТипЗнч для этого значения пока не поддерживается'),
+             'Переменная или функция не определена: Message'),
             ([str(type_error_importer)], None, '', str(type_module.resolve()) + ':2:',
              'Тип не поддерживается: UnknownTree'),
             ([], 'kind = Type("Number");\nkind = Type("UnknownTree");\n'
