@@ -182,7 +182,7 @@ async function main(){
   assert.equal(ownBrowserPid(info.processInfo),browserGroup.pid,'browser_pid_mismatch');
   await cdp.detach();
   context=await browser.newContext({viewport:{width:1320,height:1000},locale:'en-US',timezoneId:'UTC',
-    acceptDownloads:false,serviceWorkers:'block'});
+    acceptDownloads:true,serviceWorkers:'block'});
   context.setDefaultTimeout(10000);context.setDefaultNavigationTimeout(15000);
   phase='browser_sandbox_status';
   const probe=await context.newPage();probe.setDefaultTimeout(remaining(10000));await probe.goto('chrome://sandbox');report.sandbox=sandboxStatus(await probe.locator('body').innerText());await probe.close();
@@ -394,8 +394,35 @@ async function main(){
     await act('movement-report-tab',()=>page.getByRole('navigation',{name:'Declared stock reports',exact:true}).getByRole('button',{name:'Движения',exact:true}).click());
     const reports=page.getByRole('region',{name:'Saved stock reports',exact:true});
     // Movements has no period filter; only Turnovers/Statement expose bounds.
-    await act('show-report',()=>reports.getByRole('button',{name:'Показать записи',exact:true}).click());
+    await act('show-report',()=>settled(packet=>packet.method==='application.report',()=>reports.getByRole('button',{name:'Показать записи',exact:true}).click()));
     await reports.getByRole('cell',{name:'Кабель USB-C',exact:true}).waitFor();
+    await act('download-display-json',async()=>{
+      const displayed=await reports.locator('tbody td').allTextContents();
+      const before=requests.length;
+      const [file]=await Promise.all([
+        page.waitForEvent('download',{timeout:remaining(10000)}),
+        reports.getByRole('button',{name:'Скачать показанные записи (JSON)',exact:true}).click(),
+      ]);
+      try{
+        assert.equal(file.suggestedFilename(),'StockMovements-stock.json','report_download_filename');
+        const filePath=await bounded(file.path(),remaining(10000),'report_download_wait');
+        const raw=await readFile(filePath,'utf8');
+        const result=JSON.parse(raw);
+        const {columns,rows,...metadata}=result;
+        assert.deepEqual(metadata,{report:'StockMovements',view:'Movements',at:null,start:null,end:null},'report_download_metadata');
+        assert.equal(rows.length,1,'report_download_row_count');
+        assert.equal(columns.length,displayed.length,'report_download_column_count');
+        assert.ok(columns.every(c=>Object.keys(c).length===2 && typeof c.name==='string' && typeof c.type==='string'),'report_download_column_shape');
+        assert.ok(rows[0].every(cell=>typeof cell==='string'||typeof cell==='boolean'),'report_download_cell_shape');
+        assert.deepEqual(rows[0].map(cell=>typeof cell==='boolean'?(cell?'Yes':'No'):cell),displayed,'report_download_displayed_rows');
+        for(const name of ['LineNumber','Quantity','Amount']){
+          const index=columns.findIndex(c=>c.name===name && c.type==='Number');
+          assert.ok(index!==-1 && typeof rows[0][index]==='string','report_download_exact_numbers');
+        }
+        assert.ok(!/recorder-[0-9a-f]{32}/i.test(raw),'report_download_recorder_grant');
+        assert.equal(requests.length,before,'report_download_extra_rpc');
+      }finally{await file.delete();}
+    });
     await act('open-recorder',()=>settled(packet=>packet.method==='application.openRecorder',()=>reports.getByRole('button',{name:/^Открыть регистратор:/}).first().click()));
     assert.equal(await docField('Document number').inputValue(),'RQA1');
     const headingBounds=await page.getByRole('heading',{name:'Поступление',level:1,exact:true}).boundingBox();
@@ -685,7 +712,7 @@ async function main(){
     report.dialogRecovery={delayedAnswerOnce:true,escapeNotAnswer:true,noDiscarded:true,cancelDeferred:true,
       confirmedAnswerLost:true,independentDraftRetained:true,copyPreserved:true,noReplay:true,durableUnchanged:true};
   });
-  assert.equal(actionLog.length,128,'total_action_count');
+  assert.equal(actionLog.length,129,'total_action_count');
   report.actions=actionLog;report.actionCount=actionLog.length;
   report.durable={authoredWarehouses:70,uiCreatedKinds:1,uiCreatedProducts:1,uiCreatedReceipts:1,
     lostApplyResponses:dropped,lostDocumentResponses:droppedDocument,recoveryReadOnly:true};
@@ -700,6 +727,9 @@ const totalTimer=setTimeout(()=>{abort();process.exit(1);},Math.max(0,totalDeadl
 // Export only fixed codes. Assertion messages can append paths/actual values;
 // neither those details nor raw browser logs belong in the artifact.
 const safeFailureCodes=new Set([
+  'report_download_filename','report_download_wait','report_download_metadata','report_download_row_count',
+  'report_download_column_count','report_download_column_shape','report_download_cell_shape','report_download_displayed_rows',
+  'report_download_exact_numbers','report_download_recorder_grant','report_download_extra_rpc',
   'dialog_answer_http','dialog_answer_body_timeout','dialog_answer_body_budget','dialog_answer_outer_id','dialog_answer_inner_id','dialog_answer_outer_error','dialog_answer_inner_error','dialog_answer_form_error','dialog_answer_count','dialog_answer_amount','dialog_answer_gate_timeout','dialog_escape_closed','dialog_owner_not_paused','dialog_escape_answered','dialog_answer_not_received','dialog_answer_busy_enabled','dialog_answer_applied_before_delivery','dialog_answer_repeated','dialog_first_amount','dialog_independent_draft_lost','dialog_empty_reconfirmed','dialog_no_applied','dialog_cancel_applied','dialog_loss_not_observed','dialog_recovery_mutated','dialog_recovery_form_mutated','dialog_raw_copy_lost','dialog_unknown_draft_unlocked','dialog_changed_database','dialog_action_count',
   'draft_response_wait_failed','draft_action_failed','draft_reply_timeout','draft_reply_read_failed',
   'draft_reply_budget','draft_reply_json','draft_outer_id','draft_outer_error','draft_uncertain',

@@ -17,8 +17,8 @@ class SourceDocumentSectionTests(unittest.TestCase):
     values=base.SourceDocumentRecordTests.values
     def store(self,source=None):
         store=SourceDocumentSectionStore.create(self.path,source or package());self.addCleanup(store.close);return store
-    def run_body(self,body):
-        out=[];app=SourceApplication(package(CREATE+body),scratch_database=self.path,source_document_sections=True,output=out.append);self.addCleanup(app.close);app.start();return app,out
+    def run_body(self,body,children=SECTION):
+        out=[];app=SourceApplication(package(CREATE+body,children=children),scratch_database=self.path,source_document_sections=True,output=out.append);self.addCleanup(app.close);app.start();return app,out
     def test_parser_v5_unchanged(self):
         definitions,errors=source_document_definitions(package());self.assertFalse(definitions);self.assertIn('invoice',errors)
     def test_parser_v6(self):
@@ -90,6 +90,53 @@ class SourceDocumentSectionTests(unittest.TestCase):
         self.assertEqual(len(s.read_document_bundle('Invoice',rid)[3]['lines']),1)
     def test_bsl_cycle(self):
         _,out=self.run_body('R=D.Lines.Add(); R.Flag=True; Message(R.LineNumber); D.Write(); O=D.Ref.GetObject(); Message(O.Lines.Count()); Message(O.Lines.Get(0).Flag);');self.assertEqual(out,['1','1','Да'])
+    def test_find_rows_returns_separate_array_of_live_rows_in_order(self):
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Flag=True;
+            B=D.Lines.Add(); B.Flag=False;
+            C=D.Lines.Add(); C.Flag=True;
+            Hits=D.Lines.НайтиСтроки(New Structure("fLAG", True));
+            Message(Hits.Count());
+            For Each Row In Hits Do
+                Message(Row.LineNumber);
+                D.Lines.Delete(Row);
+            EndDo;
+            Message(D.Lines.Count());
+            D.Write();
+            O=D.Ref.GetObject();
+            Message(O.Lines[0].Flag);
+            Message(O.Lines.FindRows(New Structure("Flag", True)).Count());
+        """)
+        self.assertEqual(out, ['2', '1', '2', '1', 'Нет', '0'])
+
+    def test_find_rows_compares_integral_number_after_reload(self):
+        number_type = ('<v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers>'
+                       '<v8:Digits>6</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>'
+                       '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
+        children = SECTION.replace('</ChildObjects>', catalog.attribute('Amount', number_type) + '</ChildObjects>')
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Flag=True; A.Amount=7.0;
+            B=D.Lines.Add(); B.Flag=False; B.Amount=7.0;
+            C=D.Lines.Add(); C.Flag=True; C.Amount=7.5;
+            D.Write(); O=D.Ref.GetObject();
+            Filter=New Structure("Amount,Flag", 7, True);
+            Hits=O.Lines.FindRows(Filter);
+            Message(Hits.Count());
+            Message(Hits[0].LineNumber);
+        """, children=children)
+        self.assertEqual(out, ['1', '1'])
+
+    def test_find_rows_validates_column_before_scanning(self):
+        _, out = self.run_body("""
+            Try
+                D.Lines.FindRows(New Structure("Missing", True));
+            Except
+                Message("unknown column");
+            EndTry;
+            Message(D.Lines.FindRows(New Structure("Flag", True)).Count());
+        """)
+        self.assertEqual(out, ['unknown column', '0'])
+
     def test_index(self):
         _,out=self.run_body('R=D.Lines.Add(); R.Flag=True; Message(D.Lines[0].Flag);');self.assertEqual(out,['Да'])
     def test_iteration(self):
