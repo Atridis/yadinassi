@@ -11,15 +11,21 @@ Message(NStr("ru='first';RU='second'", "ru"));      // first
 Message(NStr("en='not a fallback'"));                // empty
 ```
 
-## Fixed default, not discovered metadata
+## Standalone and configuration defaults
 
 The immutable standalone NStr default code is explicitly **`ru`**. Omitted
 language, the exact empty String, Undefined and Null use this code. Explicit
 nonempty language is independent; a missing code returns empty, never the first
 entry or another available language. Whitespace-only language is not omitted.
-There is no setter, new Interpreter option, CurrentLanguage API, configuration
-manager or context transport object. Imports, fresh logical server activations
-and dual contexts use the same stateless builtin.
+Standalone imports and server activations retain this policy.
+
+When executing an imported configuration, the same function uses the
+configuration's `Metadata.DefaultLanguage.LanguageCode` if no language is
+specified. This is resolved lazily from that application's metadata. If the
+configuration has no `DefaultLanguage` property, the standalone `ru` policy
+continues to apply; an invalid declared reference is not treated as absent.
+An explicit nonempty argument still wins and does not read the default.
+Per-user overrides and the `CurrentLanguage` API are not part of this change.
 
 This is a deliberate Yadinassi policy consistent with the finite witnesses,
 **not** an observed native configuration-language metadata value and **not** a
@@ -27,8 +33,8 @@ claim that 1C always defaults to Russian. Native configuration language is
 distinct from platform language and formatting locale; omitted NStr language
 uses the current user's configured language, otherwise the configuration
 default. [Official 1C documentation](https://1c-dn.com/library/parameters_that_affect_user_interface_language/).
-Yadinassi's NStr performs no OS, `/L`, locale, environment, metadata or database
-lookup. Russian number/Boolean presentation does not infer configuration language.
+`NStr` performs no OS, `/L`, locale, environment or database lookup.
+Russian number/Boolean presentation does not infer configuration language.
 
 ## Implemented local grammar
 

@@ -38,3 +38,34 @@ class SourceLanguageMetadataTests(unittest.TestCase):
             self.assertTrue(app.start())
             self.assertEqual(output, ['en'])
         finally: app.close()
+
+
+    def test_nstr_uses_default_language_from_this_application(self):
+        output = []
+        code = """Procedure OnStart()
+            Message(NStr("en='Ready';ru='Готово'"));
+            Message(НСтр("en='English only'"));
+            Message(NStr("en='Ready';ru='Готово'", "ru"));
+            Message(NStr("ru='No fallback'"));
+            Message(NStr("en='Ready';ru='Готово'", ""));
+        EndProcedure""".encode()
+        app = SourceApplication(package(code=code), output=output.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(output, ['Ready', 'English only', 'Готово', '', 'Ready'])
+
+    def test_explicit_language_works_without_reading_configuration_default(self):
+        output = []
+        code = b"""Procedure OnStart() Message(NStr("en='Ready'", "en")); EndProcedure"""
+        app = SourceApplication(package('Language.Absent', code), output=output.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(output, ['Ready'])
+
+    def test_missing_default_keeps_source_compatibility_policy(self):
+        output = []
+        code = """Procedure OnStart() Message(NStr("en='Ready';ru='Готово'")); EndProcedure""".encode()
+        app = SourceApplication(source(code), output=output.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(output, ['Готово'])

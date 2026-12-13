@@ -137,3 +137,21 @@ Conflicting raw drafts remain copyable in the existing recovery view, with busin
 actions locked until explicit authoritative refresh. It does not silently replace
 or discard those drafts. A known partial callback failure is `completion_failed`
 with an `event_failed` owner snapshot; unknown outcomes remain `outcome_unknown`.
+
+### Owner choice notifications
+
+An application-hosted client form can open a declared CommonForm with
+`OpenForm(Name, Parameters, ThisObject)` (or `ОткрытьФорму`). The owner
+declares a two-argument `ChoiceProcessing` (`ОбработкаВыбора`) client
+procedure in its form XML. In a child command, `NotifyChoice(Value)`
+(`ОповеститьОВыборе`) queues one selection and requests an ordinary
+cancelable close. After accepted close and retirement, the owner gets
+`Value` and a detached source description with `FormName`/`ИмяФормы`.
+The source name is the declared name of the child, not a renderer parameter.
+The owner update uses the existing form update response.
+
+A plain close sends no choice. An explicit `NotifyChoice(Undefined)`
+does send a notification. This path does not invoke a
+`CallbackDescription`; the seven-argument `OpenForm` and `Close(Result)`
+contract above is unchanged. Notifications from lifecycle handlers, multiple
+selection, owner controls and other properties of the source are not covered.

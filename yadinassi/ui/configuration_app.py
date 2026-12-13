@@ -1084,8 +1084,8 @@ class ConfigurationController:
             raise
 
     def _application_open_form(self, *arguments):
-        if len(arguments) not in (1, 2, 7):
-            raise TypeError('OpenForm requires one/two unowned or seven owned arguments')
+        if len(arguments) not in (1, 2, 3, 7):
+            raise TypeError('OpenForm requires one/two unowned or three/seven owned arguments')
         name, parameters, owner, uniqueness, window, navigation, completion = (
             *arguments, *([None] * (7 - len(arguments))))
         if (not self._dispatch_active or self.uncertain or self.application is None
@@ -1096,7 +1096,7 @@ class ConfigurationController:
             raise ValueError('OpenForm window/uniqueness/navigation options are unsupported')
         entry, values = self._entry(name), _parameters(parameters)
         owned = None
-        if len(arguments) == 7:
+        if len(arguments) in (3, 7):
             from yadinassi.forms.form_results import OwnedFormResult, freeze_result
             sid = self._current_form_sid
             controller = self.sessions.get(sid, (None, None))[0]
@@ -1109,10 +1109,14 @@ class ConfigurationController:
                     or not definition.name.startswith('CommonForm.')
                     or definition.catalog_schema is not None or definition.document_schema is not None):
                 raise ValueError('owned CommonForm requires a live idle-owner client event')
-            routine, target = session.interpreter.callback_target(completion)
-            if target is not session.interpreter or completion.module is not owner or completion._form_target is None:
-                raise ValueError('completion must target the owning self-form')
-            owned = OwnedFormResult(sid, completion, session._owned_form_enrollment, freeze_result(None))
+            if len(arguments) == 3:
+                owned = OwnedFormResult(sid, None, session._owned_form_enrollment, None,
+                                        choice_source=definition.name)
+            else:
+                _, target = session.interpreter.callback_target(completion)
+                if target is not session.interpreter or completion.module is not owner or completion._form_target is None:
+                    raise ValueError('completion must target the owning self-form')
+                owned = OwnedFormResult(sid, completion, session._owned_form_enrollment, freeze_result(None))
             self.owner_children[sid] = owned
         try:
             self.pending.append((entry, values, owned))
@@ -1459,12 +1463,16 @@ class ConfigurationController:
                 if key in interpreter.routines or key in interpreter.server_routines or key in interpreter.variables:
                     raise ValueError('reserved input service alias')
                 session.reserved_names.add(key)
-            for alias in ('Close', 'Закрыть'):
+            def notify_choice(value):
+                self._request_owned_close(sid, value, choice=True)
+
+            for alias, action in (('Close', session.request_close), ('Закрыть', session.request_close),
+                                  ('NotifyChoice', notify_choice), ('ОповеститьОВыборе', notify_choice)):
                 key = alias.casefold()
                 if (key in interpreter.routines or key in interpreter.server_routines
                         or key in interpreter.functions or key in self.application.reserved_form_names):
-                    raise ValueError('reserved owned-form Close alias')
-                interpreter.functions[key] = HostFunction(alias, session.request_close, returns_value=False)
+                    raise ValueError('reserved owned-form service alias')
+                interpreter.functions[key] = HostFunction(alias, action, returns_value=False)
                 session.reserved_names.add(key)
             return
         def open_form(name, parameters=None):
@@ -1484,7 +1492,7 @@ class ConfigurationController:
         if self.bind_interpreter is not None:
             self.bind_interpreter(interpreter)
 
-    def _request_owned_close(self, sid, value):
+    def _request_owned_close(self, sid, value, *, choice=False):
         from yadinassi.forms.form_results import freeze_result
         owned = self.owned_results.get(sid)
         controller = self.sessions.get(sid, (None, None))[0]
@@ -1492,7 +1500,11 @@ class ConfigurationController:
                 or sid != self._current_form_sid or self._owner_blocked(sid)
                 or self.uncertain or self._completion_owner is not None or sid in self._close_requests):
             raise ValueError('owned child Close unavailable')
-        self._close_requests[sid] = freeze_result(value)
+        session = controller.session
+        if choice and (owned.choice_source is None or not session._busy or session._event_phase is not None
+                       or session.interpreter.execution_context != 'client'):
+            raise ValueError('NotifyChoice requires an active owned CommonForm command')
+        self._close_requests[sid] = None if owned.choice_source is not None and not choice else freeze_result(value)
 
     def _open(self, entry, parameters, record=None, *, owned=None):
         if owned is None and self._owned_only_entry(entry):
@@ -1627,6 +1639,11 @@ class ConfigurationController:
             return 'retired_session'
         from yadinassi.forms.form_results import result_value
         session = parent.session
+        choice_source = None if dialog or typed else owned.choice_source
+        if choice_source is not None and (owned.result is None or 'choiceprocessing' not in session.form.actions):
+            self.owner_children.pop(owned.owner, None)
+            owned.finish('delivered')
+            return None
         # Reserve delivery before any fallible work. Even a partial callback or
         # allocation failure is terminal, never an invitation to replay.
         owned.state = 'delivering'
@@ -1639,8 +1656,11 @@ class ConfigurationController:
             with self.application.event_messages(session._record_message):
                 session.synchronize_owned()
                 try:
-                    session.dispatch_completion(owned.callback, value, revision=session.revision,
-                        result_argument=not dialog or owned.kind == 'question')
+                    if choice_source is not None:
+                        session.dispatch_choice(value, choice_source)
+                    else:
+                        session.dispatch_completion(owned.callback, value, revision=session.revision,
+                            result_argument=not dialog or owned.kind == 'question')
                 except Exception:
                     failed = True
                 if not session.uncertain:
@@ -1778,8 +1798,10 @@ class ConfigurationController:
 
     def _finish_owned_close(self, sid, form):
         controller = self.sessions[sid][0]
-        raw = self._close_requests.pop(sid, None)
-        if raw is None or form['result']['error'] is not None or controller.session.uncertain:
+        if sid not in self._close_requests:
+            return form, None
+        raw = self._close_requests.pop(sid)
+        if form['result']['error'] is not None or controller.session.uncertain:
             return form, None
         if self._owner_blocked(sid):
             return form, self._owner_block_error(sid)

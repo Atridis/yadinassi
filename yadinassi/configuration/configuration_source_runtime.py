@@ -5,6 +5,7 @@ Only reached modules are compiled. Unsupported platform services fail normally;
 source admission and the existing database/profile path remain independent.
 """
 from dataclasses import fields, is_dataclass
+from functools import cached_property
 from types import MappingProxyType
 from weakref import WeakKeyDictionary
 import xml.etree.ElementTree as ET
@@ -13,6 +14,8 @@ from .configuration_source import ConfigurationSource
 from .configuration_xml import MD
 from .source_instances import SourceInstances
 from yadinassi.types.errors import BSLError, BSLRuntimeError
+from yadinassi.types.values import NULL
+from yadinassi.text.strings import _bsl_nstr
 from yadinassi.runtime import Interpreter
 from yadinassi.collections.structures import BSLStructure
 from yadinassi.syntax import ast
@@ -51,6 +54,7 @@ class _SourceInterpreter(Interpreter):
             raise ValueError('source interpreter compilation profile mismatch')
         super().__init__(*args, output=kwargs.pop('output', application.output), **kwargs)
         self.application = application
+        self._register_platform_function("NStr", application._nstr, "НСтр")
         from .common_templates import SourceTemplateCall
         self._register_platform_function("GetCommonTemplate", SourceTemplateCall(application.common_templates), "ПолучитьОбщийМакет")
         from yadinassi.application import temporary_storage as temporary
@@ -490,6 +494,16 @@ class SourceApplication:
         """
         self.require_open()
         return None
+
+    @cached_property
+    def _default_language_code(self):
+        language = self.metadata.default_language(optional=True)
+        return None if language is None else language.get_member('LanguageCode')
+
+    def _nstr(self, value, language=None):
+        if language is None or language is NULL or (type(language) is str and not language):
+            language = self._default_language_code
+        return _bsl_nstr(value, language)
 
     def require_open(self):
         if self.state not in ('starting', 'running'):
