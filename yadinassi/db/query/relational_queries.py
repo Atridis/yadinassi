@@ -129,7 +129,7 @@ def _compare(left, right, operator):
 
 
 class _Plan:
-    def __init__(self, query, catalogs, parameters, temporary_tables=None, external_tables=None, *, allow_null=False, documents=None, information_registers=None, enum_scope=None):
+    def __init__(self, query, catalogs, parameters, temporary_tables=None, external_tables=None, *, allow_null=False, documents=None, information_registers=None, enum_scope=None, source_app=None):
         # Import here to keep the existing result/cursor API in one module.
         from .queries import _Column, _field
         self.query, self.parameters = query, parameters
@@ -137,13 +137,16 @@ class _Plan:
         self.catalogs, self.documents = catalogs, documents
         self.information_registers = information_registers
         from yadinassi.configuration.demos.inventory_enum_runtime import query_binding
-        self.enum_scope = enum_scope
-        self.enum_binding = query_binding(catalogs) if enum_scope is None else None
+        self.enum_scope, self.source_app = enum_scope, source_app
+        self.enum_binding = query_binding(catalogs) if enum_scope is None and source_app is None else None
         for value in parameters.values():
             if type(value) is BSLEnumReference:
-                if enum_scope is not None: self.enum_binding = enum_scope.binding
-                if self.enum_binding is None:raise ValueError('Enum parameters require the explicit inventory enum profile')
-                self.enum_binding.owned_key(value)
+                if source_app is not None:
+                    self.source_enum_binding(value)
+                else:
+                    if enum_scope is not None: self.enum_binding = enum_scope.binding
+                    if self.enum_binding is None:raise ValueError('Enum parameters require the explicit inventory enum profile')
+                    self.enum_binding.owned_key(value)
         self._descriptors = {}
         self.memberships = []
         self.hierarchies = []
@@ -166,7 +169,7 @@ class _Plan:
                 plan_type = _UnionPlan if type(source.derived) is syntax.Union else _Plan
                 self.derived_plans[index] = plan_type(source.derived, catalogs, parameters,
                     self.temporary_tables, self.external_tables, documents=documents,
-                    information_registers=information_registers, enum_scope=enum_scope)
+                    information_registers=information_registers, enum_scope=enum_scope, source_app=source_app)
                 self.managers.append(None); self.sections.append(None)
                 continue
             if source.temporary or source.external:
@@ -287,9 +290,19 @@ class _Plan:
             manager for member in self.memberships if member.plan is not None
             for manager in member.plan.all_managers) + tuple(node.manager for node in self.hierarchies)
 
+    def source_enum_binding(self, value):
+        from .source_query_references import make_enum_binding
+        binding = make_enum_binding(self.source_app, self.catalogs, value.value_type.name)
+        binding.value(value)
+        return binding
+
     def resolve_field(self, index, expression):
         column=self._resolve_field(index,expression)
         if column.kind=='enum_ref':
+            from .source_query_references import SourceBinding
+            if type(column.reference_binding) is SourceBinding:
+                column.reference_binding.require_context(self.catalogs, self.documents)
+                return column
             if self.enum_scope is not None: self.enum_binding = self.enum_scope.binding
             source=self.sources[index]
             if self.enum_binding is None:
@@ -350,6 +363,14 @@ class _Plan:
         if type(expression) is syntax.Parameter:
             if expression.name.casefold() not in self.parameters: raise ValueError('Query parameter is not set')
             return self.parameters[expression.name.casefold()]
+        if type(expression) is syntax.EnumLiteral:
+            if self.source_app is None:
+                raise ValueError('Enum literals require imported configuration metadata')
+            manager = self.source_app.enumerations.get_index(expression.enum_name)
+            value = manager._named.get(expression.value_name.casefold())
+            if value is None:
+                raise ValueError('Unknown enum query literal: '+expression.enum_name+'.'+expression.value_name)
+            return value
         if type(expression) is syntax.Expression:
             if expression.operator == 'case':
                 branches, otherwise = expression.arguments
@@ -516,7 +537,7 @@ class _Plan:
             options = {'allow_null': True} if plan_type is _Plan else {}
             plan = plan_type(node.values, self.catalogs, self.parameters, self.temporary_tables,
                              self.external_tables, documents=self.documents,
-                             information_registers=self.information_registers, **options)
+                             information_registers=self.information_registers, source_app=self.source_app, **options)
             if len(plan.columns) != 1: raise ValueError('IN subquery requires exactly one column')
             values = ()
             right = plan.columns[0]
@@ -711,6 +732,10 @@ class _Plan:
             if scale > 38: raise ValueError('Query expression Number scale exceeded')
             return column('number', (38, scale, 'Any'))
         if expression is NULL: return column('null')
+        if type(expression) is BSLEnumReference and self.source_app is not None:
+            binding = self.source_enum_binding(expression)
+            return _Column('', None, 'enum_ref', (),
+                           reference_identity=binding.identity, reference_binding=binding)
         if type(expression) is BSLEnumReference and self.enum_scope is not None:
             descriptor = self.enum_scope.value_descriptor(expression)
             typ = descriptor.value_type

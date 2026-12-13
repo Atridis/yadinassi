@@ -64,6 +64,12 @@ class Parameter:
 
 
 @dataclass(frozen=True, slots=True)
+class EnumLiteral:
+    enum_name: str
+    value_name: str
+
+
+@dataclass(frozen=True, slots=True)
 class Periodicity:
     kind: str
 
@@ -258,6 +264,14 @@ class _Parser:
                 first = self.expression(aggregates=aggregates)
                 self.take(',')
                 left = Expression('coalesce', (first, self.expression(aggregates=aggregates)))
+            elif function in ('value', 'значение'):
+                family = self.take('name').casefold()
+                if family not in ('enum', 'перечисление'):
+                    raise ValueError('VALUE requires a declared enumeration literal')
+                self.take('.')
+                enum_name = self.take('name')
+                self.take('.')
+                left = EnumLiteral(enum_name, self.take('name'))
             elif aggregates and function in _AGGREGATES:
                 function = _AGGREGATES[function]
                 distinct = self.accept('distinct')
@@ -574,7 +588,7 @@ def walk_nodes(value):
     """Walk only closed grammar nodes, including nested membership sources."""
     from dataclasses import fields
     node_types = (Field, Aggregate, NullLiteral, Expression, Source, Destroy, Join,
-                  Parameter, Periodicity, Comparison, Membership, VirtualMembership, Hierarchy, Predicate, Projection, Order, Select, Union)
+                  Parameter, EnumLiteral, Periodicity, Comparison, Membership, VirtualMembership, Hierarchy, Predicate, Projection, Order, Select, Union)
     if type(value) is tuple:
         for item in value: yield from walk_nodes(item)
     elif type(value) in node_types:
