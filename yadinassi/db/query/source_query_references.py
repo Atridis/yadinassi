@@ -8,6 +8,7 @@ from uuid import UUID
 import weakref
 from yadinassi.db.catalog.catalog_types import BSLCatalogType, BSLCatalogReference
 from yadinassi.db.document.document_types import BSLDocumentType, BSLDocumentReference
+from yadinassi.db.metadata.enum_types import BSLEnumType, BSLEnumReference
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -28,12 +29,24 @@ class SourceBinding:
         if app is None:
             raise ValueError('Source reference application is closed')
         app.require_open()
-        if (type(self.kind) is not str or self.kind not in ('catalog_ref','document_ref') or type(self.value_type) is not (BSLCatalogType if self.kind=='catalog_ref' else BSLDocumentType)
+        if (type(self.kind) is not str or self.collection is not app.interpreter._catalogs
                 or type(self.identity) is not tuple or len(self.identity) != 2
                 or type(self.identity[1]) is not UUID
-                or self.collection is not app.interpreter._catalogs
                 or type(app.constant_store) not in (SourceCatalogStore, SourceDocumentStore, SourceDocumentSectionStore)):
             raise TypeError('Invalid source reference binding ownership')
+        if app.constant_store._closed:
+            raise ValueError("Source reference database is closed")
+        if self.kind == 'enum_ref':
+            if type(self.value_type) is not BSLEnumType:
+                raise TypeError('Source enum binding requires enum metadata')
+            manager = app.enumerations.get_index(self.value_type.name)
+            if (manager._value_type is not self.value_type
+                    or self.identity[0] is not self.value_type.snapshot
+                    or self.identity[1] != self.value_type.metadata_uuid):
+                raise TypeError('Source enum binding requires canonical metadata')
+            return app
+        if self.kind not in ('catalog_ref','document_ref') or type(self.value_type) is not (BSLCatalogType if self.kind=='catalog_ref' else BSLDocumentType):
+            raise TypeError('Invalid source reference kind')
         family='Catalog' if self.kind=='catalog_ref' else 'Document'
         if family=='Document' and type(app.constant_store) not in (SourceDocumentStore, SourceDocumentSectionStore):
             raise ValueError('source Document query requires v5 scratch capability')
@@ -48,8 +61,6 @@ class SourceBinding:
         definition = (app.constant_store.catalog if family=='Catalog' else app.constant_store.document)(entry.name)
         if definition.identity != entry.identity:
             raise TypeError('Source reference storage schema identity mismatch')
-        if app.constant_store._closed:
-            raise ValueError("Source reference database is closed")
         return app
 
     def require_context(self, catalogs, documents):
@@ -59,6 +70,12 @@ class SourceBinding:
 
     def value(self, value):
         app = self.require_owner()
+        if self.kind == 'enum_ref':
+            manager = app.enumerations.get_index(self.value_type.name)
+            if (type(value) is not BSLEnumReference or value.value_type is not self.value_type
+                    or (value is not manager._empty and not any(value is r for r in manager._values))):
+                raise TypeError('Source query requires a canonical owned enum value')
+            return value
         family='Catalog' if self.kind=='catalog_ref' else 'Document'
         metadata = app.references.definition(family, self.value_type.name)[2]
         if (type(value) is not (BSLCatalogReference if self.kind=='catalog_ref' else BSLDocumentReference) or value.value_type is not self.value_type
@@ -66,6 +83,14 @@ class SourceBinding:
                 or value.read_member is not None or value.get_object is not None):
             raise TypeError('Source query cell requires exact neutral owned reference')
         return value
+
+
+def make_enum_binding(app, catalogs, name):
+    typ = app.enumerations.get_index(name)._value_type
+    binding = SourceBinding(typ, (typ.snapshot, typ.metadata_uuid), 'enum_ref',
+                            catalogs, weakref.ref(app))
+    binding.require_owner()
+    return binding
 
 
 def make_binding(app, catalogs, name, family='Catalog'):

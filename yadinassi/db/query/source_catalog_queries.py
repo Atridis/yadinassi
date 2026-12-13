@@ -83,7 +83,7 @@ def read(query, caller, statements, *, batch=False):
             name=node.parts[-1]
             if len(node.parts)==1 and not store.has(name):continue
             definition=store._definition(name);constant_names[name.casefold()]=definition
-    from .source_query_references import make_binding
+    from .source_query_references import make_binding, make_enum_binding
     for parameter,(family,definition,section) in catalogs.items():
         binding=make_binding(app,query._catalogs,definition.name,family.title())
         columns=[_Column(n,None,binding.kind,(),explicit_alias=True,reference_identity=binding.identity,reference_binding=binding) for n in ('Ref','Ссылка')]
@@ -92,10 +92,12 @@ def read(query, caller, statements, *, batch=False):
         selected_fields=section.fields if section is not None else definition.fields
         aliases={} if section is not None else _STANDARD[family]
         for field in selected_fields:
-            if field.kind == 'enum_ref':
-                raise ValueError('source query enumeration field unsupported: '+definition.name+'.'+field.name)
             for name in (field.name, *([aliases[field.name]] if field.name in aliases else [])):
-                if field.kind == 'object_ref' and field.qualifiers[0] in ('Catalog','Document'):
+                if field.kind == 'enum_ref':
+                    target = make_enum_binding(app, query._catalogs, field.qualifiers[1])
+                    columns.append(_Column(name, None, 'enum_ref', (), explicit_alias=True,
+                                           reference_identity=target.identity, reference_binding=target))
+                elif field.kind == 'object_ref' and field.qualifiers[0] in ('Catalog','Document'):
                     target = make_binding(app, query._catalogs, field.qualifiers[2],field.qualifiers[0])
                     columns.append(_Column(name,None,target.kind,(),explicit_alias=True,
                                            reference_identity=target.identity,reference_binding=target))
@@ -117,7 +119,8 @@ def read(query, caller, statements, *, batch=False):
     from .relational_queries import _Plan, snapshot_parameters
     from .query_sources import _UnionPlan
     parameters=snapshot_parameters(dict(query._parameters))
-    plan = None if package_mode else (_UnionPlan if type(translated) is syntax.Union else _Plan)(translated,query._catalogs,parameters,external_tables=tables)
+    plan = None if package_mode else (_UnionPlan if type(translated) is syntax.Union else _Plan)(
+        translated, query._catalogs, parameters, external_tables=tables, source_app=app)
     owned=not store.transaction_active
     try:
         if owned:store.begin_transaction()
