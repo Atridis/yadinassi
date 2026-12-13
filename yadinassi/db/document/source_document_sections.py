@@ -1,10 +1,11 @@
 """Owned document section buffers with explicit actual-caller authorization."""
 from decimal import Decimal
-from yadinassi.types.values import BSLObject,HostFunction
+from yadinassi.types.values import BSLObject,HostFunction,equal
 from yadinassi.db.metadata.source_constant_store import _encode
 from yadinassi.db.tabular_row_positions import pop_row
 
-_METHODS={'add':'add','добавить':'add','get':'get','получить':'get','count':'count','количество':'count','clear':'clear','очистить':'clear','delete':'delete','удалить':'delete'}
+_METHODS={'add':'add','добавить':'add','get':'get','получить':'get','count':'count','количество':'count','clear':'clear','очистить':'clear','delete':'delete','удалить':'delete',
+          'findrows':'findrows','найтистроки':'findrows'}
 
 def _index(value,length):
     if type(value) is int:
@@ -75,6 +76,33 @@ class SourceDocumentSection(BSLObject):
 
     _bsl_proc_get = _bsl_value_get
 
+    def _bsl_value_findrows(self, filters):
+        self.authorize(_section_caller(self))
+        return self._find_rows(filters)
+
+    _bsl_proc_findrows = _bsl_value_findrows
+
+    def _find_rows(self, filters):
+        from yadinassi.collections.structures import BSLStructure
+        from yadinassi.execution.codegen.direct_structure import _DirectStructure
+        from yadinassi.execution.direct.python_direct_plain_array import PlainArray
+
+        if type(filters) is _DirectStructure:
+            entries = dict.items(filters)
+        elif type(filters) is BSLStructure:
+            entries = filters._items.items()
+        else:
+            raise TypeError('section FindRows requires a Structure')
+        selected = [(key, entry[1]) for key, entry in entries]
+        for key, _ in selected:
+            if key not in self.fields:
+                raise ValueError('unknown section filter field: ' + key)
+        if not selected:
+            return PlainArray()
+        return PlainArray(row for row in self.rows if all(
+            _filter_equal(row.values[key], value) for key, value in selected
+        ))
+
     def _bsl_value_count(self):
         self.authorize(_section_caller(self))
         return Decimal(len(self.rows))
@@ -121,6 +149,13 @@ class SourceDocumentSection(BSLObject):
             yield row
 
 
+def _filter_equal(actual, expected):
+    # Stored Numbers reopen as Decimal, while integral BSL literals are int.
+    if type(actual) is not type(expected) and type(actual) in (int, Decimal) and type(expected) in (int, Decimal):
+        return actual == expected
+    return equal(actual, expected)
+
+
 def _section_caller(section):
     from yadinassi.execution.direct.source.python_direct_source_storage import section_caller
     return section_caller(section)
@@ -131,11 +166,12 @@ class SourceDocumentSectionCall:
     def __call__(self,*args):raise ValueError('section methods require interpreter invocation')
     def invoke(self,caller,values):
         section=self.section;section.authorize(caller);op=self.operation
-        if op in ('get','delete'):
+        if op in ('get','delete','findrows'):
             if len(values)!=1:raise TypeError('section method requires one argument')
         elif values:raise TypeError('section method takes no arguments')
         if op=='count':return Decimal(len(section.rows))
         if op=='get':return section.get_index(caller,values[0])
+        if op=='findrows':return section._find_rows(values[0])
         if op=='add':return section._add_row()
         if op=='clear':return section._clear_rows()
         if op=='delete':return section._delete_row(caller, values[0])

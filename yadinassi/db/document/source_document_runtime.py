@@ -182,6 +182,27 @@ def find_by_number(caller, manager, number):
     return app.references.ref('Document', manager.name, store.find_document_number(manager.name, number))
 
 
+def select_documents(manager, store, start=None, end=None):
+    from yadinassi.temporal.dates import BSLDate
+
+    def ticks(value):
+        if value is None:
+            return None
+        if type(value) is not BSLDate:
+            raise TypeError('source document Select requires Date or Undefined')
+        value.require_known()
+        return value.ticks
+
+    first, last = ticks(start), ticks(end)
+    if first is not None and last is not None and first > last:
+        raise ValueError('source document Select: reversed date window')
+    rows = store.read_documents(manager.name)
+    if first is not None or last is not None:
+        rows = [row for row in rows if (first is None or first <= row[2]['date'].ticks)
+                and (last is None or row[2]['date'].ticks <= last)]
+    return SourceDocumentSelection(manager, rows)
+
+
 class SourceDocumentCall:
     def __init__(self,receiver,operation,identity=None):
         self.receiver,self.operation,self.identity=receiver,operation,identity
@@ -192,9 +213,10 @@ class SourceDocumentCall:
         app,store=store_for(manager,caller);definition=store.document(manager.name)
         if self.operation == 'findnumber':
             return find_by_number(caller, manager, *values)
+        if self.operation == 'select':
+            return select_documents(manager, store, *values)
         if values:raise TypeError('source document methods accept no arguments; posting unsupported')
         if self.operation=='create':return (create_object(caller,manager,definition))
-        if self.operation=='select':return SourceDocumentSelection(manager,store.read_documents(manager.name))
         if self.operation=='getobject':
             return (load_object(caller,manager,definition,store,self.identity))
         if self.operation=='next':

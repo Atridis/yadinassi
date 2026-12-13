@@ -324,12 +324,16 @@ def bind(boundary,value,function,name,*,require_value=False,allow_references=Fal
         manager=impl.receiver if type(impl.receiver) is SourceReferenceManager else impl.receiver.manager
         store_for(manager,boundary.vm)
         expected = 1 if impl.operation == 'findnumber' else 0
-        if argument_count is not None and argument_count != expected:
-            raise TypeError('source FindByNumber requires one String number' if expected
-                            else 'source document methods accept no arguments; posting unsupported')
+        if argument_count is not None:
+            if impl.operation == 'select':
+                if argument_count > 2:
+                    raise TypeError('source document Select takes at most two dates')
+            elif argument_count != expected:
+                raise TypeError('source FindByNumber requires one String number' if expected
+                                else 'source document methods accept no arguments; posting unsupported')
     elif type(impl) is SourceDocumentSectionCall:
         check(boundary,impl.section)
-        expected=1 if impl.operation in ('get','delete') else 0
+        expected=1 if impl.operation in ('get','delete','findrows') else 0
         if argument_count is not None and argument_count!=expected:raise TypeError('invalid document section argument count')
     elif type(value) not in (BSLCatalogReference,BSLDocumentReference):
         raise BoundaryViolation('source storage callable is not integrated')
