@@ -206,3 +206,35 @@ test('failed second form readonly recovery relocks all forms and preserves termi
  for(const entry of app.mounts.values())assert.equal(entry.mount.client.transportFailed,true);
  assert.deepEqual(requests.slice(start).map(request=>request.method==='application.form'?request.params.request.method:request.method),['application.hello','form.snapshot','form.snapshot']);
 });
+
+test('production application downloads a local JSON blob and revokes its URL', async () => {
+  const env=environment(),requests=[],downloads=[],revocations=[];
+  env.Blob=Blob; env.URL={createObjectURL(blob){downloads.push({blob});return 'blob:stock';},
+    revokeObjectURL(url){revocations.push(url);}};
+  env.setTimeout=callback=>{callback();};
+  const create=env.document.createElement.bind(env.document);
+  env.document.createElement=tag=>{
+    const node=create(tag);
+    if(tag==='a')node.click=()=>Object.assign(downloads.at(-1),{href:node.href,name:node.download});
+    return node;
+  };
+  const reports=[{id:'StockMovements',title:'Stock Movements',view:'Movements'}];
+  const result={report:'StockMovements',view:'Movements',at:null,start:null,end:null,
+    columns:[{name:'Amount',type:'Number'}],rows:[[{type:'Number',value:'1.125'}]]};
+  const exchange=async request=>{
+    requests.push(request);
+    return response(request,snapshot({reports,report:request.method==='application.report'?result:null}));
+  };
+  const app=mountApplication(env,env.document.root,exchange);
+  await app.ready;
+  const getButton=label=>buttons(env.document).find(node=>node.textContent===label);
+  getButton('Show saved stock').emit('click');await app.client.tail;
+  for(let i=0;i<8;i++)await Promise.resolve();
+  getButton('Download displayed report (JSON)').emit('click');
+  assert.deepEqual(requests.map(request=>request.method),['application.hello','application.report']);
+  assert.equal(downloads.length,1);assert.equal(downloads[0].name,'StockMovements-stock.json');
+  assert.equal(downloads[0].href,'blob:stock');assert.equal(downloads[0].blob.type,'application/json');
+  assert.deepEqual(JSON.parse(await downloads[0].blob.text()).rows,[['1.125']]);
+  assert.deepEqual(revocations,['blob:stock']);
+  assert.equal(all(env.document.root).some(node=>node.tagName==='A'),false);
+});

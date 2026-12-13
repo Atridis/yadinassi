@@ -12,7 +12,7 @@ export function mountApplication(environment, root, exchange = null) {
   root = browserHost?.content || root;
   const instance = browserHost?.instance || documentInstance(environment);
   const document = environment.document;
-  const demoLabels={'Configuration forms':'Документы и регистры','New document':'Создать документ','New record':'Создать запись','Open selected':'Открыть','Refresh records':'Обновить','Select':'Выбрать','Number':'Номер','Date':'Дата','Deletion mark':'Пометка удаления','Posted':'Проведён','Code':'Код','Description':'Наименование','Close application':'Закрыть приложение','Stock reports':'Регистр накопления: Остатки товаров','Show saved stock':'Показать записи','Stock Movements':'Движения','Stock Balance':'Остатки','Stock Turnovers':'Обороты','Stock BalanceAndTurnovers':'Остатки и обороты','Period':'Период','Recorder':'Регистратор','LineNumber':'Номер строки','RecordType':'Вид движения','Active':'Активность','Product':'Номенклатура','Warehouse':'Склад','Quantity':'Количество','Amount':'Сумма','Unit':'Единица','State':'Состояние','Prepare statement':'Настроить отбор','Previous saved page':'Предыдущая страница','Next saved page':'Следующая страница','Read-only saved database state. Unsaved form edits are not included. No movement or total can be edited here.':'Движения только для чтения. Для изменения откройте документ-регистратор. Несохранённые изменения форм не включены.'};
+  const demoLabels={'Configuration forms':'Документы и регистры','New document':'Создать документ','New record':'Создать запись','Open selected':'Открыть','Refresh records':'Обновить','Select':'Выбрать','Number':'Номер','Date':'Дата','Deletion mark':'Пометка удаления','Posted':'Проведён','Code':'Код','Description':'Наименование','Close application':'Закрыть приложение','Stock reports':'Регистр накопления: Остатки товаров','Show saved stock':'Показать записи','Download displayed report (JSON)':'Скачать показанные записи (JSON)','Download displayed page (JSON)':'Скачать показанную страницу (JSON)','Report download failed.':'Не удалось скачать отчёт.','Stock Movements':'Движения','Stock Balance':'Остатки','Stock Turnovers':'Обороты','Stock BalanceAndTurnovers':'Остатки и обороты','Period':'Период','Recorder':'Регистратор','LineNumber':'Номер строки','RecordType':'Вид движения','Active':'Активность','Product':'Номенклатура','Warehouse':'Склад','Quantity':'Количество','Amount':'Сумма','Unit':'Единица','State':'Состояние','Prepare statement':'Настроить отбор','Previous saved page':'Предыдущая страница','Next saved page':'Следующая страница','Read-only saved database state. Unsaved form edits are not included. No movement or total can be edited here.':'Движения только для чтения. Для изменения откройте документ-регистратор. Несохранённые изменения форм не включены.'};
   const localize=text=>demoRecovery?(demoLabels[text]??text):text;
   let businessView='documents';
 
@@ -24,9 +24,16 @@ export function mountApplication(environment, root, exchange = null) {
   const technical=el('details'),technicalTitle=el('summary','Технические примеры'),technicalEntries=el('nav');technicalEntries.setAttribute('aria-label','Технические формы');technical.append(technicalTitle,technicalEntries);technical.hidden=!demoRecovery;
   shell.className = 'configuration-app'; entries.setAttribute('aria-label','Declared forms'); tabs.setAttribute('aria-label','Open forms');
   const reportPanel=el('section');
+  const download=typeof environment.URL?.createObjectURL==='function' && typeof environment.Blob==='function'
+    ? (filename,body)=>{
+      const url=environment.URL.createObjectURL(new environment.Blob([body],{type:'application/json'}));
+      const link=el('a');link.href=url;link.download=filename;link.hidden=true;
+      try{reportPanel.append(link);link.click();}
+      finally{link.remove();environment.setTimeout(()=>environment.URL.revokeObjectURL(url),0);}
+    } : null;
   const reportView=createReportPanel(document,reportPanel,params=>perform('application.report',params),
     ()=>Boolean(!client || client.pending || client.terminal || client.state?.kind==='closed' || client.state?.uncertain || client.state?.choice || dialogModal() || client.state?.posting?.some(p=>['uncertain','committed'].includes(p.state))),
-    (method,params)=>perform(method,params),{localize,openRecorder:recorder=>openRecorder(recorder),visible:()=>!demoRecovery||businessView==='register'});
+    (method,params)=>perform(method,params),{localize,download,openRecorder:recorder=>openRecorder(recorder),visible:()=>!demoRecovery||businessView==='register'});
   const postingPanel = el('section'); postingPanel.setAttribute('aria-label','Posting operation');
   const notice = el('p'); notice.setAttribute('role','status');
   const applicationMessages = el('section'), exitWarning = el('p');

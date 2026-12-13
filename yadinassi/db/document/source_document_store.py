@@ -126,6 +126,36 @@ class SourceDocumentStore(SourceCatalogStore):
         except BaseException:
             self._abort();raise
 
+    def find_document_number(self, name, number):
+        """Use the existing unique document/number index without loading objects."""
+        definition = self.document(name)
+        field = next(f for f in definition.fields if f.name == 'Number')
+        _encode(number, field)
+        owned = not self.transaction_active
+        try:
+            if owned:
+                self._connection.execute('BEGIN')
+            self._open()
+            row = self._connection.execute(
+                'SELECT record_identity,revision,payload FROM source_document_record '
+                'WHERE document_identity=? AND number=?', (str(definition.identity), number),
+            ).fetchone()
+            if row is None:
+                identity = UUID(int=0)
+            else:
+                rid, revision, raw = row
+                identity = UUID(rid)
+                if str(identity) != rid or not identity.int or type(revision) is not int or not 1 <= revision <= 2**53:
+                    raise ValueError('source document record identity/revision integrity')
+                if decode_record(definition, raw)['number'] != number:
+                    raise ValueError('source document number integrity')
+            if owned:
+                self._connection.execute('ROLLBACK')
+            return identity
+        except BaseException:
+            self._abort()
+            raise
+
     def write_document(self, name, identity, revision, values, *, _handled=None):
         definition=self.document(name)
         owned=not self.transaction_active

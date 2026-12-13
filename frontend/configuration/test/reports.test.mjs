@@ -101,3 +101,24 @@ test('late report completion cannot reopen a panel after business navigation',as
  visible=false;panel.update(state());assert.equal(host.hidden,true);
  finish({});await flush();assert.equal(host.hidden,true);
 });
+
+test('download exports the displayed saved result without RPC, decimal rounding or recorder authorities',()=>{
+  const env=environment(),host=env.document.createElement('section');env.document.root.append(host);
+  let blocked=false, visible=true;
+  const exports=[], download=(name,body)=>exports.push([name,JSON.parse(body)]);
+  const panel=createReportPanel(env.document,host,()=>assert.fail('unexpected RPC'),()=>blocked,null,{download,visible:()=>visible});
+  const button=()=>buttons(env.document).find(b=>b.textContent==='Download displayed report (JSON)');
+  panel.update(state());
+  assert.equal(button().hidden,true);
+  const result={report:'StockMovements',view:'Movements',at:null,start:null,end:null,
+    columns:[{name:'Recorder',type:'Document'},{name:'Amount',type:'Number'}],
+    rows:[[{type:'Document',text:'Поступление №1',recorder:'recorder-'+'a'.repeat(32)},{type:'Number',value:'1000000000000000000.125'}]]};
+  panel.update(state({report:result}));
+  button().emit('click');
+  assert.deepEqual(exports,[['StockMovements-stock.json',{report:'StockMovements',view:'Movements',
+    at:null,start:null,end:null,columns:result.columns,rows:[['Поступление №1','1000000000000000000.125']]}]]);
+  blocked=true;panel.update(state({report:result}));assert.equal(button().disabled,true);button().emit('click');
+  blocked=false;visible=false;panel.update(state({report:result}));button().emit('click');
+  visible=true;panel.update(state());button().emit('click');
+  assert.equal(exports.length,1);
+});

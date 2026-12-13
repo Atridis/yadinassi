@@ -5,9 +5,6 @@ rejects unmeasured grammars and excessive numeric/text inputs instead of guessin
 """
 from decimal import Decimal
 
-_MAX_DIGITS = 9
-_MAX_INTEGER = 10 ** _MAX_DIGITS - 1
-
 _RU_ONES = ('', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять')
 _RU_FEM = ('', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять')
 _RU_TEENS = ('десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать')
@@ -16,6 +13,15 @@ _RU_HUNDREDS = ('', 'сто', 'двести', 'триста', 'четырест�
 _EN_ONES = ('', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine')
 _EN_TEENS = ('ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen')
 _EN_TENS = ('', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety')
+
+# Highest supported named group first; only thousands are feminine in Russian.
+_SCALES = (
+    (10**9, 'billion', ('миллиард', 'миллиарда', 'миллиардов'), False),
+    (10**6, 'million', ('миллион', 'миллиона', 'миллионов'), False),
+    (10**3, 'thousand', ('тысяча', 'тысячи', 'тысяч'), True),
+)
+_WHOLE_LIMIT = _SCALES[0][0] * 1000
+_DECIMAL_WHOLE_LIMIT = Decimal(_WHOLE_LIMIT)
 
 
 def _unsupported():
@@ -113,29 +119,27 @@ def _en_group(number):
 def _words(number, locale, feminine=False):
     if number == 0: return 'ноль' if locale == 'ru' else 'zero'
     groups = []
-    for magnitude, scale in ((1000000, 'million'), (1000, 'thousand'), (1, '')):
+    for magnitude, english, russian, group_feminine in _SCALES:
         group, number = divmod(number, magnitude)
         if not group: continue
         if locale == 'ru':
-            name = _ru_group(group, scale == 'thousand' or (not scale and feminine))
-            if scale == 'million': name += ' ' + _ru_form(group, ('миллион', 'миллиона', 'миллионов'))
-            elif scale == 'thousand': name += ' ' + _ru_form(group, ('тысяча', 'тысячи', 'тысяч'))
+            groups.append(_ru_group(group, group_feminine) + ' ' + _ru_form(group, russian))
         else:
-            name = _en_group(group)
-            if scale: name += ' ' + scale
-        groups.append(name)
+            groups.append(_en_group(group) + ' ' + english)
+    if number:
+        groups.append(_ru_group(number, feminine) if locale == 'ru' else _en_group(number))
     return ' '.join(groups)
 
 
 def _parts(value):
     kind = type(value)
     if kind is int:
-        if not -_MAX_INTEGER <= value <= _MAX_INTEGER:
+        if not -_WHOLE_LIMIT < value < _WHOLE_LIMIT:
             _unsupported()
         return value < 0, abs(value), 0
     if kind is not Decimal or not value.is_finite():
         raise TypeError('ЧислоПрописью: ожидается конечное число')
-    if value.copy_abs() >= Decimal(10**_MAX_DIGITS):
+    if value.copy_abs() >= _DECIMAL_WHOLE_LIMIT:
         _unsupported()
     sign, digits, exponent = value.as_tuple()
     end = len(digits)
@@ -150,15 +154,11 @@ def _parts(value):
         _unsupported()
     text = ''.join(str(d) for d in digits)
     point = len(text) + exponent
-    if point > _MAX_DIGITS:
-        _unsupported()
     if point <= 0:
         integer, fraction = '0', '0' * -point + text
     else:
         integer, fraction = (text[:point] + '0' * max(0, point - len(text)), text[point:])
     integer = integer.lstrip('0') or '0'
-    if len(integer) > _MAX_DIGITS:
-        _unsupported()
     fraction = (fraction + '00')[:2]
     return bool(sign and any(c != '0' for c in integer + fraction)), int(integer), int(fraction)
 

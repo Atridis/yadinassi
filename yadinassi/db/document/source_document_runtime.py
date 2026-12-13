@@ -12,7 +12,8 @@ from yadinassi.db.metadata.source_constant_store import _encode
 
 _ALIASES={'номер':'number','дата':'date','пометкаудаления':'deletionmark','проведен':'posted','ссылка':'ref'}
 _OBJECT_METHODS={'read':'read','прочитать':'read','write':'write','записать':'write','isnew':'new','этоновый':'new','metadata':'metadata','метаданные':'metadata'}
-_MANAGER_METHODS={'createdocument':'create','создатьдокумент':'create','select':'select','выбрать':'select'}
+_MANAGER_METHODS={'createdocument':'create','создатьдокумент':'create','select':'select','выбрать':'select',
+                  'findbynumber':'findnumber','найтипономеру':'findnumber'}
 
 
 def store_for(manager,caller):
@@ -176,6 +177,11 @@ class SourceDocumentSelection(BSLObject):
         return create_object(caller, self.manager, definition, identity, revision, fields)
 
 
+def find_by_number(caller, manager, number):
+    app, store = store_for(manager, caller)
+    return app.references.ref('Document', manager.name, store.find_document_number(manager.name, number))
+
+
 class SourceDocumentCall:
     def __init__(self,receiver,operation,identity=None):
         self.receiver,self.operation,self.identity=receiver,operation,identity
@@ -184,6 +190,8 @@ class SourceDocumentCall:
         receiver=self.receiver
         manager=receiver if type(receiver) is SourceReferenceManager else receiver.manager
         app,store=store_for(manager,caller);definition=store.document(manager.name)
+        if self.operation == 'findnumber':
+            return find_by_number(caller, manager, *values)
         if values:raise TypeError('source document methods accept no arguments; posting unsupported')
         if self.operation=='create':return (create_object(caller,manager,definition))
         if self.operation=='select':return SourceDocumentSelection(manager,store.read_documents(manager.name))

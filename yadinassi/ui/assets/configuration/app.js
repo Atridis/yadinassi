@@ -1600,7 +1600,9 @@ function createReportPanel(document, host, request, blocked, command=null, optio
   at.field.value=today+'T23:59:59';start.field.value=today+'T00:00:00';end.field.value=today+'T23:59:59';
   const periodLabel=el('label','Statement periodicity'),period=el('select');period.setAttribute('aria-label','Statement periodicity');periodLabel.append(period);controls.append(periodLabel);
   const show=el('button','Show saved stock');show.type='button';show.addEventListener('pointerdown',event=>event.preventDefault());controls.append(show);
-  host.append(title,el('p','Read-only saved database state. Unsaved form edits are not included. No movement or total can be edited here.'),navigation,controls,filters,notice,output);
+  const download=el('button','Download displayed report (JSON)');download.type='button';download.hidden=true;
+  download.addEventListener('pointerdown',event=>event.preventDefault());
+  host.append(title,el('p','Read-only saved database state. Unsaved form edits are not included. No movement or total can be edited here.'),navigation,controls,filters,notice,download,output);
   let state=null, selected=null, busy=false, localError='', lastResult=undefined, periodOwner=null, navigationGeneration=0;
   const invoke=(method,params)=>method==='application.report'?request(params):command ? command(method,params):Promise.reject(new FormError('unavailable'));
   const button=(parent,label,disabled,action)=>{const b=el('button',label);b.type='button';b.disabled=disabled;b.addEventListener('pointerdown',event=>event.preventDefault());b.addEventListener('click',()=>{if(!b.disabled)action();});parent.append(b);return b;};
@@ -1673,6 +1675,10 @@ function createReportPanel(document, host, request, blocked, command=null, optio
     notice.textContent=localError || (disabled?'Finish the current selection or uncertain operation before reading stock.':'');
     drawFilters(report,disabled);
     const result=state.report?.report===selected?state.report:null;
+    download.hidden=!options.download || !result;
+    download.disabled=disabled;
+    const downloadLabel=result?.page ? 'Download displayed page (JSON)' : 'Download displayed report (JSON)';
+    download.textContent=options.localize?.(downloadLabel) ?? downloadLabel;
     // Button state changes with the queue even when the immutable page does not.
     if(result!==lastResult || result?.page || result?.rows.some(row=>row.some(cell=>cell.recorder))){output.replaceChildren();lastResult=result;
       if(result){const table=el('table'),header=el('tr'),head=el('thead'),body=el('tbody');
@@ -1695,6 +1701,19 @@ function createReportPanel(document, host, request, blocked, command=null, optio
       }else output.append(el('p','Choose boundaries and show saved stock. Changes to forms clear the previous report.'));
     }
   }
+  download.addEventListener('click',()=>{
+    const result=state?.report;
+    if(download.hidden || busy || blocked() || options.visible?.()===false || result?.report!==selected)return;
+    const {report,view,at,start,end,columns,rows,page,periodicity,filters}=result;
+    // Only the detached, displayed result and its public pagination numbers.
+    // Never export the page cursor, setup ticket or document-open grant.
+    const data={report,view,at,start,end,columns,rows:rows.map(row=>row.map(cell=>
+      cell.type==='Catalog' || cell.type==='Document' ? cell.text :
+        cell.type==='Date' ? cell.ticks : cell.value)),
+      ...(page ? {periodicity,filters,page:{offset:page.offset,total:page.total}} : {})};
+    try{options.download(report+'-stock.json',JSON.stringify(data,null,2)+'\n');}
+    catch{localError='Report download failed.';paint();}
+  });
   show.addEventListener('click',()=>{
     if(busy || blocked() || !state)return;
     const report=state.reports.find(r=>r.id===selected),ranged=['Turnovers','BalanceAndTurnovers'].includes(report.view);
@@ -2143,7 +2162,7 @@ function mountApplication(environment, root, exchange = null) {
   root = browserHost?.content || root;
   const instance = browserHost?.instance || documentInstance(environment);
   const document = environment.document;
-  const demoLabels={'Configuration forms':'Документы и регистры','New document':'Создать документ','New record':'Создать запись','Open selected':'Открыть','Refresh records':'Обновить','Select':'Выбрать','Number':'Номер','Date':'Дата','Deletion mark':'Пометка удаления','Posted':'Проведён','Code':'Код','Description':'Наименование','Close application':'Закрыть приложение','Stock reports':'Регистр накопления: Остатки товаров','Show saved stock':'Показать записи','Stock Movements':'Движения','Stock Balance':'Остатки','Stock Turnovers':'Обороты','Stock BalanceAndTurnovers':'Остатки и обороты','Period':'Период','Recorder':'Регистратор','LineNumber':'Номер строки','RecordType':'Вид движения','Active':'Активность','Product':'Номенклатура','Warehouse':'Склад','Quantity':'Количество','Amount':'Сумма','Unit':'Единица','State':'Состояние','Prepare statement':'Настроить отбор','Previous saved page':'Предыдущая страница','Next saved page':'Следующая страница','Read-only saved database state. Unsaved form edits are not included. No movement or total can be edited here.':'Движения только для чтения. Для изменения откройте документ-регистратор. Несохранённые изменения форм не включены.'};
+  const demoLabels={'Configuration forms':'Документы и регистры','New document':'Создать документ','New record':'Создать запись','Open selected':'Открыть','Refresh records':'Обновить','Select':'Выбрать','Number':'Номер','Date':'Дата','Deletion mark':'Пометка удаления','Posted':'Проведён','Code':'Код','Description':'Наименование','Close application':'Закрыть приложение','Stock reports':'Регистр накопления: Остатки товаров','Show saved stock':'Показать записи','Download displayed report (JSON)':'Скачать показанные записи (JSON)','Download displayed page (JSON)':'Скачать показанную страницу (JSON)','Report download failed.':'Не удалось скачать отчёт.','Stock Movements':'Движения','Stock Balance':'Остатки','Stock Turnovers':'Обороты','Stock BalanceAndTurnovers':'Остатки и обороты','Period':'Период','Recorder':'Регистратор','LineNumber':'Номер строки','RecordType':'Вид движения','Active':'Активность','Product':'Номенклатура','Warehouse':'Склад','Quantity':'Количество','Amount':'Сумма','Unit':'Единица','State':'Состояние','Prepare statement':'Настроить отбор','Previous saved page':'Предыдущая страница','Next saved page':'Следующая страница','Read-only saved database state. Unsaved form edits are not included. No movement or total can be edited here.':'Движения только для чтения. Для изменения откройте документ-регистратор. Несохранённые изменения форм не включены.'};
   const localize=text=>demoRecovery?(demoLabels[text]??text):text;
   let businessView='documents';
 
@@ -2155,9 +2174,16 @@ function mountApplication(environment, root, exchange = null) {
   const technical=el('details'),technicalTitle=el('summary','Технические примеры'),technicalEntries=el('nav');technicalEntries.setAttribute('aria-label','Технические формы');technical.append(technicalTitle,technicalEntries);technical.hidden=!demoRecovery;
   shell.className = 'configuration-app'; entries.setAttribute('aria-label','Declared forms'); tabs.setAttribute('aria-label','Open forms');
   const reportPanel=el('section');
+  const download=typeof environment.URL?.createObjectURL==='function' && typeof environment.Blob==='function'
+    ? (filename,body)=>{
+      const url=environment.URL.createObjectURL(new environment.Blob([body],{type:'application/json'}));
+      const link=el('a');link.href=url;link.download=filename;link.hidden=true;
+      try{reportPanel.append(link);link.click();}
+      finally{link.remove();environment.setTimeout(()=>environment.URL.revokeObjectURL(url),0);}
+    } : null;
   const reportView=createReportPanel(document,reportPanel,params=>perform('application.report',params),
     ()=>Boolean(!client || client.pending || client.terminal || client.state?.kind==='closed' || client.state?.uncertain || client.state?.choice || dialogModal() || client.state?.posting?.some(p=>['uncertain','committed'].includes(p.state))),
-    (method,params)=>perform(method,params),{localize,openRecorder:recorder=>openRecorder(recorder),visible:()=>!demoRecovery||businessView==='register'});
+    (method,params)=>perform(method,params),{localize,download,openRecorder:recorder=>openRecorder(recorder),visible:()=>!demoRecovery||businessView==='register'});
   const postingPanel = el('section'); postingPanel.setAttribute('aria-label','Posting operation');
   const notice = el('p'); notice.setAttribute('role','status');
   const applicationMessages = el('section'), exitWarning = el('p');
