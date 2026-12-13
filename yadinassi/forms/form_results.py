@@ -35,7 +35,8 @@ class OwnedFormResult:
     owner: str
     callback: object
     enrollment: object
-    result: bytes
+    result: bytes | None
+    choice_source: str | None = None
     child: str | None = None
     state: str = 'queued'
 

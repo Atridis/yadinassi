@@ -346,6 +346,18 @@ class FormSession:
             self.revision += 1; self._busy = False; self._gate.release()
         return self.snapshot()
 
+    def dispatch_choice(self, result, source_name):
+        """Deliver the declared event, with source identity supplied only by the host."""
+        from yadinassi.execution.codegen.direct_structure import new_structure
+
+        self._begin(self.revision)
+        self._completion_active = True
+        try:
+            self._event('choiceprocessing', [result, new_structure('FormName,ИмяФормы', source_name, source_name)])
+        finally:
+            self._completion_active = False
+            self.revision += 1; self._busy = False; self._gate.release()
+
     def _begin(self, revision):
         if not self._gate.acquire(blocking=False): raise ValueError('Форма: обработчик уже исполняется')
         try:

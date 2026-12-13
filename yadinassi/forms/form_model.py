@@ -389,9 +389,11 @@ class BSLClientApplicationForm(_Owned):
                         ('get_attributes', True, 'GetAttributes ПолучитьРеквизиты'),
                         ('set_action', False, 'SetAction УстановитьДействие'))
     EVENTS = {'oncreateatserver': ('server', 2), 'onopen': ('client', 1),
-              'beforeclose': ('client', 4), 'onclose': ('client', 1)}
+              'beforeclose': ('client', 4), 'onclose': ('client', 1),
+              'choiceprocessing': ('client', 2)}
     EVENT_NAMES = {'присозданиинасервере':'oncreateatserver','приоткрытии':'onopen',
-                   'передзакрытием':'beforeclose','призакрытии':'onclose'}
+                   'передзакрытием':'beforeclose','призакрытии':'onclose',
+                   'обработкавыбора':'choiceprocessing'}
     def __init__(self, session):
         self._session = session; self._attributes = {}; self._data = {}; self._tables = {}; self._static = set()
         self._host_readonly = frozenset()

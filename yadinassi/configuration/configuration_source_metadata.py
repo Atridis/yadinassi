@@ -167,9 +167,11 @@ class SourceMetadataObject(_NamedMetadataObject):
             self._xml = parser.root[0]
         return self._xml
 
-    def _property(self, name):
+    def _property(self, name, *, optional=False):
         properties = self._object().find('{' + MD + '}Properties')
         items = properties.findall('{' + MD + '}' + name) if properties is not None else []
+        if not items and optional:
+            return None
         if len(items) != 1:
             raise ValueError('source metadata property absent or ambiguous: ' + self._entry.path + ': ' + name)
         return items[0]
@@ -359,6 +361,21 @@ class SourceMetadataRoot(SourceMetadataObject):
                 return None
         return owner
 
+    def default_language(self, *, optional=False):
+        node = self._property('DefaultLanguage', optional=optional)
+        if node is None:
+            return None
+        if node.attrib or len(node):
+            raise ValueError('unsupported source metadata language reference')
+        text = node.text or ''
+        parts = text.split('.')
+        if len(parts) != 2 or parts[0] != 'Language' or not parts[1].isidentifier():
+            raise ValueError('invalid source metadata default language reference')
+        language = self.find_by_full_name(text)
+        if language is None:
+            raise ValueError('source metadata default language is not declared')
+        return language
+
     def get_member(self, name):
         if name.casefold() in ('defaultroles', 'основныероли'):
             return self._reference_collection('DefaultRoles', 'Role')
@@ -378,17 +395,7 @@ class SourceMetadataRoot(SourceMetadataObject):
                 raise ValueError('unsupported structured source ScriptVariant')
             return script_variant(node.text or '')
         if name.casefold() in ('defaultlanguage', 'основнойязык'):
-            node = self._property('DefaultLanguage')
-            if node.attrib or len(node):
-                raise ValueError('unsupported source metadata language reference')
-            text = node.text or ''
-            parts = text.split('.')
-            if len(parts) != 2 or parts[0] != 'Language' or not parts[1].isidentifier():
-                raise ValueError('invalid source metadata default language reference')
-            language = self.find_by_full_name(text)
-            if language is None:
-                raise ValueError('source metadata default language is not declared')
-            return language
+            return self.default_language()
         if name.casefold() in ('findbyfullname', 'найтипополномуимени'):
             return HostFunction(name, self.find_by_full_name)
         return super().get_member(name)

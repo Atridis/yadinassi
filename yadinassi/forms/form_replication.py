@@ -344,10 +344,10 @@ def _unpack_state_candidate(packet, session, handlers, *, table_image=None):
     previous_layout = getattr(getattr(session, 'form', None), '_layout', ())
     if previous_layout and previous_layout != candidate._layout:
         raise ValueError('configuration layout is immutable')
-    if type(packet['actions']) is not dict or len(packet['actions']) > 3:
+    if type(packet['actions']) is not dict:
         raise ValueError('invalid form lifecycle bindings')
     for event, endpoint in packet['actions'].items():
-        if event not in ('onopen', 'beforeclose', 'onclose'):
+        if candidate.EVENTS.get(event, (None,))[0] != 'client':
             raise ValueError('invalid form lifecycle binding')
         candidate.actions[event] = _handler_name(endpoint, handlers, candidate.EVENTS[event][1])
     if allocated < len(candidate.items._values) + len(candidate.commands._values) + len(candidate._attributes) - len(candidate._static):
