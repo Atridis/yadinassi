@@ -25,8 +25,8 @@ Original Format measurement sources, contracts and fixtures remain unchanged.
 
 ## NumberInWords
 
-The normal bounded path accepts exact finite Numbers with at most nine integer
-digits and at most two fractional digits. It uses integer/decimal decomposition,
+The normal bounded path accepts exact finite Numbers with named groups through billions (at most twelve integer
+digits) and at most two fractional digits. It uses integer/decimal decomposition,
 not binary floats or the caller's Decimal context. Russian cardinal morphology
 and three singular/few/many noun forms, masculine/feminine unit gender, and
 English singular/plural subject forms support common whole/fractional amounts.
@@ -42,8 +42,15 @@ The parser accepts only the bounded forms above and explicitly supported
 a finite Number as second argument follows the observed
 numeric-format control as a local generalization. Locale, grammatical form and
 case beyond the acquired witnesses and official documentation are not a universal
-1C claim. Other scales, higher precision/rounding, other genders, more languages,
+1C claim. Trillions and above, higher precision/rounding, other genders, more languages,
 English fractional words and other format grammar remain `!todo` and fail closed.
+
+
+The newer billion group follows the same three-digit grouping in both languages.
+A [published first-hand 1C 8.3.27.1508 report](https://infostart.ru/1c/reports/2862772/)
+shows the Russian formatter in a printed-amount example at 2,000,000,000.99.
+The Russian declension and English billion cases are covered by local BSL tests;
+they are not additions to the captured native fixture or a fresh 1C run.
 
 ## PeriodPresentation
 

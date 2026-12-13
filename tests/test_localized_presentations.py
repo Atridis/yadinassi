@@ -32,14 +32,33 @@ class LocalizedPresentationTests(unittest.TestCase):
                      '443c903ccea6670936ed3f83c1b58c7bb5012e38e8ea13a9157636a5bb84bb98', 29)
 
     def test_native_integer_input_retains_numeric_format_and_magnitude_bounds(self):
-        for value in (0, 1, -2, 999_999_999, -999_999_999):
+        for value in (0, 1, -2, 999_999_999_999, -999_999_999_999):
             with self.subTest(value=value):
                 self.assertEqual(number_in_words(value, 2), number_in_words(Decimal(value), Decimal(2)))
-        for value in (10**9, -(10**9), 10**5000):
+        for value in (10**12, -(10**12), 10**5000):
             with self.assertRaises(ValueError):
                 number_in_words(value)
         with self.assertRaises(TypeError):
             number_in_words(True)
+
+    def test_bsl_number_in_words_billion_groups(self):
+        vm = Interpreter()
+        cases = (
+            ('ЧислоПрописью(1000000000)', 'Один миллиард 00 '),
+            ('ЧислоПрописью(2000000000.99, "Л=ru", '
+             '"тенге, тенге, тенге, м, тиын, тиына, тиын, м, 2")',
+             'Два миллиарда тенге 99 тиын'),
+            ('ЧислоПрописью(-11000002001.05, "Л=ru", "штука, штуки, штук, ж")',
+             '-Одиннадцать миллиардов две тысячи одна штука 05 '),
+            ('NumberInWords(1002003004.25, "L=en_US", "dollar, dollars, cent, cents, 2")',
+             'One billion two million three thousand four dollars 25 cents'),
+            ('NumberInWords(999999999999.99, "L=en_US")',
+             'Nine hundred ninety nine billion nine hundred ninety nine million '
+             'nine hundred ninety nine thousand nine hundred ninety nine  99 '),
+        )
+        for bsl, expected in cases:
+            with self.subTest(bsl=bsl):
+                self.assertEqual(vm.execute(bsl), expected)
 
     def test_period_presentation_exact_native_capture(self):
         self._replay('period-presentation', '15d1986a4e9c08d2b0e76fd09f3ed6b6d4a8f0a91364119e1edcb6673ddb3e57',

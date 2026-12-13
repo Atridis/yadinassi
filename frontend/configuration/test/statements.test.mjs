@@ -182,3 +182,16 @@ test('retired statement picker page DOM cannot target replacement choice',async(
  let calls=0;const {env,panel}=mount(state({reportSetup:setup({choice:pagedChoice()})}),async()=>{},async()=>{calls++;});
  const next=btn(env,'Next statement choices');panel.update(state());next.emit('click');await flush();assert.equal(calls,0);
 });
+
+test('statement downloads only the displayed page and excludes setup and navigation tokens',()=>{
+  const env=environment(),host=env.document.createElement('section');env.document.root.append(host);
+  const files=[];
+  const panel=createReportPanel(env.document,host,()=>assert.fail('unexpected RPC'),()=>false,()=>assert.fail('unexpected RPC'),
+    {download:(name,body)=>files.push([name,JSON.parse(body)])});
+  const page=result({page:{snapshot,cursor:cursor('c'),previous:cursor('a'),next:null,offset:50,total:51}});
+  panel.update(state({report:page}));
+  btn(env,'Download displayed page (JSON)').emit('click');
+  assert.deepEqual(files,[['StockStatement-stock.json',{report:'StockStatement',view:'BalanceAndTurnovers',
+    at:null,start:page.start,end:page.end,columns:page.columns,rows:[['Product','10.125']],periodicity:'None',
+    filters:page.filters,page:{offset:50,total:51}}]]);
+});

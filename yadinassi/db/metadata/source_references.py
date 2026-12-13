@@ -83,6 +83,12 @@ class SourceReferenceManager(BSLObject):
 
     _bsl_proc_createdocument = _bsl_value_createdocument
 
+    def _bsl_value_findbynumber(self, number):
+        from yadinassi.db.document.source_document_runtime import find_by_number
+        return find_by_number(self._direct_caller(), self, number)
+
+    _bsl_proc_findbynumber = _bsl_value_найтипономеру = _bsl_proc_найтипономеру = _bsl_value_findbynumber
+
     def _bsl_value_findbyattribute(self, name, value):
         from yadinassi.db.catalog.source_catalog_runtime import find_reference
         return find_reference(self._direct_caller(), self, 'findattribute', (name, value))

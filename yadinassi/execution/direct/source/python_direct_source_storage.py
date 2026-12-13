@@ -323,8 +323,10 @@ def bind(boundary,value,function,name,*,require_value=False,allow_references=Fal
         from yadinassi.db.document.source_document_runtime import store_for
         manager=impl.receiver if type(impl.receiver) is SourceReferenceManager else impl.receiver.manager
         store_for(manager,boundary.vm)
-        if argument_count is not None and argument_count!=0:
-            raise TypeError('source document methods accept no arguments; posting unsupported')
+        expected = 1 if impl.operation == 'findnumber' else 0
+        if argument_count is not None and argument_count != expected:
+            raise TypeError('source FindByNumber requires one String number' if expected
+                            else 'source document methods accept no arguments; posting unsupported')
     elif type(impl) is SourceDocumentSectionCall:
         check(boundary,impl.section)
         expected=1 if impl.operation in ('get','delete') else 0

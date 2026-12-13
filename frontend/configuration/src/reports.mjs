@@ -172,7 +172,9 @@ export function createReportPanel(document, host, request, blocked, command=null
   at.field.value=today+'T23:59:59';start.field.value=today+'T00:00:00';end.field.value=today+'T23:59:59';
   const periodLabel=el('label','Statement periodicity'),period=el('select');period.setAttribute('aria-label','Statement periodicity');periodLabel.append(period);controls.append(periodLabel);
   const show=el('button','Show saved stock');show.type='button';show.addEventListener('pointerdown',event=>event.preventDefault());controls.append(show);
-  host.append(title,el('p','Read-only saved database state. Unsaved form edits are not included. No movement or total can be edited here.'),navigation,controls,filters,notice,output);
+  const download=el('button','Download displayed report (JSON)');download.type='button';download.hidden=true;
+  download.addEventListener('pointerdown',event=>event.preventDefault());
+  host.append(title,el('p','Read-only saved database state. Unsaved form edits are not included. No movement or total can be edited here.'),navigation,controls,filters,notice,download,output);
   let state=null, selected=null, busy=false, localError='', lastResult=undefined, periodOwner=null, navigationGeneration=0;
   const invoke=(method,params)=>method==='application.report'?request(params):command ? command(method,params):Promise.reject(new FormError('unavailable'));
   const button=(parent,label,disabled,action)=>{const b=el('button',label);b.type='button';b.disabled=disabled;b.addEventListener('pointerdown',event=>event.preventDefault());b.addEventListener('click',()=>{if(!b.disabled)action();});parent.append(b);return b;};
@@ -245,6 +247,10 @@ export function createReportPanel(document, host, request, blocked, command=null
     notice.textContent=localError || (disabled?'Finish the current selection or uncertain operation before reading stock.':'');
     drawFilters(report,disabled);
     const result=state.report?.report===selected?state.report:null;
+    download.hidden=!options.download || !result;
+    download.disabled=disabled;
+    const downloadLabel=result?.page ? 'Download displayed page (JSON)' : 'Download displayed report (JSON)';
+    download.textContent=options.localize?.(downloadLabel) ?? downloadLabel;
     // Button state changes with the queue even when the immutable page does not.
     if(result!==lastResult || result?.page || result?.rows.some(row=>row.some(cell=>cell.recorder))){output.replaceChildren();lastResult=result;
       if(result){const table=el('table'),header=el('tr'),head=el('thead'),body=el('tbody');
@@ -267,6 +273,19 @@ export function createReportPanel(document, host, request, blocked, command=null
       }else output.append(el('p','Choose boundaries and show saved stock. Changes to forms clear the previous report.'));
     }
   }
+  download.addEventListener('click',()=>{
+    const result=state?.report;
+    if(download.hidden || busy || blocked() || options.visible?.()===false || result?.report!==selected)return;
+    const {report,view,at,start,end,columns,rows,page,periodicity,filters}=result;
+    // Only the detached, displayed result and its public pagination numbers.
+    // Never export the page cursor, setup ticket or document-open grant.
+    const data={report,view,at,start,end,columns,rows:rows.map(row=>row.map(cell=>
+      cell.type==='Catalog' || cell.type==='Document' ? cell.text :
+        cell.type==='Date' ? cell.ticks : cell.value)),
+      ...(page ? {periodicity,filters,page:{offset:page.offset,total:page.total}} : {})};
+    try{options.download(report+'-stock.json',JSON.stringify(data,null,2)+'\n');}
+    catch{localError='Report download failed.';paint();}
+  });
   show.addEventListener('click',()=>{
     if(busy || blocked() || !state)return;
     const report=state.reports.find(r=>r.id===selected),ranged=['Turnovers','BalanceAndTurnovers'].includes(report.view);
