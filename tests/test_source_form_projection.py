@@ -1,6 +1,6 @@
 import unittest
 from hashlib import sha256
-from test_source_forms import files, FORM, request
+from test_source_forms import CODE, files, FORM, request
 from yadinassi.configuration.configuration_source import import_source
 from yadinassi.configuration.configuration_source_runtime import SourceApplication
 from yadinassi.forms.source_forms import SourceFormController
@@ -8,8 +8,8 @@ from yadinassi.forms.source_form_projection import project_source_form
 
 
 class SourceFormProjectionTests(unittest.TestCase):
-    def controller(self, raw, progressive=True):
-        mapping=files();mapping['CommonForms/Main/Ext/Form.xml']=raw
+    def controller(self, raw, progressive=True, code=CODE):
+        mapping=files(code);mapping['CommonForms/Main/Ext/Form.xml']=raw
         app=SourceApplication(import_source(mapping));self.addCleanup(app.close);app.start()
         return SourceFormController(app,'CommonForm.Main',progressive=progressive)
 
@@ -24,6 +24,46 @@ class SourceFormProjectionTests(unittest.TestCase):
         result=c.exchange(request('event',event='command',revision=c.client.session.revision,control='GoButton'))
         self.assertIsNone(result['result']['error'])
         self.assertEqual(dict(c.client.session.snapshot().attributes)['Greeting'],'updated')
+
+    def test_qualified_declared_body_and_toolbar_buttons_run_once(self):
+        old = b'<Button name="GoButton" id="2"><CommandName>Go</CommandName><Title>Run</Title></Button>'
+        qualified = old.replace(b'>Go<', b'>form.COMMAND.gO<')
+        body = FORM.replace(old, qualified)
+        toolbar = FORM.replace(old, b'').replace(
+            b'<Title>Counter</Title>',
+            b'<AutoCommandBar name="FormCommandBar" id="-1"><ChildItems>' + qualified
+            + b'<Button name="HelpButton" id="3"><CommandName>Form.StandardCommand.Help</CommandName></Button>'
+            + b'<Popup name="Extra" id="4"><ChildItems>'
+            + b'<Button name="NestedButton" id="5"><CommandName>Form.Command.Go</CommandName></Button>'
+            + b'</ChildItems></Popup></ChildItems></AutoCommandBar><Title>Counter</Title>')
+        code = CODE.replace(b'Greeting = Helpers.Text();', b'Greeting = Greeting + "!";')
+        for raw in (body, toolbar):
+            with self.subTest(toolbar=raw == toolbar):
+                c = self.controller(raw, code=code)
+                self.assertIsNone(c.exchange(request())['result']['error'])
+                self.assertIn('gobutton', c.server.session.form.items._values)
+                self.assertNotIn('helpbutton', c.server.session.form.items._values)
+                self.assertNotIn('nestedbutton', c.server.session.form.items._values)
+                result = c.exchange(request('event', event='command',
+                                            revision=c.client.session.revision, control='GoButton'))
+                self.assertIsNone(result['result']['error'])
+                self.assertEqual(dict(c.client.session.snapshot().attributes)['Greeting'], 'Demo!')
+
+    def test_toolbar_duplicate_with_body_is_refused(self):
+        for name, ident in (('GoButton', '9'), ('Different', '02')):
+            with self.subTest(name=name, id=ident):
+                toolbar = (f'<AutoCommandBar name="FormCommandBar" id="-1"><ChildItems>'
+                           f'<Button name="{name}" id="{ident}"><CommandName>Form.Command.Go</CommandName></Button>'
+                           '</ChildItems></AutoCommandBar>').encode()
+                raw = FORM.replace(b'<Title>Counter</Title>', toolbar + b'<Title>Counter</Title>')
+                with self.assertRaisesRegex(ValueError, 'duplicate source form item'):
+                    project_source_form(raw)
+
+    def test_strict_source_profile_does_not_admit_toolbar(self):
+        raw = FORM.replace(b'<Title>Counter</Title>',
+                           b'<AutoCommandBar name="FormCommandBar" id="-1"/><Title>Counter</Title>')
+        with self.assertRaises(ValueError):
+            self.controller(raw, False)
 
     def test_unavailable_attribute_is_not_fabricated_as_string(self):
         raw=FORM.replace(b'</Attributes>',b'<Attribute name="Missing" id="90"><Type><v8:Type>xs:base64Binary</v8:Type></Type></Attribute></Attributes>')
