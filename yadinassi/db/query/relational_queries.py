@@ -528,7 +528,8 @@ class _Plan:
     def membership(self, node, *, aggregates, source_limit):
         from .query_sources import _UnionPlan
         left = self.bind(node.field, aggregates=aggregates, source_limit=source_limit)
-        if self.describe(left).kind == 'enum_ref':
+        enum_left = self.describe(left).kind == 'enum_ref'
+        if enum_left:
             if self.enum_scope is not None:
                 return self.enum_membership(node, left)
             if (self.source_app is None or type(node.values) is not tuple
@@ -558,6 +559,11 @@ class _Plan:
             values, constant = value.values, True
         else:
             values = tuple(self.bind(e, aggregates=aggregates, source_limit=source_limit) for e in node.values)
+            if (enum_left and len(node.values) == 1 and type(node.values[0]) is syntax.Parameter
+                    and type(values[0]) is _ParameterList):
+                values = values[0].values
+                if any(type(value) is not BSLEnumReference for value in values):
+                    raise TypeError('IN requires exact operand types')
             constant = all(type(e) is not _BoundField and type(e) is not _BoundAggregate
                            and type(e) is not syntax.Expression for e in values)
         first_typed = next((value for value in values if self.describe(value).kind != 'null'), None)

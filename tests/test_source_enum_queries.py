@@ -98,6 +98,32 @@ class SourceEnumQueryTests(unittest.TestCase):
             'S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;'),
             ['B'])
 
+    def test_enum_array_membership_snapshots_at_execute(self):
+        for token in ('IN', 'В'):
+            with self.subTest(token=token):
+                self.assertEqual(self.query(
+                    'SELECT Code FROM Catalog.Items WHERE Choice '+token+' (&Wanted) ORDER BY Code',
+                    'Values=New Array; Values.Add(Enums.State.Active);'
+                    'Q.SetParameter("Wanted",Values); Values.Add(Enums.State.EmptyRef());'
+                    'S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;'),
+                    ['A', 'E'])
+
+    def test_enum_array_not_in_keeps_null_distinct_from_empty_ref(self):
+        self.assertEqual(self.query(
+            'SELECT A.Code FROM Catalog.Items AS A '
+            'LEFT JOIN Catalog.Items AS B ON A.Code=B.Code AND B.Code<>"A" '
+            'WHERE B.Choice NOT IN (&Wanted)',
+            'Values=New Array; Values.Add(Enums.State.Active); Values.Add(Enums.State.EmptyRef());'
+            'Q.SetParameter("Wanted",New FixedArray(Values));'
+            'S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;'),
+            ['B'])
+
+    def test_enum_array_rejects_non_enum_members(self):
+        with self.assertRaisesRegex(BSLError, 'IN requires exact operand types'):
+            self.query('SELECT Code FROM Catalog.Items WHERE Choice IN (&Wanted)',
+                       'Values=New Array; Values.Add("Active");'
+                       'Q.SetParameter("Wanted",Values); Q.Execute();')
+
     def test_enum_membership_rejects_string_parameter(self):
         query = 'SELECT Code FROM Catalog.Items WHERE Choice IN (VALUE(Enum.State.Active), &Wanted)'
         with self.assertRaisesRegex(BSLError, 'IN requires exact operand types'):
@@ -148,16 +174,21 @@ class SourceEnumQueryTests(unittest.TestCase):
         store = app.constant_store
         app.interpreter._context_stack.append('server')
         self.addCleanup(app.interpreter._context_stack.pop)
-        query = SourceConstantQuery(app.interpreter, app,
-            'SELECT Choice FROM Catalog.Items WHERE Choice=&Wanted')
         canonical = app.enumerations.get_index('State')._named['active']
-        for value in (other.enumerations.get_index('State')._named['active'], replace(canonical)):
-            query.set_parameter('Wanted', value)
-            with patch.object(SourceCatalogStore, 'read_records', side_effect=AssertionError('unexpected read')):
-                with self.assertRaisesRegex(TypeError, 'canonical owned enum'):
-                    query.read(app.interpreter)
-        query.set_parameter('Wanted', canonical)
-        self.assertIs(query.read(app.interpreter)._rows[0][0], canonical)
+        for condition, parameter in (
+            ('Choice=&Wanted', lambda value: value),
+            ('Choice IN (&Wanted)', lambda value: [value]),
+        ):
+            with self.subTest(condition=condition):
+                query = SourceConstantQuery(app.interpreter, app,
+                    'SELECT Choice FROM Catalog.Items WHERE '+condition)
+                for value in (other.enumerations.get_index('State')._named['active'], replace(canonical)):
+                    query.set_parameter('Wanted', parameter(value))
+                    with patch.object(SourceCatalogStore, 'read_records', side_effect=AssertionError('unexpected read')):
+                        with self.assertRaisesRegex(TypeError, 'canonical owned enum'):
+                            query.read(app.interpreter)
+                query.set_parameter('Wanted', parameter(canonical))
+                self.assertIs(query.read(app.interpreter)._rows[0][0], canonical)
         self.assertFalse(store.transaction_active)
 
     def test_scalar_package_from_enum_bearing_table(self):
