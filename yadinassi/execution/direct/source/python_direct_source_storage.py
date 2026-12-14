@@ -333,7 +333,7 @@ def bind(boundary,value,function,name,*,require_value=False,allow_references=Fal
                                 else 'source document methods accept no arguments; posting unsupported')
     elif type(impl) is SourceDocumentSectionCall:
         check(boundary,impl.section)
-        expected=1 if impl.operation in ('get','delete','findrows') else 0
+        expected=1 if impl.operation in ('get','delete','findrows','load') else 0
         if argument_count is not None and argument_count!=expected:raise TypeError('invalid document section argument count')
     elif type(value) not in (BSLCatalogReference,BSLDocumentReference):
         raise BoundaryViolation('source storage callable is not integrated')

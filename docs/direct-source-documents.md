@@ -47,3 +47,18 @@ An initial 133-test document-focused run had 132 passes; its remaining case
 requires a catalog handler module, explicitly excluded from the direct backend.
 Remaining source families include specialized forms, manager-module routing and
 handler-bearing source objects. No assertion or CI gate was removed.
+
+### Transferring rows between imported document sections
+
+`Source.Lines.Unload()` / `Выгрузить()` returns a separate ValueTable in section
+order, with the declared column types. As with direct section reads, the source
+fields must be assigned. `Target.Lines.Load(Table)` / `Загрузить(Table)` replaces
+the target buffer, matching columns by name without regard to case. Extra
+columns are ignored; target fields not in the table remain unassigned under the
+existing explicit-assignment policy. Load checks the supplied values against
+the destination fields before replacing any row. It invalidates old target
+rows on success and does not write to the database. Use `Target.Write()` to
+persist the result.
+
+This covers whole-section transfer on imported document objects, not forms,
+the optional Unload row/column selectors, or native automatic value conversion.

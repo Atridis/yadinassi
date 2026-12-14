@@ -9,7 +9,7 @@ from types import MappingProxyType
 from yadinassi.types.direct_method_names import exclude_inherited_native_methods
 from yadinassi.types.values import BSLObject, BSLArray, HostFunction
 from yadinassi.execution.direct.python_direct_plain_array import _DIRECT_PLAIN_ARRAY_TYPE
-from yadinassi.types.type_descriptions import BSLTypeDescription
+from yadinassi.types.type_descriptions import BSLTypeDescription, _reference_description_kind
 from .plain_table_search import SearchIndexes
 from .value_tables import _adjust, _column_total, _default, _text, _width as _column_width
 from .structures import _key as _identifier_name
@@ -131,7 +131,9 @@ class BSLValueTableColumnCollection(BSLObject):
         if type(column) is not BSLValueTableColumn or column.table is not self.table:raise ValueError('foreign column')
         description=column.value_type
         query_column=_query_column(description)
-        default = None if query_column or not description.types else _default(description)
+        # Materialized rows already contain their reference values.
+        default = (None if query_column or not description.types or
+                   _reference_description_kind(description) is not None else _default(description))
         self.table._storage.add_column(column.name,column,default);self._items.append(column)
         self._query_columns += query_column
     def _restore_materialized_type(self,column,description):
