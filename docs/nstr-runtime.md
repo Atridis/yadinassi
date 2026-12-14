@@ -25,7 +25,11 @@ specified. This is resolved lazily from that application's metadata. If the
 configuration has no `DefaultLanguage` property, the standalone `ru` policy
 continues to apply; an invalid declared reference is not treated as absent.
 An explicit nonempty argument still wins and does not read the default.
-Per-user overrides and the `CurrentLanguage` API are not part of this change.
+In an imported XML configuration, `CurrentLanguage() / ТекущийЯзык()` returns
+the declared language object, so callers can read `LanguageCode / КодЯзыка`.
+It does not invent an object if the default is missing or invalid.
+Standalone scripts, per-user overrides and native return-type parity are
+outside the scope of this API support.
 
 This is a deliberate Yadinassi policy consistent with the finite witnesses,
 **not** an observed native configuration-language metadata value and **not** a

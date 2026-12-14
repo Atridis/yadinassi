@@ -55,6 +55,7 @@ class _SourceInterpreter(Interpreter):
         super().__init__(*args, output=kwargs.pop('output', application.output), **kwargs)
         self.application = application
         self._register_platform_function("NStr", application._nstr, "НСтр")
+        self._register_platform_function("CurrentLanguage", application.current_language, "ТекущийЯзык")
         from .common_templates import SourceTemplateCall
         self._register_platform_function("GetCommonTemplate", SourceTemplateCall(application.common_templates), "ПолучитьОбщийМакет")
         from yadinassi.application import temporary_storage as temporary
@@ -494,6 +495,9 @@ class SourceApplication:
         """
         self.require_open()
         return None
+
+    def current_language(self):
+        return self.metadata.default_language()
 
     @cached_property
     def _default_language_code(self):
