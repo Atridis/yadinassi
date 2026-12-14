@@ -4,10 +4,10 @@ from yadinassi.configuration.configuration_source_metadata import SourceMetadata
 from yadinassi.configuration.configuration_source_runtime import SourceApplication
 
 
-def package(reference='Language.English', code=b''):
-    xml = ('<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><Configuration uuid="00000000-0000-0000-0000-000000000001"><Properties><Name>Demo</Name><DefaultLanguage>'+reference+'</DefaultLanguage></Properties><ChildObjects><Language>English</Language></ChildObjects></Configuration></MetaDataObject>').encode()
-    language = b'<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><Language uuid="00000000-0000-0000-0000-000000000002"><Properties><Name>English</Name><LanguageCode>en</LanguageCode></Properties></Language></MetaDataObject>'
-    return source(code, {'Configuration.xml':xml,'Languages/English.xml':language})
+def package(reference='Language.English', code=b'', *, name='English', language_code='en'):
+    xml = ('<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><Configuration uuid="00000000-0000-0000-0000-000000000001"><Properties><Name>Demo</Name><DefaultLanguage>'+reference+'</DefaultLanguage></Properties><ChildObjects><Language>'+name+'</Language></ChildObjects></Configuration></MetaDataObject>').encode()
+    language = ('<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><Language uuid="00000000-0000-0000-0000-000000000002"><Properties><Name>'+name+'</Name><LanguageCode>'+language_code+'</LanguageCode></Properties></Language></MetaDataObject>').encode()
+    return source(code, {'Configuration.xml':xml,f'Languages/{name}.xml':language})
 
 
 class SourceLanguageMetadataTests(unittest.TestCase):
@@ -53,6 +53,26 @@ class SourceLanguageMetadataTests(unittest.TestCase):
         self.addCleanup(app.close)
         self.assertTrue(app.start())
         self.assertEqual(output, ['Ready', 'English only', 'Готово', '', 'Ready'])
+
+    def test_current_language_exposes_the_configuration_language_object(self):
+        code = """Procedure OnStart()
+            Message(CurrentLanguage().LanguageCode);
+            Message(ТекущийЯзык().КодЯзыка);
+            Message(NStr("en='Ready';ru='Готово'"));
+            Message(NStr("en='Ready';ru='Готово'", "en"));
+        EndProcedure""".encode()
+        english = package(code=code)
+        russian = package('Language.Russian', code, name='Russian', language_code='ru')
+        for files, expected in (
+            (english, ['en', 'en', 'Ready', 'Ready']),
+            (russian, ['ru', 'ru', 'Готово', 'Ready']),
+        ):
+            output = []
+            app = SourceApplication(files, output=output.append)
+            self.addCleanup(app.close)
+            with self.subTest(expected=expected):
+                self.assertTrue(app.start())
+                self.assertEqual(output, expected)
 
     def test_explicit_language_works_without_reading_configuration_default(self):
         output = []
