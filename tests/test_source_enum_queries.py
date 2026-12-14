@@ -62,6 +62,23 @@ class SourceEnumQueryTests(unittest.TestCase):
                     'S=Q.Execute().Select(); S.Next(); Message(S.N);'),
                     ['1'])
 
+    def test_empty_enum_literal_in_both_query_languages(self):
+        for token in ('VALUE(Enum.State.EmptyRef)', 'ЗНАЧЕНИЕ(Перечисление.State.пУсТаЯсСыЛкА)'):
+            with self.subTest(token=token):
+                self.assertEqual(self.query(
+                    'SELECT Code, Choice AS Result FROM Catalog.Items '
+                    'WHERE Choice='+token,
+                    'S=Q.Execute().Select(); S.Next(); Message(S.Code);'
+                    'Message(S.Result=Enums.State.EmptyRef()); Message(S.Next());'),
+                    ['E', 'Да', 'Нет'])
+
+    def test_empty_enum_literal_does_not_match_null_from_left_join(self):
+        source = ('SELECT A.Code FROM Catalog.Items AS A '
+                  'LEFT JOIN Catalog.Items AS B ON A.Code=B.Code AND B.Code<>"A" WHERE ')
+        scan = 'S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;'
+        self.assertEqual(self.query(source+'B.Choice IS NULL', scan), ['A'])
+        self.assertEqual(self.query(source+'B.Choice=VALUE(Enum.State.EmptyRef)', scan), ['E'])
+
     def test_document_and_section_use_the_same_typed_projection(self):
         for where, table, assign in (
             ('document', 'Document.Invoice', 'D.Choice=Enums.State.Active;'),

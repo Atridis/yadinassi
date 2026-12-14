@@ -167,6 +167,11 @@ modules and by `Type`, `TypeOf` and enum `TypeDescription` lookup. This capabili
 needs no database and grants neither storage serialization nor native type GUID
 conversion.
 
+A source query can compare an enum field with
+`VALUE(Enum.State.EmptyRef)` / `ЗНАЧЕНИЕ(Перечисление.State.ПустаяСсылка)`.
+This is the enum type's own empty reference, just like an `EmptyRef()`
+parameter. It does not match `NULL` from an unmatched outer join.
+
 Rich source metadata remains preserved even when an enum's runtime declaration
 is unsupported; accessing that enum reports the specific limitation. Manager
 module execution, forms and arbitrary metadata services are not implied by

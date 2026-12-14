@@ -367,7 +367,10 @@ class _Plan:
             if self.source_app is None:
                 raise ValueError('Enum literals require imported configuration metadata')
             manager = self.source_app.enumerations.get_index(expression.enum_name)
-            value = manager._named.get(expression.value_name.casefold())
+            name = expression.value_name.casefold()
+            if name in ('emptyref', 'пустаяссылка'):
+                return manager._empty
+            value = manager._named.get(name)
             if value is None:
                 raise ValueError('Unknown enum query literal: '+expression.enum_name+'.'+expression.value_name)
             return value
