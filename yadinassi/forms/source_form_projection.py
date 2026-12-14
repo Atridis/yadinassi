@@ -54,7 +54,7 @@ def project_source_form(raw):
             key=event.get('name','').casefold();key=BSLClientApplicationForm.EVENT_NAMES.get(key,key)
             if key not in allowed:
                 note(path,'Event not executed: '+event.get('name',''));child.remove(event)
-    trim(root,('Title','Attributes','ChildItems','Commands','Events'),'Form');title(root,'Form')
+    trim(root,('Title','Attributes','ChildItems','AutoCommandBar','Commands','Events'),'Form');title(root,'Form')
     events(root,set(BSLClientApplicationForm.EVENTS),'Form')
     attributes=root.find(L+'Attributes'); retained=set()
     for node in _inventory(attributes,{L+'Attribute'},128):
@@ -89,7 +89,24 @@ def project_source_form(raw):
             children=node.findall(L+'ChildItems')
             if len(children)>1:raise ValueError('duplicate source child inventory')
             if children:preflight(children[0],depth+1)
-    preflight(root.find(L+'ChildItems'))
+    body = root.find(L+'ChildItems')
+    preflight(body)
+    toolbar = root.find(L+'AutoCommandBar')
+    if toolbar is not None:
+        trim(toolbar, ('ChildItems',), 'Form.AutoCommandBar')
+        toolbar_items = toolbar.find(L+'ChildItems')
+        preflight(toolbar_items)
+        root.remove(toolbar)
+        for node in (() if toolbar_items is None else toolbar_items):
+            if node.tag != L+'Button':
+                note('Items.'+node.get('name'), 'Toolbar control unavailable: '+node.tag.rsplit('}',1)[-1])
+                continue
+            if body is None:
+                body = ET.SubElement(root, L+'ChildItems')
+            body.append(node)
+        if toolbar_items is not None and any(node.tag == L+'Button' for node in toolbar_items):
+            note('Form.AutoCommandBar', 'Explicit toolbar buttons shown in the form body')
+
     def items(container,parent_kind='',depth=0):
         if container is None:return
         for node in list(container):
@@ -108,10 +125,13 @@ def project_source_form(raw):
                 continue
             target=node.find(L+('CommandName' if kind=='Button' else 'DataPath'))
             value=(target.text or '').strip() if target is not None else ''
+            if kind == 'Button' and value.casefold().startswith('form.command.'):
+                value = value[len('Form.Command.'):]
+                target.text = value
             if value.casefold() not in (command_names if kind=='Button' else retained):
                 note(path,'Control unavailable: unbound '+value);container.remove(node);continue
             events(node,{'onchange'},path)
-    items(root.find(L+'ChildItems'))
+    items(body)
     if omitted:
         diagnostics.append({'path':'Form','reason':'Additional unsupported features omitted: '+str(omitted)})
     root.set('xmlns:xs',XS)
