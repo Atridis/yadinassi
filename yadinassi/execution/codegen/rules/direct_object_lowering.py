@@ -116,7 +116,7 @@ _ALIASES = {
     'открыть': 'open', 'открытьпоток': 'openstream', 'открытьфайл': 'openfile',
     'прочитатьстроку': 'readline', 'записатьстроку': 'writeline',
     'прочитатьдо': 'readto', 'пропуститьдо': 'skipto', 'разделить': 'split', 'прочитатьсимволы': 'readchars',
-    'пустой': 'isempty', 'выгрузить': 'unload',
+    'пустой': 'isempty', 'выгрузить': 'unload', 'загрузить': 'load',
     'записать': 'write', 'этоновый': 'isnew', 'содержит': 'contains',
     'найтипотипу': 'findbytype', 'найтипополномуимени': 'findbyfullname', 'полноеимя': 'fullname',
     'пустаяссылка': 'emptyref', 'создатьэлемент': 'createitem',

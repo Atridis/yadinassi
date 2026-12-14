@@ -5,7 +5,8 @@ from yadinassi.db.metadata.source_constant_store import _encode
 from yadinassi.db.tabular_row_positions import pop_row
 
 _METHODS={'add':'add','добавить':'add','get':'get','получить':'get','count':'count','количество':'count','clear':'clear','очистить':'clear','delete':'delete','удалить':'delete',
-          'findrows':'findrows','найтистроки':'findrows'}
+          'findrows':'findrows','найтистроки':'findrows','unload':'unload','выгрузить':'unload',
+          'load':'load','загрузить':'load'}
 
 def _index(value,length):
     if type(value) is int:
@@ -54,7 +55,8 @@ class SourceDocumentSection(BSLObject):
         self.authorize(caller);raise ValueError('section properties readonly')
     def get_member(self,name):
         if name.casefold() not in _METHODS:raise ValueError('unsupported document section method')
-        return HostFunction(name,SourceDocumentSectionCall(self,_METHODS[name.casefold()]))
+        operation = _METHODS[name.casefold()]
+        return HostFunction(name, SourceDocumentSectionCall(self, operation), returns_value=operation != 'load')
     def get_index(self,caller,index):
         self.authorize(caller);return self.rows[_index(index,len(self.rows))]
 
@@ -118,6 +120,14 @@ class SourceDocumentSection(BSLObject):
         self.authorize(caller)
         self._delete_row(caller, value)
 
+    def _bsl_value_unload(self):
+        return _unload(self, _section_caller(self))
+
+    _bsl_proc_unload = _bsl_value_unload
+
+    def _bsl_proc_load(self, table):
+        _load(self, _section_caller(self), table)
+
     def _add_row(self):
         row = SourceDocumentRow(self, {}, len(self.rows))
         self.rows.append(row)
@@ -166,9 +176,13 @@ class SourceDocumentSectionCall:
     def __call__(self,*args):raise ValueError('section methods require interpreter invocation')
     def invoke(self,caller,values):
         section=self.section;section.authorize(caller);op=self.operation
-        if op in ('get','delete','findrows'):
+        if op in ('get','delete','findrows','load'):
             if len(values)!=1:raise TypeError('section method requires one argument')
         elif values:raise TypeError('section method takes no arguments')
+        if op == 'unload':
+            return _unload(section, caller)
+        if op == 'load':
+            return _load(section, caller, values[0])
         if op=='count':return Decimal(len(section.rows))
         if op=='get':return section.get_index(caller,values[0])
         if op=='findrows':return section._find_rows(values[0])
@@ -176,3 +190,62 @@ class SourceDocumentSectionCall:
         if op=='clear':return section._clear_rows()
         if op=='delete':return section._delete_row(caller, values[0])
         raise ValueError('unsupported section operation')
+
+
+def _reference_type(field):
+    if field.kind == 'enum_ref':
+        return field.enum_namespace.get_member(field.qualifiers[1])._value_type
+    if field.kind == 'object_ref':
+        family, _, name = field.qualifiers
+        return field.reference_scope.definition(family, name)[1]
+    return None
+
+
+def _unload(section, caller):
+    from yadinassi.db.query.queries import _Column, _description
+    from yadinassi.db.query.query_table_materialization import materialize
+    from yadinassi.types.type_descriptions import _reference_description
+
+    section.authorize(caller)
+    columns = tuple(_Column(f.name, f.identity, f.kind, f.qualifiers, explicit_alias=True)
+                    for f in section.definition.fields)
+    descriptions = []
+    for field, column in zip(section.definition.fields, columns):
+        reference = _reference_type(field)
+        descriptions.append(_reference_description(reference) if reference is not None else _description(column))
+    rows = [tuple(row.values[key] for key in section.fields) for row in section.rows]
+    return materialize(columns, descriptions, rows)
+
+
+def _load(section, caller, table):
+    from yadinassi.collections.plain_table_storage import validate_row
+    from yadinassi.collections.plain_value_table_runtime import BSLValueTable, BSLValueTableRow
+    from yadinassi.types.type_descriptions import _reference_description_kind
+
+    section.authorize(caller)
+    if type(table) is not BSLValueTable:
+        raise TypeError('document section Load requires a ValueTable')
+    schema = table._storage.schema
+    selected = []
+    for position, column in enumerate(table.columns):
+        key = column.name.casefold()
+        field = section.fields.get(key)
+        if field is not None:
+            reference = _reference_description_kind(column.value_type)
+            if reference is not None and reference is not _reference_type(field):
+                raise TypeError('document section Load reference column type differs')
+            selected.append((position, key, field))
+
+    replacement = []
+    for i, row in enumerate(table):
+        validate_row(row, schema, table, row_type=BSLValueTableRow)
+        values = {}
+        for position, key, field in selected:
+            value = list.__getitem__(row, position)
+            _encode(value, field)
+            values[key] = value
+        replacement.append(SourceDocumentRow(section, values, i))
+    for row in section.rows:
+        row.live = False
+    section.rows = replacement
+    section.version += 1

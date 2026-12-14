@@ -1,0 +1,72 @@
+"""Section transfer through a startup module of an imported configuration."""
+import unittest
+
+import test_source_document_sections as fixture
+import test_source_record_enums as enums
+
+
+class SourceSectionTransferTests(unittest.TestCase):
+    setUp = fixture.SourceDocumentSectionTests.setUp
+    run_body = fixture.SourceDocumentSectionTests.run_body
+    app = enums.SourceRecordEnumTests.app
+
+    def test_detached_round_trip_between_documents(self):
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Flag=True;
+            B=D.Lines.Add(); B.Flag=False;
+            D.Write();
+            Target=Documents.Invoice.CreateDocument();
+            Target.Number="B"; Target.Date=Date(2026,1,1);
+            Old=Target.Lines.Add(); Old.Flag=False;
+            Target.Write();
+            T=D.Lines.Выгрузить();
+            Message(T.Columns.Flag.ValueType.ContainsType(Type("Boolean")));
+            A.Flag=False;
+            T.Columns.Add("NotInTarget");
+            Target.Lines.Загрузить(T);
+            T.Get(0).Flag=False;
+            Message(Target.Lines.Count());
+            Message(Target.Lines.Get(0).Flag);
+            Message(Target.Lines.Get(1).Flag);
+            Try Message(Old.Flag); Except Message("detached"); EndTry;
+            Unchanged=Target.Ref.GetObject();
+            Message(Unchanged.Lines.Count());
+            Target.Write();
+            Saved=Target.Ref.GetObject();
+            Message(Saved.Lines.Count());
+            Message(Saved.Lines.Get(0).Flag);
+        """)
+        self.assertEqual(out, ['Да', '2', 'Да', 'Нет', 'detached', '1', '2', 'Да'])
+
+    def test_failed_load_keeps_original_rows(self):
+        _, out = self.run_body("""
+            Old=D.Lines.Add(); Old.Flag=True;
+            T=New ValueTable; T.Columns.Add("fLAg");
+            T.Add().fLAg=False; T.Add().fLAg="wrong";
+            Try D.Lines.Load(T); Except Message("invalid"); EndTry;
+            Message(D.Lines.Count()); Message(Old.Flag);
+            T.Clear(); T.Add().fLAg=False; D.Lines.Load(T);
+            Message(D.Lines.Get(0).Flag);
+        """)
+        self.assertEqual(out, ['invalid', '1', 'Да', 'Нет'])
+
+    def test_typed_enum_and_empty_reference_survive_transfer(self):
+        _, out = enums.SourceRecordEnumTests.run_body(self, fixture.CREATE + """
+            D.Lines.Add().Choice=Enums.State.Active;
+            D.Lines.Add().Choice=Enums.State.EmptyRef();
+            T=D.Lines.Unload();
+            Message(T.Columns.Choice.ValueType.ContainsType(Type("EnumRef.State")));
+            D.Lines.Load(T);
+            Message(D.Lines[0].Choice=Enums.State.Active);
+            Message(D.Lines[1].Choice.IsEmpty());
+        """, 'section')
+        self.assertEqual(out, ['Да', 'Да', 'Да'])
+
+    def test_loading_empty_table_clears_section(self):
+        _, out = self.run_body("""
+            T=D.Lines.Unload();
+            D.Lines.Add().Flag=True;
+            D.Lines.Load(T);
+            Message(D.Lines.Count());
+        """)
+        self.assertEqual(out, ['0'])
