@@ -79,6 +79,30 @@ class SourceEnumQueryTests(unittest.TestCase):
         self.assertEqual(self.query(source+'B.Choice IS NULL', scan), ['A'])
         self.assertEqual(self.query(source+'B.Choice=VALUE(Enum.State.EmptyRef)', scan), ['E'])
 
+    def test_enum_membership_with_explicit_literal_and_parameter(self):
+        for token in ('IN (VALUE(Enum.State.EmptyRef), &Wanted)',
+                      'В (ЗНАЧЕНИЕ(Перечисление.State.ПустаяСсылка), &Wanted)'):
+            with self.subTest(token=token):
+                self.assertEqual(self.query(
+                    'SELECT Code FROM Catalog.Items WHERE Choice '+token+' ORDER BY Code',
+                    'Q.SetParameter("Wanted",Enums.State.Active);'
+                    'S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;'),
+                    ['A', 'E'])
+
+    def test_enum_membership_preserves_unknown_for_unmatched_join(self):
+        source = ('SELECT A.Code FROM Catalog.Items AS A '
+                  'LEFT JOIN Catalog.Items AS B ON A.Code=B.Code AND B.Code<>"A" WHERE ')
+        self.assertEqual(self.query(
+            source+'B.Choice NOT IN (VALUE(Enum.State.EmptyRef), &Wanted)',
+            'Q.SetParameter("Wanted",Enums.State.Active);'
+            'S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;'),
+            ['B'])
+
+    def test_enum_membership_rejects_string_parameter(self):
+        query = 'SELECT Code FROM Catalog.Items WHERE Choice IN (VALUE(Enum.State.Active), &Wanted)'
+        with self.assertRaisesRegex(BSLError, 'IN requires exact operand types'):
+            self.query(query, 'Q.SetParameter("Wanted","Inactive"); Q.Execute();')
+
     def test_document_and_section_use_the_same_typed_projection(self):
         for where, table, assign in (
             ('document', 'Document.Invoice', 'D.Choice=Enums.State.Active;'),
