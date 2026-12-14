@@ -529,9 +529,12 @@ class _Plan:
         from .query_sources import _UnionPlan
         left = self.bind(node.field, aggregates=aggregates, source_limit=source_limit)
         if self.describe(left).kind == 'enum_ref':
-            if self.enum_scope is None:
+            if self.enum_scope is not None:
+                return self.enum_membership(node, left)
+            if (self.source_app is None or type(node.values) is not tuple
+                    or not all(type(item) in (syntax.EnumLiteral, syntax.Parameter)
+                               for item in node.values)):
                 raise ValueError('Enum membership is outside this profile')
-            return self.enum_membership(node, left)
         if self.enum_scope is not None:
             raise ValueError('Direct enum reporting membership requires an enum operand')
         plan, constant = None, False
