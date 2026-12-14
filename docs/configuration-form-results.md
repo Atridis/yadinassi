@@ -150,8 +150,13 @@ cancelable close. After accepted close and retirement, the owner gets
 The source name is the declared name of the child, not a renderer parameter.
 The owner update uses the existing form update response.
 
-A plain close sends no choice. An explicit `NotifyChoice(Undefined)`
-does send a notification. This path does not invoke a
-`CallbackDescription`; the seven-argument `OpenForm` and `Close(Result)`
-contract above is unchanged. Notifications from lifecycle handlers, multiple
-selection, owner controls and other properties of the source are not covered.
+A plain close sends no choice. An accepted interactive close can also
+record a selection in `OnClose` (`ПриЗакрытии`) without closing again.
+An explicit `NotifyChoice(Undefined)` still sends a notification. If the
+command already selected a value, `OnClose` cannot replace it. Refused or
+failed closes do not deliver a selection.
+
+This path does not invoke a `CallbackDescription`; the seven-argument
+`OpenForm` and `Close(Result)` contract above is unchanged. Other lifecycle
+handlers, application exit, multiple selection, owner controls and other
+properties of the source are outside this feature.

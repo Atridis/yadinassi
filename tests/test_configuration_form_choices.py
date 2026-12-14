@@ -15,7 +15,7 @@ def choice_sources(action='NotifyChoice(Date(2026, 12, 13));'):
 Procedure Selected(Result, Source)
  If Source.FormName = "CommonForm.Details" And Result = Date(2026, 12, 13) Then
   Greeting = "selected";
- ElsIf Result = Undefined Then
+ ElsIf Source.FormName = "CommonForm.Details" And Result = Undefined Then
   Greeting = "cancelled";
  EndIf;
  Extra.Calls = Extra.Calls + 1;
@@ -53,6 +53,49 @@ class OwnedFormChoiceTests(HostFixture, unittest.TestCase):
         self.assertEqual(self.extra(app, owner).get('Calls'), 0)
         self.assertNotIn(child, app.sessions)
 
+    @staticmethod
+    def notify_on_close(files, action='NotifyChoice(Undefined);'):
+        files[CHILD_FORM] = files[CHILD_FORM].replace(
+            b'</Events>', b'<Event name="OnClose">Closing</Event></Events>')
+        files[CHILD_MODULE] += ("""
+&AtClient
+Procedure Closing(Exit)
+ If Not Exit Then
+  """ + action + """
+ EndIf;
+EndProcedure
+""").encode()
+        return files
+
+    def test_interactive_close_publishes_explicit_choice_once(self):
+        _, app, _, owner, child = self.pair(self.notify_on_close(choice_sources()))
+        result = self.event(app, child, event='close')
+        self.assertIsNone(result['form']['result']['error'], result)
+        self.assertIsNone(result['error'], result)
+        self.assertEqual(self.greeting(app, owner), 'cancelled')
+        self.assertEqual(self.extra(app, owner).get('Calls'), 1)
+        self.assertNotIn(child, app.sessions)
+        self.assertNotIn(child, app._close_requests)
+        self.assertEqual([update['session'] for update in result['updates']], [owner])
+
+    def test_on_close_cannot_overwrite_preselected_date(self):
+        _, app, _, owner, child = self.pair(self.notify_on_close(choice_sources()))
+        result = self.event(app, child, 'AcceptButton')
+        self.assertIsNone(result['form']['result']['error'], result)
+        self.assertEqual(self.greeting(app, owner), 'selected')
+        self.assertEqual(self.extra(app, owner).get('Calls'), 1)
+        self.assertNotIn(child, app.sessions)
+
+    def test_failed_on_close_discards_notification(self):
+        files = self.notify_on_close(choice_sources(), 'NotifyChoice(Undefined); Raise "closing failed";')
+        _, app, _, owner, child = self.pair(files)
+        result = self.event(app, child, event='close')
+        self.assertEqual(result['form']['result']['error'], 'event_failed')
+        self.assertEqual(result['updates'], [])
+        self.assertEqual(self.extra(app, owner).get('Calls'), 0)
+        self.assertIn(child, app.sessions)
+        self.assertNotIn(child, app._close_requests)
+
     def test_explicit_undefined_is_still_a_choice_notification(self):
         _, app, _, owner, child = self.pair(choice_sources('NotifyChoice(Undefined);'))
         result = self.event(app, child, 'AcceptButton')
@@ -80,7 +123,7 @@ Procedure Refuse(Cancel, Exit, Warning, StandardProcessing)
  Cancel = True;
 EndProcedure
 """
-        _, app, _, owner, child = self.pair(files)
+        _, app, _, owner, child = self.pair(self.notify_on_close(files))
         result = self.event(app, child, 'AcceptButton')
         self.assertEqual(result['updates'], [])
         self.assertIn(child, app.sessions)

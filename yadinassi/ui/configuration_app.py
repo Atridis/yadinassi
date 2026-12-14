@@ -1498,12 +1498,22 @@ class ConfigurationController:
         controller = self.sessions.get(sid, (None, None))[0]
         if (owned is None or owned.state != 'open' or controller is None
                 or sid != self._current_form_sid or self._owner_blocked(sid)
-                or self.uncertain or self._completion_owner is not None or sid in self._close_requests):
+                or self.uncertain or self._completion_owner is not None):
             raise ValueError('owned child Close unavailable')
         session = controller.session
-        if choice and (owned.choice_source is None or not session._busy or session._event_phase is not None
+        notifying_on_close = choice and session._event_phase == 'onclose'
+        if choice and (owned.choice_source is None or not session._busy
+                       or (session._event_phase is not None and not notifying_on_close)
                        or session.interpreter.execution_context != 'client'):
-            raise ValueError('NotifyChoice requires an active owned CommonForm command')
+            raise ValueError('NotifyChoice requires an active owned CommonForm command or OnClose')
+        if notifying_on_close:
+            # The close is already underway. Keep an earlier selection and
+            # stage the first notification without requesting another close.
+            if self._close_requests.get(sid) is None:
+                self._close_requests[sid] = freeze_result(value)
+            return
+        if sid in self._close_requests:
+            raise ValueError('owned child Close unavailable')
         self._close_requests[sid] = None if owned.choice_source is not None and not choice else freeze_result(value)
 
     def _open(self, entry, parameters, record=None, *, owned=None):
@@ -1800,18 +1810,21 @@ class ConfigurationController:
         controller = self.sessions[sid][0]
         if sid not in self._close_requests:
             return form, None
-        raw = self._close_requests.pop(sid)
-        if form['result']['error'] is not None or controller.session.uncertain:
+        try:
+            if form['result']['error'] is not None or controller.session.uncertain:
+                return form, None
+            if not controller.session.closed:
+                if self._owner_blocked(sid):
+                    return form, self._owner_block_error(sid)
+                if not self._call('guardClose', sid)['allowed']:
+                    return form, 'save_recovery_required'
+                form = self._form_exchange(controller, {'jsonrpc':'2.0','id':form['id'],
+                    'method':'form.event','params':{'event':'close','revision':controller.session.revision}})
+            if form['result']['error'] is None and controller.session.closed and not controller.session.uncertain:
+                self.owned_results[sid].result = self._close_requests.get(sid)
             return form, None
-        if self._owner_blocked(sid):
-            return form, self._owner_block_error(sid)
-        if not self._call('guardClose', sid)['allowed']:
-            return form, 'save_recovery_required'
-        closed = self._form_exchange(controller, {'jsonrpc':'2.0','id':form['id'],
-            'method':'form.event','params':{'event':'close','revision':controller.session.revision}})
-        if closed['result']['error'] is None and controller.session.closed and not controller.session.uncertain:
-            self.owned_results[sid].result = raw
-        return closed, None
+        finally:
+            self._close_requests.pop(sid, None)
 
     def _state(self):
         from .report_protocol import declarations, has_statements
