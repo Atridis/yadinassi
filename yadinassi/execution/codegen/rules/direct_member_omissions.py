@@ -168,6 +168,11 @@ def lower_omissions(emit, receiver, arguments, omitted, prefix, operation, *, re
         return call('_CopyTableDefaults', receiver_expr())
     if prefix == '_bsl_proc_' and operation == 'fillvalues' and len(arguments) == 2 and tuple(omitted) == (1,):
         return call(attr(receiver_expr(), prefix + 'fillvalues_table_defaults'), emit.expr(arguments[0]))
+    # Imported document sections expose a columns-only overload. Query
+    # results and other Unload receivers do not provide this slot.
+    if emit.source_dispatch and operation == 'unload' and len(arguments) == 2 and tuple(omitted) == (0,):
+        target = attr(receiver_expr(), prefix + 'unload_columns_only')
+        return call(target, emit.expr(arguments[1]))
     # Native table projections select columns while leaving rows at default.
     if operation == 'copy' and len(arguments) == 2 and tuple(omitted) == (0,):
         if not stored_receiver:
