@@ -13,6 +13,40 @@ class SourceFormProjectionTests(unittest.TestCase):
         app=SourceApplication(import_source(mapping));self.addCleanup(app.close);app.start()
         return SourceFormController(app,'CommonForm.Main',progressive=progressive)
 
+    def test_server_sets_unbound_note_text_and_visibility(self):
+        raw = FORM.replace(b'<ChildItems>', b'<ChildItems><LabelDecoration name="NoteText" id="90"/><LabelDecoration name="EmptyNote" id="91"/>')
+        code = CODE.replace(b'Greeting = Metadata.Name;', b'''Greeting = Metadata.Name;
+ Items.NoteText.Title = "Choose a date";
+ Items.NoteText.Visible = True;
+ Items.EmptyNote.Title = "";
+ Items.EmptyNote.Visible = False;''')
+        c = self.controller(raw, code=code)
+        result = c.exchange(request())['result']
+        self.assertIsNone(result['error'], result)
+        model = c.client.session.form
+        self.assertNotIn('notetext', model._attributes)
+        self.assertNotIn('emptynote', model._attributes)
+        self.assertEqual(model.items._values['notetext'].title, 'Choose a date')
+        self.assertTrue(model.items._values['notetext'].visible)
+        self.assertFalse(model.items._values['emptynote'].visible)
+        items = {item['name']: item for item in result['state']['items']}
+        self.assertEqual(items['NoteText'], {
+            'name': 'NoteText', 'kind': 'decoration', 'title': 'Choose a date',
+            'visible': True, 'enabled': True, 'readOnly': True,
+        })
+        self.assertFalse(items['EmptyNote']['visible'])
+        with self.assertRaises(ValueError):
+            self.controller(raw, progressive=False)
+
+    def test_bound_label_decoration_is_not_an_editor(self):
+        raw = FORM.replace(b'<ChildItems>', b'<ChildItems><LabelDecoration name="NoteText" id="90">'
+                          b'<DataPath>Greeting</DataPath></LabelDecoration>')
+        c = self.controller(raw)
+        self.assertIsNone(c.exchange(request())['result']['error'])
+        self.assertNotIn('notetext', c.client.session.form.items._values)
+        self.assertTrue(any('bound decoration' in item['reason'] for item in c.diagnostics))
+
+
     def test_strict_source_form_still_refuses_unknown_control(self):
         raw=FORM.replace(b'<ChildItems>',b'<ChildItems><PictureField name="Logo" id="90"/>')
         with self.assertRaises(ValueError):self.controller(raw,False)

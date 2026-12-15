@@ -396,7 +396,7 @@ export function createFormView(document, root, handlers) {
       if (control && (control.item.kind !== item.kind || control.item.layoutKind !== item.layoutKind || control.item.value?.type !== item.value?.type || control.item.tableId !== item.tableId || control.item.controlId !== item.controlId)) {
         remember('field:' + item.name, item.name, drafts.get(item.name)); control.row.remove(); control.tab?.remove(); controls.delete(item.name); drafts.delete(item.name); discardTable(item.name); control = null;
       }
-      if (!control) { control = item.kind === 'group' ? makeGroup(item) : item.kind === 'table' ? makeTable(item) : makeControl(item); controls.set(item.name, control); }
+      if (!control) { control = item.kind === 'group' ? makeGroup(item) : item.kind === 'table' ? makeTable(item) : item.kind === 'decoration' ? {row: element('div', 'form-decoration'), item} : makeControl(item); controls.set(item.name, control); }
       control.item = item;
       const {row, caption, input, hint} = control;
       const parent = item.parent ? controls.get(item.parent).content : !nested && item.kind === 'button' ? actions : fields;
@@ -405,6 +405,7 @@ export function createFormView(document, root, handlers) {
       row.hidden = !item.visible || current.kind === 'closed';
       if (item.kind === 'group') { renderGroup(control, model, active); continue; }
       if (item.kind === 'table') { renderTable(control, model, active); continue; }
+      if (item.kind === 'decoration') { row.textContent = item.title; continue; }
       const readOnly = item.kind === 'field' && !editable(item);
       if (readOnly) { remember('field:' + item.name, item.name, drafts.get(item.name)); drafts.delete(item.name); }
       paintReference(control.reference, item, item.title || item.name, recovery.size > 0 || model.paused || model.busy || model.locked || !active);

@@ -1,14 +1,14 @@
 """Exact current-form public model protocol, not arbitrary Python reflection."""
 from contextvars import ContextVar
 from yadinassi.forms.form_model import (BSLFormItems,BSLFormCommands,BSLFormField,BSLFormTable,
-                         BSLFormGroup,BSLFormButton,BSLFormCommand,BSLFormAttribute,FORM_FIELD_VIEWS)
+                         BSLFormGroup, BSLFormLabelDecoration,BSLFormButton,BSLFormCommand,BSLFormAttribute,FORM_FIELD_VIEWS)
 from yadinassi.forms.form_tables import BSLFormDataCollection,BSLFormDataCollectionItem
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 from yadinassi.types.values import HostFunction, _DIRECT_COLLECTION_CLASS_ABI
 from yadinassi.types.type_descriptions import BSLTypeDescription
 ACTIVE_EVENT = ContextVar('direct_form_event', default=None)
 COLLECTIONS=(BSLFormItems,BSLFormCommands)
-CONTROLS=(BSLFormField,BSLFormTable,BSLFormGroup,BSLFormButton,BSLFormCommand,BSLFormAttribute,FORM_FIELD_VIEWS)
+CONTROLS=(BSLFormField,BSLFormTable,BSLFormGroup, BSLFormLabelDecoration,BSLFormButton,BSLFormCommand,BSLFormAttribute,FORM_FIELD_VIEWS)
 KINDS=(BSLFormAttribute,BSLTypeDescription)+COLLECTIONS+CONTROLS+(BSLFormDataCollection,BSLFormDataCollectionItem)
 _CONTROL_FIELDS = dict(_DIRECT_COLLECTION_CLASS_ABI[0][2])['__dict__']
 

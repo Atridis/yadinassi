@@ -195,6 +195,10 @@ class FormController:
                              for identity, values in table.rows],
                     'currentRow': selections.get(name), **parent})
                 continue
+            if kind == 'decoration':
+                items.append({'name': name, 'kind': kind, 'title': title, 'visible': visible,
+                              'enabled': enabled, 'readOnly': read_only, **parent})
+                continue
             view = views.get(name.casefold(), 'input')
             # Native view names are not renderer-controlled.
             view = {'InputField': 'input', 'CheckBoxField': 'checkbox', 'LabelField': 'label'}.get(view, view)

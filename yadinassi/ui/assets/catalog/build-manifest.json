@@ -14,7 +14,7 @@
     "src/index.html": "1f46712f7d084402c9458b1b812042ee3f04655ab232acc145e47fd732ceb4f1",
     "src/style.css": "b541aa00663de8c4566b4136683715e752f3f680fad03f687710dfcb283b347a",
     "../form/src/attachment.mjs": "b702e5a14c093557aeb7e410242a07bc482ffcd396c0303f0bb6d9ec74b2d62f",
-    "../form/src/client.mjs": "cf4d064ffe6251554d1ba2aaac1fbb40ee8907601f6caddab5c867b1bbe46cff"
+    "../form/src/client.mjs": "a2de902d08089a64a13e078c75edc21179cad7c746d9b7ae7b316e8624878449"
   },
   "outputs": {
     "app.js": "0a60a0f06f821725e6fad35f456dc3ab13d78bc9e118a629a33a9220b40605f1",

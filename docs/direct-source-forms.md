@@ -60,3 +60,12 @@ included in the focused set.
 PYTHONPATH=tests:scripts:. python -m unittest \
   test_python_direct_source_forms test_python_direct_source_forms_security
 ```
+
+## Static text decorations
+
+The progressive XML source workspace displays an unbound `LabelDecoration` as
+plain text, not a form attribute or an input. The XML may supply `Title` and
+`Visible`; form BSL can update both through `Items` (including in
+`OnCreateAtServer`). This covers the unbound note pattern in the English BSP
+SelectDate form. It does not add bound decorations, events, formatting or new
+controls to the strict form loader.

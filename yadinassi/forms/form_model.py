@@ -275,6 +275,21 @@ class BSLFormGroup(BSLFormField):
         return super().set_member(member, value)
 
 
+class BSLFormLabelDecoration(BSLFormGroup):
+    """Unbound, noneditable text in an imported source form."""
+    def get_member(self, member):
+        if member.casefold() not in ('name', 'имя', 'title', 'заголовок', 'visible', 'видимость'):
+            self._check()
+            raise ValueError('ДекорацияФормы: свойство не поддерживается')
+        return super().get_member(member)
+
+    def set_member(self, member, value):
+        if member.casefold() not in ('title', 'заголовок', 'visible', 'видимость'):
+            self._check()
+            raise ValueError('ДекорацияФормы: свойство не поддерживается')
+        return super().set_member(member, value)
+
+
 class BSLFormButton(BSLFormField):
     _methods = {}
     def __init__(self, form, item_name):
