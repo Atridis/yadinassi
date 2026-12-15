@@ -89,3 +89,45 @@ class SourceLanguageMetadataTests(unittest.TestCase):
         self.addCleanup(app.close)
         self.assertTrue(app.start())
         self.assertEqual(output, ['Готово'])
+
+    def test_source_session_locale_is_independent_of_xml_language(self):
+        code = b"""Procedure OnStart()
+            Message(CurrentLocaleCode());
+            Message(CurrentLanguage().LanguageCode);
+            Message(NStr("en='Ready';ru='No'"));
+        EndProcedure"""
+        files = package(code=code)
+        for locale in ('ru_RU', 'en_US'):
+            output = []
+            app = SourceApplication(files, output=output.append, locale_code=locale)
+            self.addCleanup(app.close)
+            self.assertTrue(app.start())
+            self.assertEqual(output, [locale, 'en', 'Ready'])
+            child = app.interpreter._activation_interpreter()
+            self.addCleanup(child.close)
+            self.assertEqual(child.execute('ТекущийКодЛокализации()'), locale)
+
+    def test_cli_source_startup_accepts_explicit_locale(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from yadinassi.cli import main
+
+        with TemporaryDirectory() as directory:
+            for entry in package(code=b'Procedure OnStart() Message(CurrentLocaleCode()); EndProcedure').files:
+                path = Path(directory, entry.path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(entry.content)
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main(['--configuration-source', directory, '--run-startup',
+                                       '--source-locale', 'ru_RU']), 0)
+            self.assertIn('ru_RU', output.getvalue().splitlines())
+
+    def test_source_locale_has_no_implicit_value(self):
+        app = SourceApplication(package())
+        self.addCleanup(app.close)
+        self.assertNotIn('currentlocalecode', app.interpreter.functions)
+        with self.assertRaisesRegex(ValueError, 'source locale'):
+            SourceApplication(package(), locale_code='ru')

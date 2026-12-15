@@ -188,7 +188,13 @@ def main(argv: list[str] | None = None) -> int:
                         help='явно использовать v6 scratch с табличными частями непроведённых документов; старые базы не мигрируются')
     parser.add_argument('--source-compatibility-target', metavar='VERSION',
                         help='явный экспериментальный AppVersion target, не установленная версия 1С')
+    parser.add_argument('--source-locale', metavar='ll_CC',
+                        help='региональный код активного сеанса источника (например, ru_RU)')
     args = parser.parse_args(arguments)
+    if args.source_locale is not None and (
+            not args.run_startup or args.emit_python is not None or
+            (args.configuration_source is None and args.open_source_scratch_db is None)):
+        parser.error('--source-locale требует --run-startup с XML/архивом или scratch-базой источника')
     if args.emit_python is not None:
         from .cli_support.cli_emit_python import run
         return run(args, parser)
@@ -238,7 +244,8 @@ def _run_selected(args, parser):
                   + ('. UI и обычная база конфигурации не активированы.' if args.source_scratch_db or args.open_source_scratch_db
                      else '. База данных и UI не активированы.'))
             if args.run_startup:
-                application = SourceApplication(source, compilation_profile=args.preprocessor_profile,
+                application = SourceApplication(source, locale_code=args.source_locale,
+                                                compilation_profile=args.preprocessor_profile,
                                                 source_catalog_records=args.source_catalog_records,
                                                 source_document_records=args.source_document_records,
                                                 source_document_sections=args.source_document_sections,

@@ -56,6 +56,9 @@ class _SourceInterpreter(Interpreter):
         self.application = application
         self._register_platform_function("NStr", application._nstr, "НСтр")
         self._register_platform_function("CurrentLanguage", application.current_language, "ТекущийЯзык")
+        if application._locale_code is not None:
+            self._register_platform_function("CurrentLocaleCode", application.current_locale_code,
+                                             "ТекущийКодЛокализации")
         from .common_templates import SourceTemplateCall
         self._register_platform_function("GetCommonTemplate", SourceTemplateCall(application.common_templates), "ПолучитьОбщийМакет")
         from yadinassi.application import temporary_storage as temporary
@@ -159,9 +162,14 @@ def _walk(value):
 class SourceApplication:
     """One explicit source-only startup attempt; no implicit database or UI."""
 
-    def __init__(self, source, *, output=print, compilation_profile='standalone', scratch_database=None, existing_scratch_database=None, compatibility_target=None, source_catalog_records=False, source_document_records=False, source_document_sections=False, allow_extensions=False):
+    def __init__(self, source, *, locale_code=None, output=print, compilation_profile='standalone', scratch_database=None, existing_scratch_database=None, compatibility_target=None, source_catalog_records=False, source_document_records=False, source_document_sections=False, allow_extensions=False):
         if type(source) is not ConfigurationSource:
             raise TypeError('admitted ConfigurationSource required')
+        if locale_code is not None:
+            from re import fullmatch
+            if type(locale_code) is not str or not fullmatch(r'[a-z]{2}_[A-Z]{2}', locale_code):
+                raise ValueError('source locale must have the form ll_CC (e.g. ru_RU)')
+        self._locale_code = locale_code
         from yadinassi.syntax.preprocessor import validate_compilation_profile
         compilation_profile = validate_compilation_profile(compilation_profile)
         from yadinassi.application.source_system_info import validate_target
@@ -495,6 +503,9 @@ class SourceApplication:
         """
         self.require_open()
         return None
+
+    def current_locale_code(self):
+        return self._locale_code
 
     def current_language(self):
         return self.metadata.default_language()
