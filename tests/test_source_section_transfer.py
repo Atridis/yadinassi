@@ -70,3 +70,40 @@ class SourceSectionTransferTests(unittest.TestCase):
             Message(D.Lines.Count());
         """)
         self.assertEqual(out, ['0'])
+
+    def test_projected_unload_leaves_unselected_fields_unread(self):
+        import test_source_catalog_definitions as catalog
+
+        children = fixture.SECTION.replace(
+            '</ChildObjects>',
+            catalog.attribute('Other') + '</ChildObjects>',
+        )
+        _, out = self.run_body("""
+            D.Lines.Add().Flag=True;
+            D.Lines.Add().Flag=False;
+            T=D.Lines.Выгрузить(,"fLaG");
+            Message(T.Columns.Count());
+            Message(T.Columns.Flag.ValueType.ContainsType(Type("Boolean")));
+            Message(T.Get(0).Flag);
+            Message(T.Get(1).Flag);
+            T.Get(0).Flag=False;
+            Message(D.Lines.Get(0).Flag);
+        """, children=children)
+        self.assertEqual(out, ['1', 'Да', 'Да', 'Нет', 'Да'])
+
+    def test_projected_unload_resolves_columns_before_reading_rows(self):
+        import test_source_catalog_definitions as catalog
+
+        children = fixture.SECTION.replace(
+            '</ChildObjects>',
+            catalog.attribute('Other') + '</ChildObjects>',
+        )
+        _, out = self.run_body("""
+            T=D.Lines.Unload(," Other, Flag ");
+            Message(T.Columns.Get(0).Name);
+            Message(T.Columns.Get(1).Name);
+            Message(T.Count());
+            Try T=D.Lines.Unload(,"Unknown"); Except Message("unknown"); EndTry;
+            Try T=D.Lines.Unload(,"Flag,FLAG"); Except Message("duplicate"); EndTry;
+        """, children=children)
+        self.assertEqual(out, ['Other', 'Flag', '0', 'unknown', 'duplicate'])
