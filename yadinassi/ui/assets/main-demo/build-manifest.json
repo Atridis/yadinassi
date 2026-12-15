@@ -18,7 +18,7 @@
     "../catalog/package.json": "3d21d35754f9d16f1e07b239c27a8b31b6451efeb2f0189372203ae5e9266d09",
     "../catalog/package-lock.json": "33747f75a1c0c7ad808932f1a4530ac0b9ed273f3fe7918413c8240ba49dbb92",
     "../form/src/attachment.mjs": "b702e5a14c093557aeb7e410242a07bc482ffcd396c0303f0bb6d9ec74b2d62f",
-    "../form/src/client.mjs": "cf4d064ffe6251554d1ba2aaac1fbb40ee8907601f6caddab5c867b1bbe46cff"
+    "../form/src/client.mjs": "a2de902d08089a64a13e078c75edc21179cad7c746d9b7ae7b316e8624878449"
   },
   "outputs": {
     "app.js": "9ffeff440a64b2928a709ccce5efe6715833bfedd27b5b9672d863f4cc965b80",

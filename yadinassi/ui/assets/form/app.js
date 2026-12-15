@@ -180,12 +180,13 @@ function validateSnapshot(state) {
   for (const item of state.items) {
     const table = item?.kind === 'table', group = item?.kind === 'group';
     const shape = group ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'parent', 'layoutKind', 'orientation', 'showTitle'] : table ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'tableId', 'columns', 'rows', 'currentRow']
+      : item?.kind === 'decoration' ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly']
       : ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'view', 'value'];
     if (!group && record(item) && Object.hasOwn(item, 'parent')) shape.push('parent');
     if (item?.kind === 'field' && Object.hasOwn(item, 'editor')) shape.push('editor');
     if (item?.kind === 'field' && Object.hasOwn(item, 'controlId')) shape.push('controlId');
     if (!keys(item, shape) || !validText(item.name) || !item.name.length || names.has(item.name) ||
-        !validText(item.title) || !['field', 'button', 'table', 'group'].includes(item.kind) ||
+        !validText(item.title) || !['field', 'button', 'table', 'group', 'decoration'].includes(item.kind) ||
         ['visible', 'enabled', 'readOnly'].some(name => typeof item[name] !== 'boolean')) throw new FormError('transport');
     names.add(item.name);
     if (Object.hasOwn(item, 'controlId')) {
@@ -223,6 +224,8 @@ function validateSnapshot(state) {
       if (item.currentRow !== null && (!Number.isSafeInteger(item.currentRow) || !rows.has(item.currentRow))) throw new FormError('transport');
       if (tables.has(item.tableId)) throw new FormError('transport');
       tables.set(item.tableId, true);
+    } else if (item.kind === 'decoration') {
+      if (!item.readOnly) throw new FormError('transport');
     } else {
       if (!['input', 'checkbox', 'label'].includes(item.view)) throw new FormError('transport');
       if (item.kind === 'button') { if (item.value !== null) throw new FormError('transport'); }
@@ -1118,7 +1121,7 @@ function createFormView(document, root, handlers) {
       if (control && (control.item.kind !== item.kind || control.item.layoutKind !== item.layoutKind || control.item.value?.type !== item.value?.type || control.item.tableId !== item.tableId || control.item.controlId !== item.controlId)) {
         remember('field:' + item.name, item.name, drafts.get(item.name)); control.row.remove(); control.tab?.remove(); controls.delete(item.name); drafts.delete(item.name); discardTable(item.name); control = null;
       }
-      if (!control) { control = item.kind === 'group' ? makeGroup(item) : item.kind === 'table' ? makeTable(item) : makeControl(item); controls.set(item.name, control); }
+      if (!control) { control = item.kind === 'group' ? makeGroup(item) : item.kind === 'table' ? makeTable(item) : item.kind === 'decoration' ? {row: element('div', 'form-decoration'), item} : makeControl(item); controls.set(item.name, control); }
       control.item = item;
       const {row, caption, input, hint} = control;
       const parent = item.parent ? controls.get(item.parent).content : !nested && item.kind === 'button' ? actions : fields;
@@ -1127,6 +1130,7 @@ function createFormView(document, root, handlers) {
       row.hidden = !item.visible || current.kind === 'closed';
       if (item.kind === 'group') { renderGroup(control, model, active); continue; }
       if (item.kind === 'table') { renderTable(control, model, active); continue; }
+      if (item.kind === 'decoration') { row.textContent = item.title; continue; }
       const readOnly = item.kind === 'field' && !editable(item);
       if (readOnly) { remember('field:' + item.name, item.name, drafts.get(item.name)); drafts.delete(item.name); }
       paintReference(control.reference, item, item.title || item.name, recovery.size > 0 || model.paused || model.busy || model.locked || !active);

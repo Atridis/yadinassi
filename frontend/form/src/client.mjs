@@ -178,12 +178,13 @@ export function validateSnapshot(state) {
   for (const item of state.items) {
     const table = item?.kind === 'table', group = item?.kind === 'group';
     const shape = group ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'parent', 'layoutKind', 'orientation', 'showTitle'] : table ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'controlId', 'tableId', 'columns', 'rows', 'currentRow']
+      : item?.kind === 'decoration' ? ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly']
       : ['name', 'kind', 'title', 'visible', 'enabled', 'readOnly', 'view', 'value'];
     if (!group && record(item) && Object.hasOwn(item, 'parent')) shape.push('parent');
     if (item?.kind === 'field' && Object.hasOwn(item, 'editor')) shape.push('editor');
     if (item?.kind === 'field' && Object.hasOwn(item, 'controlId')) shape.push('controlId');
     if (!keys(item, shape) || !validText(item.name) || !item.name.length || names.has(item.name) ||
-        !validText(item.title) || !['field', 'button', 'table', 'group'].includes(item.kind) ||
+        !validText(item.title) || !['field', 'button', 'table', 'group', 'decoration'].includes(item.kind) ||
         ['visible', 'enabled', 'readOnly'].some(name => typeof item[name] !== 'boolean')) throw new FormError('transport');
     names.add(item.name);
     if (Object.hasOwn(item, 'controlId')) {
@@ -221,6 +222,8 @@ export function validateSnapshot(state) {
       if (item.currentRow !== null && (!Number.isSafeInteger(item.currentRow) || !rows.has(item.currentRow))) throw new FormError('transport');
       if (tables.has(item.tableId)) throw new FormError('transport');
       tables.set(item.tableId, true);
+    } else if (item.kind === 'decoration') {
+      if (!item.readOnly) throw new FormError('transport');
     } else {
       if (!['input', 'checkbox', 'label'].includes(item.view)) throw new FormError('transport');
       if (item.kind === 'button') { if (item.value !== null) throw new FormError('transport'); }

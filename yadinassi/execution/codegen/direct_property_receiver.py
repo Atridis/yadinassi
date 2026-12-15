@@ -55,7 +55,7 @@ from yadinassi.streams.data_io import BSLReadDataResult, BSLDataReader, BSLDataW
 from yadinassi.streams.data_hashing import BSLDataHashing
 from yadinassi.forms.form_model import (
     BSLClientApplicationForm, BSLFormAttribute, BSLFormButton, BSLFormCommand,
-    BSLFormField, BSLFormTable, BSLFormGroup, BSLFormItems, BSLFormCommands, FORM_FIELD_VIEWS,
+    BSLFormField, BSLFormTable, BSLFormGroup, BSLFormLabelDecoration, BSLFormItems, BSLFormCommands, FORM_FIELD_VIEWS,
 )
 from yadinassi.text.chars import CHARS
 from yadinassi.types.error_info import ERROR_CATEGORIES, _DIRECT_SNAPSHOT_ABI
@@ -119,7 +119,7 @@ _XDTO_FIELD_TYPES = frozenset(map(id, (
 
 _FORM_PROPERTY_TYPES = frozenset(map(id, (
     BSLFormDataCollectionItem, BSLClientApplicationForm, BSLFormAttribute, BSLFormButton, BSLFormCommand,
-    BSLFormField, BSLFormTable, BSLFormGroup, BSLFormItems, BSLFormCommands,
+    BSLFormField, BSLFormTable, BSLFormGroup, BSLFormLabelDecoration, BSLFormItems, BSLFormCommands,
 )))
 
 _LOCAL_PROPERTY_TYPES = frozenset(map(id, (

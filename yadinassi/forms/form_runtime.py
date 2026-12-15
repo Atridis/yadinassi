@@ -13,7 +13,7 @@ from yadinassi.runtime import Interpreter
 from yadinassi.syntax import ast
 from yadinassi.execution.codegen.native_targets import target_context
 from .form_model import (BSLClientApplicationForm, BSLFormAttribute, BSLFormField,
-                         BSLFormButton, BSLFormTable, BSLFormGroup, BSLFormCommand, FORM_FIELD_VIEWS,
+                         BSLFormButton, BSLFormTable, BSLFormGroup, BSLFormLabelDecoration, BSLFormCommand, FORM_FIELD_VIEWS,
                          MAX_TOTAL_TEXT, name, scalar, text)
 
 from .form_tables import (FormTableSchema, BSLFormDataCollection,
@@ -453,7 +453,7 @@ class FormSession:
         form = self.form
         # Detached immutable scalar records, not Python/BSL object handles.
         from .form_layout import effective_state
-        items = tuple((x.name, 'button' if type(x) is BSLFormButton else 'table' if type(x) is BSLFormTable else 'group' if type(x) is BSLFormGroup else 'field',x.title,
+        items = tuple((x.name, 'button' if type(x) is BSLFormButton else 'table' if type(x) is BSLFormTable else 'decoration' if type(x) is BSLFormLabelDecoration else 'group' if type(x) is BSLFormGroup else 'field',x.title,
                        *effective_state(x),
                        x.command_name if type(x) is BSLFormButton else x.data_path)
                       for x in form.items._values.values())

@@ -167,11 +167,11 @@ def source_form_definition(application, name, *, progressive=False, diagnostics=
         validation_child=_SourceFormInterpreter(application,session,output,**kwargs)
         validation_child._logical_side='server'
         return validation_child
-    def definition_for(xml):
+    def definition_for(xml, *, allow_decorations=False):
         try:
             with application.safe_mode.execution():
                 return _definition(name,metadata._entry.identity,xml,module,compilation_profile=application.compilation_profile,
-                                   validation_interpreter_factory=validation_factory,reject_nocontext=False)
+                                   validation_interpreter_factory=validation_factory,reject_nocontext=False, allow_decorations=allow_decorations)
         finally:
             if validation_child is not None and not validation_child._family_released:validation_child.close()
     if progressive:
@@ -179,7 +179,7 @@ def source_form_definition(application, name, *, progressive=False, diagnostics=
         from dataclasses import replace
         from hashlib import sha256
         projection = project_source_form(raw)
-        definition = definition_for(projection.xml)
+        definition = definition_for(projection.xml, allow_decorations=True)
         if diagnostics is not None:
             diagnostics.extend(projection.diagnostics)
         return replace(definition, source_sha256=sha256(raw+b'\0'+module).hexdigest())

@@ -12,7 +12,7 @@ from uuid import UUID
 from .configuration_xml import (MD, V8, _LOGFORM, _accept_source_files,
     _object, _parse, _props, _text, _type)
 from yadinassi.forms.form_model import (BSLFormAttribute, BSLFormField, BSLFormButton,
-    BSLFormCommand, BSLFormTable, BSLFormGroup, BSLFormFieldView, BSLClientApplicationForm, name, text, scalar)
+    BSLFormCommand, BSLFormTable, BSLFormGroup, BSLFormLabelDecoration, BSLFormFieldView, BSLClientApplicationForm, name, text, scalar)
 from yadinassi.forms.form_program import compile_form_module
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.type_qualifiers import BSLNumberQualifiers, BSLStringQualifiers, BSLAllowedSign
@@ -213,12 +213,13 @@ class FormDefinition:
             form.commands._values[item_name.casefold()] = command
         for item_name, kind, title, path, action, visible, enabled, read_only in self.items:
             item = (BSLFormButton(form, item_name) if kind == 'Button' else
+                    BSLFormLabelDecoration(form, item_name) if kind == 'LabelDecoration' else
                     BSLFormTable(form, item_name) if kind == 'Table' else
                     BSLFormGroup(form, item_name) if kind in ('UsualGroup', 'Pages', 'Page') else BSLFormField(form, item_name))
             item.title, item.visible, item.enabled, item.read_only = title, visible, enabled, read_only
             if kind == 'Button':
                 item.command_name = path
-            elif type(item) is not BSLFormGroup:
+            elif type(item) not in (BSLFormGroup, BSLFormLabelDecoration):
                 item.data_path = path
                 if action:
                     session._bind(action, 'client', 1)
@@ -397,7 +398,7 @@ class ConfigurationForms:
             raise ValueError('undeclared configuration form') from None
 
 
-def _definition(public_name, identity, raw, module, catalog_schema=None, document_schema=None, reference_catalogs=(), posting_application=False, enum_definitions=(), compilation_profile="standalone", validation_interpreter_factory=None, reject_nocontext=False):
+def _definition(public_name, identity, raw, module, catalog_schema=None, document_schema=None, reference_catalogs=(), posting_application=False, enum_definitions=(), compilation_profile="standalone", validation_interpreter_factory=None, reject_nocontext=False, allow_decorations=False):
     root, namespaces = _parse(raw)
     if root.tag != L + 'Form' or set(root.attrib) - {'version'}:
         raise ValueError('unsupported form definition envelope')
@@ -487,7 +488,10 @@ def _definition(public_name, identity, raw, module, catalog_schema=None, documen
     layout = []; layout_names = set(); layout_ids = set(); has_groups = False
     def parse_items(container, parent='', parent_kind=''):
         nonlocal has_groups
-        for node in _inventory(container, {L+k for k in ('InputField','LabelField','CheckBoxField','Button','Table','UsualGroup','Pages','Page')}, 128):
+        kinds = ('InputField','LabelField','CheckBoxField','Button','Table','UsualGroup','Pages','Page')
+        if allow_decorations:
+            kinds += ('LabelDecoration',)
+        for node in _inventory(container, {L+k for k in kinds}, 128):
             kind = node.tag[len(L):]; item_name = node.get('name')
             key = item_name.casefold(); identity = int(node.get('id'))
             if key in layout_names or identity in layout_ids or len(layout_names) >= 128:
@@ -511,6 +515,11 @@ def _definition(public_name, identity, raw, module, catalog_schema=None, documen
                     parse_items(children, item_name, kind)
                 continue
             layout.append((item_name, parent, 'control', 'vertical', True))
+            if kind == 'LabelDecoration':
+                values = _children(node, {L+'Title', L+'Visible'})
+                items.append((item_name, kind, _value(values,'Title'), '', '',
+                              _flag(values,'Visible',True), True, True))
+                continue
             fields = ('Title','Visible','Enabled','ReadOnly','CommandName') if kind == 'Button' else ('Title','Visible','Enabled','ReadOnly','DataPath','Events')
             values = _children(node, {L+k for k in fields})
             path = _value(values, 'CommandName' if kind == 'Button' else 'DataPath')

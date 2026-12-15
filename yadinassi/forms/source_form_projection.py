@@ -76,7 +76,7 @@ def project_source_form(raw):
         if action is None or not (action.text or '').strip():
             note(path,'Command unavailable: no supported action');commands.remove(node);continue
         command_names.add(node.get('name').casefold())
-    supported={'InputField','LabelField','CheckBoxField','Button','UsualGroup','Pages','Page'}
+    supported={'InputField','LabelField','LabelDecoration','CheckBoxField','Button','UsualGroup','Pages','Page'}
     seen_names=set();seen_ids=set()
     def preflight(container, depth=0):
         if container is None:return
@@ -113,6 +113,11 @@ def project_source_form(raw):
             item_name=node.get('name','');kind=node.tag.removeprefix(L);path='Items.'+item_name
             if kind not in supported:
                 note(path,'Control unavailable: '+kind);container.remove(node);continue
+            if kind == 'LabelDecoration':
+                if node.find(L+'DataPath') is not None:
+                    note(path,'Control unavailable: bound decoration');container.remove(node);continue
+                trim(node,('Title','Visible'),path);title(node,path)
+                continue
             if kind in ('UsualGroup','Pages','Page'):
                 fields=('Title','Visible','Enabled','ReadOnly','ChildItems','PagesRepresentation','Group','ShowTitle')
             else:

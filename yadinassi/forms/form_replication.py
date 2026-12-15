@@ -12,7 +12,7 @@ from secrets import token_hex
 from threading import Lock
 
 from .form_model import (BSLClientApplicationForm, BSLFormAttribute, BSLFormField,
-    BSLFormButton, BSLFormCommand, BSLFormTable, BSLFormGroup, BSLFormFieldView,
+    BSLFormButton, BSLFormCommand, BSLFormTable, BSLFormGroup, BSLFormLabelDecoration, BSLFormFieldView,
     MAX_TOTAL_TEXT, name, scalar, text)
 from .form_runtime import FormSession, _FormInterpreter
 from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
@@ -185,7 +185,7 @@ def _pack_state(session, handlers, *, reuse_tables=False):
                 attribute.title, key in form._static, _encode_form_scalar(form._data[key])])
         tables = None if reuse_tables else pack_tables(form)
     return {'attributes': attributes, 'tables': tables, 'title': form.title,
-        'items': [[item.name, 'button' if type(item) is BSLFormButton else 'table' if type(item) is BSLFormTable else 'group' if type(item) is BSLFormGroup else 'field',
+        'items': [[item.name, 'button' if type(item) is BSLFormButton else 'table' if type(item) is BSLFormTable else 'decoration' if type(item) is BSLFormLabelDecoration else 'group' if type(item) is BSLFormGroup else 'field',
             item.title, item.visible, item.enabled, item.read_only,
             item.command_name if type(item) is BSLFormButton else item.data_path,
             0 if type(item) is BSLFormButton else _handler_id(item.action, handlers),
@@ -297,10 +297,10 @@ def _unpack_state_candidate(packet, session, handlers, *, table_image=None):
             raise ValueError('duplicate form identity')
         identities.add(identity)
         key = name(item_name).casefold()
-        if key in candidate.items._values or kind not in ('field', 'button', 'table', 'group'):
+        if key in candidate.items._values or kind not in ('field', 'button', 'table', 'group', 'decoration'):
             raise ValueError('invalid form item')
         _booleans([visible, enabled, readonly])
-        item = (BSLFormButton if kind == 'button' else BSLFormTable if kind == 'table' else BSLFormGroup if kind == 'group' else BSLFormField)(candidate, item_name)
+        item = (BSLFormButton if kind == 'button' else BSLFormTable if kind == 'table' else BSLFormLabelDecoration if kind == 'decoration' else BSLFormGroup if kind == 'group' else BSLFormField)(candidate, item_name)
         item._replica_id = identity
         item.title = text(title, 1024)
         item.visible, item.enabled, item.read_only = visible, enabled, readonly
@@ -311,7 +311,10 @@ def _unpack_state_candidate(packet, session, handlers, *, table_image=None):
         text(path, 128)
         if path:
             name(path)
-        if kind == 'group':
+        if kind == 'decoration':
+            if path or type(action) is not int or action != 0 or view != 'InputField' or not readonly:
+                raise ValueError('invalid label decoration')
+        elif kind == 'group':
             if path or type(action) is not int or action != 0 or view != 'InputField':
                 raise ValueError('group cannot bind data or events')
         elif kind == 'button':
