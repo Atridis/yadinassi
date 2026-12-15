@@ -60,5 +60,10 @@ the destination fields before replacing any row. It invalidates old target
 rows on success and does not write to the database. Use `Target.Write()` to
 persist the result.
 
-This covers whole-section transfer on imported document objects, not forms,
-the optional Unload row/column selectors, or native automatic value conversion.
+`Source.Lines.Unload(,"Code, Flag")` / `Выгрузить(,"Code, Flag")` unloads all
+rows but reads only the named fields. Names are matched without regard to case
+and the result keeps the requested column order and declared types. Unselected
+fields may remain unassigned.
+
+This covers imported document objects, not forms, explicit row selectors, or
+native automatic value conversion.

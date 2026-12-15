@@ -125,6 +125,11 @@ class SourceDocumentSection(BSLObject):
 
     _bsl_proc_unload = _bsl_value_unload
 
+    def _bsl_value_unload_columns_only(self, columns):
+        return _unload(self, _section_caller(self), columns=columns)
+
+    _bsl_proc_unload_columns_only = _bsl_value_unload_columns_only
+
     def _bsl_proc_load(self, table):
         _load(self, _section_caller(self), table)
 
@@ -201,19 +206,29 @@ def _reference_type(field):
     return None
 
 
-def _unload(section, caller):
+def _unload(section, caller, *, columns=None):
     from yadinassi.db.query.queries import _Column, _description
     from yadinassi.db.query.query_table_materialization import materialize
     from yadinassi.types.type_descriptions import _reference_description
 
     section.authorize(caller)
-    columns = tuple(_Column(f.name, f.identity, f.kind, f.qualifiers, explicit_alias=True)
-                    for f in section.definition.fields)
+    if columns is None:
+        keys = tuple(section.fields)
+    else:
+        if type(columns) is not str:
+            raise TypeError('section column selection must be String')
+        keys = tuple(part.strip().casefold() for part in columns.split(',')) if columns else tuple(section.fields)
+        if any(key not in section.fields for key in keys):
+            raise ValueError('unknown section column')
+        if len(set(keys)) != len(keys):
+            raise ValueError('duplicate section column')
+    fields = tuple(section.fields[key] for key in keys)
+    columns = tuple(_Column(f.name, f.identity, f.kind, f.qualifiers, explicit_alias=True) for f in fields)
     descriptions = []
-    for field, column in zip(section.definition.fields, columns):
+    for field, column in zip(fields, columns):
         reference = _reference_type(field)
         descriptions.append(_reference_description(reference) if reference is not None else _description(column))
-    rows = [tuple(row.values[key] for key in section.fields) for row in section.rows]
+    rows = [tuple(row.values[key] for key in keys) for row in section.rows]
     return materialize(columns, descriptions, rows)
 
 
