@@ -86,7 +86,7 @@ class _SourceNoContextServer:
 
 
 class _SourceFormInterpreter(_SourceInterpreter, _FormInterpreter):
-    def __init__(self, application, session, output, navigation=None, **kwargs):
+    def __init__(self, application, session, output, navigation=None, notify_choice=None, **kwargs):
         super().__init__(application, session, output=output,
                          family_owner=application.interpreter, **kwargs)
         self._transaction_activation_allowed = False
@@ -95,11 +95,16 @@ class _SourceFormInterpreter(_SourceInterpreter, _FormInterpreter):
         if navigation is not None:
             self._register_platform_function('OpenForm', self._open_source_form, 'ОткрытьФорму', returns_value=False)
 
-    def _open_source_form(self, name, parameters=None):
+        if notify_choice is not None:
+            self._register_platform_function('NotifyChoice', notify_choice, 'ОповеститьОВыборе', returns_value=False)
+
+    def _open_source_form(self, name, parameters=None, *owner):
         if (not self._form_session._busy or not self._context_stack
                 or self._context_stack[-1] != 'client'):
             raise ValueError('source OpenForm requires an active client form event')
-        self._source_navigation(name, parameters)
+        if owner and (len(owner) != 1 or owner[0] is not self._form_session.form):
+            raise ValueError('source OpenForm owner must be ThisObject')
+        self._source_navigation(name, parameters, bool(owner))
 
     def _new_server_activation(self, *, module_context=True):
         # The base runtime constructs the activation synchronously, before any BSL runs.
@@ -188,7 +193,7 @@ def source_form_definition(application, name, *, progressive=False, diagnostics=
 
 class SourceFormController:
     """One actual form after successful source startup; no browser code endpoint."""
-    def __init__(self, application, name, *, progressive=False, parameters=None, navigation=None):
+    def __init__(self, application, name, *, progressive=False, parameters=None, navigation=None, notify_choice=None):
         self.application = application
         diagnostics = []
         self.definition = source_form_definition(application, name, progressive=progressive, diagnostics=diagnostics)
@@ -197,7 +202,7 @@ class SourceFormController:
             def make(session, output, **kwargs):
                 if kwargs.get('database_context') is not None:
                     raise ValueError('selected source form cannot acquire database authority')
-                child = _SourceFormInterpreter(application, session, output, navigation=navigation, **kwargs)
+                child = _SourceFormInterpreter(application, session, output, navigation=navigation, notify_choice=notify_choice if side == 'client' else None, **kwargs)
                 child._logical_side = side
                 return child
             return make

@@ -42,7 +42,8 @@ async function formCall(generation,request){
   finally{inFlight--;paint();}
 }
 async function apply(reply){
-  if(reply.protocol!=='yadinassi-source-workspace/1')throw Error('Неизвестный протокол');state=reply.state;
+  if(reply.protocol!=='yadinassi-source-workspace/1')throw Error('Неизвестный протокол');
+  const previousGeneration=state?.generation;state=reply.state;
   title.textContent=state.name+' · Source workspace';status.textContent=state.error|| (state.kind==='closed'?'Сеанс закрыт':'Формы в памяти: без сохранения объектов базы и без заявления о совместимости с 1С.');
   const previous=select.value;select.replaceChildren();
   for(const name of state.forms){const option=document.createElement('option');option.value=name;option.textContent=name;select.append(option);}
@@ -73,6 +74,10 @@ async function apply(reply){
     const button=document.createElement('button');button.textContent=item.name+(item.active?'':' (закрыта)');
     button.setAttribute('aria-current',item.generation===state.generation?'page':'false');
     button.addEventListener('click',()=>action('workspace.select',{generation:item.generation}));tabs.append(button);
+  }
+  if(state.active && previousGeneration!==state.generation && !entries.some(item=>item.generation===previousGeneration)){
+    const reopened=mounts.get(state.generation);
+    if(reopened)await reopened.view.reconcileOwnership();
   }
   if(state.active && !mounts.has(state.generation)){
     const generation=state.generation,panel=document.createElement('section');formRoot.append(panel);

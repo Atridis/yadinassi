@@ -69,3 +69,5 @@ plain text, not a form attribute or an input. The XML may supply `Title` and
 `OnCreateAtServer`). This covers the unbound note pattern in the English BSP
 SelectDate form. It does not add bound decorations, events, formatting or new
 controls to the strict form loader.
+
+В XML workspace команда формы может открыть дочернюю общую форму через `OpenForm(Имя, Параметры, ЭтотОбъект)`. Вызов `NotifyChoice(Значение)` из команды дочерней формы использует штатное закрытие; если оно прошло, объявленный `ChoiceProcessing(Результат, Источник)` выполняется у конкретного экземпляра владельца. `Источник.ИмяФормы` содержит имя дочерней формы. Обычное закрытие не отправляет результат; закрытие с отказом или ошибкой также не отправляет результат. Этот сценарий не включает `NotifyChoice` из OnClose, выбор даты через CalendarField и другие варианты OpenForm.
