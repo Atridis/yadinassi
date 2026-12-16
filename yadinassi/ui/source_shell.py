@@ -20,11 +20,13 @@ PROTOCOL = 'yadinassi-source-diagnostics/1'
 
 
 class SourceShell:
-    def __init__(self, source, *, run_startup=False, scratch_database=None, compatibility_target=None, compilation_profile="standalone", locale_code=None):
+    def __init__(self, source, *, run_startup=False, scratch_database=None, compatibility_target=None, compilation_profile="standalone", locale_code=None, session_timezone=None):
         if not run_startup and (scratch_database is not None or compatibility_target is not None):
             raise ValueError('scratch database and compatibility target require explicit startup')
         if not run_startup and locale_code is not None:
             raise ValueError('source locale requires explicit startup')
+        if not run_startup and session_timezone is not None:
+            raise ValueError('session timezone requires explicit startup')
         self.compilation_profile = validate_compilation_profile(compilation_profile)
         self.closed = False
         self.messages = []
@@ -42,7 +44,7 @@ class SourceShell:
             app = None
             try:
                 app = SourceApplication(source, output=self._output, scratch_database=scratch_database,
-                                        locale_code=locale_code,
+                                        locale_code=locale_code, session_timezone=session_timezone,
                                         compatibility_target=compatibility_target, compilation_profile=self.compilation_profile)
                 self.outcome = 'completed' if app.start() else 'cancelled'
             except (BSLError, ValueError, TypeError, OSError, RecursionError) as error:
@@ -98,7 +100,10 @@ def main(argv=None):
     parser.add_argument('--source-workspace', action='store_true', help='Browse declared forms in one memory-only source session')
     parser.add_argument('--open-browser', action='store_true')
     parser.add_argument('--execution-backend', choices=UI_BACKENDS, help='Explicit runtime backend; strict mode never falls back')
+    parser.add_argument('--session-timezone', metavar='IANA_ZONE', help='Explicit IANA timezone of the source session')
     args = parser.parse_args(argv)
+    if args.session_timezone is not None and not args.run_startup:
+        parser.error('--session-timezone requires --run-startup')
     if args.source_locale is not None and not args.run_startup:
         parser.error('--source-locale requires --run-startup')
     if not args.run_startup and (args.source_scratch_db or args.source_compatibility_target is not None):
@@ -114,7 +119,7 @@ def main(argv=None):
         if args.source_workspace:
             from .source_workspace import SourceWorkspace, SourceWorkspaceHandler
             application = SourceApplication(source, compatibility_target=args.source_compatibility_target,
-                                            locale_code=args.source_locale,
+                                            locale_code=args.source_locale, session_timezone=args.session_timezone,
                                             compilation_profile=args.preprocessor_profile)
             shell = SourceWorkspace.start(application)
             if shell is None:
@@ -126,7 +131,7 @@ def main(argv=None):
             from yadinassi.forms.source_forms import SourceFormController
             from .form_app import FormHandler
             application = SourceApplication(source, compatibility_target=args.source_compatibility_target,
-                                            locale_code=args.source_locale,
+                                            locale_code=args.source_locale, session_timezone=args.session_timezone,
                                             compilation_profile=args.preprocessor_profile)
             if not application.start():
                 print('Запуск источника отменён; форма не открыта.', file=sys.stderr)
@@ -136,6 +141,7 @@ def main(argv=None):
             print('Выбранная поддерживаемая source-форма; memory-only, без CRUD и произвольной активации конфигурации.')
         else:
             shell = SourceShell(source, run_startup=args.run_startup, locale_code=args.source_locale,
+                                session_timezone=args.session_timezone,
                                 scratch_database=args.source_scratch_db,
                                 compatibility_target=args.source_compatibility_target,
                                 compilation_profile=args.preprocessor_profile)

@@ -190,7 +190,13 @@ def main(argv: list[str] | None = None) -> int:
                         help='явный экспериментальный AppVersion target, не установленная версия 1С')
     parser.add_argument('--source-locale', metavar='ll_CC',
                         help='региональный код активного сеанса источника (например, ru_RU)')
+    parser.add_argument('--session-timezone', metavar='IANA_ZONE',
+                        help='часовой пояс активного сеанса источника (например, Europe/Belgrade)')
     args = parser.parse_args(arguments)
+    if args.session_timezone is not None and (
+            not args.run_startup or args.emit_python is not None or
+            (args.configuration_source is None and args.open_source_scratch_db is None)):
+        parser.error('--session-timezone требует --run-startup с XML/архивом или scratch-базой источника')
     if args.source_locale is not None and (
             not args.run_startup or args.emit_python is not None or
             (args.configuration_source is None and args.open_source_scratch_db is None)):
@@ -245,6 +251,7 @@ def _run_selected(args, parser):
                      else '. База данных и UI не активированы.'))
             if args.run_startup:
                 application = SourceApplication(source, locale_code=args.source_locale,
+                                                session_timezone=args.session_timezone,
                                                 compilation_profile=args.preprocessor_profile,
                                                 source_catalog_records=args.source_catalog_records,
                                                 source_document_records=args.source_document_records,
