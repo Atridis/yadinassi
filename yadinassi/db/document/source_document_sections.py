@@ -7,7 +7,7 @@ from yadinassi.numeric.numbers import exact_sum
 
 _METHODS={'add':'add','добавить':'add','get':'get','получить':'get','count':'count','количество':'count','clear':'clear','очистить':'clear','delete':'delete','удалить':'delete',
           'findrows':'findrows','найтистроки':'findrows','unload':'unload','выгрузить':'unload',
-          'load':'load','загрузить':'load','total':'total','итог':'total'}
+          'load':'load','загрузить':'load','total':'total','итог':'total','sort':'sort','сортировать':'sort'}
 
 def _index(value,length):
     if type(value) is int:
@@ -57,7 +57,7 @@ class SourceDocumentSection(BSLObject):
     def get_member(self,name):
         if name.casefold() not in _METHODS:raise ValueError('unsupported document section method')
         operation = _METHODS[name.casefold()]
-        return HostFunction(name, SourceDocumentSectionCall(self, operation), returns_value=operation != 'load')
+        return HostFunction(name, SourceDocumentSectionCall(self, operation), returns_value=operation not in ('load', 'sort'))
     def get_index(self,caller,index):
         self.authorize(caller);return self.rows[_index(index,len(self.rows))]
 
@@ -122,6 +122,33 @@ class SourceDocumentSection(BSLObject):
         if field.kind != 'number':
             raise ValueError('section Total currently supports Number columns')
         return exact_sum([row.values[key] for row in self.rows])
+
+    def _bsl_proc_sort(self, specification):
+        self.authorize(_section_caller(self))
+        self._sort(specification)
+
+    def _sort(self, specification):
+        if type(specification) is not str:
+            raise TypeError('section Sort specification must be String')
+        parts = specification.casefold().split()
+        if not 1 <= len(parts) <= 2:
+            raise ValueError('section Sort requires one column and optional direction')
+        key = parts[0]
+        direction = parts[1] if len(parts) == 2 else 'asc'
+        if direction not in ('asc', 'desc', 'возр', 'убыв'):
+            raise ValueError('unknown section Sort direction')
+        field = self.fields.get(key)
+        if field is None:
+            raise ValueError('unknown section column')
+        if field.kind != 'number':
+            raise ValueError('section Sort currently supports Number columns')
+        ordered = sorted(self.rows, key=lambda row: row.values[key],
+                         reverse=direction in ('desc', 'убыв'))
+        if any(row._position != index for index, row in enumerate(ordered)):
+            self.rows[:] = ordered
+            for index, row in enumerate(ordered):
+                row._position = index
+            self.version += 1
 
     def _bsl_value_count(self):
         self.authorize(_section_caller(self))
@@ -199,7 +226,7 @@ class SourceDocumentSectionCall:
     def __call__(self,*args):raise ValueError('section methods require interpreter invocation')
     def invoke(self,caller,values):
         section=self.section;section.authorize(caller);op=self.operation
-        if op in ('get','delete','findrows','load','total'):
+        if op in ('get','delete','findrows','load','total','sort'):
             if len(values)!=1:raise TypeError('section method requires one argument')
         elif values:raise TypeError('section method takes no arguments')
         if op == 'unload':
@@ -210,6 +237,7 @@ class SourceDocumentSectionCall:
         if op=='get':return section.get_index(caller,values[0])
         if op=='findrows':return section._find_rows(values[0])
         if op=='total':return section._total(values[0])
+        if op=='sort':return section._sort(values[0])
         if op=='add':return section._add_row()
         if op=='clear':return section._clear_rows()
         if op=='delete':return section._delete_row(caller, values[0])
