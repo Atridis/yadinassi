@@ -146,6 +146,35 @@ class SourceDocumentSectionTests(unittest.TestCase):
         """, children=children)
         self.assertEqual(out, ['Да'] * 5)
 
+    def test_sort_number_is_stable_and_preserves_owned_rows(self):
+        number_type = ('<v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers>'
+                       '<v8:Digits>6</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>'
+                       '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
+        children = SECTION.replace('</ChildObjects>', catalog.attribute('Amount', number_type) + '</ChildObjects>')
+        _, out = self.run_body("""
+            B=D.Lines.Add(); B.Amount=2.25; B.Flag=True;
+            A=D.Lines.Add(); A.Amount=-1.00;
+            C=D.Lines.Add(); C.Amount=2.25; C.Flag=False;
+            D.Lines.Sort("amount ASC");
+            Message(A.LineNumber=1 And B.LineNumber=2 And C.LineNumber=3);
+            D.Lines.Сортировать("Amount Убыв");
+            Message(B.LineNumber=1 And C.LineNumber=2 And A.LineNumber=3);
+            A.Flag=False;
+            D.Write(); O=D.Ref.GetObject();
+            B=O.Lines[0]; C=O.Lines[1]; A=O.Lines[2];
+            Try O.Lines.Sort("Missing"); Except Message("field"); EndTry;
+            Try O.Lines.Sort("Amount WRONG"); Except Message("direction"); EndTry;
+            Try O.Lines.Sort("Flag"); Except Message("type"); EndTry;
+            Message(B.LineNumber=1 And C.LineNumber=2 And A.LineNumber=3);
+            O.Lines.Sort("Amount");
+            Message(A.LineNumber=1 And B.LineNumber=2 And C.LineNumber=3);
+            P=D.Ref.GetObject();
+            Message(P.Lines[0].Flag And P.Lines[2].Amount=-1);
+            O.Lines.Delete(C);
+            Message(O.Lines.Count()=2 And O.Lines[1].Flag);
+        """, children=children)
+        self.assertEqual(out, ['Да', 'Да', 'field', 'direction', 'type', 'Да', 'Да', 'Да', 'Да'])
+
     def test_find_rows_validates_column_before_scanning(self):
         _, out = self.run_body("""
             Try
