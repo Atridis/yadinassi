@@ -126,6 +126,26 @@ class SourceDocumentSectionTests(unittest.TestCase):
         """, children=children)
         self.assertEqual(out, ['1', '1'])
 
+    def test_total_uses_only_the_selected_column_before_and_after_write(self):
+        number_type = ('<v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers>'
+                       '<v8:Digits>6</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>'
+                       '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
+        children = SECTION.replace('</ChildObjects>', catalog.attribute('Amount', number_type) + '</ChildObjects>')
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Amount=0.99;
+            B=D.Lines.Add(); B.Amount=0.02;
+            C=D.Lines.Add(); C.Amount=-0.01;
+            Message(D.Lines.Total("Amount")=1);
+            Message(D.Lines.Итог("aMOUNT")=1);
+            A.Flag=True; B.Flag=False; C.Flag=True;
+            D.Write(); O=D.Ref.GetObject();
+            Message(O.Lines.Total("Amount")=1);
+            A.Amount=1.00;
+            Message(D.Lines.Total("Amount")=1.01);
+            Message(O.Lines.Итог("Amount")=1);
+        """, children=children)
+        self.assertEqual(out, ['Да'] * 5)
+
     def test_find_rows_validates_column_before_scanning(self):
         _, out = self.run_body("""
             Try

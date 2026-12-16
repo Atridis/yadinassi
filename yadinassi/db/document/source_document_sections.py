@@ -3,10 +3,11 @@ from decimal import Decimal
 from yadinassi.types.values import BSLObject,HostFunction,equal
 from yadinassi.db.metadata.source_constant_store import _encode
 from yadinassi.db.tabular_row_positions import pop_row
+from yadinassi.numeric.numbers import exact_sum
 
 _METHODS={'add':'add','добавить':'add','get':'get','получить':'get','count':'count','количество':'count','clear':'clear','очистить':'clear','delete':'delete','удалить':'delete',
           'findrows':'findrows','найтистроки':'findrows','unload':'unload','выгрузить':'unload',
-          'load':'load','загрузить':'load'}
+          'load':'load','загрузить':'load','total':'total','итог':'total'}
 
 def _index(value,length):
     if type(value) is int:
@@ -105,6 +106,23 @@ class SourceDocumentSection(BSLObject):
             _filter_equal(row.values[key], value) for key, value in selected
         ))
 
+    def _bsl_value_total(self, column):
+        self.authorize(_section_caller(self))
+        return self._total(column)
+
+    _bsl_proc_total = _bsl_value_total
+
+    def _total(self, column):
+        if type(column) is not str:
+            raise TypeError('section Total column must be String')
+        key = column.casefold()
+        field = self.fields.get(key)
+        if field is None:
+            raise ValueError('unknown section column')
+        if field.kind != 'number':
+            raise ValueError('section Total currently supports Number columns')
+        return exact_sum([row.values[key] for row in self.rows])
+
     def _bsl_value_count(self):
         self.authorize(_section_caller(self))
         return Decimal(len(self.rows))
@@ -181,7 +199,7 @@ class SourceDocumentSectionCall:
     def __call__(self,*args):raise ValueError('section methods require interpreter invocation')
     def invoke(self,caller,values):
         section=self.section;section.authorize(caller);op=self.operation
-        if op in ('get','delete','findrows','load'):
+        if op in ('get','delete','findrows','load','total'):
             if len(values)!=1:raise TypeError('section method requires one argument')
         elif values:raise TypeError('section method takes no arguments')
         if op == 'unload':
@@ -191,6 +209,7 @@ class SourceDocumentSectionCall:
         if op=='count':return Decimal(len(section.rows))
         if op=='get':return section.get_index(caller,values[0])
         if op=='findrows':return section._find_rows(values[0])
+        if op=='total':return section._total(values[0])
         if op=='add':return section._add_row()
         if op=='clear':return section._clear_rows()
         if op=='delete':return section._delete_row(caller, values[0])
