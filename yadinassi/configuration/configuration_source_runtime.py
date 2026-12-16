@@ -5,7 +5,7 @@ Only reached modules are compiled. Unsupported platform services fail normally;
 source admission and the existing database/profile path remain independent.
 """
 from dataclasses import fields, is_dataclass
-from functools import cached_property
+from functools import cached_property, partial
 from types import MappingProxyType
 from weakref import WeakKeyDictionary
 import xml.etree.ElementTree as ET
@@ -59,6 +59,11 @@ class _SourceInterpreter(Interpreter):
         if application._locale_code is not None:
             self._register_platform_function("CurrentLocaleCode", application.current_locale_code,
                                              "ТекущийКодЛокализации")
+        if application._session_zone is not None:
+            from yadinassi.temporal.clocks import current_session_date
+            self._register_platform_function("CurrentSessionDate",
+                                             partial(current_session_date, application._session_zone),
+                                             "ТекущаяДатаСеанса")
         from .common_templates import SourceTemplateCall
         self._register_platform_function("GetCommonTemplate", SourceTemplateCall(application.common_templates), "ПолучитьОбщийМакет")
         from yadinassi.application import temporary_storage as temporary
@@ -162,7 +167,7 @@ def _walk(value):
 class SourceApplication:
     """One explicit source-only startup attempt; no implicit database or UI."""
 
-    def __init__(self, source, *, locale_code=None, output=print, compilation_profile='standalone', scratch_database=None, existing_scratch_database=None, compatibility_target=None, source_catalog_records=False, source_document_records=False, source_document_sections=False, allow_extensions=False):
+    def __init__(self, source, *, locale_code=None, session_timezone=None, output=print, compilation_profile='standalone', scratch_database=None, existing_scratch_database=None, compatibility_target=None, source_catalog_records=False, source_document_records=False, source_document_sections=False, allow_extensions=False):
         if type(source) is not ConfigurationSource:
             raise TypeError('admitted ConfigurationSource required')
         if locale_code is not None:
@@ -170,6 +175,10 @@ class SourceApplication:
             if type(locale_code) is not str or not fullmatch(r'[a-z]{2}_[A-Z]{2}', locale_code):
                 raise ValueError('source locale must have the form ll_CC (e.g. ru_RU)')
         self._locale_code = locale_code
+        self._session_zone = None
+        if session_timezone is not None:
+            from yadinassi.temporal.timezones import load_iana_zone
+            self._session_zone = load_iana_zone(session_timezone)
         from yadinassi.syntax.preprocessor import validate_compilation_profile
         compilation_profile = validate_compilation_profile(compilation_profile)
         from yadinassi.application.source_system_info import validate_target
