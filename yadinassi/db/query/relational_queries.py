@@ -72,10 +72,8 @@ def snapshot_parameters(parameters):
         items = value if unboxed else value.items
         if type(items) not in (list, PlainArray, tuple):
             raise ValueError('Query parameter list limit exceeded')
-        # Only the native list representation carries unboxed BSL integers.
-        # Normalize the checked immutable snapshot without mutating the input.
-        frozen = (tuple(Decimal(item) if type(item) is int else item for item in items)
-                  if unboxed else tuple(items))
+        # Mutable and fixed arrays can both contain unboxed BSL integers.
+        frozen = tuple(Decimal(item) if type(item) is int else item for item in items)
         for item in frozen:
             if item is not NULL: _parameter_value(item)
         result[name] = _ParameterList(frozen)
@@ -559,10 +557,10 @@ class _Plan:
             values, constant = value.values, True
         else:
             values = tuple(self.bind(e, aggregates=aggregates, source_limit=source_limit) for e in node.values)
-            if (enum_left and len(node.values) == 1 and type(node.values[0]) is syntax.Parameter
-                    and type(values[0]) is _ParameterList):
+            if (self.source_app is not None and len(node.values) == 1
+                    and type(node.values[0]) is syntax.Parameter and type(values[0]) is _ParameterList):
                 values = values[0].values
-                if any(type(value) is not BSLEnumReference for value in values):
+                if enum_left and any(type(value) is not BSLEnumReference for value in values):
                     raise TypeError('IN requires exact operand types')
             constant = all(type(e) is not _BoundField and type(e) is not _BoundAggregate
                            and type(e) is not syntax.Expression for e in values)
