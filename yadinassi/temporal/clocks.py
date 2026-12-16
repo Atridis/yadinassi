@@ -13,7 +13,7 @@ from decimal import Decimal
 import time
 
 from .dates import BSLDate, MAX_TICKS, TICKS_PER_SECOND, UnsupportedDateRange, _from_parts
-from .timezones import local_parts, TimezoneConfigurationError
+from .timezones import local_parts, zoned_parts, TimezoneConfigurationError
 
 
 _NS_PER_SECOND = 1_000_000_000
@@ -44,6 +44,14 @@ def current_date() -> BSLDate:
     except (OSError, OverflowError, ValueError):
         raise UnsupportedDateRange(
             "ТекущаяДата: системную дату нельзя представить в поддержанном диапазоне") from None
+
+
+def current_session_date(zone) -> BSLDate:
+    seconds = _read_time_ns() // _NS_PER_SECOND
+    try:
+        return _from_parts(zoned_parts(seconds, zone))
+    except (OSError, OverflowError, ValueError):
+        raise UnsupportedDateRange("ТекущаяДатаСеанса: дата вне поддержанного диапазона") from None
 
 
 def current_universal_date() -> BSLDate:

@@ -78,6 +78,18 @@ def _load_zone(name):
             f"{TIMEZONE_ENV}: недоступен часовой пояс IANA {name}") from error
 
 
+def load_iana_zone(name):
+    name = _validate_zone_name(name)
+    if name not in _zone_names():
+        raise TimezoneConfigurationError(f"Неизвестный часовой пояс IANA {name}")
+    return _load_zone(name)
+
+
+def zoned_parts(seconds, zone):
+    local = (_UNIX_EPOCH + timedelta(seconds=seconds)).astimezone(zone)
+    return (local.year, local.month, local.day, local.hour, local.minute, local.second)
+
+
 def local_parts(seconds: int) -> tuple[int, int, int, int, int, int]:
     """Return six local calendar fields for exact integer Unix seconds.
 
@@ -99,6 +111,4 @@ def local_parts(seconds: int) -> tuple[int, int, int, int, int, int]:
     if name not in _zone_names():
         raise TimezoneConfigurationError(
             f"{TIMEZONE_ENV}: неизвестный часовой пояс IANA {name}")
-    zone = _load_zone(name)
-    local = (_UNIX_EPOCH + timedelta(seconds=seconds)).astimezone(zone)
-    return (local.year, local.month, local.day, local.hour, local.minute, local.second)
+    return zoned_parts(seconds, _load_zone(name))
