@@ -29,6 +29,48 @@ class SourceWorkspaceTests(unittest.TestCase):
                                        '--source-workspace', '--preprocessor-profile', profile]), 0)
                 self.assertEqual(app.call_args.kwargs['compilation_profile'], profile)
 
+    def test_public_ui_passes_regional_locale_to_source_forms_and_startup(self):
+        from yadinassi.launcher import main
+        from test_source_forms import CODE
+        code=CODE.replace(b'Greeting = Metadata.Name;',b'Greeting = CurrentLocaleCode();').replace(
+            b'Greeting = Helpers.Text();', b'Greeting = Greeting + " / " + CurrentLocaleCode();')
+        mapping=files(code)
+        mapping['Ext/ManagedApplicationModule.bsl']=b'Procedure OnStart()\nMessage(CurrentLocaleCode());\nEndProcedure'
+        common=['--ui','--configuration-source','unused.zip','--run-startup']
+
+        def serve(mode, locale, server):
+            shell=server.call_args.args[0]
+            if not mode:
+                self.assertEqual((shell.outcome,shell.messages),('completed',[locale]))
+                return
+            if isinstance(shell,SourceWorkspace):
+                shell.exchange(request('open',name='CommonForm.Main'))
+                shell=shell.form
+            self.assertIsNone(shell.exchange(form_request())['result']['error'])
+            self.assertEqual(dict(shell.client.session.snapshot().attributes)['Greeting'],locale)
+            event=form_request('event',event='command',control='GoButton',revision=shell.client.session.revision)
+            self.assertIsNone(shell.exchange(event)['result']['error'])
+            self.assertEqual(dict(shell.client.session.snapshot().attributes)['Greeting'],f'{locale} / {locale}')
+
+        with patch('yadinassi.ui.source_shell.load_source_archive',return_value=import_source(mapping)), \
+             patch('yadinassi.ui.source_shell.LocalUIServer') as server:
+            for mode, locale in [(['--source-workspace'],'en_US'),
+                                 (['--source-form','CommonForm.Main'],'ru_RU'),
+                                 ([], 'en_US')]:
+                with self.subTest(mode=mode):
+                    server.return_value.serve_forever.side_effect=lambda **_: serve(mode,locale,server)
+                    self.assertEqual(main(common+mode+['--source-locale',locale]),0)
+
+    def test_public_ui_source_locale_requires_explicit_startup(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from yadinassi.launcher import main
+        output=StringIO()
+        with redirect_stderr(output), self.assertRaises(SystemExit) as error:
+            main(['--ui','--configuration-source','unused.zip','--source-locale','en_US'])
+        self.assertEqual(error.exception.code,2)
+        self.assertIn('--source-locale requires --run-startup',output.getvalue())
+
     def test_inventory_and_open_roundtrip(self):
         w=self.workspace(); self.assertEqual(w.snapshot()['state']['forms'],['CommonForm.Main'])
         state=w.exchange(request('open',name='CommonForm.Main'))['result']['state']
