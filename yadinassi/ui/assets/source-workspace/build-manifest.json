@@ -2,13 +2,13 @@
   "schema": "yadinassi-source-workspace-assets/0",
   "sources": {
     "build.mjs": "45baf447995a11c658b3f473df4bb0a6be728ad3bf37522cdf79b8a62d513667",
-    "src/app.js": "b2ff5046aa76debf97825971450e8e8577d1b40961e70217c4f99455c9affa95",
+    "src/app.js": "494b140a5dad526a8edbc5f56daa579260b80b5156c9dae690dd32b108ac28fd",
     "src/index.html": "d14a25bfb9ccb7f8cbd09f9c7d2510f10aa855311b009f723ba1a9f4227371d8",
     "../../yadinassi/ui/assets/form/app.js": "23b632b0ae0e9ea43e781b863969af69742b5fc95d6c7419f6dce42eceecf9ec",
     "../../yadinassi/ui/assets/form/style.css": "c38fc9a4cd385bfc82188768432dbfeb31b760a0bbb8998d914011c6e39a56e5"
   },
   "outputs": {
-    "app.js": "a4bab1f2db6b682c2b86cadc36b7d24083c13b2b89814bb8378225a2a23dc0a5",
+    "app.js": "70b651be246f554eab56f66c7acf03aef761d73580c2434480efe3e067d21108",
     "style.css": "c38fc9a4cd385bfc82188768432dbfeb31b760a0bbb8998d914011c6e39a56e5",
     "index.html": "d14a25bfb9ccb7f8cbd09f9c7d2510f10aa855311b009f723ba1a9f4227371d8",
     "LICENSE.txt": "ce58bd0d0fa6049dfd30d2f19efb484f6ab769e40affc7e31291c534a2fafce2"

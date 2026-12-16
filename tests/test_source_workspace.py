@@ -311,7 +311,7 @@ class SourceWorkspaceTests(unittest.TestCase):
         w.exchange(request());self.assertEqual(len(w.open_forms),1)
 
     def test_undeclared_target_and_unsupported_owner_arguments_fail(self):
-        for command in ('OpenForm("CommonForm.Missing");','OpenForm("CommonForm.Other1",Undefined,ThisObject);','OpenForm("CommonForm.Other1",New Array);'):
+        for command in ('OpenForm("CommonForm.Missing");','OpenForm("CommonForm.Other1",Undefined,Undefined);','OpenForm("CommonForm.Other1",New Array);'):
             with self.subTest(command=command):
                 w=self.navigation_workspace(command);reply=self.invoke_navigation(w)
                 self.assertIsNotNone(reply['result']['result']['error']);self.assertEqual(len(w.open_forms),1)
@@ -417,6 +417,65 @@ EndProcedure''')
         self.assertEqual(list(w.open_forms), list(range(1, 10)))
         self.assertEqual(w.generation, 9)
         self.assertTrue(all(w._live(form) for _, form in w.open_forms.values()))
+
+
+    def test_owned_date_choice_targets_only_the_originating_live_instance(self):
+        mapping = files()
+        mapping['Ext/ManagedApplicationModule.bsl'] = b'Procedure OnStart() OpenForm("CommonForm.Main"); OpenForm("CommonForm.Main"); EndProcedure'
+        mapping['Configuration.xml'] = mapping['Configuration.xml'].replace(b'</ChildObjects>', b'<CommonForm>Details</CommonForm></ChildObjects>')
+        mapping['CommonForms/Details.xml'] = xml('CommonForm','Details',properties='<FormType>Managed</FormType>')
+        mapping['CommonForms/Details/Ext/Form.xml'] = FORM
+        mapping['CommonForms/Main/Ext/Form.xml'] = FORM.replace(b'</Events>', b'<Event name="ChoiceProcessing">Selected</Event></Events>')
+        mapping['CommonForms/Main/Ext/Form/Module.bsl'] = b'''
+&AtServer
+Procedure Created(Cancel, StandardProcessing)
+ Greeting = "original";
+EndProcedure
+&AtClient
+Procedure Go(Command)
+ OpenForm("CommonForm.Details", New Structure("Picked", Date(2026,12,13)), ThisObject);
+EndProcedure
+&AtClient
+Procedure Selected(Result, Source)
+ If Source.FormName = "CommonForm.Details" And Result = Date(2026,12,13) Then
+  Greeting = Greeting + " choice";
+ EndIf;
+EndProcedure
+'''
+        mapping['CommonForms/Details/Ext/Form/Module.bsl'] = b'''
+&AtServer
+Procedure Created(Cancel, StandardProcessing)
+EndProcedure
+&AtClient
+Procedure Go(Command)
+ NotifyChoice(Parameters.Picked);
+EndProcedure
+'''
+        app = SourceApplication(import_source(mapping))
+        self.addCleanup(app.close)
+        w = SourceWorkspace.start(app)
+        self.assertEqual(list(w.open_forms), [1, 2])
+        def hello(generation):
+            w.exchange(request('select',generation=generation))
+            return w.exchange(request('form',generation=generation,request=form_request()))
+        def command():
+            return w.exchange(request('form',generation=w.generation,request=form_request('event',event='command',
+                revision=w.form.client.session.revision,control='GoButton')))
+        def greeting(generation):
+            return dict(w.open_forms[generation][1].client.session.snapshot().attributes)['Greeting']
+        hello(2)
+        hello(1)
+        reply=command()
+        self.assertIsNone(reply['result']['result']['error'], reply)
+        child=w.generation
+        self.assertEqual(child, 3)
+        hello(child)
+        self.assertIsNone(command()['result']['result']['error'])
+        self.assertEqual((greeting(1),greeting(2)), ('original choice','original'))
+        self.assertNotIn(child,w.open_forms)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            w.exchange(request('form',generation=child,request=form_request()))
+        self.assertEqual(greeting(1), 'original choice')
 
     def test_startup_capability_does_not_survive_start(self):
         app=self.app('');SourceWorkspace.start(app)
