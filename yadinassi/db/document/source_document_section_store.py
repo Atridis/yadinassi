@@ -70,13 +70,15 @@ class SourceDocumentSectionStore(SourceDocumentStore):
         for did,rid in self._connection.execute('SELECT document_identity,record_identity FROM source_document_record'):
             self._sections(known[did],rid)
         if self._connection.execute('PRAGMA foreign_key_check').fetchone() is not None:raise ValueError('section foreign key integrity')
-    def read_documents(self,name,identity=None):
+    def read_documents(self,name,identity=None,*,_section_bundles=None):
         owned=not self.transaction_active
         try:
             if owned:self.begin_transaction()
             result=super().read_documents(name,identity)
             definition=self.document(name)
-            for rid,_,_ in result:self._sections(definition,rid)
+            for rid,_,_ in result:
+                sections=self._sections(definition,rid)
+                if _section_bundles is not None:_section_bundles[rid]=sections
             if owned:self.rollback_transaction()
             return result
         except BaseException:

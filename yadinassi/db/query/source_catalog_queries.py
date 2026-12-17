@@ -125,20 +125,24 @@ def read(query, caller, statements, *, batch=False):
     try:
         if owned:store.begin_transaction()
         store._open()
-        record_cache={};section_cache={}
+        record_cache={}
+        section_bundles={definition.identity:{} for _,definition,section in catalogs.values() if section is not None}
         for parameter,(family,definition,section) in catalogs.items():
             rows=[];cache_key=(family,definition.name.casefold())
             if cache_key not in record_cache:
-                record_cache[cache_key]=(store.read_records if family=='catalog' else store.read_documents)(definition.name)
+                if family=='catalog':
+                    records=store.read_records(definition.name)
+                elif definition.identity in section_bundles:
+                    records=store.read_documents(definition.name,_section_bundles=section_bundles[definition.identity])
+                else:
+                    records=store.read_documents(definition.name)
+                record_cache[cache_key]=records
             for identity,_,values in record_cache[cache_key]:
                 reference=app.references.ref(family.title(),definition.name,identity)
                 if section is None:
                     entries=((None,values),);selected_fields=definition.fields;aliases=_STANDARD[family]
                 else:
-                    section_key=(definition.identity,identity)
-                    if section_key not in section_cache:
-                        section_cache[section_key]=store._sections(definition,identity)
-                    entries=enumerate(section_cache[section_key][section.name.casefold()],1)
+                    entries=enumerate(section_bundles[definition.identity][identity][section.name.casefold()],1)
                     selected_fields=section.fields;aliases={}
                 for line,entry in entries:
                     row=[reference,reference]
