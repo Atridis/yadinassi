@@ -175,6 +175,25 @@ class SourceDocumentSectionTests(unittest.TestCase):
         """, children=children)
         self.assertEqual(out, ['Да', 'Да', 'field', 'direction', 'type', 'Да', 'Да', 'Да', 'Да'])
 
+    def test_sort_string_uses_stable_project_order(self):
+        text_type = ('<v8:Type>xs:string</v8:Type><v8:StringQualifiers>'
+                     '<v8:Length>16</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength>'
+                     '</v8:StringQualifiers>')
+        children = SECTION.replace('</ChildObjects>', catalog.attribute('Caption', text_type) + '</ChildObjects>')
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Caption="Ё"; A.Flag=True;
+            B=D.Lines.Add(); B.Caption="ж"; B.Flag=False;
+            C=D.Lines.Add(); C.Caption="ё"; C.Flag=False;
+            E=D.Lines.Add(); E.Caption="е"; E.Flag=True;
+            D.Lines.Sort("Caption");
+            Message(E.LineNumber=1 And A.LineNumber=2 And C.LineNumber=3 And B.LineNumber=4);
+            D.Lines.Сортировать("caption Убыв");
+            Message(B.LineNumber=1 And A.LineNumber=2 And C.LineNumber=3 And E.LineNumber=4);
+            D.Write(); O=D.Ref.GetObject();
+            Message(O.Lines[1].Flag And Not O.Lines[2].Flag);
+        """, children=children)
+        self.assertEqual(out, ['Да'] * 3)
+
     def test_find_rows_validates_column_before_scanning(self):
         _, out = self.run_body("""
             Try
