@@ -4,6 +4,7 @@ from yadinassi.types.values import BSLObject,HostFunction,equal
 from yadinassi.db.metadata.source_constant_store import _encode
 from yadinassi.db.tabular_row_positions import pop_row
 from yadinassi.numeric.numbers import exact_sum
+from yadinassi.text.sort_keys import text_sort_key
 
 _METHODS={'add':'add','добавить':'add','get':'get','получить':'get','count':'count','количество':'count','clear':'clear','очистить':'clear','delete':'delete','удалить':'delete',
           'findrows':'findrows','найтистроки':'findrows','unload':'unload','выгрузить':'unload',
@@ -140,10 +141,13 @@ class SourceDocumentSection(BSLObject):
         field = self.fields.get(key)
         if field is None:
             raise ValueError('unknown section column')
-        if field.kind != 'number':
-            raise ValueError('section Sort currently supports Number columns')
-        ordered = sorted(self.rows, key=lambda row: row.values[key],
-                         reverse=direction in ('desc', 'убыв'))
+        if field.kind == 'number':
+            sort_key = lambda row: row.values[key]
+        elif field.kind == 'string':
+            sort_key = lambda row: text_sort_key(row.values[key])
+        else:
+            raise ValueError('section Sort currently supports Number and String columns')
+        ordered = sorted(self.rows, key=sort_key, reverse=direction in ('desc', 'убыв'))
         if any(row._position != index for index, row in enumerate(ordered)):
             self.rows[:] = ordered
             for index, row in enumerate(ordered):
