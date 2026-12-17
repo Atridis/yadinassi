@@ -464,12 +464,13 @@ EndProcedure''')
         self.assertTrue(all(w._live(form) for _, form in w.open_forms.values()))
 
 
-    def _owned_choice_workspace(self, on_close=None, before_close=None, *, completion=False):
+    def _owned_choice_workspace(self, on_close=None, before_close=None, *, completion_options=None, open_error=None):
         mapping = owned_choice_files(on_close, before_close)
-        if completion:
+        if completion_options is not None:
             owner = 'CommonForms/Main/Ext/Form/Module.bsl'
             mapping[owner] = mapping[owner].replace(b', ThisObject);',
-                b', ThisObject, Undefined, Undefined, Undefined, New CallbackDescription("Completed", ThisObject, New Structure("Tag", "close")));')
+                b', ThisObject' + completion_options
+                + b' New CallbackDescription("Completed", ThisObject, New Structure("Tag", "close")));')
             mapping[owner] = mapping[owner].replace(
                 b'If Source.FormName = "CommonForm.Details" And Result = Date(2026,12,13) Then',
                 b'If Source.FormName = "CommonForm.Details" Then')
@@ -501,25 +502,38 @@ EndProcedure
         hello(2)
         hello(1)
         reply=command()
-        self.assertIsNone(reply['result']['result']['error'], reply)
+        error = reply['result']['result']['error']
+        if open_error is not None:
+            self.assertEqual(error, open_error, reply)
+            self.assertEqual(list(w.open_forms), [1, 2])
+            self.assertEqual(w.generation, 1)
+            return
+        self.assertIsNone(error, reply)
         child=w.generation
         self.assertEqual(child, 3)
         hello(child)
         return w, child, command, greeting
 
     def test_close_result_completes_only_the_opening_instance(self):
-        w, child, command, greeting = self._owned_choice_workspace(completion=True)
-        reply = command()
-        self.assertIsNone(reply['result']['result']['error'], reply)
-        self.assertEqual(w.generation, 1)
-        self.assertNotIn(child, w.open_forms)
-        self.assertEqual(greeting(1), 'original close')
-        self.assertEqual(greeting(2), 'original')
+        for options in (b', Undefined, Undefined, Undefined,', b',,,,'):
+            with self.subTest(options=options):
+                w, child, command, greeting = self._owned_choice_workspace(completion_options=options)
+                reply = command()
+                self.assertIsNone(reply['result']['result']['error'], reply)
+                self.assertEqual(w.generation, 1)
+                self.assertNotIn(child, w.open_forms)
+                self.assertEqual(greeting(1), 'original close')
+                self.assertEqual(greeting(2), 'original')
+
+    def test_other_open_form_completion_options_are_not_admitted(self):
+        for options in (b',, Undefined,,', b',,,', b', Undefined, True, Undefined,'):
+            with self.subTest(options=options):
+                self._owned_choice_workspace(completion_options=options, open_error='event_failed')
 
     def test_refused_close_does_not_leak_result_into_later_close(self):
         w, child, command, greeting = self._owned_choice_workspace(
             before_close='If Greeting <> "refused" Then Greeting = "refused"; Cancel = True; EndIf;',
-            completion=True)
+            completion_options=b', Undefined, Undefined, Undefined,')
         reply = command()
         self.assertIsNone(reply['result']['result']['error'], reply)
         self.assertEqual(w.generation, child)
@@ -534,7 +548,7 @@ EndProcedure
 
     def test_failed_on_close_does_not_run_completion(self):
         w, child, command, greeting = self._owned_choice_workspace(
-            on_close='Raise "failed close";', completion=True)
+            on_close='Raise "failed close";', completion_options=b', Undefined, Undefined, Undefined,')
         reply = command()
         self.assertEqual(reply['result']['result']['error'], 'event_failed')
         self.assertEqual(w.generation, child)
