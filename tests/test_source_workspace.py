@@ -419,7 +419,7 @@ EndProcedure''')
         self.assertTrue(all(w._live(form) for _, form in w.open_forms.values()))
 
 
-    def test_owned_date_choice_targets_only_the_originating_live_instance(self):
+    def _owned_choice_workspace(self, on_close=None, before_close=None):
         mapping = files()
         mapping['Ext/ManagedApplicationModule.bsl'] = b'Procedure OnStart() OpenForm("CommonForm.Main"); OpenForm("CommonForm.Main"); EndProcedure'
         mapping['Configuration.xml'] = mapping['Configuration.xml'].replace(b'</ChildObjects>', b'<CommonForm>Details</CommonForm></ChildObjects>')
@@ -439,6 +439,8 @@ EndProcedure
 Procedure Selected(Result, Source)
  If Source.FormName = "CommonForm.Details" And Result = Date(2026,12,13) Then
   Greeting = Greeting + " choice";
+ ElsIf Result = Undefined Then
+  Greeting = Greeting + " cancel";
  EndIf;
 EndProcedure
 '''
@@ -451,6 +453,14 @@ Procedure Go(Command)
  NotifyChoice(Parameters.Picked);
 EndProcedure
 '''
+        for name, event, parameters, body in (
+                ('Closed', 'OnClose', 'Exit', on_close),
+                ('Closing', 'BeforeClose', 'Cancel, Exit, Warning, StandardProcessing', before_close)):
+            if body is not None:
+                mapping['CommonForms/Details/Ext/Form.xml'] = mapping['CommonForms/Details/Ext/Form.xml'].replace(
+                    b'</Events>', f'<Event name="{event}">{name}</Event></Events>'.encode())
+                mapping['CommonForms/Details/Ext/Form/Module.bsl'] += (
+                    f'\n&AtClient\nProcedure {name}({parameters})\n{body}\nEndProcedure\n'.encode())
         app = SourceApplication(import_source(mapping))
         self.addCleanup(app.close)
         w = SourceWorkspace.start(app)
@@ -470,12 +480,51 @@ EndProcedure
         child=w.generation
         self.assertEqual(child, 3)
         hello(child)
+        return w, child, command, greeting
+
+    def test_owned_date_choice_targets_only_the_originating_live_instance(self):
+        w, child, command, greeting = self._owned_choice_workspace('NotifyChoice(Undefined);')
         self.assertIsNone(command()['result']['result']['error'])
         self.assertEqual((greeting(1),greeting(2)), ('original choice','original'))
         self.assertNotIn(child,w.open_forms)
         with self.assertRaisesRegex(ValueError, 'stale'):
             w.exchange(request('form',generation=child,request=form_request()))
         self.assertEqual(greeting(1), 'original choice')
+
+    def _close_owned_choice(self, w, child):
+        return w.exchange(request('form', generation=child, request=form_request(
+            'event', event='close', revision=w.form.client.session.revision)))['result']['result']
+
+    def test_owned_onclose_choice_delivers_explicit_undefined_to_owner_once(self):
+        w, child, _, greeting = self._owned_choice_workspace('NotifyChoice(Undefined);')
+        reply = self._close_owned_choice(w, child)
+        self.assertIsNone(reply['error'], reply)
+        self.assertNotIn(child, w.open_forms)
+        self.assertEqual(w.generation, 1)
+        self.assertEqual((greeting(1), greeting(2)), ('original cancel', 'original'))
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            self._close_owned_choice(w, child)
+        self.assertEqual(greeting(1), 'original cancel')
+
+    def test_owned_plain_close_is_silent(self):
+        w, child, _, greeting = self._owned_choice_workspace()
+        self.assertIsNone(self._close_owned_choice(w, child)['error'])
+        self.assertNotIn(child, w.open_forms)
+        self.assertEqual((greeting(1), greeting(2)), ('original', 'original'))
+
+    def test_owned_close_failure_and_refusal_do_not_deliver(self):
+        for on_close, before_close, error in (
+                ('NotifyChoice(Undefined); Raise "failed close";', None, 'event_failed'),
+                ('NotifyChoice(Undefined);', 'Cancel = True;', None)):
+            with self.subTest(on_close=on_close, before_close=before_close):
+                w, child, command, greeting = self._owned_choice_workspace(on_close, before_close)
+                for run in (lambda: self._close_owned_choice(w, child),
+                            lambda: command()['result']['result']):
+                    reply = run()
+                    self.assertEqual(reply['error'], error)
+                    self.assertIn(child, w.open_forms)
+                    self.assertIsNone(w.pending_choice)
+                    self.assertEqual((greeting(1), greeting(2)), ('original', 'original'))
 
     def test_startup_capability_does_not_survive_start(self):
         app=self.app('');SourceWorkspace.start(app)

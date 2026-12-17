@@ -142,10 +142,17 @@ class SourceWorkspace:
         from yadinassi.forms.form_results import freeze_result
 
         owner = self.owners.get(child)
-        if (child != self.navigation_event or owner not in self.open_forms
-                or not self._live(self.open_forms[owner][1]) or self.pending_choice is not None):
-            raise ValueError('NotifyChoice requires an active owned source form command')
-        self.pending_choice = freeze_result(value)
+        if (child != self.generation or child not in self.open_forms
+                or owner not in self.open_forms or not self._live(self.open_forms[owner][1])):
+            raise ValueError('NotifyChoice requires an active owned source form')
+        closing = self.form.client.session._event_phase == 'onclose'
+        if closing:
+            if self.pending_choice is None:
+                self.pending_choice = freeze_result(value)
+        elif child == self.navigation_event and self.pending_choice is None:
+            self.pending_choice = freeze_result(value)
+        else:
+            raise ValueError('NotifyChoice requires a command or OnClose of an owned source form')
 
     def _retire_owned_form(self, generation, choice):
         from yadinassi.forms.form_results import result_value
@@ -279,20 +286,23 @@ class SourceWorkspace:
             self.navigation_event = (self.generation if type(nested) is dict and nested.get('method') == 'form.event'
                                      and type(nested.get('params')) is dict and nested['params'].get('event') == 'command' else None)
             try:
-                result = self.form.exchange(params['request'])
-            except BaseException:
-                self.pending_navigation = []
-                self.pending_choice = None
-                raise
-            finally:
-                self.navigation_event = None
-            choice, self.pending_choice = self.pending_choice, None
-            if generation in self.owners and result['result']['error'] is None:
-                if choice is not None:
+                try:
+                    result = self.form.exchange(nested)
+                finally:
+                    self.navigation_event = None
+                if (generation in self.owners and result['result']['error'] is None
+                        and self.pending_choice is not None and self._live(self.form)):
                     self.pending_navigation = []
                     result = self.form.exchange({
                         'jsonrpc': '2.0', 'id': nested['id'], 'method': 'form.event',
                         'params': {'event': 'close', 'revision': self.form.client.session.revision}})
+                choice = self.pending_choice
+            except BaseException:
+                self.pending_navigation = []
+                raise
+            finally:
+                self.pending_choice = None
+            if generation in self.owners:
                 if result['result']['error'] is None and not self._live(self.form):
                     try:
                         self._retire_owned_form(generation, choice)
