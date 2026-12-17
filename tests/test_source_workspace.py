@@ -464,8 +464,28 @@ EndProcedure''')
         self.assertTrue(all(w._live(form) for _, form in w.open_forms.values()))
 
 
-    def _owned_choice_workspace(self, on_close=None, before_close=None):
+    def _owned_choice_workspace(self, on_close=None, before_close=None, *, completion=False):
         mapping = owned_choice_files(on_close, before_close)
+        if completion:
+            owner = 'CommonForms/Main/Ext/Form/Module.bsl'
+            mapping[owner] = mapping[owner].replace(b', ThisObject);',
+                b', ThisObject, Undefined, Undefined, Undefined, New CallbackDescription("Completed", ThisObject, New Structure("Tag", "close")));')
+            mapping[owner] = mapping[owner].replace(
+                b'If Source.FormName = "CommonForm.Details" And Result = Date(2026,12,13) Then',
+                b'If Source.FormName = "CommonForm.Details" Then')
+            mapping[owner] += b"""
+&AtClient
+Procedure Completed(Result, Extra) Export
+ If Result = Undefined Then
+  Greeting = Greeting + " plain";
+ ElsIf Result.BeginOfPeriod = Date(2026,12,13) And Result.EndOfPeriod = Date(2026,12,14) Then
+  Greeting = Greeting + " " + Extra.Tag;
+ EndIf;
+EndProcedure
+"""
+            child_module = 'CommonForms/Details/Ext/Form/Module.bsl'
+            mapping[child_module] = mapping[child_module].replace(b'NotifyChoice(Parameters.Picked);',
+                b'Close(New Structure("BeginOfPeriod,EndOfPeriod", Parameters.Picked, Date(2026,12,14)));')
         app = SourceApplication(import_source(mapping))
         self.addCleanup(app.close)
         w = SourceWorkspace.start(app)
@@ -486,6 +506,40 @@ EndProcedure''')
         self.assertEqual(child, 3)
         hello(child)
         return w, child, command, greeting
+
+    def test_close_result_completes_only_the_opening_instance(self):
+        w, child, command, greeting = self._owned_choice_workspace(completion=True)
+        reply = command()
+        self.assertIsNone(reply['result']['result']['error'], reply)
+        self.assertEqual(w.generation, 1)
+        self.assertNotIn(child, w.open_forms)
+        self.assertEqual(greeting(1), 'original close')
+        self.assertEqual(greeting(2), 'original')
+
+    def test_refused_close_does_not_leak_result_into_later_close(self):
+        w, child, command, greeting = self._owned_choice_workspace(
+            before_close='If Greeting <> "refused" Then Greeting = "refused"; Cancel = True; EndIf;',
+            completion=True)
+        reply = command()
+        self.assertIsNone(reply['result']['result']['error'], reply)
+        self.assertEqual(w.generation, child)
+        self.assertEqual(greeting(1), 'original')
+        revision = w.form.client.session.revision
+        reply = w.exchange(request('form', generation=child,
+            request=form_request('event', event='close', revision=revision)))
+        self.assertIsNone(reply['result']['result']['error'], reply)
+        self.assertEqual(w.generation, 1)
+        self.assertEqual(greeting(1), 'original plain')
+        self.assertEqual(greeting(2), 'original')
+
+    def test_failed_on_close_does_not_run_completion(self):
+        w, child, command, greeting = self._owned_choice_workspace(
+            on_close='Raise "failed close";', completion=True)
+        reply = command()
+        self.assertEqual(reply['result']['result']['error'], 'event_failed')
+        self.assertEqual(w.generation, child)
+        self.assertEqual(greeting(1), 'original')
+        self.assertEqual(greeting(2), 'original')
 
     def test_owned_date_choice_targets_only_the_originating_live_instance(self):
         w, child, command, greeting = self._owned_choice_workspace('NotifyChoice(Undefined);')

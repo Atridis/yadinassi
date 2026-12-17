@@ -24,6 +24,8 @@ class SourceWorkspace:
         self.pending_navigation = []
         self.navigation_event = None
         self.owners = {}
+        self.completions = {}
+        self.pending_close = None
         self.pending_choice = None
         self.selected = None
         self.error = None
@@ -101,7 +103,7 @@ class SourceWorkspace:
         self.generation = generation
         self.selected, self.form = self.open_forms[generation]
 
-    def _request_navigation(self, generation, name, parameters=None, owned=False):
+    def _request_navigation(self, generation, name, parameters=None, owned=False, callback=None):
         if (self.closed or generation != self.navigation_event or generation != self.generation or generation not in self.open_forms
                 or not self._live(self.open_forms[generation][1])):
             raise ValueError('inactive source form navigation')
@@ -111,18 +113,26 @@ class SourceWorkspace:
         values = _parameters(parameters)
         if owned and not name.startswith('CommonForm.'):
             raise ValueError('owned source OpenForm requires a CommonForm')
-        self.pending_navigation.append((name, values, generation if owned else None))
+        self.pending_navigation.append((name, values, generation if owned else None, callback))
 
-    def _new_form(self, name, parameters=None, owner=None):
+    def _new_form(self, name, parameters=None, owner=None, callback=None):
         generation = self.next_generation + 1
         form = SourceFormController(self.application, name, progressive=True, parameters=parameters,
-                                    navigation=lambda target, values, owned: self._request_navigation(generation, target, values, owned),
+                                    navigation=lambda target, values, owned, completion=None: self._request_navigation(
+                                        generation, target, values, owned, completion),
                                     notify_choice=lambda value: self._request_choice(generation, value))
         self.open_forms = {key: value for key, value in self.open_forms.items() if self._live(value[1])}
         self.owners = {child: owner for child, owner in self.owners.items()
                        if child in self.open_forms and owner in self.open_forms}
+        self.completions = {child: value for child, value in self.completions.items() if child in self.owners}
+        session = form.client.session
+        session._owned_form_enrollment = object()
         if owner is not None:
             self.owners[generation] = owner
+        if callback is not None:
+            self.completions[generation] = callback
+            session._owned_close = lambda result: self._request_close_result(generation, result)
+            session.interpreter._register_platform_function('Close', session.request_close, 'Закрыть', returns_value=False)
         self.next_generation = generation
         self.open_forms[generation] = (name, form)
         self._select(generation)
@@ -131,9 +141,9 @@ class SourceWorkspace:
         requests, self.pending_navigation = self.pending_navigation, []
         if result.get('result', {}).get('error') is not None:
             return  # No deferred opens survive a failed handler; never replay them later.
-        for name, parameters, owner in requests:
+        for name, parameters, owner, callback in requests:
             try:
-                self._new_form(name, parameters, owner)
+                self._new_form(name, parameters, owner, callback)
             except (BSLError, ValueError, TypeError, RecursionError) as error:
                 self.error = 'OpenForm '+name+': '+str(error)[:2048]
                 break
@@ -142,7 +152,7 @@ class SourceWorkspace:
         from yadinassi.forms.form_results import freeze_result
 
         owner = self.owners.get(child)
-        if (child != self.generation or child not in self.open_forms
+        if (child in self.completions or child != self.generation or child not in self.open_forms
                 or owner not in self.open_forms or not self._live(self.open_forms[owner][1])):
             raise ValueError('NotifyChoice requires an active owned source form')
         closing = self.form.client.session._event_phase == 'onclose'
@@ -154,11 +164,19 @@ class SourceWorkspace:
         else:
             raise ValueError('NotifyChoice requires a command or OnClose of an owned source form')
 
-    def _retire_owned_form(self, generation, choice):
+    def _request_close_result(self, child, value):
+        from yadinassi.forms.form_results import freeze_result
+
+        if child != self.navigation_event or self.pending_close is not None:
+            raise ValueError('Close(result) requires an active child command')
+        self.pending_close = freeze_result(value)
+
+    def _retire_owned_form(self, generation, choice, close_result):
         from yadinassi.forms.form_results import result_value
 
         name, _ = self.open_forms.pop(generation)
         owner = self.owners.pop(generation)
+        callback = self.completions.pop(generation, None)
         if owner not in self.open_forms or not self._live(self.open_forms[owner][1]):
             self.generation, self.selected, self.form = 0, None, None
             if self.open_forms:
@@ -166,7 +184,11 @@ class SourceWorkspace:
             return
         self._select(owner)
         session = self.form.client.session
-        if choice is not None and 'choiceprocessing' in session.form.actions:
+        if callback is not None:
+            with self.application.safe_mode.execution():
+                session.dispatch_completion(callback, None if close_result is None else result_value(close_result),
+                                            revision=session.revision)
+        elif choice is not None and 'choiceprocessing' in session.form.actions:
             with self.application.safe_mode.execution():
                 session.dispatch_choice(result_value(choice), name)
 
@@ -291,23 +313,25 @@ class SourceWorkspace:
                 finally:
                     self.navigation_event = None
                 if (generation in self.owners and result['result']['error'] is None
-                        and self.pending_choice is not None and self._live(self.form)):
+                        and (self.pending_choice is not None or self.pending_close is not None)
+                        and self._live(self.form)):
                     self.pending_navigation = []
                     result = self.form.exchange({
                         'jsonrpc': '2.0', 'id': nested['id'], 'method': 'form.event',
                         'params': {'event': 'close', 'revision': self.form.client.session.revision}})
-                choice = self.pending_choice
+                choice, close_result = self.pending_choice, self.pending_close
             except BaseException:
                 self.pending_navigation = []
                 raise
             finally:
-                self.pending_choice = None
+                self.pending_choice = self.pending_close = None
             if generation in self.owners:
                 if result['result']['error'] is None and not self._live(self.form):
+                    event_name = 'Close completion' if generation in self.completions else 'ChoiceProcessing'
                     try:
-                        self._retire_owned_form(generation, choice)
+                        self._retire_owned_form(generation, choice, close_result)
                     except (BSLError, ValueError, TypeError, OSError, RecursionError) as error:
-                        self.error = 'ChoiceProcessing: ' + str(error)[:2048]
+                        self.error = event_name + ': ' + str(error)[:2048]
             self._complete_navigation(result)
             return {'jsonrpc':'2.0','id':request['id'],'result':result}
         elif method in ('workspace.close','workspace.snapshot'):
