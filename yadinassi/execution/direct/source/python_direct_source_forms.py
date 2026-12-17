@@ -1,4 +1,5 @@
 """Exact source-form admission over the existing direct form lifecycle."""
+from types import MethodType
 from yadinassi.execution.direct.python_direct_forms import FormBoundary,SYSTEM_NAMES,CALLBACK_CONSTRUCTORS,DECLARATION_CONSTRUCTORS
 from yadinassi.execution.direct.python_direct_source import SourceBoundary,_external_names,_signature_matches
 from yadinassi.execution.codegen.direct_boundaries import BoundaryContext,BoundaryViolation
@@ -120,6 +121,26 @@ class SourceFormBoundary(FormBoundary,SourceBoundary):
         if key in special or key in self.owner._invocation_bindings or key in ('changeattributes','изменитьреквизиты','getattributes','получитьреквизиты'):
             return FormBoundary.resolve_service(self,name,*args,**kwargs)
         return SourceBoundary.resolve_service(self,name,*args,**kwargs)
+
+    def resolve_optional_service(self, name, *args, **kwargs):
+        bound = super().resolve_optional_service(name, *args, **kwargs)
+        key = name.casefold()
+        if key not in ('openform', 'открытьформу') or self.side != 'client' or key in self.vm.routines:
+            return bound
+        registration = self._services.get(key)
+        implementation = registration.function if type(registration) is HostFunction else None
+        if (type(implementation) is not MethodType or implementation.__self__ is not self.vm
+                or implementation.__func__ is not _SourceFormInterpreter._open_source_form):
+            return bound
+
+        def prepare(current, positions, count):
+            if count != 7 or positions != (3, 4, 5):
+                from yadinassi.execution.codegen.direct_collections import _host_omission_error
+                _host_omission_error()
+            return current, dict.fromkeys(positions, None)
+
+        bound.prepare_omissions = prepare
+        return bound
 
     def _form_value(self,value):
         from yadinassi.execution.direct import python_direct_form_objects as objects
