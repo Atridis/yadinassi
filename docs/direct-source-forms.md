@@ -83,5 +83,6 @@ result contract. After an accepted close, only that opener receives the
 result and the descriptor's additional parameter; a plain accepted close
 passes Undefined. Refused or failed closing does not invoke the callback or
 retain its staged result. This path does not dispatch ChoiceProcessing.
-Omitted options, window modes and navigation options are not supported by this
-form of the call.
+The three intermediate options can also all be omitted:
+`OpenForm(Name, Parameters, ThisObject,,,, Completion)`. Other omission patterns,
+window modes and navigation options are not supported by this form of the call.
