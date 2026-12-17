@@ -71,3 +71,17 @@ SelectDate form. It does not add bound decorations, events, formatting or new
 controls to the strict form loader.
 
 В XML workspace команда формы может открыть дочернюю общую форму через `OpenForm(Имя, Параметры, ЭтотОбъект)`. Вызов `NotifyChoice(Значение)` из команды дочерней формы использует штатное закрытие; если оно прошло, объявленный `ChoiceProcessing(Результат, Источник)` выполняется у конкретного экземпляра владельца. `Источник.ИмяФормы` содержит имя дочерней формы. Клиентский `OnClose` может явно передать результат, в том числе `Неопределено`; ранее выбранный результат команды сохраняется. Закрытие без вызова, с отказом или с ошибкой не отправляет результат. Этот сценарий не включает выбор даты через CalendarField и другие варианты OpenForm.
+
+### Owned workspace close results
+
+A client command can open a child CommonForm with
+`OpenForm(Name, Parameters, ThisObject, Undefined, Undefined, Undefined, Completion)`.
+The completion is a `CallbackDescription` naming an exported two-argument
+client procedure of the opening form. `Close(Result)` in the child's client
+command accepts a scalar or flat Structure using the existing owned-form
+result contract. After an accepted close, only that opener receives the
+result and the descriptor's additional parameter; a plain accepted close
+passes Undefined. Refused or failed closing does not invoke the callback or
+retain its staged result. This path does not dispatch ChoiceProcessing.
+Omitted options, window modes and navigation options are not supported by this
+form of the call.

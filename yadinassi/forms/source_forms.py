@@ -102,9 +102,18 @@ class _SourceFormInterpreter(_SourceInterpreter, _FormInterpreter):
         if (not self._form_session._busy or not self._context_stack
                 or self._context_stack[-1] != 'client'):
             raise ValueError('source OpenForm requires an active client form event')
-        if owner and (len(owner) != 1 or owner[0] is not self._form_session.form):
+        if owner and (len(owner) not in (1, 5) or owner[0] is not self._form_session.form):
             raise ValueError('source OpenForm owner must be ThisObject')
-        self._source_navigation(name, parameters, bool(owner))
+        if len(owner) == 5:
+            if any(value is not None for value in owner[1:4]):
+                raise ValueError('source OpenForm completion needs three Undefined options')
+            callback = owner[4]
+            _, target = self.callback_target(callback)
+            if target is not self or callback.module is not owner[0] or callback._form_target is None:
+                raise ValueError('completion must target the opening form')
+            self._source_navigation(name, parameters, True, callback)
+        else:
+            self._source_navigation(name, parameters, bool(owner))
 
     def _new_server_activation(self, *, module_context=True):
         # The base runtime constructs the activation synchronously, before any BSL runs.
