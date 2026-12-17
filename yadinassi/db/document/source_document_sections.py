@@ -143,10 +143,12 @@ class SourceDocumentSection(BSLObject):
             raise ValueError('unknown section column')
         if field.kind == 'number':
             sort_key = lambda row: row.values[key]
+        elif field.kind == 'datetime':
+            sort_key = lambda row: row.values[key].ticks
         elif field.kind == 'string':
             sort_key = lambda row: text_sort_key(row.values[key])
         else:
-            raise ValueError('section Sort currently supports Number and String columns')
+            raise ValueError('section Sort currently supports Number, Date and String columns')
         ordered = sorted(self.rows, key=sort_key, reverse=direction in ('desc', 'убыв'))
         if any(row._position != index for index, row in enumerate(ordered)):
             self.rows[:] = ordered

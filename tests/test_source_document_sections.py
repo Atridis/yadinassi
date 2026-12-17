@@ -194,6 +194,27 @@ class SourceDocumentSectionTests(unittest.TestCase):
         """, children=children)
         self.assertEqual(out, ['Да'] * 3)
 
+    def test_sort_dates_chronologically_and_preserves_ties(self):
+        date_type = ('<v8:Type>xs:dateTime</v8:Type><v8:DateQualifiers>'
+                     '<v8:DateFractions>DateTime</v8:DateFractions></v8:DateQualifiers>')
+        children = SECTION.replace('</ChildObjects>', catalog.attribute('Moment', date_type) + '</ChildObjects>')
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Moment=Date(2026,12,17,8,15,1); A.Flag=True;
+            B=D.Lines.Add(); B.Moment=Date(2026,12,17,8,15,0); B.Flag=False;
+            C=D.Lines.Add(); C.Moment=Date(2026,12,17,8,15,1); C.Flag=False;
+            E=D.Lines.Add(); E.Moment=Date(2025,12,31,23,59,59); E.Flag=True;
+            D.Lines.Sort("Moment");
+            Message(E.LineNumber=1 And B.LineNumber=2 And A.LineNumber=3 And C.LineNumber=4);
+            D.Lines.Сортировать("moment Убыв");
+            Message(A.LineNumber=1 And C.LineNumber=2 And B.LineNumber=3 And E.LineNumber=4);
+            D.Write(); O=D.Ref.GetObject();
+            Message(O.Lines[0].Flag And Not O.Lines[1].Flag);
+            Message(O.Lines[2].Moment=Date(2026,12,17,8,15,0));
+            O.Lines.Sort("Moment ASC");
+            Message(O.Lines[0].Moment=Date(2025,12,31,23,59,59) And O.Lines[2].Flag);
+        """, children=children)
+        self.assertEqual(out, ['Да'] * 5)
+
     def test_find_rows_validates_column_before_scanning(self):
         _, out = self.run_body("""
             Try
