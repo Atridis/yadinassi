@@ -25,7 +25,7 @@ def _unsupported():
     raise ValueError("Формат: формат вне поддержанного подмножества Yadinassi")
 
 
-def _parameters(text):
+def _parameters(text, *, numeric=False):
     """Whole-input scanner with separate numeric and Date selection rules."""
     result = {}
     date_entries = {}
@@ -89,7 +89,7 @@ def _parameters(text):
                 _unsupported()
         elif key == "NG":
             _grouping(value)
-        elif key == "L" and value != "ru":
+        elif key == "L" and value != "ru" and not (numeric and value == "en"):
             _unsupported()
         elif key == "NDS" and not value:
             _unsupported()
@@ -263,9 +263,10 @@ def format_value(value, specification=""):
         _check_decimal(specification)
         parameters = {}
     elif type(specification) is str:
-        parameters = _parameters(specification)
+        parameters = _parameters(specification, numeric=kind is Decimal)
     else:
         raise TypeError("Формат: формат должен быть строкой или числом")
+    english = parameters.get("L") == "en"
     if kind is not Decimal:
         if kind is BSLDate:
             result = _format_date(value, parameters)
@@ -302,6 +303,8 @@ def format_value(value, specification=""):
     widths = _grouping(parameters["NG"]) if "NG" in parameters else (3, 0)
     first = widths[0]
     if first and len(integer) > first:
+        if english and not parameters.get("NGS"):
+            _unsupported()  # English default grouping separator is not measured.
         leading, last = integer[:-first], integer[-first:]
         if len(widths) == 2:
             repeat = widths[1] or first
@@ -311,7 +314,7 @@ def format_value(value, specification=""):
         integer = leading + separator + last
     result = integer
     if fraction:
-        result += parameters.get("NDS", ",") + fraction
+        result += parameters.get("NDS", "." if english else ",") + fraction
     if negative:
         appearance = parameters.get("NN", "1")
         if appearance == "0":
