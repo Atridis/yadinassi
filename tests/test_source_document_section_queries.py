@@ -2,7 +2,9 @@
 import unittest
 from unittest.mock import patch
 import test_source_document_sections as support
+from yadinassi.db.query import source_catalog_queries
 from yadinassi.configuration.configuration_source_runtime import SourceApplication
+from yadinassi.db.document import source_document_section_store
 from yadinassi.db.document.source_document_section_store import SourceDocumentSectionStore
 from yadinassi.types.errors import BSLError
 SEED=support.CREATE+'R=D.Lines.Add(); R.Flag=True; R=D.Lines.Add(); R.Flag=False; D.Write(); '
@@ -28,9 +30,54 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
         _,out=self.run_body('Q=New Query("SELECT T.N FROM (SELECT LineNumber AS N FROM Document.Invoice.Lines) AS T"); Message(Q.Execute().Unload().Count());');self.assertEqual(out,['2'])
     def test_same_record_read_once(self):
         original=SourceDocumentSectionStore.read_documents;calls=[]
-        def read(store,name,identity=None):calls.append((name,store.transaction_active));return original(store,name,identity)
+        def read(store,name,identity=None,**kwargs):calls.append((name,store.transaction_active));return original(store,name,identity,**kwargs)
         with patch.object(SourceDocumentSectionStore,'read_documents',read):self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice; SELECT Ref FROM Document.Invoice.Lines"); Q.ExecuteBatch();')
         self.assertEqual(calls,[('Invoice',True)])
+    def test_batch_decodes_sections_once_per_owner(self):
+        calls=[]
+        original=SourceDocumentSectionStore._sections
+        def read(store,definition,identity):
+            calls.append((str(identity),store.transaction_active))
+            return original(store,definition,identity)
+        children=support.SECTION+support.SECTION.replace(support.catalog.attribute('Flag'),support.catalog.attribute('OtherFlag')).replace('000099','000098').replace('Lines','Other')
+        execute=source_catalog_queries.read
+        def observe(*args,**kwargs):
+            with patch.object(SourceDocumentSectionStore,'_sections',read):
+                return execute(*args,**kwargs)
+        with patch.object(source_catalog_queries,'read',observe):
+            _,out=self.run_body(
+                support.CREATE.replace('"A"','"B"')+'D.Write(); '
+                'Q=New Query("SELECT Ref FROM Document.Invoice; '
+                'SELECT Flag FROM Document.Invoice.Lines; SELECT Flag FROM Document.Invoice.Lines"); '
+                'B=Q.ExecuteBatch(); Message(B[0].Unload().Count()); '
+                'Message(B[1].Unload().Count()); Message(B[2].Unload().Count());', children=children)
+        self.assertEqual(out,['2','2','2'])
+        self.assertEqual(len({identity for identity,_ in calls}),2)
+        self.assertEqual(len(calls),2)
+        self.assertTrue(all(active for _,active in calls))
+    def test_bad_unselected_sibling_keeps_temp(self):
+        children=support.SECTION+support.SECTION.replace(
+            support.catalog.attribute('Flag'),support.catalog.attribute('OtherFlag')
+        ).replace('000099','000098').replace('Lines','Other')
+        execute=source_catalog_queries.read
+        decode=source_document_section_store.decode_section
+        def corrupted(section,raw):
+            return decode(section,'not JSON' if section.name=='Other' else raw)
+        def read(query,*args,**kwargs):
+            if 'DESTROY T' in query._text:
+                with patch.object(source_document_section_store,'decode_section',corrupted):
+                    return execute(query,*args,**kwargs)
+            return execute(query,*args,**kwargs)
+        with patch.object(source_catalog_queries,'read',read):
+            _,out=self.run_body(
+                'M=New TempTablesManager; Q=New Query("SELECT Ref AS R INTO T FROM Document.Invoice.Lines"); '
+                'Q.TempTablesManager=M; Q.Execute(); '
+                'Q.Text="DESTROY T; SELECT Ref AS R INTO U FROM Document.Invoice.Lines"; '
+                'Try Q.ExecuteBatch(); Except Message("rejected"); EndTry; '
+                'Q.Text="SELECT R FROM T"; Message(Q.Execute().Unload().Count()); '
+                'Q.Text="SELECT R FROM U"; Try Q.Execute(); Except Message("not published"); EndTry;',
+                children=children)
+        self.assertEqual(out,['rejected','2','not published'])
     def test_unknown_section(self):
         with self.assertRaises(BSLError):self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice.Missing"); Q.Execute();')
     def test_catalog_section_unsupported(self):
