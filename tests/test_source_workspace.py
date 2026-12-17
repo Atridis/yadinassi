@@ -12,6 +12,51 @@ def request(method='snapshot', **params):
     return {'jsonrpc':'2.0','id':1,'method':'workspace.'+method,'params':params}
 
 
+
+def owned_choice_files(on_close=None, before_close=None):
+    mapping = files()
+    mapping['Ext/ManagedApplicationModule.bsl'] = b'Procedure OnStart() OpenForm("CommonForm.Main"); OpenForm("CommonForm.Main"); EndProcedure'
+    mapping['Configuration.xml'] = mapping['Configuration.xml'].replace(b'</ChildObjects>', b'<CommonForm>Details</CommonForm></ChildObjects>')
+    mapping['CommonForms/Details.xml'] = xml('CommonForm','Details',properties='<FormType>Managed</FormType>')
+    mapping['CommonForms/Details/Ext/Form.xml'] = FORM
+    mapping['CommonForms/Main/Ext/Form.xml'] = FORM.replace(b'</Events>', b'<Event name="ChoiceProcessing">Selected</Event></Events>')
+    mapping['CommonForms/Main/Ext/Form/Module.bsl'] = b'''
+&AtServer
+Procedure Created(Cancel, StandardProcessing)
+ Greeting = "original";
+EndProcedure
+&AtClient
+Procedure Go(Command)
+ OpenForm("CommonForm.Details", New Structure("Picked", Date(2026,12,13)), ThisObject);
+EndProcedure
+&AtClient
+Procedure Selected(Result, Source)
+ If Source.FormName = "CommonForm.Details" And Result = Date(2026,12,13) Then
+  Greeting = Greeting + " choice";
+ ElsIf Result = Undefined Then
+  Greeting = Greeting + " cancel";
+ EndIf;
+EndProcedure
+'''
+    mapping['CommonForms/Details/Ext/Form/Module.bsl'] = b'''
+&AtServer
+Procedure Created(Cancel, StandardProcessing)
+EndProcedure
+&AtClient
+Procedure Go(Command)
+ NotifyChoice(Parameters.Picked);
+EndProcedure
+'''
+    for name, event, parameters, body in (
+            ('Closed', 'OnClose', 'Exit', on_close),
+            ('Closing', 'BeforeClose', 'Cancel, Exit, Warning, StandardProcessing', before_close)):
+        if body is not None:
+            mapping['CommonForms/Details/Ext/Form.xml'] = mapping['CommonForms/Details/Ext/Form.xml'].replace(
+                b'</Events>', f'<Event name="{event}">{name}</Event></Events>'.encode())
+            mapping['CommonForms/Details/Ext/Form/Module.bsl'] += (
+                f'\n&AtClient\nProcedure {name}({parameters})\n{body}\nEndProcedure\n'.encode())
+    return mapping
+
 class SourceWorkspaceTests(unittest.TestCase):
     def workspace(self, mapping=None):
         app=SourceApplication(import_source(files() if mapping is None else mapping))
@@ -420,47 +465,7 @@ EndProcedure''')
 
 
     def _owned_choice_workspace(self, on_close=None, before_close=None):
-        mapping = files()
-        mapping['Ext/ManagedApplicationModule.bsl'] = b'Procedure OnStart() OpenForm("CommonForm.Main"); OpenForm("CommonForm.Main"); EndProcedure'
-        mapping['Configuration.xml'] = mapping['Configuration.xml'].replace(b'</ChildObjects>', b'<CommonForm>Details</CommonForm></ChildObjects>')
-        mapping['CommonForms/Details.xml'] = xml('CommonForm','Details',properties='<FormType>Managed</FormType>')
-        mapping['CommonForms/Details/Ext/Form.xml'] = FORM
-        mapping['CommonForms/Main/Ext/Form.xml'] = FORM.replace(b'</Events>', b'<Event name="ChoiceProcessing">Selected</Event></Events>')
-        mapping['CommonForms/Main/Ext/Form/Module.bsl'] = b'''
-&AtServer
-Procedure Created(Cancel, StandardProcessing)
- Greeting = "original";
-EndProcedure
-&AtClient
-Procedure Go(Command)
- OpenForm("CommonForm.Details", New Structure("Picked", Date(2026,12,13)), ThisObject);
-EndProcedure
-&AtClient
-Procedure Selected(Result, Source)
- If Source.FormName = "CommonForm.Details" And Result = Date(2026,12,13) Then
-  Greeting = Greeting + " choice";
- ElsIf Result = Undefined Then
-  Greeting = Greeting + " cancel";
- EndIf;
-EndProcedure
-'''
-        mapping['CommonForms/Details/Ext/Form/Module.bsl'] = b'''
-&AtServer
-Procedure Created(Cancel, StandardProcessing)
-EndProcedure
-&AtClient
-Procedure Go(Command)
- NotifyChoice(Parameters.Picked);
-EndProcedure
-'''
-        for name, event, parameters, body in (
-                ('Closed', 'OnClose', 'Exit', on_close),
-                ('Closing', 'BeforeClose', 'Cancel, Exit, Warning, StandardProcessing', before_close)):
-            if body is not None:
-                mapping['CommonForms/Details/Ext/Form.xml'] = mapping['CommonForms/Details/Ext/Form.xml'].replace(
-                    b'</Events>', f'<Event name="{event}">{name}</Event></Events>'.encode())
-                mapping['CommonForms/Details/Ext/Form/Module.bsl'] += (
-                    f'\n&AtClient\nProcedure {name}({parameters})\n{body}\nEndProcedure\n'.encode())
+        mapping = owned_choice_files(on_close, before_close)
         app = SourceApplication(import_source(mapping))
         self.addCleanup(app.close)
         w = SourceWorkspace.start(app)
