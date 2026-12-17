@@ -414,7 +414,15 @@ class ManualWorkflowTests(unittest.TestCase):
                 expected_paths = ['native-smoke/tree-outputs/tree_fill_values.out',
                                   'native-smoke/tree-outputs/provenance.json']
             else:
-                self.assertIn('run: python3 scripts/native_1c_tree_profile.py --execute-approved-image --export-native-outputs --profile "$TREE_PROFILE"\n', tree)
+                self.assertIn(
+                    '        run: |\n'
+                    '          args=()\n'
+                    '          if [[ "$TREE_PROFILE" == tree-sort-v1 ]]; then\n'
+                    '            args+=(--require-stable-tree-sort-policy)\n'
+                    '          fi\n'
+                    '          python3 scripts/native_1c_tree_profile.py --execute-approved-image '
+                    '--export-native-outputs --profile "$TREE_PROFILE" "${args[@]}"\n', tree)
+                self.assertEqual(source.count('--require-stable-tree-sort-policy'), 1)
                 self.assertIn('TREE_PROFILE: ${{ matrix.profile }}\n', tree)
                 self.assertIn('path: native-smoke/${{ matrix.artifact }}-report.json\n', tree)
                 self.assertIn('      fail-fast: false\n', tree)

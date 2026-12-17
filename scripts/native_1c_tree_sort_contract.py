@@ -160,3 +160,40 @@ def require_available(raw):
     if any(result[index]['status'] != 'S' for index in (0, 1)):
         raise AvailabilityError('tree_sort_positive_controls_failed')
     return result
+
+
+def matches_stable_policy(native, actual):
+    """Match the fixed probe, allowing only the stable order in TS-8 and TS-9."""
+    try:
+        native_cases = require_available(native)
+        actual_cases = require_available(actual)
+    except (ObservationError, AvailabilityError):
+        return False
+    for case, (n, a, native_line, actual_line) in enumerate(zip(
+            native_cases, actual_cases, native.splitlines()[1:], actual.splitlines()[1:]), 1):
+        if case not in (8, 9):
+            if native_line != actual_line:
+                return False
+            continue
+        if (n['status'] != 'S' or a['status'] != 'S'
+                or native_line.rsplit(b'/', 1)[0] != actual_line.rsplit(b'/', 1)[0]):
+            return False
+        before, after = n['snapshots']
+        actual_after = a['snapshots'][1]
+        rows = before['nodes']
+        if (len(rows) != 18 or any(len(row.cells) != 3 or row.cells[0][0] != 'N'
+                                   or row.parent is not None for row in rows)):
+            return False
+        stable = tuple(sorted(rows, key=lambda row: row.cells[0][1], reverse=case == 9))
+        native_tags = 'rcoflibqnkhejmgpda' if case == 8 else 'adpgmjbqnkheilfocr'
+        by_tag = {row.cells[2][1]: row for row in rows}
+        if (by_tag.keys() != set(native_tags)
+                or after['nodes'] != tuple(by_tag[tag] for tag in native_tags)
+                or tuple(row.cells[0] for row in after['nodes']) != tuple(row.cells[0] for row in stable)):
+            return False
+        if any(before[name] != snap[name] for snap in (after, actual_after)
+               for name in ('tree', 'rows_owner', 'columns', 'schema')):
+            return False
+        if actual_after['nodes'] != stable:
+            return False
+    return True

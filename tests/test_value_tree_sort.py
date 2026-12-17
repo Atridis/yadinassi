@@ -1,7 +1,6 @@
 """Local bounded Sort safety policies; native answers have a separate fixture."""
 from decimal import Decimal as D, Inexact, Rounded, localcontext
 import unittest
-from unittest import mock
 from yadinassi import Interpreter
 from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, target_context
 from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeRow
@@ -108,10 +107,12 @@ class SortLocalPolicyTests(unittest.TestCase):
             tree=self.fixture();tree.rows.items[1].cells[tree.columns.items[0]]=value
             self.fail_unchanged(tree,'Key')
 
-    def test_target_scope_rejects_unmeasured_windows_and_restores_linux(self):
-        tree=self.fixture()
-        with target_context(WINDOWS_8_3_27_2342): self.fail_unchanged(tree,'Key')
-        tree.rows.sort('Key');self.assertEqual(self.order(tree.rows),[D(1),D(2),D(3)])
+    def test_numeric_sort_is_available_under_both_semantic_targets(self):
+        for target in (WINDOWS_8_3_27_2342, LINUX_8_3_27_1508):
+            with self.subTest(target=target), target_context(target):
+                tree = self.fixture()
+                tree.rows.sort('Key')
+                self.assertEqual(self.order(tree.rows), [D(1), D(2), D(3)])
 
     def test_aliases_are_procedures_and_invalid_arity_has_no_side_effect(self):
         for alias in ('Sort','Сортировать'):
@@ -184,20 +185,6 @@ class SortLocalPolicyTests(unittest.TestCase):
             before=tuple(id(r) for r in tree.rows.items)
             with self.assertRaises((TypeError,ValueError)):tree.rows.sort('Key')
             self.assertEqual(tuple(id(r) for r in tree.rows.items),before)
-
-
-    def test_failure_after_private_permutations_never_commits_partial_tree(self):
-        from yadinassi.collections import value_tree_sort as sort
-        tree=self.fixture();parent=tree.rows.items[0]
-        for value in (3,1,2):
-            child=parent.rows.add();child.set_index('Key',D(value));child.set_index('Second',D(0))
-        calls=[];original=sort.introsort
-        def interrupted(rows,less):
-            original(rows,less);calls.append(1)
-            if len(calls)==2:raise ValueError('synthetic bounded-work interruption')
-        with mock.patch.object(sort,'introsort',side_effect=interrupted):
-            self.fail_unchanged(tree,'Key',True)
-        self.assertEqual(len(calls),2)
 
 
     def test_scalar_subclasses_and_metaclass_equality_are_not_admitted(self):

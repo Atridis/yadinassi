@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 import unittest
 
 from yadinassi import Interpreter
@@ -58,25 +59,87 @@ class NativeTreeSortTests(unittest.TestCase):
                              {k:v for k,v in after.items() if k!='nodes'})
 
     def test_exact_authenticated_server_and_generated_client_capture(self):
-        output=[];Interpreter(output.append,native_target=LINUX_8_3_27_1508).execute(source())
-        self.assertEqual(('\n'.join(output)+'\n').encode(),native())
+        for target in ({}, {'native_target': LINUX_8_3_27_1508}):
+            with self.subTest(target=target):
+                output = []
+                Interpreter(output.append, **target).execute(source())
+                actual = ('\n'.join(output) + '\n').encode()
+                self.assertNotEqual(actual, native())
+                self.assertTrue(contract.matches_stable_policy(native(), actual))
         import test_native_tree_profile_budget as budget
         module=budget.tree.client_module(source().encode(),
             (ROOT/budget.suite.CLIENT_SOURCE).read_bytes().replace(b'\r\n',b'\n'),profile='tree-sort-v1')
         self.assertEqual(hashlib.sha256(module).hexdigest(),'cb9238022105b01dc1bbfe1c7c5a05835991c167e7ac75c6eee3297d22140e41')
         vm=Interpreter(native_target=LINUX_8_3_27_1508);vm.execute(module.decode('utf-8-sig'))
         vm.execute('Observed=ВычислитьПробу();')
-        self.assertEqual(('\n'.join(vm.variables['observed'].items)+'\n').encode(),native())
+        self.assertTrue(contract.matches_stable_policy(native(), ('\n'.join(vm.variables['observed'].items)+'\n').encode()))
+
+    def test_policy_classification_does_not_admit_other_native_results(self):
+        output = []
+        Interpreter(output.append).execute(source())
+        actual = ('\n'.join(output) + '\n').encode()
+        self.assertFalse(contract.matches_stable_policy(native(), native()))
+        actual_lines = actual.splitlines(keepends=True)
+        native_lines = native().splitlines(keepends=True)
+
+        def swap_last_two_rows(record):
+            return record[:-26] + record[-14:-2] + record[-26:-14] + record[-2:]
+
+        for changed_capture in (native_lines, actual_lines):
+            with self.subTest(native_capture=changed_capture is native_lines):
+                original = changed_capture[8]
+                changed_capture[8] = swap_last_two_rows(original)
+                changed = b''.join(changed_capture)
+                contract.validate_output(changed)
+                self.assertFalse(contract.matches_stable_policy(
+                    b''.join(native_lines), b''.join(actual_lines)))
+                changed_capture[8] = original
+
+        original = actual_lines[8]
+        for tampered in (
+                original[:-5] + (b'0' if original[-5:-4] != b'0' else b'1') + original[-4:],
+                original[:-14] + original[-26:-14] + original[-2:]):
+            actual_lines[8] = tampered
+            contract.validate_output(b''.join(actual_lines))
+            self.assertFalse(contract.matches_stable_policy(native(), b''.join(actual_lines)))
+        actual_lines[8] = original
+
+        actual_lines[1] = actual_lines[1].replace(b'[S/', b'[O/', 1)
+        changed = b''.join(actual_lines)
+        contract.validate_output(changed)
+        self.assertFalse(contract.matches_stable_policy(native(), changed))
+
+    def test_cli_selects_policy_explicitly_without_changing_strict_result(self):
+        command = ['native_1c_tree_profile.py', '--execute-approved-image',
+                   '--profile', 'tree-sort-v1']
+        for policy, measured, stable, expected in (
+                (False, True, True, 1), (True, True, True, 0),
+                (True, True, False, 1), (True, False, True, 1)):
+            with self.subTest(policy=policy, measured=measured, stable=stable):
+                argv = command + (['--require-stable-tree-sort-policy'] if policy else [])
+                report = {'native_measurement_accepted': measured,
+                          'runtime_parity_accepted': False,
+                          'comparison': {'stable_order_policy_accepted': stable}}
+                with (tempfile.TemporaryDirectory() as directory,
+                        patch.object(host, 'ROOT', Path(directory)),
+                        patch('sys.argv', argv),
+                        patch.object(host, 'run', return_value=report),
+                        patch('builtins.print')):
+                    self.assertEqual(host.main(), expected)
+                    exports = list((Path(directory) / 'native-smoke').glob('*-report.json'))
+                    self.assertEqual(json.loads(exports[0].read_text()), report)
 
     @unittest.skipUnless(os.name == 'posix', 'strict POSIX host runner; semantic-target tests above run on every OS')
-    def test_real_isolated_profile_comparison_accepts_exact_native_capture(self):
+    def test_real_isolated_profile_reports_policy_but_rejects_strict_parity(self):
         with tempfile.TemporaryDirectory() as temporary:
             result=host.compare_output(ROOT,Path(temporary).resolve(),native(),
                 {'integrational_tests/measurements/tree_sort.bsl':SOURCE_HASH},profile='tree-sort-v1')
-        self.assertEqual(result['status'],'matched')
-        self.assertEqual(result['acceptance_status'],'accepted')
+        self.assertEqual(result['status'],'mismatched')
+        self.assertEqual(result['acceptance_status'],'rejected')
         self.assertTrue(result['native_sort_available'])
-        self.assertEqual(result['interpreter_sha256'],NATIVE_HASH)
+        self.assertNotEqual(result['interpreter_sha256'],NATIVE_HASH)
+        self.assertTrue(result['stable_tie_order_only'])
+        self.assertTrue(result['stable_order_policy_accepted'])
 
 
 if __name__=='__main__': unittest.main()

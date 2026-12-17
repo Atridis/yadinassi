@@ -13,10 +13,9 @@ The acquisition failed runtime parity because Sort was then absent; this must
 not be rewritten as historical runtime acceptance. The literal capture and
 minimal provenance are retained in `tests/fixtures/value_tree_sort/`.
 
-The implementation is enabled only for the **interpreter semantic target**
-`linux-8.3.27.1508`, independent of the Python host OS. The default Windows 1C
-target remains explicitly unsupported for Tree Sort. This is a local bounded
-implementation awaiting fresh complete CI/native acceptance, not full 1C parity.
+Numeric Sort uses one stable ordering on both interpreter semantic targets,
+independent of the Python host OS. This is a local policy, not Windows native
+evidence.
 
 ## Observed behavior reproduced
 
@@ -34,13 +33,15 @@ unchanged in all 21 native cases. Existing rows are reordered in their existing
 
 Numeric primary/secondary keys, EN ASC/DESC and RU Возр/Убыв reproduce the
 observed multikey results. Both 18-row duplicate-key native cases are unstable:
-ASC `rcoflibqnkhejmgpda`, DESC `adpgmjbqnkheilfocr`. The existing deterministic
-introsort primitive reproduces the **complete native row records** in both
-cases. This justifies an empirical model for this target, not identification
-of the native algorithm or proof for arbitrary sizes/ties. In particular, this
-Tree evidence does not exercise its depth-limit/heapsort fallback. Larger local
-property and primitive fallback tests establish local ordering/resource safety,
-not additional native equivalence.
+ASC `rcoflibqnkhejmgpda`, DESC `adpgmjbqnkheilfocr`. Yadinassi intentionally
+preserves input order for equal keys in both directions: cases 8 and 9 now
+produce `cfilorbehknqadgjmp` and `adgjmpbehknqcfilor` respectively.
+Replay expects unchanged bytes everywhere except the row permutation in these
+two named cases. The native comparison still reports a mismatch rather than
+claiming byte parity; its `stable_tie_order_only` field identifies this exact
+difference. It is false for a different native permutation, a different
+interpreter permutation, or any other change to the capture. Strict acceptance
+and the standalone measurement's failing exit on mismatches are unchanged.
 
 Observed invalid selectors (including a missing first/second field and empty
 selector), numeric selector, Array recursion, numeric comparator, wrong arity
@@ -49,9 +50,9 @@ categories are reproduced; these are not exact localized exception text claims.
 
 ## Local safety policy and deferred behavior
 
-Only exact finite Decimal key values are accepted. Strings (even in otherwise
+Only exact int and finite Decimal key values are accepted. Strings (even in otherwise
 simple cases), mixed types, Boolean/Undefined/Null keys, dates, objects and
-CompareValues are deferred. Unsupported target/flag/key types are rejected
+CompareValues are deferred. Unsupported flag/key types are rejected
 without host conversion, equality or ordering hooks. Numeric subclasses are
 not implicitly admitted. Direction tokens outside the four named forms,
 repeated selector names, empty comma chunks and optional comma holes are also
@@ -65,3 +66,9 @@ list is committed, so invalid input does not partially reorder this tree.
 No identity is normalized, cloned, or inferred from cell equality. The observer
 still accepts newly observed valid row identities independently of runtime
 identity preservation.
+
+The fixed `tree-sort-v1` CI lane checks the stable-order policy using the
+original, validated native capture from the same run. Only TS-8/TS-9
+may differ, and only in the post-sort order of whole rows. The report
+retains both hashes and the strict parity result. Running the probe
+without `--require-stable-tree-sort-policy` still requires byte parity.

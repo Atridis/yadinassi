@@ -395,6 +395,8 @@ def compare_output(root, private, native, input_hashes, *, runner=FULL.bounded_c
         except ValueError:
             pass
     matched = valid and actual_main == native_main
+    stable = (profile == 'tree-sort-v1' and available and valid
+              and contract.matches_stable_policy(native_main, actual_main))
     return {'schema': 'native-1c-tree-comparison-v1', 'profile': spec.name,
             'status': 'matched' if matched else 'mismatched' if valid else 'invalid_interpreter_output',
             'acceptance_status': 'accepted' if matched and available else 'rejected',
@@ -403,7 +405,9 @@ def compare_output(root, private, native, input_hashes, *, runner=FULL.bounded_c
                 'native_main_sha256':FULL.digest(native_main), 'native_main_size':len(native_main),
                 'interpreter_main_sha256':FULL.digest(actual_main) if valid else None,
                 'interpreter_main_size':len(actual_main) if valid else None} if profile == 'tree-copy-v1' else {}),
-            **({'native_sort_available': available} if profile == 'tree-sort-v1' else {}),
+            **({'native_sort_available': available,
+                'stable_order_policy_accepted': stable,
+                'stable_tie_order_only': stable and not matched} if profile == 'tree-sort-v1' else {}),
             **({'native_columns_move_available': available} if profile == 'tree-columns-move-v1' else {}),
             **({'native_columns_move_boundary_available': available} if profile == 'tree-columns-move-boundary-v1' else {}),
             **({'native_columns_move_tail_available': available} if profile == 'tree-columns-move-tail-v1' else {}),
@@ -835,10 +839,13 @@ def main():
     parser.add_argument('--execute-approved-image', action='store_true', required=True)
     parser.add_argument('--export-native-outputs', action='store_true')
     parser.add_argument('--profile', choices=('tree-v1', 'tree-copy-v1', 'tree-sort-v1', 'tree-columns-move-v1', 'tree-columns-move-boundary-v1', 'tree-columns-move-tail-v1', 'tree-columns-clear-v1', 'tree-columns-clear-lifetime-v1', 'tree-columns-clear-metadata-v1', 'tree-columns-delete-v1', 'tree-columns-delete-string-v1', 'format-numbers-v1', 'value-storage-v1', 'format-dates-v1', 'format-date-names-v1', 'format-date-tokens-v1', 'property-transfer-v1', 'json-family-v1', 'file-io-family-v1', 'xml-workflow-family-v1', 'binary-stream-family-v1', 'regex-family-v1', 'data-io-family-v1', 'dom-family-v1', 'xdto-family-v1', 'data-hashing-family-v1', 'zip-family-v1'), action='append')
+    parser.add_argument('--require-stable-tree-sort-policy', action='store_true')
     args = parser.parse_args()
     if args.profile is not None and len(args.profile) != 1:
         parser.error('profile must be selected once')
     args.profile = args.profile[0] if args.profile else 'tree-v1'
+    if args.require_stable_tree_sort_policy and args.profile != 'tree-sort-v1':
+        parser.error('stable tree sort policy requires tree-sort-v1')
     spec = PROFILES.select(args.profile)
     parent = ROOT / 'native-smoke'
     require(not parent.is_symlink(), 'tree_artifact_parent_invalid')
@@ -877,10 +884,12 @@ def main():
     if report.get('native_artifact_sha256') and os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
             stream.write('tree_outputs_ready=true\n')
-    # Fixed date acquisitions are now captured and renderer-aligned. Every lane
-    # requires actual runtime parity; no measurement-only success bypass remains.
-    accepted = report['runtime_parity_accepted']
-    print('Native tree measurement accepted.' if accepted else 'Native tree profile failed or differs.')
+    if args.require_stable_tree_sort_policy:
+        accepted = report['native_measurement_accepted'] and report['comparison']['stable_order_policy_accepted']
+        print('Stable tree sort policy accepted (not byte parity).' if accepted else 'Stable tree sort policy failed.')
+    else:
+        accepted = report['runtime_parity_accepted']
+        print('Native tree measurement accepted.' if accepted else 'Native tree profile failed or differs.')
     return 0 if accepted else 1
 
 

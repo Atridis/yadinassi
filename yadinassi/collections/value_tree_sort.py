@@ -1,16 +1,6 @@
-"""Numeric Rows.Sort for the explicit Linux 8.3.27.1508 target.
-
-The 21-case native Tree checkpoint establishes receiver/recursive ordering,
-identity preservation, the measured errors and two 18-row unstable tie orders.
-The shared introsort primitive reproduces those orders; this is an empirical
-model, not a claim about native internals or unobserved sizes. Windows Tree
-ordering, nonnumeric keys and CompareValues instances remain deferred.
-Graph validation keeps the operation atomic on invalid inputs.
-"""
+"""Stable numeric Rows.Sort with atomic validation before mutation."""
 from decimal import Decimal
 
-from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
-from yadinassi.execution.codegen.native_target_sort import introsort
 
 def _invalid():
     raise ValueError('Сортировка дерева: неверная структура')
@@ -29,8 +19,6 @@ def _numeric(value):
 def sort_rows(receiver, selector, recursive=False, comparison=None):
     from .value_trees import (BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection,
                              BSLValueTreeColumn, BSLValueTreeColumnCollection)
-    if current_native_target() != LINUX_8_3_27_1508:
-        raise ValueError('Сортировка дерева: Windows-цель пока не измерена')
     if type(selector) is not str:
         raise TypeError('Сортировка дерева: ожидается строка колонок')
     if type(recursive) is not bool:
@@ -141,12 +129,9 @@ def sort_rows(receiver, selector, recursive=False, comparison=None):
         plans.append((collection, rows, keys))
     # Compute complete private permutations before modifying any live receiver.
     for collection, rows, keys in plans:
-        def less(left, right):
-            for index, (_, descending) in enumerate(specs):
-                a, b = keys[left][index], keys[right][index]
-                if a != b:
-                    return a > b if descending else a < b
-            return False
-        introsort(rows, less)
+        # Stable passes from the least to the most significant key also
+        # preserve the input order of ties for descending keys.
+        for index in reversed(range(len(specs))):
+            rows.sort(key=lambda row: keys[row][index], reverse=specs[index][1])
     for collection, rows, _ in plans:
         collection.items[:] = rows

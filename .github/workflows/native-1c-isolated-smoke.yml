@@ -517,7 +517,12 @@ jobs:
           TREE_PROFILE: ${{ matrix.profile }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ github.token }}
-        run: python3 scripts/native_1c_tree_profile.py --execute-approved-image --export-native-outputs --profile "$TREE_PROFILE"
+        run: |
+          args=()
+          if [[ "$TREE_PROFILE" == tree-sort-v1 ]]; then
+            args+=(--require-stable-tree-sort-policy)
+          fi
+          python3 scripts/native_1c_tree_profile.py --execute-approved-image --export-native-outputs --profile "$TREE_PROFILE" "${args[@]}"
       - name: Upload finite fixed tree profile report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
