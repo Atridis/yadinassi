@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import textwrap
 from pathlib import Path
 import sys
 import tempfile
@@ -338,10 +339,14 @@ class TreeEmitterDispatchTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(result.stdout.strip(),'false')
         workflow=(ROOT/'.github/workflows/native-1c-isolated-smoke.yml').read_text(encoding='utf-8')
         block=workflow.split('  tree_copy_smoke:\n',1)[1].split('  verdict:\n',1)[0]
-        command=next(line.strip()[5:] for line in block.splitlines() if line.strip().startswith('run: python3 scripts/native_1c_tree_profile.py'))
-        result=dispatch("TREE_PROFILE='tree-columns-clear-v1'\n"+command)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(result.stdout.strip(),'scripts/native_1c_tree_profile.py --execute-approved-image --export-native-outputs --profile tree-columns-clear-v1')
+        tree_step=block.split('        id: tree\n',1)[1].split('      - name:',1)[0]
+        command=textwrap.dedent(tree_step.split('        run: |\n',1)[1])
+        for profile,extra in (('tree-columns-clear-v1',''),('tree-sort-v1',' --require-stable-tree-sort-policy')):
+            with self.subTest(profile=profile):
+                result=dispatch(f"TREE_PROFILE={profile!r}\n"+command)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(result.stdout.strip(),
+                                 f'scripts/native_1c_tree_profile.py --execute-approved-image --export-native-outputs --profile {profile}{extra}')
 
     def test_catalog_object_dispatch_is_exact_and_sequential(self):
         import subprocess
