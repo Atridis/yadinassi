@@ -115,6 +115,14 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
                                ('3,2', '98/76/54/321'), ('0', '987654321')]:
             self.assertEqual(format_value(number, 'NG=' + mask + ';NGS=/'), expected)
 
+    def test_numeric_english_locale_keeps_explicit_separators(self):
+        vm = Interpreter()
+        self.assertEqual(vm.execute('Format(1234.5, "NFD=1;NG=0;L=en")'), '1234.5')
+        self.assertEqual(vm.execute('Format(1234.5, "NFD=1;NG=3;NGS=/;NDS=:;L=en")'), '1/234:5')
+        self.assertEqual(vm.execute('Format(1234.5, "NFD=1;NG=0;l=en")'), '1234,5')
+        with self.assertRaises(ValueError):
+            format_value(Decimal('1234.5'), 'NFD=1;L=en')
+
     def test_zero_and_scale_local_boundaries(self):
         self.assertEqual(format_value(Decimal('-0')), '')
         self.assertEqual(format_value(Decimal('-0'), "NZ='';NFD=2"), '0,00')
@@ -135,7 +143,7 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
 
     def test_unsupported_or_malformed_is_not_plausible_fallback(self):
         for mask in ('NLZ=', 'NN=5', 'ND=33',
-                     'DLF=TD', 'L=en', 'Л=ru_RU',
+                     'DLF=TD', 'L=en_US', 'Л=ru_RU',
                      'NFD=-1', 'NFD=1.5', 'NFD=²',
                      'NDS=', 'NG=0,3', 'NG=3,2,1', 'NG=33', 'NG=-1',
                      "NZ='unterminated", "NZ='valid'junk", 'NFD', 'NFD=2;bad',

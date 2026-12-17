@@ -36,8 +36,8 @@ lowercase `nfd`. Original numeric48 remains the required numeric lane unchanged.
 
 At the initial checkpoint, original40/supplement56 cases35 (MMMM) and36
 (bare hh tt) were excluded policy controls. They now replay unchanged under
-the localized-date block. Parser28 case27 (L=en) remains an explicit local
-rejection. Original captures and the required supported56 source are unchanged.
+the localized-date block. Parser28 case27 now replays numeric L=en. Original
+captures and the required supported56 source are unchanged.
 
 ## Parameter families
 
@@ -83,8 +83,10 @@ using the selected numeric mask or default. First-day plus one second is not
 empty. Non-Date scalar values retain their presentation after supported DF/DE
 validation; custom Boolean formatting remains unsupported.
 
-Locale policy remains standalone Russian presentation: exact `L=ru` / `Л=ru`
-only. Observing native L=en does not enable it locally. Mask/result bounds remain
+Date locale policy remains standalone Russian presentation: exact `L=ru` /
+`Л=ru` only. Numeric `L=en` uses a decimal point unless NDS is supplied;
+if grouping is used, NGS must be explicit (the native English default is
+unmeasured). Neither default session locale nor the required probe changes. Mask/result bounds remain
 4096 UTF-16 units; allocations are checked before returning expanded output.
 
 Official [localization guidance](https://kb.1ci.com/1C_Enterprise_Platform/Guides/Developer_Guides/1C_Enterprise_Development_Standards/Localization_requirements/Localization_guidelines_____Dates__numbers__and_Boolean/?language=en)
