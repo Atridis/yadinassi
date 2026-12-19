@@ -525,6 +525,28 @@ EndProcedure
                 self.assertEqual(greeting(1), 'original close')
                 self.assertEqual(greeting(2), 'original')
 
+    def test_owned_child_close_retires_after_its_owner_has_closed(self):
+        for open_another_child in (False, True):
+            with self.subTest(open_another_child=open_another_child):
+                w, child, command, greeting = self._owned_choice_workspace(completion_options=b',,,,')
+                w.exchange(request('select', generation=1))
+                self.assertIsNone(self._close_owned_choice(w, 1)['error'])
+                if open_another_child:
+                    w.exchange(request('select', generation=2))
+                    self.assertIsNone(command()['result']['result']['error'])
+                    self.assertEqual(w.generation, 4)
+                w.exchange(request('select', generation=child))
+                reply = command()['result']['result']
+                self.assertIsNone(reply['error'], reply)
+                self.assertEqual(reply['state']['kind'], 'closed')
+                self.assertEqual(w.generation, 4 if open_another_child else 2)
+                self.assertNotIn(child, w.open_forms)
+                self.assertNotIn(child, w.owners)
+                self.assertNotIn(child, w.completions)
+                self.assertEqual(greeting(2), 'original')
+                with self.assertRaisesRegex(ValueError, 'stale'):
+                    w.exchange(request('form', generation=child, request=form_request()))
+
     def test_other_open_form_completion_options_are_not_admitted(self):
         for options in (b',, Undefined,,', b',,,', b', Undefined, True, Undefined,'):
             with self.subTest(options=options):
