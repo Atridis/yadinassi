@@ -122,8 +122,8 @@ class SourceWorkspace:
                                         generation, target, values, owned, completion),
                                     notify_choice=lambda value: self._request_choice(generation, value))
         self.open_forms = {key: value for key, value in self.open_forms.items() if self._live(value[1])}
-        self.owners = {child: owner for child, owner in self.owners.items()
-                       if child in self.open_forms and owner in self.open_forms}
+        # The child still needs to retire even if its opener has closed.
+        self.owners = {child: owner for child, owner in self.owners.items() if child in self.open_forms}
         self.completions = {child: value for child, value in self.completions.items() if child in self.owners}
         session = form.client.session
         session._owned_form_enrollment = object()
