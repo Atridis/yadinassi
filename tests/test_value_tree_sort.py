@@ -4,6 +4,8 @@ import unittest
 from yadinassi import Interpreter
 from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, WINDOWS_8_3_27_2342, target_context
 from yadinassi.collections.value_trees import BSLValueTree, BSLValueTreeRow
+from yadinassi.temporal.dates import BSLDate
+from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.values import NULL
 
 
@@ -106,6 +108,54 @@ class SortLocalPolicyTests(unittest.TestCase):
         for value in ('a',True,None,NULL,Poison(),D('NaN'),D('sNaN'),D('Infinity'),D('-Infinity')):
             tree=self.fixture();tree.rows.items[1].cells[tree.columns.items[0]]=value
             self.fail_unchanged(tree,'Key')
+
+    def test_bsl_sorts_typed_dates_and_text_stably_at_each_level(self):
+        vm = Interpreter()
+        vm.execute("""
+            T = New ValueTree;
+            T.Columns.Add("Date", New TypeDescription("Date"));
+            T.Columns.Add("Presentation", New TypeDescription("String"));
+            T.Columns.Add("Id");
+            Gz = T.Rows.Add(); Gz.Presentation = "Zebra"; Gz.Id = "Gz";
+            Ga = T.Rows.Add(); Ga.Presentation = "Alpha"; Ga.Id = "Ga";
+            L = Ga.Rows.Add(); L.Date = '20261217'; L.Presentation = "a"; L.Id = "L";
+            R = Ga.Rows.Add(); R.Date = '20261216'; R.Presentation = "a "; R.Id = "R";
+            N = Ga.Rows.Add(); N.Date = '00010101'; N.Presentation = "z"; N.Id = "N";
+            S = Ga.Rows.Add(); S.Date = '20261216'; S.Presentation = "A"; S.Id = "S";
+            B = Ga.Rows.Add(); B.Date = '20261216'; B.Presentation = "b"; B.Id = "B";
+        """)
+        tree, alpha = vm.variables['t'], vm.variables['ga']
+
+        def ids(collection):
+            return [row.get_index('Id') for row in collection.items]
+
+        vm.execute('T.Rows.Sort("Date, Presentation");')
+        self.assertEqual(ids(tree.rows), ['Ga', 'Gz'])
+        self.assertEqual(ids(alpha.rows), ['L', 'R', 'N', 'S', 'B'])
+
+        vm.execute('T.Rows.Sort("Date, Presentation", True);')
+        self.assertEqual(ids(alpha.rows), ['N', 'R', 'S', 'B', 'L'])
+
+        vm.execute('T.Rows.Сортировать("Date Убыв, Presentation Убыв", True);')
+        self.assertEqual(ids(tree.rows), ['Gz', 'Ga'])
+        self.assertEqual(ids(alpha.rows), ['L', 'B', 'R', 'S', 'N'])
+        self.assertIs(tree.rows.items[1], alpha)
+        self.assertIs(alpha.rows.items[2], vm.variables['r'])
+        self.assertIs(alpha.rows.items[2].parent, alpha)
+        self.assertEqual(alpha.rows.items[2].depth, 1)
+
+    def test_invalid_typed_key_leaves_the_hierarchy_unchanged(self):
+        for kind, values, invalid in (
+                ('Date', (BSLDate(10), BSLDate(0)), BSLDate(0, boundary=True)),
+                ('String', ('b', 'a'), Poison())):
+            with self.subTest(kind=kind):
+                tree = BSLValueTree()
+                column = tree.columns.add('Key', BSLTypeDescription(kind))
+                for value in values:
+                    tree.rows.add().cells[column] = value
+                child = tree.rows.items[-1].rows.add()
+                child.cells[column] = invalid
+                self.fail_unchanged(tree, 'Key', True)
 
     def test_numeric_sort_is_available_under_both_semantic_targets(self):
         for target in (WINDOWS_8_3_27_2342, LINUX_8_3_27_1508):
