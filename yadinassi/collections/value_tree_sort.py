@@ -1,5 +1,9 @@
-"""Stable numeric Rows.Sort with atomic validation before mutation."""
+"""Stable Rows.Sort with atomic validation before mutation."""
 from decimal import Decimal
+
+from yadinassi.temporal.dates import BSLDate
+from yadinassi.text.sort_keys import text_sort_key
+from yadinassi.types.values import BSLType
 
 
 def _invalid():
@@ -16,6 +20,18 @@ def _numeric(value):
     return value
 
 
+def _date_key(value):
+    if type(value) is not BSLDate:
+        raise TypeError('Сортировка дерева: ожидается дата')
+    return value.require_known().ticks
+
+
+def _text_key(value):
+    if type(value) is not str:
+        raise TypeError('Сортировка дерева: ожидается строка')
+    return text_sort_key(value)
+
+
 def sort_rows(receiver, selector, recursive=False, comparison=None):
     from .value_trees import (BSLValueTree, BSLValueTreeRow, BSLValueTreeRowCollection,
                              BSLValueTreeColumn, BSLValueTreeColumnCollection)
@@ -27,7 +43,7 @@ def sort_rows(receiver, selector, recursive=False, comparison=None):
         raise TypeError('Сортировка дерева: объект сравнения пока не поддерживается')
     if type(receiver) is not BSLValueTreeRowCollection or type(receiver.tree) is not BSLValueTree:
         _invalid()
-    from .value_trees import _registry_owned
+    from .value_trees import _cell_description_fields, _registry_owned
     tree = receiver.tree
     if (type(tree.columns) is not BSLValueTreeColumnCollection or tree.columns.table is not tree
             or type(tree.columns.items) is not list or not _registry_owned(tree._all_rows,tree)
@@ -93,7 +109,16 @@ def sort_rows(receiver, selector, recursive=False, comparison=None):
         if direction not in ('asc', 'desc', 'возр', 'убыв'):
             raise ValueError('Сортировка дерева: направление пока не измерено')
         names.add(name)
-        specs.append((column, direction in ('desc', 'убыв')))
+        types = _cell_description_fields(column.value_type)['types']
+        if type(types) is not tuple:
+            _invalid()
+        key = _numeric
+        if len(types) == 1:
+            if types[0] is BSLType.DATE:
+                key = _date_key
+            elif types[0] is BSLType.STRING:
+                key = _text_key
+        specs.append((column, direction in ('desc', 'убыв'), key))
     column_ids = {id(column) for column in tree.columns.items}
     plans = []
     pending = [(receiver, depth)]
@@ -119,7 +144,7 @@ def sort_rows(receiver, selector, recursive=False, comparison=None):
             for column in row.cells:
                 if type(column) is not BSLValueTreeColumn or id(column) not in column_ids:
                     _invalid()
-            keys[row] = tuple(_numeric(row.cells[column]) for column, _ in specs)
+            keys[row] = tuple(key(row.cells[column]) for column, _, key in specs)
             if recursive:
                 if (type(row.rows) is not BSLValueTreeRowCollection or row.rows.parent is not row
                         or row.rows.tree is not tree or type(row.rows.items) is not list):
