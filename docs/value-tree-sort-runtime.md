@@ -1,4 +1,4 @@
-# Bounded numeric ValueTree Rows.Sort
+# Stable ValueTree Rows.Sort
 
 ## Authenticated evidence and scope
 
@@ -50,9 +50,16 @@ categories are reproduced; these are not exact localized exception text claims.
 
 ## Local safety policy and deferred behavior
 
-Only exact int and finite Decimal key values are accepted. Strings (even in otherwise
-simple cases), mixed types, Boolean/Undefined/Null keys, dates, objects and
-CompareValues are deferred. Unsupported flag/key types are rejected
+Numeric keys accept exact int and finite Decimal, including in untyped columns.
+Columns declared as singleton Date or String also sort: Date uses known ticks
+(including an ordinary empty date), and String uses the project-wide text
+sort key. Types are selected once per column, and a row's keys are computed
+once before sorting. Case and trailing-space ties retain input order. This
+typed extension is covered by local BSL tests; the authenticated native
+observer above is still the original numeric matrix.
+
+Untyped or mixed-column Date/String values, Boolean/Undefined/Null keys,
+objects and CompareValues remain unsupported. Unsupported flag/key types are rejected
 without host conversion, equality or ordering hooks. Numeric subclasses are
 not implicitly admitted. Direction tokens outside the four named forms,
 repeated selector names, empty comma chunks and optional comma holes are also
