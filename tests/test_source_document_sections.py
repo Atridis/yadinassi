@@ -215,6 +215,37 @@ class SourceDocumentSectionTests(unittest.TestCase):
         """, children=children)
         self.assertEqual(out, ['Да'] * 5)
 
+    def test_sort_multiple_columns_preserves_ties_and_live_rows(self):
+        text_type = ('<v8:Type>xs:string</v8:Type><v8:StringQualifiers>'
+                     '<v8:Length>16</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength>'
+                     '</v8:StringQualifiers>')
+        number_type = ('<v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers>'
+                       '<v8:Digits>6</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>'
+                       '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
+        children = SECTION.replace('</ChildObjects>', catalog.attribute('Caption', text_type)
+                                   + catalog.attribute('Amount', number_type) + '</ChildObjects>')
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Caption="Б"; A.Amount=2.25; A.Flag=True;
+            B=D.Lines.Add(); B.Caption="а"; B.Amount=1.00; B.Flag=False;
+            C=D.Lines.Add(); C.Caption="А"; C.Amount=3.00; C.Flag=True;
+            E=D.Lines.Add(); E.Caption="А "; E.Amount=3.00; E.Flag=False;
+            F=D.Lines.Add(); F.Caption="б"; F.Amount=10.00; F.Flag=False;
+            Try D.Lines.Sort("Caption, Missing DESC"); Except Message("field"); EndTry;
+            Message(A.LineNumber=1 And F.LineNumber=5);
+            D.Lines.Сортировать(" caption Возр, Amount DESC ");
+            Message(C.LineNumber=1 And E.LineNumber=2 And B.LineNumber=3
+                    And F.LineNumber=4 And A.LineNumber=5);
+            C.Flag=False; E.Flag=True;
+            D.Write(); O=D.Ref.GetObject();
+            Message(O.Lines[0].Amount=3 And Not O.Lines[0].Flag And O.Lines[1].Flag);
+            O.Lines.Sort("Caption DESC, Amount ASC");
+            Message(O.Lines[0].Amount=2.25 And O.Lines[1].Amount=10
+                    And O.Lines[2].Amount=1 And Not O.Lines[3].Flag And O.Lines[4].Flag);
+            P=D.Ref.GetObject();
+            Message(P.Lines[0].Amount=3 And P.Lines[4].Amount=2.25);
+        """, children=children)
+        self.assertEqual(out, ['field'] + ['Да'] * 5)
+
     def test_find_rows_validates_column_before_scanning(self):
         _, out = self.run_body("""
             Try
