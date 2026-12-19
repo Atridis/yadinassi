@@ -131,25 +131,25 @@ class SourceDocumentSection(BSLObject):
     def _sort(self, specification):
         if type(specification) is not str:
             raise TypeError('section Sort specification must be String')
-        parts = specification.casefold().split()
-        if not 1 <= len(parts) <= 2:
-            raise ValueError('section Sort requires one column and optional direction')
-        key = parts[0]
-        direction = parts[1] if len(parts) == 2 else 'asc'
-        if direction not in ('asc', 'desc', 'возр', 'убыв'):
-            raise ValueError('unknown section Sort direction')
-        field = self.fields.get(key)
-        if field is None:
-            raise ValueError('unknown section column')
-        if field.kind == 'number':
-            sort_key = lambda row: row.values[key]
-        elif field.kind == 'datetime':
-            sort_key = lambda row: row.values[key].ticks
-        elif field.kind == 'string':
-            sort_key = lambda row: text_sort_key(row.values[key])
-        else:
-            raise ValueError('section Sort currently supports Number, Date and String columns')
-        ordered = sorted(self.rows, key=sort_key, reverse=direction in ('desc', 'убыв'))
+        columns = []
+        for entry in specification.split(','):
+            parts = entry.casefold().split()
+            if not 1 <= len(parts) <= 2:
+                raise ValueError('section Sort requires a column and optional direction')
+            key = parts[0]
+            direction = parts[1] if len(parts) == 2 else 'asc'
+            if direction not in ('asc', 'desc', 'возр', 'убыв'):
+                raise ValueError('unknown section Sort direction')
+            field = self.fields.get(key)
+            if field is None:
+                raise ValueError('unknown section column')
+            columns.append((_section_sort_key(key, field.kind), direction in ('desc', 'убыв')))
+
+        # Stable passes from least to most significant; no change to live rows
+        # until all keys, including those in the last pass, have been read.
+        ordered = self.rows
+        for sort_key, descending in reversed(columns):
+            ordered = sorted(ordered, key=sort_key, reverse=descending)
         if any(row._position != index for index, row in enumerate(ordered)):
             self.rows[:] = ordered
             for index, row in enumerate(ordered):
@@ -213,6 +213,16 @@ class SourceDocumentSection(BSLObject):
             self.authorize(caller)
             if version!=self.version:raise ValueError('section changed during iteration')
             yield row
+
+
+def _section_sort_key(key, kind):
+    if kind == 'number':
+        return lambda row: row.values[key]
+    if kind == 'datetime':
+        return lambda row: row.values[key].ticks
+    if kind == 'string':
+        return lambda row: text_sort_key(row.values[key])
+    raise ValueError('section Sort currently supports Number, Date and String columns')
 
 
 def _filter_equal(actual, expected):
