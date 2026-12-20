@@ -112,13 +112,14 @@ def sort_rows(receiver, selector, recursive=False, comparison=None):
         types = _cell_description_fields(column.value_type)['types']
         if type(types) is not tuple:
             _invalid()
-        key = _numeric
+        key = _numeric if types else None
         if len(types) == 1:
             if types[0] is BSLType.DATE:
                 key = _date_key
             elif types[0] is BSLType.STRING:
                 key = _text_key
         specs.append((column, direction in ('desc', 'убыв'), key))
+    key_functions = [key for _, _, key in specs]
     column_ids = {id(column) for column in tree.columns.items}
     plans = []
     pending = [(receiver, depth)]
@@ -144,7 +145,20 @@ def sort_rows(receiver, selector, recursive=False, comparison=None):
             for column in row.cells:
                 if type(column) is not BSLValueTreeColumn or id(column) not in column_ids:
                     _invalid()
-            keys[row] = tuple(key(row.cells[column]) for column, _, key in specs)
+            row_keys = []
+            for index, (column, _, _) in enumerate(specs):
+                value = row.cells[column]
+                key = key_functions[index]
+                if key is None:
+                    if type(value) is BSLDate:
+                        key = _date_key
+                    elif type(value) is str:
+                        key = _text_key
+                    else:
+                        key = _numeric
+                    key_functions[index] = key
+                row_keys.append(key(value))
+            keys[row] = tuple(row_keys)
             if recursive:
                 if (type(row.rows) is not BSLValueTreeRowCollection or row.rows.parent is not row
                         or row.rows.tree is not tree or type(row.rows.items) is not list):
