@@ -271,7 +271,7 @@ class SourceWorkspace:
             if set(params) != {'name'} or type(params['name']) is not str or params['name'] not in self.visible_forms()[0] and params['name'] not in (self.object_detail() or {}).get('forms', []):
                 raise ValueError('declared workspace form required')
             existing = next((generation for generation, (name, form) in self.open_forms.items()
-                             if name == params['name'] and self._live(form)), None)
+                             if name == params['name'] and generation not in self.owners and self._live(form)), None)
             if existing is not None:
                 self._select(existing)
             else:
