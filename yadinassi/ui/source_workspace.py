@@ -179,8 +179,10 @@ class SourceWorkspace:
         callback = self.completions.pop(generation, None)
         if owner not in self.open_forms or not self._live(self.open_forms[owner][1]):
             self.generation, self.selected, self.form = 0, None, None
-            if self.open_forms:
-                self._select(next(reversed(self.open_forms)))
+            for candidate in reversed(self.open_forms):
+                if self._live(self.open_forms[candidate][1]):
+                    self._select(candidate)
+                    break
             return
         self._select(owner)
         session = self.form.client.session
