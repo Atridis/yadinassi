@@ -547,6 +547,17 @@ EndProcedure
                 with self.assertRaisesRegex(ValueError, 'stale'):
                     w.exchange(request('form', generation=child, request=form_request()))
 
+    def test_workspace_open_does_not_reuse_owned_child_as_standalone_form(self):
+        w, child, _, _ = self._owned_choice_workspace()
+        state = w.exchange(request('open', name='CommonForm.Details'))['result']['state']
+        self.assertIsNone(state['error'])
+        standalone = state['generation']
+        self.assertNotEqual(standalone, child)
+        self.assertTrue(state['active'])
+        w.exchange(request('select', generation=child))
+        state = w.exchange(request('open', name='CommonForm.Details'))['result']['state']
+        self.assertEqual(state['generation'], standalone)
+
     def test_closing_last_owned_form_does_not_select_a_closed_generation(self):
         w, child, command, _ = self._owned_choice_workspace(completion_options=b',,,,')
         for owner in (1, 2):
