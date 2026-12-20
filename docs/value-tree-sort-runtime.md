@@ -58,8 +58,12 @@ once before sorting. Case and trailing-space ties retain input order. This
 typed extension is covered by local BSL tests; the authenticated native
 observer above is still the original numeric matrix.
 
-Untyped or mixed-column Date/String values, Boolean/Undefined/Null keys,
-objects and CompareValues remain unsupported. Unsupported flag/key types are rejected
+An untyped selected column also uses its first reached scalar's Number, Date
+or String ordering when all reached keys have that same family. Mixed families
+are rejected before changing any collection; a non-recursive call does not
+inspect descendant keys. This extends the project stable ordering policy, not
+the native observation matrix. Mixed-type declarations with Date/String,
+Boolean/Undefined/Null keys, objects and CompareValues remain unsupported. Unsupported flag/key types are rejected
 without host conversion, equality or ordering hooks. Numeric subclasses are
 not implicitly admitted. Direction tokens outside the four named forms,
 repeated selector names, empty comma chunks and optional comma holes are also
