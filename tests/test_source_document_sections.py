@@ -115,8 +115,8 @@ class SourceDocumentSectionTests(unittest.TestCase):
                        '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
         children = SECTION.replace('</ChildObjects>', catalog.attribute('Amount', number_type) + '</ChildObjects>')
         _, out = self.run_body("""
-            A=D.Lines.Add(); A.Flag=True; A.Amount=7.0;
-            B=D.Lines.Add(); B.Flag=False; B.Amount=7.0;
+            A=D.Lines.Add(); A.Flag=True; A.Amount=7;
+            B=D.Lines.Add(); B.Flag=False; B.Amount=2+5;
             C=D.Lines.Add(); C.Flag=True; C.Amount=7.5;
             D.Write(); O=D.Ref.GetObject();
             Filter=New Structure("Amount,Flag", 7, True);

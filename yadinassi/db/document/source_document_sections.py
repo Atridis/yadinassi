@@ -1,7 +1,7 @@
 """Owned document section buffers with explicit actual-caller authorization."""
 from decimal import Decimal
 from yadinassi.types.values import BSLObject,HostFunction,equal
-from yadinassi.db.metadata.source_constant_store import _encode
+from yadinassi.db.metadata.source_constant_store import _encode, source_assigned_value
 from yadinassi.db.tabular_row_positions import pop_row
 from yadinassi.numeric.numbers import exact_sum
 from yadinassi.text.sort_keys import text_sort_key
@@ -35,8 +35,7 @@ class SourceDocumentRow(BSLObject):
     def property_write(self,caller,name,value):
         self.authorize(caller);key=name.casefold()
         if key not in self.section.fields:raise ValueError('section field readonly or unknown')
-        _encode(value,self.section.fields[key])
-        self.values[key]=value
+        self.values[key]=source_assigned_value(value,self.section.fields[key])
 
 
 class SourceDocumentSection(BSLObject):
