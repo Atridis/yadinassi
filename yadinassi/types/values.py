@@ -542,20 +542,20 @@ class _ArrayBase(BSLObject, DirectMethodNames):
         return None
 
     def _bsl_value_count(self):
-        return Decimal(len(self.items))
+        return len(self.items)
 
     def _bsl_value_ubound(self):
-        return Decimal(len(self.items) - 1)
+        return len(self.items) - 1
 
     _bsl_proc_count = _bsl_value_count
     _bsl_proc_ubound = _bsl_value_ubound
 
     def get_member(self, name: str) -> object:
         methods = {
-            "количество": lambda: Decimal(len(self.items)),
-            "count": lambda: Decimal(len(self.items)),
-            "вграница": lambda: Decimal(len(self.items) - 1),
-            "ubound": lambda: Decimal(len(self.items) - 1),
+            "количество": self._bsl_value_count,
+            "count": self._bsl_value_count,
+            "вграница": self._bsl_value_ubound,
+            "ubound": self._bsl_value_ubound,
             "получить": self.get, "get": self.get,
             "найти": self.find, "find": self.find,
         }

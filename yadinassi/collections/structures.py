@@ -1,7 +1,6 @@
 """Named BSL collections with explicit properties, methods, and output slots."""
 
 from dataclasses import dataclass
-from decimal import Decimal
 
 from yadinassi.execution.codegen.native_targets import LINUX_8_3_27_1508, current_native_target
 from yadinassi.text.strings import trim_all
@@ -82,7 +81,7 @@ class _StructureBase(BSLObject):
         self.set(name, value)
 
     def _bsl_value_count(self):
-        return Decimal(len(self._items))
+        return len(self._items)
 
     _bsl_proc_count = _bsl_value_count
 
@@ -90,8 +89,8 @@ class _StructureBase(BSLObject):
 
     def get_method(self, name: str) -> object:
         methods = {
-            "количество": lambda: Decimal(len(self._items)),
-            "count": lambda: Decimal(len(self._items)),
+            "количество": self._bsl_value_count,
+            "count": self._bsl_value_count,
             "свойство": self.property, "property": self.property,
         }
         key = name.casefold()
