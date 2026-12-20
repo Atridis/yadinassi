@@ -69,15 +69,15 @@ class _MapBase(BSLObject):
         raise ValueError("Элементы фиксированного соответствия недоступны для записи")
 
     def _bsl_value_count(self):
-        return Decimal(len(self._items))
+        return len(self._items)
 
     _bsl_proc_count = _bsl_value_count
 
     def get_method(self, name: str) -> object:
         methods = {
             "получить": self.get, "get": self.get,
-            "количество": lambda: Decimal(len(self._items)),
-            "count": lambda: Decimal(len(self._items)),
+            "количество": self._bsl_value_count,
+            "count": self._bsl_value_count,
         }
         method = methods.get(name.casefold())
         if method is None:
