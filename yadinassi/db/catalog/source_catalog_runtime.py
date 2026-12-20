@@ -8,7 +8,7 @@ _constructing = ContextVar("source_catalog_construction", default=())
 _active_write = ContextVar("source_catalog_write", default=False)
 from yadinassi.types.values import BSLObject, HostFunction
 from yadinassi.db.metadata.source_references import SourceReferenceManager
-from yadinassi.db.metadata.source_constant_store import _encode
+from yadinassi.db.metadata.source_constant_store import _encode, source_assigned_value
 
 _ALIASES={'код':'code','наименование':'description','пометкаудаления':'deletionmark','ссылка':'ref'}
 _OBJECT_METHODS={'read':'read','прочитать':'read','write':'write','записать':'write','isnew':'new','этоновый':'new','metadata':'metadata','метаданные':'metadata'}
@@ -63,7 +63,7 @@ class SourceCatalogObject(BSLObject):
             if self.interpreter is not None and key not in _OBJECT_METHODS and key not in ('ref','thisobject','этотобъект'):
                 return self.interpreter._self_module.set_member(name,value)
             raise ValueError('source catalog field is readonly or unknown: '+name)
-        _encode(value,self.fields[key]);self.values[key]=value
+        self.values[key]=source_assigned_value(value,self.fields[key])
 
     def authorize(self,caller):
         app,store=store_for(self.manager,caller)

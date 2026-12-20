@@ -40,6 +40,32 @@ def package(body='', extra=None):
     return import_source(files)
 
 
+class SourceRecordAssignmentTests(unittest.TestCase):
+    def test_non_number_assignment_does_not_convert_int(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from yadinassi.db.metadata import source_constant_store as codec
+
+        value = 7
+        for kind, qualifiers in (('value_storage', ()),
+                                 ('composite', (('value_storage', ()), ('string', (10,))))):
+            definition = SimpleNamespace(kind=kind, qualifiers=qualifiers)
+            with self.subTest(kind=kind), patch.object(codec, '_encode') as encode:
+                self.assertIs(codec.source_assigned_value(value, definition), value)
+                self.assertIs(encode.call_args.args[0], value)
+
+    def test_value_storage_keeps_wrapped_number_in_numeric_union(self):
+        from dataclasses import make_dataclass
+        from yadinassi.db.metadata import source_constant_store as codec
+
+        field = make_dataclass('Field', ('kind', 'qualifiers'))
+        definition = field('composite', (('value_storage', ()), ('number', (6, 2, 'Any'))))
+        storage = BSLValueStorage(Decimal('7.00'))
+        assigned = codec.source_assigned_value(storage, definition)
+        self.assertIs(assigned, storage)
+        self.assertEqual(assigned.get().as_tuple(), Decimal('7.00').as_tuple())
+        self.assertIs(type(codec.source_assigned_value(7, definition)), Decimal)
+
 class SourceStorageValueTests(unittest.TestCase):
     def test_compressed_expansion_limit_applies_at_database_codec_only(self):
         text = 'a' * 3_000_001

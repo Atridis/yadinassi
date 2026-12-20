@@ -35,6 +35,16 @@ def _definition_record(definition):
     return record
 
 
+def source_assigned_value(value, definition):
+    """Admit direct BSL integral Numbers without widening the store codec."""
+    if type(value) is int and (definition.kind == 'number' or (
+            definition.kind == 'composite'
+            and any(kind == 'number' for kind, _ in definition.qualifiers))):
+        value = Decimal(value)
+    _encode(value, definition)
+    return value
+
+
 def _encode(value, definition):
     kind = definition.kind
     if kind == 'composite':

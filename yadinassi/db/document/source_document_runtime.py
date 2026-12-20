@@ -8,7 +8,7 @@ _constructing=ContextVar("source_document_construction",default=())
 _active_write=ContextVar("source_document_write",default=False)
 from yadinassi.types.values import BSLObject, HostFunction
 from yadinassi.db.metadata.source_references import SourceReferenceManager
-from yadinassi.db.metadata.source_constant_store import _encode
+from yadinassi.db.metadata.source_constant_store import source_assigned_value
 
 _ALIASES={'номер':'number','дата':'date','пометкаудаления':'deletionmark','проведен':'posted','ссылка':'ref'}
 _OBJECT_METHODS={'read':'read','прочитать':'read','write':'write','записать':'write','isnew':'new','этоновый':'new','metadata':'metadata','метаданные':'metadata'}
@@ -92,7 +92,7 @@ class SourceDocumentObject(BSLObject):
             if self.interpreter is not None and key not in self.fields and key not in self.sections and key not in _OBJECT_METHODS and key not in ('ref','thisobject','этотобъект'):
                 return self.interpreter._self_module.set_member(name,value)
             raise ValueError('source document field readonly or unknown: '+name)
-        _encode(value,self.fields[key]);self.values[key]=value
+        self.values[key]=source_assigned_value(value,self.fields[key])
 
     def get_member(self,name):
         operation=_OBJECT_METHODS.get(name.casefold())
