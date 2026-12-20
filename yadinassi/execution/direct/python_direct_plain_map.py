@@ -403,7 +403,7 @@ class PlainFixedMap(DirectMethodNames):
     _bsl_proc_get = _bsl_value_get = get
 
     def _bsl_value_count(self):
-        return Decimal(len(self._items))
+        return len(self._items)
 
     _bsl_proc_count = _bsl_value_count
 

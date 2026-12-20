@@ -19,6 +19,26 @@ from yadinassi.types.values import BSLArray, BSLFixedArray
 
 
 class FixedCollectionTests(unittest.TestCase):
+    def test_fixed_collection_sizes_use_native_integers(self):
+        vm = Interpreter()
+        vm.execute("""
+            A = New Array; A.Add(10);
+            M = New Map; M.Insert("Key", 10);
+            S = New Structure("Key", 10);
+            F = New FixedArray(A); Empty = New FixedArray(New Array);
+            FM = New FixedMap(M); FS = New FixedStructure(S);
+        """)
+        for expression, expected in (
+            ('F.Count()', 1), ('F.ВГраница()', 0), ('Empty.UBound()', -1),
+            ('FM.Count()', 1), ('FS.Количество()', 1),
+        ):
+            with self.subTest(expression=expression):
+                vm.execute(f"Probe = New Array; Probe.Add({expression});")
+                # At the public scalar boundary, BSL numbers still use Decimal.
+                result = list.__getitem__(vm.variables["probe"], 0)
+                self.assertIs(type(result), int)
+                self.assertEqual(result, expected)
+
     def setUp(self):
         self.output = []
         self.vm = Interpreter(self.output.append)
