@@ -547,6 +547,18 @@ EndProcedure
                 with self.assertRaisesRegex(ValueError, 'stale'):
                     w.exchange(request('form', generation=child, request=form_request()))
 
+    def test_closing_last_owned_form_does_not_select_a_closed_generation(self):
+        w, child, command, _ = self._owned_choice_workspace(completion_options=b',,,,')
+        for owner in (1, 2):
+            w.exchange(request('select', generation=owner))
+            self.assertIsNone(self._close_owned_choice(w, owner)['error'])
+        w.exchange(request('select', generation=child))
+        self.assertEqual(command()['result']['result']['state']['kind'], 'closed')
+        state = w.exchange(request('snapshot'))['result']['state']
+        self.assertFalse(state['any_active'])
+        self.assertIsNone(state['selected'])
+        self.assertEqual(state['generation'], 0)
+
     def test_other_open_form_completion_options_are_not_admitted(self):
         for options in (b',, Undefined,,', b',,,', b', Undefined, True, Undefined,'):
             with self.subTest(options=options):
