@@ -144,6 +144,36 @@ class SortLocalPolicyTests(unittest.TestCase):
         self.assertIs(alpha.rows.items[2].parent, alpha)
         self.assertEqual(alpha.rows.items[2].depth, 1)
 
+    def test_bsl_sort_untyped_homogeneous_dates_and_strings(self):
+        vm = Interpreter()
+        vm.execute("""
+            T = New ValueTree;
+            T.Columns.Add("Key");
+            T.Columns.Add("Date");
+            T.Columns.Add("Id");
+            P = T.Rows.Add(); P.Key = "z"; P.Date = '20261218'; P.Id = "P";
+            A = T.Rows.Add(); A.Key = "a"; A.Date = '20261217'; A.Id = "A";
+            B = T.Rows.Add(); B.Key = "A "; B.Date = '20261217'; B.Id = "B";
+            C = B.Rows.Add(); C.Key = "b"; C.Date = '20261216'; C.Id = "C";
+            D = B.Rows.Add(); D.Key = "c"; D.Date = '20261214'; D.Id = "D";
+        """)
+        t = vm.variables['t']
+        def ids(rows):
+            return [row.get_index('Id') for row in rows.items]
+
+        vm.execute('T.Rows.Sort("Key Asc, Date Desc", True);')
+        self.assertEqual(ids(t.rows), ['A', 'B', 'P'])
+        self.assertEqual(ids(vm.variables['b'].rows), ['C', 'D'])
+        vm.execute('T.Rows.Сортировать("Date Возр, Key Убыв", True);')
+        self.assertEqual(ids(t.rows), ['A', 'B', 'P'])
+        self.assertEqual(ids(vm.variables['b'].rows), ['D', 'C'])
+        self.assertIs(t.rows.items[1], vm.variables['b'])
+
+        vm.execute('C.Key = 1;')
+        self.fail_unchanged(t, 'Key', True)
+        vm.execute('T.Rows.Sort("Key Desc");')
+        self.assertEqual(ids(t.rows), ['P', 'A', 'B'])
+
     def test_invalid_typed_key_leaves_the_hierarchy_unchanged(self):
         for kind, values, invalid in (
                 ('Date', (BSLDate(10), BSLDate(0)), BSLDate(0, boundary=True)),
