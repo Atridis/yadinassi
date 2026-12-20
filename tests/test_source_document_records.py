@@ -32,6 +32,22 @@ class SourceDocumentRecordTests(unittest.TestCase):
     def run_app(self,body,**kw):
         out=[];app=SourceApplication(package(body,**kw),scratch_database=self.path,source_document_records=True,output=out.append)
         self.addCleanup(app.close);app.start();return app,out
+    def test_integral_bsl_number_is_normalized_at_assignment(self):
+        number_type = ('<v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers>'
+                       '<v8:Digits>6</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>'
+                       '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
+        _, out = self.run_app("""
+            D=Documents.Invoice.CreateDocument();
+            D.Number="A"; D.Date=Date(2026,1,1);
+            D.Amount=2+5;
+            Message(D.Amount=7.00);
+            D.Write();
+            Message(D.Ref.GetObject().Amount=7.00);
+            Try D.Amount=10000; Except Message("range"); EndTry;
+            Message(D.Amount=7.00);
+        """, children=fixture.attribute('Amount', number_type))
+        self.assertEqual(out, ['Да', 'Да', 'range', 'Да'])
+
     def test_parser(self):
         defs,errors=source_document_definitions(package(children=fixture.attribute()));self.assertFalse(errors);self.assertEqual(len(defs['invoice'].fields),5)
     def test_posting_refused(self):

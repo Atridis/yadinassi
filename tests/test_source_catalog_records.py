@@ -74,6 +74,18 @@ class SourceCatalogRecordTests(unittest.TestCase):
     def test_bsl_attribute(self):
         _,out=self.run_app('O=Catalogs.Items.CreateItem(); O.Code="A"; O.Flag=True; O.Write(); Message(O.Ref.GetObject().Flag);',children=attribute())
         self.assertEqual(out,['Да'])
+    def test_integral_bsl_attribute_roundtrips_as_number(self):
+        number_type = ('<v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers>'
+                       '<v8:Digits>6</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>'
+                       '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
+        _, out = self.run_app("""
+            O=Catalogs.Items.CreateItem(); O.Code="A"; O.Amount=7;
+            O.Write(); Message(O.Ref.GetObject().Amount=7.00);
+            Try O.Amount=True; Except Message("type"); EndTry;
+            Message(O.Amount=7.00);
+        """, children=attribute('Amount', number_type))
+        self.assertEqual(out, ['Да', 'type', 'Да'])
+
     def test_bsl_safe_mode(self):
         with self.assertRaises(BSLError):self.run_app('SetSafeMode(True); O=Catalogs.Items.CreateItem();')
     def test_bsl_rollback_stale_buffer(self):
