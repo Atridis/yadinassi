@@ -74,6 +74,47 @@ class ValueTreeIntegerPositionsTests(unittest.TestCase):
                         vm.execute(source)
                     self.assertEqual(vm.variables['r'], expected)
 
+    def test_index_of_stays_integer_inside_translated_bsl(self):
+        import sys
+
+        source = """
+        T = New ValueTree; Other = New ValueTree;
+        C = T.Columns.Add("N"); C2 = T.Columns.Add("K");
+        A = T.Rows.Add(); B = T.Rows.Add();
+        Foreign = Other.Columns.Add("N");
+        RowIndex = T.Rows.IndexOf(B);
+        RowMiss = A.Rows.Индекс(B);
+        ColIndex = T.Columns.Индекс(C2);
+        ColMiss = T.Columns.IndexOf(Foreign);
+        V = New ValueTable; VC = V.Columns.Add("N"); V.Add(); VR = V.Add();
+        TableIndex = V.IndexOf(VR); TableColIndex = V.Columns.IndexOf(VC);
+        L = New ValueList; L.Add(1); LI = L.Add(2); ListIndex = L.IndexOf(LI);
+        """
+        expected = {'rowindex': 1, 'rowmiss': -1, 'colindex': 1, 'colmiss': -1,
+                    'tableindex': 1, 'tablecolindex': 0, 'listindex': 1}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+
+                def observe(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update({key: result[key] for key in expected})
+
+                previous = sys.getprofile()
+                sys.setprofile(observe)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    self.assertEqual(observed[key], value)
+                    self.assertIs(type(observed[key]), int, key)
+                    self.assertEqual(vm.variables[key], D(value))
+                    self.assertIs(type(vm.variables[key]), D)
+
     def test_tree_insert_uses_the_concrete_row_and_column_models(self):
         setup = 'T=New ValueTree; C=T.Columns.Add("N"); A=T.Rows.Add(); A.N=7; '
         cases = (
