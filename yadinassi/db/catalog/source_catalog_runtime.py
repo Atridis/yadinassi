@@ -8,7 +8,7 @@ _constructing = ContextVar("source_catalog_construction", default=())
 _active_write = ContextVar("source_catalog_write", default=False)
 from yadinassi.types.values import BSLObject, HostFunction
 from yadinassi.db.metadata.source_references import SourceReferenceManager
-from yadinassi.db.metadata.source_constant_store import _encode, source_assigned_value
+from yadinassi.db.metadata.source_constant_store import source_assigned_value
 
 _ALIASES={'код':'code','наименование':'description','пометкаудаления':'deletionmark','ссылка':'ref'}
 _OBJECT_METHODS={'read':'read','прочитать':'read','write':'write','записать':'write','isnew':'new','этоновый':'new','metadata':'metadata','метаданные':'metadata'}
@@ -302,7 +302,7 @@ def find_reference(caller,manager,operation,arguments):
     fields={f.name.casefold():f for f in definition.fields}
     if key not in fields:raise ValueError('unknown source catalog lookup field')
     field=fields[key]
-    _encode(value,field)
+    value=source_assigned_value(value,field)
     if field.kind=='object_ref':
         if field.qualifiers[0]=='Document':
             from yadinassi.db.document.source_document_runtime import _reference_manager as document_reference_manager
