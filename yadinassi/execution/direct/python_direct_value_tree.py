@@ -507,8 +507,8 @@ def column_index(collection, column):
     for position, item in enumerate(items):
         if item is column:
             _read_column_item(root, item)
-            return Decimal(position)
-    return Decimal(-1)
+            return position
+    return -1
 
 
 def require_indexed_row(collection, row):
