@@ -1030,7 +1030,7 @@ class BSLValueTreeRowCollection(BSLObject):
         raise TypeError("Процедура не возвращает значение: Сортировать")
 
     def index_of(self, row):
-        return self._index_of(row)
+        return Decimal(self._index_of(row))
 
     def _bsl_value_indexof(self, row):
         return self._index_of(row, direct=True)
@@ -1048,8 +1048,8 @@ class BSLValueTreeRowCollection(BSLObject):
                 elif direct:
                     from yadinassi.execution.direct.python_direct_value_tree import require_indexed_row
                     require_indexed_row(self, row)
-                return Decimal(i)
-        return Decimal(-1)
+                return i
+        return -1
 
     def find(self, value, columns="", recursive=False):
         """First scalar match in row-major, optionally depth-first hierarchy order."""
