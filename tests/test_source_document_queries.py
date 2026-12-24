@@ -27,6 +27,30 @@ class SourceDocumentQueryTests(unittest.TestCase):
         _,out=self.run_body('Q=New Query("SELECT T.N FROM (SELECT Number AS N FROM Document.Invoice) AS T"); Message(Q.Execute().Unload().Count());');self.assertEqual(out,['2'])
     def test_mixed_catalog_document(self):
         _,out=self.run_body('Q=New Query("SELECT D.Number AS N, C.Code AS C FROM Document.Invoice AS D INNER JOIN Catalog.Items AS C ON D.DeletionMark=C.DeletionMark"); Message(Q.Execute().Unload().Count());');self.assertEqual(out,['2'])
+    def test_mixed_document_order_alias_is_not_constant_input(self):
+        from test_source_constant_store import configuration
+        from yadinassi.db.metadata.source_constant_store import SourceConstantStore
+
+        files = {f.path: f.content for f in configuration().files
+                 if f.path == 'Configuration.xml' or f.path.startswith('Constants/')}
+        calls = []
+        original = SourceConstantStore.get_many
+
+        def read(store, names):
+            calls.append(names)
+            return original(store, names)
+
+        with patch.object(SourceConstantStore, 'get_many', read):
+            _,out=support.SourceDocumentRecordTests.run_app(self, SEED + """
+                Constants.Flag.Set(True);
+                Q=New Query("SELECT D.Number AS Amount FROM Document.Invoice AS D
+                    | INNER JOIN Constants AS C ON C.Flag=TRUE ORDER BY Amount DESC");
+                S=Q.Execute().Select();
+                While S.Next() Do Message(S.Amount); EndDo;
+            """, extra=files)
+        self.assertEqual(out, ['B', 'A'])
+        self.assertEqual(calls, [('Flag',)])
+
     def test_batch_snapshot_once(self):
         calls=[];original=SourceDocumentStore.read_documents
         def read(store,name,identity=None):calls.append(name);return original(store,name,identity)

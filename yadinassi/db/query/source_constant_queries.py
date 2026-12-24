@@ -119,19 +119,14 @@ class SourceConstantQuery(BSLQuery):
                     continue
                 source_names.add(source.catalog.casefold())
                 direct_aliases.add(source.alias.casefold())
-            aliases = {p.alias.casefold() for p in arm.projections if p.explicit_alias}
-            order_fields = {id(order.field) for order in arm.order}
-            for node in _local_nodes(arm):
-                if type(node) is not syntax.Field:
-                    continue
+            for node in _local_input_fields(arm):
                 if len(node.parts) not in (1, 2):
                     raise ValueError('unknown source Constants query field qualifier')
                 name = node.parts[-1]
                 if len(node.parts) == 2 and node.parts[0].casefold() not in direct_aliases:
                     continue  # Derived names and invalid aliases are checked by the binder.
                 if len(node.parts) == 1:
-                    if (not direct_aliases or not store.has(name)
-                            or (id(node) in order_fields and name.casefold() in aliases)):
+                    if not direct_aliases or not store.has(name):
                         continue
                 definition = store._definition(name)
                 if definition.kind not in ('string', 'number', 'boolean', 'datetime'):
@@ -212,16 +207,26 @@ class SourceQueryCall:
         return self.query.read(caller, batch=self.batch)
 
 
-def _local_nodes(arm):
-    """Walk one lexical SELECT, not fields belonging to its nested SELECTs."""
+def _local_input_fields(arm):
+    """Input fields of one SELECT, excluding nested SELECTs and ORDER BY aliases."""
+    aliases = {p.alias.casefold() for p in arm.projections}
+
     def walk(node):
         if type(node) in (syntax.Select, syntax.Union):
             return
-        if type(node) is tuple:
+        if type(node) is syntax.Field:
+            yield node
+        elif type(node) is syntax.Order:
+            field = node.field
+            # The query binder resolves an unqualified output alias before
+            # source columns; its projection has already been visited.
+            if type(field) is syntax.Field and len(field.parts) == 1 and field.parts[0].casefold() in aliases:
+                return
+            yield from walk(field)
+        elif type(node) is tuple:
             for child in node:
                 yield from walk(child)
         elif is_dataclass(node):
-            yield node
             for item in fields(node):
                 yield from walk(getattr(node, item.name))
     for item in fields(arm):
