@@ -159,6 +159,40 @@ class SourceCatalogStore(SourceConstantStore):
         except BaseException:
             self._abort();raise
 
+    def find_catalog_code(self, name, code):
+        definition = self.catalog(name)
+        return self._find_unique_record(
+            definition, 'code', code,
+            'SELECT record_identity,revision,payload FROM source_catalog_record '
+            'WHERE catalog_identity=? AND code=?', decode_record, 'catalog',
+        )
+
+    def _find_unique_record(self, definition, key, value, sql, decode, family):
+        """Read one existing unique key; validate only its matching record."""
+        field = next(f for f in definition.fields if f.name.casefold() == key)
+        _encode(value, field)
+        owned = not self.transaction_active
+        try:
+            if owned:
+                self._connection.execute('BEGIN')
+            self._open()
+            row = self._connection.execute(sql, (str(definition.identity), value)).fetchone()
+            if row is None:
+                identity = UUID(int=0)
+            else:
+                rid, revision, raw = row
+                identity = UUID(rid)
+                if str(identity) != rid or not identity.int or type(revision) is not int or not 1 <= revision <= 2**53:
+                    raise ValueError('source ' + family + ' record identity/revision integrity')
+                if decode(definition, raw)[key] != value:
+                    raise ValueError('source ' + family + ' ' + key + ' integrity')
+            if owned:
+                self._connection.execute('ROLLBACK')
+            return identity
+        except BaseException:
+            self._abort()
+            raise
+
     def write_record(self, name, identity, revision, values, *, _handled=None):
         definition=self.catalog(name)
         owned=not self.transaction_active

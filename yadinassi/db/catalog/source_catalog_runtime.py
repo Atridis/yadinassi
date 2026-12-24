@@ -287,7 +287,6 @@ def direct_source_reference_object(receiver):
 
 def find_reference(caller,manager,operation,arguments):
     app,store=store_for(manager,caller)
-    definition=store.catalog(manager.name)
     if operation=='findcode':
         if len(arguments)!=1:raise TypeError('FindByCode requires one explicit String code')
         key,value='code',arguments[0]
@@ -299,6 +298,9 @@ def find_reference(caller,manager,operation,arguments):
         if len(arguments)!=2 or type(arguments[0]) is not str or not 1<=len(arguments[0])<=128:
             raise TypeError('FindByAttribute requires a bounded field name and explicit typed value')
         key=_ALIASES.get(arguments[0].casefold(),arguments[0].casefold());value=arguments[1]
+    if key=='code':
+        return app.references.ref('Catalog',manager.name,store.find_catalog_code(manager.name,value))
+    definition=store.catalog(manager.name)
     fields={f.name.casefold():f for f in definition.fields}
     if key not in fields:raise ValueError('unknown source catalog lookup field')
     field=fields[key]
