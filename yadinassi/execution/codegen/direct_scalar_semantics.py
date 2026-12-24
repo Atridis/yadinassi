@@ -36,7 +36,7 @@ _SCALAR_TYPE_IDS=tuple(map(id,_SCALAR_TYPES))
 _COLLECTION_TYPE_IDS=tuple(map(id,_COLLECTION_TYPES))
 _SUPPORTED_TYPE_IDS=_SCALAR_TYPE_IDS+_COLLECTION_TYPE_IDS
 _FIND_DIRECT_COLLECTION_IDS = frozenset(map(id, (
-    _PlainArray, _TypedMap, _DirectStructure,
+    _PlainArray, _DIRECT_ARRAY_TYPE, _TypedMap, _DirectStructure,
 )))
 _FIND_IDENTITY_TYPE_IDS=frozenset(_COLLECTION_TYPE_IDS+tuple(map(id,_FIND_IDENTITY_TYPES))) | _FIND_DIRECT_COLLECTION_IDS
 

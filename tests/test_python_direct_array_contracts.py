@@ -11,6 +11,112 @@ from yadinassi.execution.codegen.direct_resources import bounded_array
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 
 class DirectArrayContractTests(unittest.TestCase):
+    # Each producer returns the public BSL Array type, not a special collection.
+    _returned_arrays = (
+        ('split', 'A=StrSplit("a,b",",");', '"b"'),
+        ('json', 'R=New JSONReader; R.SetString("[1,2]"); A=ReadJSON(R);', '2'),
+        ('codec', 'A=ValueFromStringInternal(ValueToStringInternal(StrSplit("a,b",",")));', '"b"'),
+        ('table', 'T=New ValueTable; T.Columns.Add("N"); T.Add().N=1; '
+                  'T.Add().N=2; A=T.UnloadColumn("N");', '2'),
+        ('tree', 'T=New ValueTree; T.Columns.Add("N"); T.Rows.Add().N=1; '
+                 'T.Rows.Add().N=2; A=T.Rows.UnloadColumn("N");', '2'),
+        ('list', 'V=New ValueList; V.Add(1); V.Add(2); A=V.UnloadValues();', '2'),
+        ('regex', 'A=StrFindAllByRegularExpression("a1b2","[0-9]");', None),
+        ('groups', 'R=StrFindByRegularExpression("a1","([a-z])([0-9])"); A=R.GetGroups();', None),
+    )
+
+    def test_find_on_arrays_returned_from_builtin_operations(self):
+        for extensions in (False, True):
+            for family, setup, original_needle in self._returned_arrays:
+                with self.subTest(extensions=extensions, family=family):
+                    vm = Interpreter(allow_extensions=extensions)
+                    self.addCleanup(vm.close)
+                    vm.execute(setup)
+                    self.assertIs(vm.execute('(TypeOf(A)=Type("Array"))'), True)
+                    plan = vm.prepare('A.Add("needle"); A.Add(False); A.Add(0); A.Add("needle"); '
+                                      'First=A.Найти("needle"); BoolIndex=A.Find(False); '
+                                      'NumberIndex=A.Find(0); Missing=A.Find("absent");')
+                    vm.execute_prepared(plan)
+                    self.assertEqual(
+                        (vm.variables['first'], vm.variables['boolindex'], vm.variables['numberindex']),
+                        (Decimal(2), Decimal(3), Decimal(4)))
+                    self.assertIsNone(vm.variables['missing'])
+                    if original_needle is not None:
+                        self.assertEqual(vm.execute('A.Find('+original_needle+')'), Decimal(1))
+
+    def test_array_find_identity_does_not_depend_on_array_producer(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('Child=StrSplit("x",","); Other=StrSplit("x",","); '
+                   'A=New Array; A.Add(Child); B=StrSplit("a",","); B.Add(Child);')
+        self.assertEqual(vm.execute('A.Find(Child)'), Decimal(0))
+        self.assertIsNone(vm.execute('A.Find(Other)'))
+        self.assertEqual(vm.execute('B.Find(Child)'), Decimal(1))
+        self.assertIsNone(vm.execute('B.Find(Other)'))
+
+    def test_returned_array_methods_do_not_admit_host_subclasses(self):
+        calls = []
+
+        class Foreign(values.BSLArray):
+            def __getattribute__(self, name):
+                calls.append(name)
+                raise AssertionError('foreign hook')
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.variables['foreign'] = object.__new__(Foreign)
+        vm.execute('A=StrSplit("a",",");')
+        for source in ('Foreign.Find(1)', 'Foreign.Insert(0,1)', 'A.Find(Foreign)'):
+            with self.subTest(source=source), self.assertRaises(BoundaryViolation):
+                vm.execute(source)
+        self.assertEqual(calls, [])
+
+    def test_insert_on_arrays_returned_from_builtin_operations(self):
+        for extensions in (False, True):
+            for family, setup, _ in self._returned_arrays:
+                with self.subTest(extensions=extensions, family=family):
+                    vm = Interpreter(allow_extensions=extensions)
+                    self.addCleanup(vm.close)
+                    vm.execute(setup)
+                    original = vm.variables['a']
+                    first, second = original.items
+                    vm.execute_prepared(vm.prepare('A.Insert(1,"middle"); A.Вставить(4,"tail"); A.Insert(6);'))
+                    self.assertIs(vm.variables['a'], original)
+                    self.assertIs(original.items[0], first)
+                    self.assertIs(original.items[2], second)
+                    self.assertEqual(list(original.items), [first, 'middle', second, None, 'tail', None, None])
+                    self.assertEqual(vm.execute('A.Count()'), Decimal(7))
+                    self.assertEqual(vm.execute('A.UBound()'), Decimal(6))
+
+    def test_returned_array_insert_failure_preserves_contents(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('A=StrSplit("a,b",",");')
+        original = vm.variables['a']
+        for invalid in ('-1', '0.5', 'True', '"3"', 'Undefined', '100000000000000000000'):
+            with self.subTest(invalid=invalid), self.assertRaises(BSLError):
+                vm.execute('A.Insert('+invalid+',"new");')
+            self.assertIs(vm.variables['a'], original)
+            self.assertEqual(list(original.items), ['a', 'b'])
+        vm.execute('A.Insert(1,"ok");')
+        self.assertEqual(list(original.items), ['a', 'ok', 'b'])
+
+    def test_source_startup_can_find_and_insert_returned_array(self):
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+
+        source = b"""Procedure OnStart()
+            A=StrSplit("a,b",",");
+            A.Insert(1,"middle");
+            Message(A.Find("middle"));
+            Message(A.Count());
+        EndProcedure"""
+        log = []
+        app = SourceApplication(package(code=source), output=log.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(log, ['1', '3'])
+
     def test_fixed_copy_routes_nested_aliases_and_no_vm_dispatch(self):
         source='''A=New Array; Child=New Array; Child.Add(7);
 S=New Structure("N",1); A.Add(Child); A.Add(Child); A.Add(S);
