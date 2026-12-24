@@ -6,6 +6,8 @@ from yadinassi.types.values import number
 from .round_modes import BSLRoundMode
 from yadinassi.text.collation import string_key
 
+_INTEGER_QUANTUM = Decimal(1)
+
 
 def integer_part(value: object) -> Decimal:
     value = number(value)
@@ -13,6 +15,21 @@ def integer_part(value: object) -> Decimal:
     # coefficients and ignores host precision, rounding, Inexact/Rounded traps.
     return value.to_integral_value(rounding=ROUND_DOWN)
 
+
+def _integer_part(value: object) -> int | Decimal:
+    kind = type(value)
+    if kind is int:
+        return value
+    if kind is not Decimal or not value.is_finite():
+        value = number(value)
+    result = value.to_integral_value(rounding=ROUND_DOWN)
+    # Signed zero and compact scientific coefficients retain their existing
+    # Decimal representation; do not expand a positive exponent into digits.
+    if result.same_quantum(_INTEGER_QUANTUM):
+        whole = int(result)
+        if whole or not result.is_signed():
+            return whole
+    return result
 
 
 def round_number(value: object, precision: object = Decimal(0),
@@ -92,7 +109,7 @@ def maximum(first: object, *rest: object) -> object:
 
 
 def _number_from_radix(value: object, *, base: int, prefix: str,
-                       digits: str, name: str) -> Decimal:
+                       digits: str, name: str) -> int:
     if type(value) is not str:
         raise TypeError(f"{name}: ожидается строка")
     if not value.startswith(prefix) or len(value) == 2:
@@ -100,28 +117,35 @@ def _number_from_radix(value: object, *, base: int, prefix: str,
     # Do not use Python's permissive int grammar: reject signs, whitespace,
     # underscores, Unicode digits and uppercase prefixes before conversion.
     payload = value[2:]
-    if any(character not in digits for character in payload):
+    if payload.strip(digits):
         raise ValueError(f"{name}: недопустимое представление числа")
-    # Both conversions are exact and ignore Decimal precision/traps/flags.
-    # In particular, the owner-confirmed 39-digit uint128 must not be rounded.
-    return Decimal(int(payload, base))
+    # Preserve all digits of the owner-confirmed uint128 and wider local inputs.
+    return int(payload, base)
 
 
-def number_from_binary_string(value: object) -> Decimal:
+def _number_from_binary_string(value: object) -> int:
     return _number_from_radix(value, base=2, prefix="0b", digits="01",
                               name="ЧислоИзДвоичнойСтроки")
 
 
-def number_from_hex_string(value: object) -> Decimal:
+def _number_from_hex_string(value: object) -> int:
     return _number_from_radix(value, base=16, prefix="0x",
                               digits="0123456789abcdefABCDEF",
                               name="ЧислоИзШестнадцатеричнойСтроки")
 
 
-BUILTINS = (("Цел", integer_part, "Int"), ("Мин", minimum, "Min"),
+def number_from_binary_string(value: object) -> Decimal:
+    return Decimal(_number_from_binary_string(value))
+
+
+def number_from_hex_string(value: object) -> Decimal:
+    return Decimal(_number_from_hex_string(value))
+
+
+BUILTINS = (("Цел", _integer_part, "Int"), ("Мин", minimum, "Min"),
             ("Макс", maximum, "Max"), ("Окр", round_number, "Round"),
-            ("ЧислоИзДвоичнойСтроки", number_from_binary_string, "NumberFromBinaryString"),
-            ("ЧислоИзШестнадцатеричнойСтроки", number_from_hex_string, "NumberFromHexString"))
+            ("ЧислоИзДвоичнойСтроки", _number_from_binary_string, "NumberFromBinaryString"),
+            ("ЧислоИзШестнадцатеричнойСтроки", _number_from_hex_string, "NumberFromHexString"))
 
 
 def exact_sum(values, *, rounding=None):
