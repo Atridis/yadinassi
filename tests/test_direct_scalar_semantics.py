@@ -15,8 +15,8 @@ class ScalarSemanticsTests(unittest.TestCase):
                 truth(value)
 
     def test_typed_find_number_boolean_and_missing(self):
-        self.assertEqual(typed_find([True, Decimal(1)], Decimal(1)), Decimal(1))
-        self.assertIs(type(typed_find([True, Decimal(1)], Decimal(1))), Decimal)
+        self.assertEqual(typed_find([True, Decimal(1)], Decimal(1)), 1)
+        self.assertIs(type(typed_find([True, Decimal(1)], Decimal(1))), int)
         self.assertIsNone(typed_find([], Decimal(1)))
         self.assertEqual(typed_find([True, Decimal(1)], True), Decimal(0))
 

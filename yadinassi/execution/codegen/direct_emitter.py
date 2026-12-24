@@ -478,6 +478,7 @@ class Emit:
         if kind is b.Var:
             if self.locals:
                 return [p.Assign(targets=[self.var(k,True)],value=literal(None)) for k in n.names]
+            self.written.update(k.casefold() for k in n.names)
             return [p.Expr(value=call(attr(name('_S'),'setdefault'),literal(k.casefold()),literal(None))) for k in n.names]
         if kind is b.If:
             tail=self.block(n.otherwise)
