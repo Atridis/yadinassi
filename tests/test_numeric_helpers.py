@@ -35,6 +35,105 @@ class NumericHelperTests(unittest.TestCase):
                 self.assertIs(type(actual), Decimal)
                 self.assertEqual(actual, Decimal(expected))
 
+    def test_integer_part_and_radix_conversions_keep_native_integer_results(self):
+        import sys
+
+        source = """
+        Whole=Int(42); Truncated=Цел(19.9); Negative=Int(-19.9);
+        Converted=Int("12.75"); Flag=Int(True);
+        Binary=NumberFromBinaryString("0b0011001");
+        Hex=ЧислоИзШестнадцатеричнойСтроки("0xAbCdEf");
+        Wide=NumberFromHexString("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        SignedZero=Int(-0.99); Compact=Int(CompactNumber);
+        Mixed=Whole+0.5;
+        """
+        integers = {'whole': 42, 'truncated': 19, 'negative': -19, 'converted': 12,
+                    'flag': 1, 'binary': 25, 'hex': 11259375, 'wide': 2**128-1}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                vm.variables['compactnumber'] = Decimal('1E+1000000')
+                plan = vm.prepare(source)
+                observed = {}
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+
+                previous = sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in integers.items():
+                    with self.subTest(key=key):
+                        self.assertEqual(observed[key], value)
+                        self.assertIs(type(observed[key]), int)
+                        self.assertEqual(vm.variables[key], Decimal(value))
+                        self.assertIs(type(vm.variables[key]), Decimal)
+                self.assertEqual(observed['signedzero'].as_tuple(), Decimal('-0').as_tuple())
+                self.assertEqual(observed['compact'].as_tuple(), Decimal('1E+1000000').as_tuple())
+                self.assertIs(type(observed['mixed']), Decimal)
+                self.assertEqual(observed['mixed'], Decimal('42.5'))
+
+    def test_radix_wide_integer_arithmetic_matches_literal_integer_lane(self):
+        # Project-local exact integer arithmetic, not a new native 1C oracle.
+        for extensions in (False, True):
+            vm = Interpreter(allow_extensions=extensions)
+            self.addCleanup(vm.close)
+            vm.execute('Parsed=NumberFromHexString("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF")+1; '
+                       'Literal=340282366920938463463374607431768211455+1;')
+            self.assertEqual(vm.variables['parsed'], vm.variables['literal'])
+            self.assertEqual(vm.variables['literal'], Decimal(2**128))
+
+    def test_source_startup_keeps_integer_conversion_results_native(self):
+        import sys
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+
+        source = b"""Procedure OnStart()
+            Whole=Int(19.9);
+            RadixBinary=NumberFromBinaryString("0b101");
+            RadixHex=NumberFromHexString("0xF");
+            Message(Whole+RadixBinary+RadixHex=39);
+        EndProcedure"""
+        log, observed = [], {}
+        app = SourceApplication(package(code=source), output=log.append)
+        self.addCleanup(app.close)
+        expected = {'whole': 19, 'radixbinary': 5, 'radixhex': 15}
+
+        def capture(frame, event, result):
+            if (event == 'return'
+                    and frame.f_code.co_filename == '<configuration:Ext/ManagedApplicationModule.bsl>'
+                    and expected.keys() <= frame.f_locals.keys()):
+                observed.update({key: frame.f_locals[key] for key in expected})
+
+        previous = sys.getprofile()
+        sys.setprofile(capture)
+        try:
+            self.assertTrue(app.start())
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(log, ['Да'])
+        self.assertEqual(observed, expected)
+        self.assertTrue(all(type(value) is int for value in observed.values()))
+
+    def test_python_integer_conversion_helpers_keep_decimal_contract(self):
+        from yadinassi.numeric.numbers import number_from_binary_string, number_from_hex_string
+
+        cases = ((integer_part, 42, Decimal(42)),
+                 (integer_part, Decimal('-0.99'), Decimal('-0')),
+                 (integer_part, Decimal('1E+1000000'), Decimal('1E+1000000')),
+                 (number_from_binary_string, '0b101', Decimal(5)),
+                 (number_from_hex_string, '0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF', Decimal(2**128-1)))
+        for function, value, expected in cases:
+            with self.subTest(function=function.__name__, value=value):
+                result = function(value)
+                self.assertIs(type(result), Decimal)
+                self.assertEqual(result.as_tuple(), expected.as_tuple())
+
     def test_integer_part_preserves_long_coefficient(self):
         digits = '1234567890' * 12
         for sign in ('', '-'):
