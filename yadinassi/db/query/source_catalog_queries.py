@@ -4,7 +4,7 @@ from decimal import Decimal
 from . import query_parser as syntax
 from .queries import _Column
 from .query_packages import _Table
-from .source_constant_queries import _local_nodes, _private_name
+from .source_constant_queries import _local_input_fields, _private_name
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
 from yadinassi.db.document.source_document_store import SourceDocumentStore
 from yadinassi.db.document.source_document_section_store import SourceDocumentSectionStore
@@ -76,8 +76,8 @@ def read(query, caller, statements, *, batch=False):
     for arm in syntax.selects(statements):
         sources=(syntax.Source(arm.catalog,arm.source_alias,arm.section,arm.temporary,arm.external,arm.family,arm.period_boundary,arm.derived),*(j.source for j in arm.joins))
         aliases={s.alias.casefold() for s in sources if s.temporary and s.catalog.casefold() in _CONSTANTS}
-        for node in _local_nodes(arm):
-            if type(node) is not syntax.Field or not aliases:continue
+        if not aliases:continue
+        for node in _local_input_fields(arm):
             if len(node.parts)==2 and node.parts[0].casefold() not in aliases:continue
             if len(node.parts) not in (1,2):continue
             name=node.parts[-1]
