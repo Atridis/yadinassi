@@ -35,14 +35,15 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
         self.assertEqual(calls,[('Invoice',True)])
     def test_batch_decodes_sections_once_per_owner(self):
         calls=[]
-        original=SourceDocumentSectionStore._sections
-        def read(store,definition,identity):
-            calls.append((str(identity),store.transaction_active))
-            return original(store,definition,identity)
+        original=SourceDocumentSectionStore._all_sections
+        def read(store,definition):
+            for identity,bundle in original(store,definition):
+                calls.append((str(identity),store.transaction_active))
+                yield identity,bundle
         children=support.SECTION+support.SECTION.replace(support.catalog.attribute('Flag'),support.catalog.attribute('OtherFlag')).replace('000099','000098').replace('Lines','Other')
         execute=source_catalog_queries.read
         def observe(*args,**kwargs):
-            with patch.object(SourceDocumentSectionStore,'_sections',read):
+            with patch.object(SourceDocumentSectionStore,'_all_sections',read):
                 return execute(*args,**kwargs)
         with patch.object(source_catalog_queries,'read',observe):
             _,out=self.run_body(
@@ -55,6 +56,66 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
         self.assertEqual(len({identity for identity,_ in calls}),2)
         self.assertEqual(len(calls),2)
         self.assertTrue(all(active for _,active in calls))
+    def test_batch_uses_one_section_read_for_all_document_owners(self):
+        statements=[]
+        execute=source_catalog_queries.read
+
+        def observe(query,*args,**kwargs):
+            connection=query._source_owner._application().constant_store._connection
+            connection.set_trace_callback(statements.append)
+            try:
+                return execute(query,*args,**kwargs)
+            finally:
+                connection.set_trace_callback(None)
+
+        with patch.object(source_catalog_queries,'read',observe):
+            _,out=self.run_body(
+                support.CREATE.replace('"A"','"B"')+'D.Lines.Add().Flag=True; D.Write(); '
+                + support.CREATE.replace('"A"','"C"')+'D.Write(); '
+                'Q=New Query("SELECT Number FROM Document.Invoice; '
+                'SELECT D.Number AS N,L.Flag FROM Document.Invoice.Lines AS L '
+                'INNER JOIN Document.Invoice AS D ON L.Ref=D.Ref ORDER BY D.Number,L.LineNumber; '
+                'SELECT Flag FROM Document.Invoice.Lines"); '
+                'B=Q.ExecuteBatch(); Message(B[0].Unload().Count()); '
+                'S=B[1].Select(); While S.Next() Do Message(S.N); Message(S.Flag); EndDo; '
+                'Message(B[2].Unload().Count());')
+        self.assertEqual(out,['3','A','Да','A','Нет','B','Да','3'])
+        reads=[sql for sql in statements
+               if sql.startswith('SELECT ') and not sql.startswith('SELECT 1 ')
+               and 'source_document_section' in sql and 'payload' in sql]
+        self.assertEqual(len(reads),1,reads)
+
+    def test_no_section_payload_read_when_document_table_is_empty(self):
+        source=support.package(
+            'Q=New Query("SELECT Flag FROM Document.Invoice.Lines"); '
+            'Message(Q.Execute().Unload().Count());')
+        output=[]
+        app=SourceApplication(source,scratch_database=self.path,
+                              source_document_sections=True,output=output.append)
+        self.addCleanup(app.close)
+        statements=[]
+        app.constant_store._connection.set_trace_callback(statements.append)
+        try:
+            app.start()
+        finally:
+            app.constant_store._connection.set_trace_callback(None)
+        self.assertEqual(output,['0'])
+        self.assertFalse(any(sql.startswith('SELECT ') and not sql.startswith('SELECT 1 ')
+                             and 'source_document_section' in sql and 'payload' in sql
+                             for sql in statements))
+
+    def test_missing_section_inventory_is_still_rejected(self):
+        app,_=self.run_body('')
+        store=app.constant_store
+        store._connection.execute('DELETE FROM source_document_section')
+        with self.assertRaisesRegex(ValueError,'section inventory integrity'):
+            store.read_documents('Invoice')
+        self.assertFalse(store.transaction_active)
+        source=app.source
+        app.close()
+        with self.assertRaisesRegex(ValueError,'section inventory integrity'):
+            SourceDocumentSectionStore.reopen(self.path,source)
+
     def test_bad_unselected_sibling_keeps_temp(self):
         children=support.SECTION+support.SECTION.replace(
             support.catalog.attribute('Flag'),support.catalog.attribute('OtherFlag')
