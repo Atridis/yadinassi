@@ -1,6 +1,8 @@
 """Opt-in v6 document sections; aggregate writes share the owner's revision."""
+from itertools import groupby
 import json
 import sqlite3
+from uuid import UUID
 from .source_document_store import SourceDocumentStore
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
 from yadinassi.db.metadata.source_constant_store import _json, _encode, _decode
@@ -42,6 +44,11 @@ def decode_section(section,raw):
     except (TypeError,KeyError,RecursionError) as error:raise ValueError('section payload integrity') from error
 
 
+def _decode_sections(known,rows):
+    if len(rows)!=len(known) or {r[0] for r in rows}!=known.keys():raise ValueError('section inventory integrity')
+    return {known[sid].name.casefold():decode_section(known[sid],raw) for sid,raw in rows}
+
+
 class SourceDocumentSectionStore(SourceDocumentStore):
     PROFILE='source-document-sections-v6'
     @classmethod
@@ -60,15 +67,27 @@ class SourceDocumentSectionStore(SourceDocumentStore):
         if self._connection.execute("SELECT 1 FROM source_document_section WHERE typeof(document_identity)!='text' OR length(CAST(document_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(section_identity)!='text' OR length(CAST(section_identity AS BLOB))!=36 OR typeof(payload)!='text' LIMIT 1").fetchone():raise ValueError('section storage integrity')
     def _sections(self,definition,identity):
         rows=self._connection.execute('SELECT section_identity,payload FROM source_document_section WHERE document_identity=? AND record_identity=? ORDER BY section_identity',(str(definition.identity),str(identity))).fetchall()
+        return _decode_sections({str(s.identity):s for s in definition.sections},rows)
+
+    def _all_sections(self,definition):
+        # One ordered read for this document type; LEFT JOIN keeps owners with
+        # missing/empty section inventories visible to the existing validator.
+        rows=self._connection.execute(
+            'SELECT R.record_identity,S.section_identity,S.payload FROM source_document_record AS R '
+            'LEFT JOIN source_document_section AS S ON S.document_identity=R.document_identity '
+            'AND S.record_identity=R.record_identity WHERE R.document_identity=? '
+            'ORDER BY R.record_identity,S.section_identity',(str(definition.identity),))
         known={str(s.identity):s for s in definition.sections}
-        if {r[0] for r in rows}!=set(known) or len(rows)!=len(known):raise ValueError('section inventory integrity')
-        result={known[sid].name.casefold():decode_section(known[sid],raw) for sid,raw in rows}
-        return result
+        for rid,group in groupby(rows,key=lambda row:row[0]):
+            sections=[(sid,raw) for _,sid,raw in group if sid is not None]
+            yield UUID(rid),_decode_sections(known,sections)
+
     def validate_records(self):
         super().validate_records()
         known={str(d.identity):d for d in self.document_definitions.values()}
-        for did,rid in self._connection.execute('SELECT document_identity,record_identity FROM source_document_record'):
-            self._sections(known[did],rid)
+        for did, in self._connection.execute('SELECT DISTINCT document_identity FROM source_document_record'):
+            for _ in self._all_sections(known[did]):
+                pass
         if self._connection.execute('PRAGMA foreign_key_check').fetchone() is not None:raise ValueError('section foreign key integrity')
     def read_documents(self,name,identity=None,*,_section_bundles=None):
         owned=not self.transaction_active
@@ -76,9 +95,11 @@ class SourceDocumentSectionStore(SourceDocumentStore):
             if owned:self.begin_transaction()
             result=super().read_documents(name,identity)
             definition=self.document(name)
-            for rid,_,_ in result:
-                sections=self._sections(definition,rid)
-                if _section_bundles is not None:_section_bundles[rid]=sections
+            if result:
+                sections=(self._all_sections(definition) if identity is None else
+                          ((rid,self._sections(definition,rid)) for rid,_,_ in result))
+                for rid,bundle in sections:
+                    if _section_bundles is not None:_section_bundles[rid]=bundle
             if owned:self.rollback_transaction()
             return result
         except BaseException:
