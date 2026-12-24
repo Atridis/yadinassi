@@ -70,10 +70,52 @@ class SourceCatalogLookupTests(unittest.TestCase):
         with self.assertRaises(BSLError):self.run_body('R=Catalogs.Items.FindByCode("1"); SetSafeMode(True); Message(R.Code);')
     def test_exact_lookup_transaction(self):
         _,out=self.run_body('BeginTransaction(); O=Catalogs.Items.CreateItem(); O.Code="3"; O.Write(); Message(Catalogs.Items.FindByCode("3").IsEmpty()); RollbackTransaction(); Message(Catalogs.Items.FindByCode("3").IsEmpty());');self.assertEqual(out,['Нет','Да'])
-    def test_lookup_one_snapshot(self):
+    def test_code_lookups_read_only_matching_payloads(self):
+        from yadinassi.db.catalog import source_catalog_store
+
+        identities = [uuid4() for _ in range(64)]
+        body = f"""
+            R=Catalogs.Items.FindByCode("Aa");
+            Message(R=Catalogs.Items.GetRef(New UUID("{identities[0]}")));
+            R=Справочники.Items.НайтиПоКоду("aa");
+            Message(R=Catalogs.Items.GetRef(New UUID("{identities[1]}")));
+            R=Catalogs.Items.FindByAttribute("Code","3");
+            Message(R=Catalogs.Items.GetRef(New UUID("{identities[2]}")));
+            Message(Catalogs.Items.НайтиПоРеквизиту("Код","AA").IsEmpty());
+            Message(Catalogs.Items.FindByCode("").IsEmpty());
+        """
+        source=fixture.package(body)
+        store=SourceCatalogStore.create(self.path, source)
+        try:
+            for i, key in enumerate(identities, 1):
+                store.write_record('Items', key, 0,
+                    {'code':{1:'Aa',2:'aa'}.get(i,str(i)),
+                     'description':f'Item {i}','deletionmark':False})
+        finally:
+            store.close()
+
+        output=[]
+        app=SourceApplication(source, existing_scratch_database=self.path,
+                              source_catalog_records=True, output=output.append)
+        self.addCleanup(app.close)
+        statements=[]
+        app.constant_store._connection.set_trace_callback(statements.append)
+        try:
+            with patch.object(source_catalog_store,'decode_record',
+                              wraps=source_catalog_store.decode_record) as decode:
+                app.start()
+        finally:
+            app.constant_store._connection.set_trace_callback(None)
+        self.assertEqual(output, ['Да'] * 5)
+        self.assertEqual(decode.call_count, 3)
+        reads=[sql for sql in statements if 'SELECT record_identity,revision,payload' in sql]
+        self.assertEqual(len(reads), 5)
+        self.assertTrue(all(' AND code=' in sql for sql in reads), reads)
+
+    def test_unindexed_lookup_one_snapshot(self):
         original=SourceCatalogStore.read_records;calls=[]
         def read(store,name,identity=None):calls.append(name);return original(store,name,identity)
-        with patch.object(SourceCatalogStore,'read_records',read):self.run_body('Catalogs.Items.FindByCode("1");')
+        with patch.object(SourceCatalogStore,'read_records',read):self.run_body('Catalogs.Items.FindByDescription("Alpha",True);')
         self.assertEqual(calls,['Items'])
     def test_ref_callback_forgery_rejected(self):
         app,_=self.run_body('');ref=app.references.ref('Catalog','Items',self.ids[0]);calls=[]
