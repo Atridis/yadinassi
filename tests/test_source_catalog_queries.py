@@ -2,6 +2,7 @@ from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from uuid import uuid4
 from test_source_catalog_records import package
@@ -116,6 +117,35 @@ class SourceCatalogQueryTests(unittest.TestCase):
         self.assertEqual(out,['2'])
     def test_constants_catalog_join(self):
         _,out=self.query('SELECT A.Description AS X FROM Catalog.Items AS A INNER JOIN Constants AS C ON C.Flag=TRUE ORDER BY A.Code',constants=True);self.assertEqual(out,['Alpha','Beta'])
+    def test_order_alias_does_not_read_unused_constant_in_mixed_query(self):
+        calls = []
+        original = SourceCatalogStore.get_many
+
+        def read(store, names):
+            calls.append(names)
+            return original(store, names)
+
+        # Flag is set by the fixture, but the Number constant Amount is uninitialized.
+        # An ORDER BY output alias referring to catalog Description is not a constant.
+        body = """
+            Q=New Query("SELECT A.Description AS Amount FROM Catalog.Items AS A
+                | INNER JOIN Constants AS C ON C.Flag=TRUE ORDER BY aMOUNT DESC");
+            S=Q.Execute().Select();
+            While S.Next() Do Message(S.Amount); EndDo;
+            S=Q.ExecuteBatch()[0].Select();
+            While S.Next() Do Message(S.Amount); EndDo;
+        """
+        with patch.object(SourceCatalogStore, 'get_many', read):
+            _,out=self.run_body(body, constants=True)
+        self.assertEqual(out, ['Beta', 'Alpha'] * 2)
+        self.assertEqual(calls, [('Flag',)] * 2)
+
+    def test_qualified_order_still_reads_referenced_constant(self):
+        with self.assertRaisesRegex(BSLError, 'uninitialized constant'):
+            self.query('SELECT A.Description AS Amount FROM Catalog.Items AS A '
+                       'INNER JOIN Constants AS C ON C.Flag=TRUE ORDER BY C.Amount',
+                       constants=True)
+
     def test_combined_transaction_snapshot(self):
         _,out=self.run_body('BeginTransaction(); Constants.Flag.Set(False); O=Catalogs.Items.CreateItem(); O.Code="3"; O.Write(); Q=New Query("SELECT COUNT(*) AS X FROM Catalog.Items AS A INNER JOIN Constants AS C ON C.Flag=FALSE"); S=Q.Execute().Select(); S.Next(); Message(S.X); RollbackTransaction(); S=Q.Execute().Select(); S.Next(); Message(S.X);',constants=True);self.assertEqual(out,['3','0'])
     def test_binding_rejects_foreign_application(self):

@@ -44,6 +44,25 @@ class SourceConstantQueryTests(unittest.TestCase):
         _,out=self.run_body('Constants.Amount.Set(2); Q=New Query("SELECT Amount + 3 AS Total FROM Constants ORDER BY Total"); S=Q.Execute().Select(); S.Next(); Message(S.Total);')
         self.assertEqual(out,['5'])
 
+    def test_order_alias_does_not_select_uninitialized_constant(self):
+        from yadinassi.db.metadata.source_constant_store import SourceConstantStore
+
+        calls = []
+        original = SourceConstantStore.get_many
+
+        def read(store, names):
+            calls.append(names)
+            return original(store, names)
+
+        # Only Text is initialized by run_body; Amount is the output alias.
+        with patch.object(SourceConstantStore, 'get_many', read):
+            _,out=self.run_body(
+                'Q=New Query("SELECT C.Text AS Amount FROM Constants AS C ORDER BY Amount"); '
+                'S=Q.Execute().Select(); S.Next(); Message(S.Amount); '
+                'S=Q.ExecuteBatch()[0].Select(); S.Next(); Message(S.Amount);')
+        self.assertEqual(out, ['', ''])
+        self.assertEqual(calls, [('Text',)] * 2)
+
     def test_unload(self):
         _,out=self.run_body('Q=New Query("SELECT Text AS Name FROM Constants"); T=Q.Execute().Unload(); Message(T.Count()); Message(T[0].Name);')
         self.assertEqual(out,['1',''])
