@@ -37,9 +37,9 @@ class SourceDocumentSectionQueryGuardTests(unittest.TestCase):
     def test_owner_and_sections_share_active_transaction(self):
         app,_=self.app();query=SourceConstantQuery(app.interpreter,app,'SELECT L.Flag FROM Document.Invoice.Lines AS L INNER JOIN Document.Invoice AS D ON L.Ref=D.Ref')
         app.interpreter._context_stack.append('server');self.addCleanup(app.interpreter._context_stack.pop)
-        original=SourceDocumentSectionStore._sections;states=[]
-        def read(store,definition,identity):
+        original=SourceDocumentSectionStore._all_sections;states=[]
+        def read(store,definition):
             states.append(store.transaction_active)
-            return original(store,definition,identity)
-        with patch.object(SourceDocumentSectionStore,'_sections',read):query.read(app.interpreter)
+            yield from original(store,definition)
+        with patch.object(SourceDocumentSectionStore,'_all_sections',read):query.read(app.interpreter)
         self.assertTrue(states);self.assertTrue(all(states));self.assertFalse(app.constant_store.transaction_active)
