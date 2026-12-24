@@ -25,6 +25,114 @@ class BitOperationTests(unittest.TestCase):
                     self.assertIs(type(actual), bool if type(value) is bool else Decimal)
                     self.assertEqual(actual, value)
 
+    def test_bit_operations_keep_native_ints_inside_bsl(self):
+        import sys
+
+        source = """
+        A=BitwiseAnd(10,12); O=ПобитовоеИли(10,12);
+        X=BitwiseXor(10,12); N=ПобитовоеНе(0);
+        AN=BitwiseAndNot(10,12); S=УстановитьБит(0,31,True);
+        SR=BitwiseShiftRight(26,3); SL=ПобитовыйСдвигВлево(2147483648,1);
+        Cleared=SetBit(S,31,False);
+        Scaled=BitwiseOr(1.000,-0.000);
+        Checked=CheckBit(S,31); Mask=ПроверитьПоБитовойМаске(26,24);
+        """
+        expected = {'a': 8, 'o': 14, 'x': 6, 'n': 4294967295, 'an': 2,
+                    's': 2147483648, 'sr': 3, 'sl': 0, 'cleared': 0, 'scaled': 1}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+                operand_types = []
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+                    elif event == 'call' and frame.f_code.co_name == '_integer' and frame.f_globals.get('__name__') == 'yadinassi.numeric.bits':
+                        operand_types.append(type(frame.f_locals['value']))
+
+                previous = sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    with self.subTest(key=key):
+                        self.assertEqual(observed[key], value)
+                        self.assertIs(type(observed[key]), int)
+                        self.assertEqual(vm.variables[key], Decimal(value))
+                        self.assertIs(type(vm.variables[key]), Decimal)
+                self.assertIs(observed['checked'], True)
+                self.assertIs(observed['mask'], True)
+                self.assertEqual(operand_types.count(Decimal), 2)
+                self.assertEqual(operand_types.count(int), len(operand_types)-2)
+                self.assertGreater(len(operand_types), 2)
+
+    def test_xml_source_startup_passes_integers_to_bit_operations(self):
+        import sys
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+
+        source = b"""Procedure OnStart()
+            R=BitwiseAnd(10,12)+BitwiseShiftRight(26,3);
+            Message(R=11);
+            Message(CheckBit(SetBit(0,31,True),31));
+        EndProcedure"""
+        log, operand_types = [], []
+        app = SourceApplication(package(code=source), output=log.append)
+        self.addCleanup(app.close)
+
+        def capture(frame, event, result):
+            if event == 'call' and frame.f_code.co_name == '_integer' and frame.f_globals.get('__name__') == 'yadinassi.numeric.bits':
+                operand_types.append(type(frame.f_locals['value']))
+
+        previous = sys.getprofile()
+        sys.setprofile(capture)
+        try:
+            self.assertTrue(app.start())
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(log, ['Да', 'Да'])
+        self.assertEqual(operand_types, [int] * 8)
+
+    def test_dynamic_bit_binding_rejects_mutation_before_call(self):
+        from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
+
+        vm = Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        called = []
+
+        def mutate():
+            vm.functions['bitwisenot'].function = lambda value: called.append(value)
+            return Decimal(1)
+
+        vm.register_function('Mutate', mutate)
+        with self.assertRaises(BoundaryViolation):
+            vm.execute('R=BitwiseNot(Mutate());')
+        self.assertEqual(called, [])
+        self.assertNotIn('r', vm.variables)
+
+    def test_python_helpers_preserve_decimal_abi_for_every_operation(self):
+        binary = (bits.bitwise_and, bits.bitwise_or, bits.bitwise_xor,
+                  bits.bitwise_and_not, bits.bitwise_shift_right, bits.bitwise_shift_left,
+                  bits.check_bit, bits.check_by_bit_mask)
+        cases = [(function, (Decimal(1), Decimal(0))) for function in binary]
+        cases.extend(((bits.bitwise_not, (Decimal(1),)),
+                      (bits.set_bit, (Decimal(1), Decimal(0), False))))
+        for function, arguments in cases:
+            with self.subTest(function=function.__name__):
+                result = function(*arguments)
+                expected_type = bool if function in (bits.check_bit, bits.check_by_bit_mask) else Decimal
+                self.assertIs(type(result), expected_type)
+                for index, value in enumerate(arguments):
+                    if type(value) is Decimal:
+                        invalid = (*arguments[:index], int(value), *arguments[index+1:])
+                        with self.assertRaises(TypeError):
+                            function(*invalid)
+
     def test_truth_tables(self):
         for a, b, conjunction, disjunction, exclusive in (
             (0, 0, 0, 0, 0), (0, 1, 0, 1, 1),

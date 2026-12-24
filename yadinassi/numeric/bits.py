@@ -10,72 +10,125 @@ _MAX = 2**32 - 1
 
 
 def _integer(value: object, maximum: int = _MAX) -> int:
-    # Check the bounded Decimal before int(): gigantic exponents must not allocate
-    # gigantic integers. Neither comparison nor int conversion rounds in context.
-    if type(value) is not Decimal or not value.is_finite():
+    kind = type(value)
+    if kind is int:
+        if 0 <= value <= maximum:
+            return value
+    elif kind is Decimal and value.is_finite():
+        # Check the documented domain before converting a Decimal exponent.
+        if 0 <= value <= maximum:
+            result = int(value)
+            if value != result:
+                raise ValueError("Побитовая операция: ожидается целое число")
+            return result
+    else:
         raise TypeError("Побитовая операция: ожидается конечное число")
-    if value < 0 or value > maximum:
-        raise ValueError(f"Побитовая операция: число должно быть от 0 до {maximum}")
-    result = int(value)
-    if value != result:
-        raise ValueError("Побитовая операция: ожидается целое число")
-    return result
+    raise ValueError(f"Побитовая операция: число должно быть от 0 до {maximum}")
 
 
-def bitwise_and(first: object, second: object) -> Decimal:
-    return Decimal(_integer(first) & _integer(second))
+# Registered BSL operations accept their native integer representation.
+def _bitwise_and(first, second, *, integer=_integer) -> int:
+    return integer(first) & integer(second)
 
 
-def bitwise_or(first: object, second: object) -> Decimal:
-    return Decimal(_integer(first) | _integer(second))
+def _bitwise_or(first, second, *, integer=_integer) -> int:
+    return integer(first) | integer(second)
 
 
-def bitwise_xor(first: object, second: object) -> Decimal:
-    return Decimal(_integer(first) ^ _integer(second))
+def _bitwise_xor(first, second, *, integer=_integer) -> int:
+    return integer(first) ^ integer(second)
 
 
-def bitwise_not(value: object) -> Decimal:
-    return Decimal(_MAX ^ _integer(value))
+def _bitwise_not(value, *, integer=_integer) -> int:
+    return _MAX ^ integer(value)
 
 
-def bitwise_and_not(first: object, second: object) -> Decimal:
-    return Decimal(_integer(first) & (_MAX ^ _integer(second)))
+def _bitwise_and_not(first, second, *, integer=_integer) -> int:
+    return integer(first) & (_MAX ^ integer(second))
 
 
-def check_bit(value: object, position: object) -> bool:
-    return bool(_integer(value) & (1 << _integer(position, 31)))
+def _check_bit(value, position, *, integer=_integer) -> bool:
+    return bool(integer(value) & (1 << integer(position, 31)))
 
 
-def check_by_bit_mask(value: object, mask: object) -> bool:
-    number, mask = _integer(value), _integer(mask)
+def _check_by_bit_mask(value, mask, *, integer=_integer) -> bool:
+    number, mask = integer(value), integer(mask)
     return number & mask == mask
 
 
-def set_bit(value: object, position: object, enabled: object) -> Decimal:
-    number, bit = _integer(value), 1 << _integer(position, 31)
+def _set_bit(value, position, enabled, *, integer=_integer) -> int:
+    number, bit = integer(value), 1 << integer(position, 31)
     if type(enabled) is not bool:
         raise TypeError("УстановитьБит: значение бита должно иметь тип Булево")
-    return Decimal(number | bit if enabled else number & (_MAX ^ bit))
+    return number | bit if enabled else number & (_MAX ^ bit)
+
+
+def _bitwise_shift_right(value, offset, *, integer=_integer) -> int:
+    return integer(value) >> integer(offset, 31)
+
+
+def _bitwise_shift_left(value, offset, *, integer=_integer) -> int:
+    # Owner 8.3.27.2342 evidence: overflowing high bits are discarded.
+    return (integer(value) << integer(offset, 31)) & _MAX
+
+
+# Python-facing helpers retain the Decimal-only input/output ABI. The
+# conversion is not part of a generated BSL call.
+def _decimal_integer(value: object, maximum: int = _MAX) -> int:
+    if type(value) is not Decimal:
+        raise TypeError("Побитовая операция: ожидается конечное число")
+    return _integer(value, maximum)
+
+
+def bitwise_and(first: object, second: object) -> Decimal:
+    return Decimal(_bitwise_and(first, second, integer=_decimal_integer))
+
+
+def bitwise_or(first: object, second: object) -> Decimal:
+    return Decimal(_bitwise_or(first, second, integer=_decimal_integer))
+
+
+def bitwise_xor(first: object, second: object) -> Decimal:
+    return Decimal(_bitwise_xor(first, second, integer=_decimal_integer))
+
+
+def bitwise_not(value: object) -> Decimal:
+    return Decimal(_bitwise_not(value, integer=_decimal_integer))
+
+
+def bitwise_and_not(first: object, second: object) -> Decimal:
+    return Decimal(_bitwise_and_not(first, second, integer=_decimal_integer))
+
+
+def check_bit(value: object, position: object) -> bool:
+    return _check_bit(value, position, integer=_decimal_integer)
+
+
+def check_by_bit_mask(value: object, mask: object) -> bool:
+    return _check_by_bit_mask(value, mask, integer=_decimal_integer)
+
+
+def set_bit(value: object, position: object, enabled: object) -> Decimal:
+    return Decimal(_set_bit(value, position, enabled, integer=_decimal_integer))
 
 
 def bitwise_shift_right(value: object, offset: object) -> Decimal:
-    return Decimal(_integer(value) >> _integer(offset, 31))
+    return Decimal(_bitwise_shift_right(value, offset, integer=_decimal_integer))
 
 
 def bitwise_shift_left(value: object, offset: object) -> Decimal:
-    # Owner 8.3.27.2342 evidence: overflowing high bits are discarded.
-    return Decimal((_integer(value) << _integer(offset, 31)) & _MAX)
+    return Decimal(_bitwise_shift_left(value, offset, integer=_decimal_integer))
 
 
 BUILTINS = (
-    ("ПобитовоеИ", bitwise_and, "BitwiseAnd"),
-    ("ПобитовоеИли", bitwise_or, "BitwiseOr"),
-    ("ПобитовоеИсключительноеИли", bitwise_xor, "BitwiseXor"),
-    ("ПобитовоеНе", bitwise_not, "BitwiseNot"),
-    ("ПобитовоеИНе", bitwise_and_not, "BitwiseAndNot"),
-    ("ПроверитьБит", check_bit, "CheckBit"),
-    ("ПроверитьПоБитовойМаске", check_by_bit_mask, "CheckByBitMask"),
-    ("УстановитьБит", set_bit, "SetBit"),
-    ("ПобитовыйСдвигВправо", bitwise_shift_right, "BitwiseShiftRight"),
-    ("ПобитовыйСдвигВлево", bitwise_shift_left, "BitwiseShiftLeft"),
+    ("ПобитовоеИ", _bitwise_and, "BitwiseAnd"),
+    ("ПобитовоеИли", _bitwise_or, "BitwiseOr"),
+    ("ПобитовоеИсключительноеИли", _bitwise_xor, "BitwiseXor"),
+    ("ПобитовоеНе", _bitwise_not, "BitwiseNot"),
+    ("ПобитовоеИНе", _bitwise_and_not, "BitwiseAndNot"),
+    ("ПроверитьБит", _check_bit, "CheckBit"),
+    ("ПроверитьПоБитовойМаске", _check_by_bit_mask, "CheckByBitMask"),
+    ("УстановитьБит", _set_bit, "SetBit"),
+    ("ПобитовыйСдвигВправо", _bitwise_shift_right, "BitwiseShiftRight"),
+    ("ПобитовыйСдвигВлево", _bitwise_shift_left, "BitwiseShiftLeft"),
 )
