@@ -205,6 +205,13 @@ class IntegerLaneTests(unittest.TestCase):
             from yadinassi.types.values import BSLType
             self.assertIs(vm.variables['kind'],BSLType.NUMBER)
 
+    def test_declared_name_written_by_execute_is_public_number(self):
+        vm = Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute('Var R; Execute("R=1;");')
+        self.assertEqual(vm.variables['r'], D(1))
+        self.assertIs(type(vm.variables['r']), D)
+
     def test_array_public_numbers_and_single_body(self):
         vm,plan,_=self.run_source('A=New Array; For i=1 To 2 Do A.Add(i); EndDo;')
         for index, expected in enumerate((D(1), D(2))):
