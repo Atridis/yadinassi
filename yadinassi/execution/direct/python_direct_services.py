@@ -53,9 +53,11 @@ from . import python_direct_callback as callbacks
 from .python_direct_names import VALUE_LIST_CONSTRUCTOR_ALIASES
 from yadinassi.application.direct_callbacks import CallbackDescription as _CallbackDescription, construct as _new_callback, read as _callback_read
 
-from .python_direct_numeric_calls import BIT_IMPLEMENTATIONS as _BIT_IMPLEMENTATIONS
+from yadinassi.numeric.bits import BUILTINS as _BIT_BUILTINS
 from .python_direct_text_calls import native_presentation
 from .python_direct_numbers import public_number
+
+_BIT_IMPLEMENTATIONS = frozenset(id(function) for _, function, _ in _BIT_BUILTINS)
 
 _FILE_EFFECTS = frozenset(map(id, (
     find_files, temp_file_name, create_directory, copy_file, move_file, delete_files,
@@ -251,11 +253,10 @@ _SEARCH_IDS = _TEXT_SEARCH_IDS | _REGEX_IDENTITIES
 
 def plain_intrinsic_implementation(function):
     from .python_direct_type_calls import implementation as type_implementation
-    from .python_direct_numeric_calls import bit_implementation
     from .python_direct_codec_calls import implementation as codec_implementation
     from .python_direct_text_calls import implementation as text_implementation
 
-    return text_implementation(codec_implementation(bit_implementation(type_implementation(function))))
+    return text_implementation(codec_implementation(type_implementation(function)))
 
 
 def builtin_binding(value, entry):
@@ -771,7 +772,7 @@ class ServicesBoundary:
                 def invoke_bits(*actuals):
                     if function.function is not implementation:
                         raise BoundaryViolation('bit operation changed during argument evaluation')
-                    return operation(*map(public_number,actuals))
+                    return operation(*actuals)
                 if kwargs.get('allow_references',False):
                     invoke_bits.requires_reference=operation.requires_reference
                 return invoke_bits
