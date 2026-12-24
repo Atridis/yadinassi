@@ -38,6 +38,39 @@ class SourceSectionTransferTests(unittest.TestCase):
         """)
         self.assertEqual(out, ['Да', '2', 'Да', 'Нет', 'detached', '1', '2', 'Да'])
 
+    def test_load_accepts_integral_bsl_number_from_untyped_table(self):
+        import test_source_catalog_definitions as catalog
+
+        number_type = ('<v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers>'
+                       '<v8:Digits>6</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>'
+                       '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
+        children = fixture.SECTION.replace(
+            '</ChildObjects>',
+            catalog.attribute('Amount', number_type) + '</ChildObjects>',
+        )
+        _, out = self.run_body("""
+            T=New ValueTable; T.Columns.Add("fLAg"); T.Columns.Add("aMOUNT");
+            A=T.Add(); A.Flag=True; A.Amount=3+4;
+            B=T.Add(); B.Flag=False; B.Amount=-2.25;
+            D.Lines.Load(T);
+            Message(D.Lines[0].Amount=7 And D.Lines[0].Flag);
+            Message(D.Lines[1].Amount=-2.25 And Not D.Lines[1].Flag);
+            D.Write(); O=D.Ref.GetObject();
+            Message(O.Lines[0].Amount=7 And O.Lines[1].Amount=-2.25);
+            Typed=O.Lines.Unload();
+            O.Lines.Загрузить(Typed);
+            Message(O.Lines[0].Amount=7 And O.Lines[1].Amount=-2.25);
+            Old=O.Lines[0];
+            T.Clear(); R=T.Add(); R.Flag=True; R.Amount=True;
+            Try O.Lines.Загрузить(T); Except Message("boolean"); EndTry;
+            R.Amount="7";
+            Try O.Lines.Load(T); Except Message("string"); EndTry;
+            R.Amount=10000;
+            Try O.Lines.Load(T); Except Message("range"); EndTry;
+            Message(O.Lines.Count()=2 And Old.Amount=7);
+        """, children=children)
+        self.assertEqual(out, ['Да'] * 4 + ['boolean', 'string', 'range', 'Да'])
+
     def test_failed_load_keeps_original_rows(self):
         _, out = self.run_body("""
             Old=D.Lines.Add(); Old.Flag=True;

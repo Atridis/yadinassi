@@ -1,7 +1,7 @@
 """Owned document section buffers with explicit actual-caller authorization."""
 from decimal import Decimal
 from yadinassi.types.values import BSLObject,HostFunction,equal
-from yadinassi.db.metadata.source_constant_store import _encode, source_assigned_value
+from yadinassi.db.metadata.source_constant_store import source_assigned_value
 from yadinassi.db.tabular_row_positions import pop_row
 from yadinassi.numeric.numbers import exact_sum
 from yadinassi.text.sort_keys import text_sort_key
@@ -319,8 +319,7 @@ def _load(section, caller, table):
         values = {}
         for position, key, field in selected:
             value = list.__getitem__(row, position)
-            _encode(value, field)
-            values[key] = value
+            values[key] = source_assigned_value(value, field)
         replacement.append(SourceDocumentRow(section, values, i))
     for row in section.rows:
         row.live = False
