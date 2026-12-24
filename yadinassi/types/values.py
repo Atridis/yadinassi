@@ -534,11 +534,15 @@ class _ArrayBase(BSLObject, DirectMethodNames):
         raise ValueError("Элементы фиксированного массива недоступны для записи")
 
     def find(self, value: object) -> object:
+        index = self._find_index(value)
+        return None if index is None else Decimal(index)
+
+    def _find_index(self, value: object) -> int | None:
         if type(value) is BSLDate:
             value.require_known()
         for index, item in enumerate(self.items):
             if equal(item, value):
-                return Decimal(index)
+                return index
         return None
 
     def _bsl_value_count(self):
@@ -873,5 +877,5 @@ _DIRECT_ARRAY_ADDRESS_ABI = tuple((cls, name, method, method.__code__, method.__
                               (BSLArray, 'get_index', BSLArray.get_index),
                               (BSLArray, 'set_index', BSLArray.set_index)))
 _DIRECT_FIXED_ARRAY_TYPE = BSLFixedArray
-_DIRECT_FIXED_FIND_ABI=(_ArrayBase.find,tuple((cls,cls.__mro__,tuple(vars(cls).items()))
+_DIRECT_FIXED_FIND_ABI=(_ArrayBase.find,_ArrayBase._find_index,tuple((cls,cls.__mro__,tuple(vars(cls).items()))
     for cls in BSLFixedArray.__mro__))
