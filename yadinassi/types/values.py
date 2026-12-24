@@ -545,6 +545,13 @@ class _ArrayBase(BSLObject, DirectMethodNames):
                 return index
         return None
 
+    def _bsl_value_find(self, value: object) -> object:
+        from yadinassi.execution.codegen.direct_scalar_semantics import typed_find
+        # Use the backing collection, not a host descriptor named "items".
+        return typed_find(object.__getattribute__(self, "__dict__")["items"], value)
+
+    _bsl_proc_find = _bsl_value_find
+
     def _bsl_value_count(self):
         return len(self.items)
 
@@ -689,6 +696,10 @@ class BSLArray(_ArrayBase):
             tail.append(value)
             self.items.extend(tail)
 
+    def _bsl_proc_insert(self, index: object, value: object = None) -> None:
+        from yadinassi.execution.codegen.direct_resources import bounded_insert
+        bounded_insert(self.items, index, value)
+
     def delete(self, index: object) -> None:
         position = require_number(index)
         if not position.is_finite() or position != position.to_integral_value():
@@ -731,13 +742,6 @@ class BSLFixedArray(_ArrayBase, BSLFixedCollection):
                 raise IndexError(f"Индекс массива вне границ: {index}")
             return index
         return super().checked_index(index, inserting=inserting)
-
-    def _bsl_value_find(self, value: object) -> object:
-        from yadinassi.execution.codegen.direct_scalar_semantics import typed_find
-        # Use the backing tuple, not a host descriptor named "items".
-        return typed_find(object.__getattribute__(self, "__dict__")["items"], value)
-
-    _bsl_proc_find = _bsl_value_find
 
     _bsl_value_get = _bsl_proc_get = _ArrayBase.get
 
