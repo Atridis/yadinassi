@@ -86,6 +86,24 @@ class SourceCatalogRecordTests(unittest.TestCase):
         """, children=attribute('Amount', number_type))
         self.assertEqual(out, ['Да', 'type', 'Да'])
 
+    def test_find_by_number_attribute_accepts_integral_bsl_values(self):
+        number_type = ('<v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers>'
+                       '<v8:Digits>6</v8:Digits><v8:FractionDigits>2</v8:FractionDigits>'
+                       '<v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers>')
+        _, out = self.run_app("""
+            O=Catalogs.Items.CreateItem(); O.Code="A"; O.Amount=7; O.Write();
+            P=Catalogs.Items.CreateItem(); P.Code="B"; P.Amount=7.25; P.Write();
+            Message(Catalogs.Items.FindByAttribute("Amount",7.25)=P.Ref);
+            Message(Catalogs.Items.FindByAttribute("Amount",7)=O.Ref);
+            Message(Справочники["Items"].НайтиПоРеквизиту("Amount",3+4)=O.Ref);
+            Message(Catalogs.Items.FindByAttribute("Amount",8).IsEmpty());
+            Try Catalogs.Items.FindByAttribute("Amount",True);
+            Except Message("type"); EndTry;
+            Try Catalogs.Items.FindByAttribute("Amount","7");
+            Except Message("type"); EndTry;
+        """, children=attribute('Amount', number_type))
+        self.assertEqual(out, ['Да', 'Да', 'Да', 'Да', 'type', 'type'])
+
     def test_bsl_safe_mode(self):
         with self.assertRaises(BSLError):self.run_app('SetSafeMode(True); O=Catalogs.Items.CreateItem();')
     def test_bsl_rollback_stale_buffer(self):
