@@ -39,6 +39,62 @@ class SourceDocumentSectionIntegrationTests(unittest.TestCase):
         with self.assertRaises((ValueError,TypeError)):SourceDocumentStore.reopen(self.path,fixture.package())
         self.assertEqual(before,self.path.read_bytes())
 
+    def test_bsl_write_does_not_rewrite_unchanged_section_payloads(self):
+        from unittest.mock import patch
+        from yadinassi.db.document.source_document_section_store import SourceDocumentSectionStore
+        import test_source_document_sections as sections
+
+        children=sections.SECTION+sections.SECTION.replace(
+            sections.catalog.attribute('Flag'),sections.catalog.attribute('OtherFlag')
+        ).replace('000099','000098').replace('Lines','Other')
+        changes=[]
+        section_sql=[]
+        original=SourceDocumentSectionStore.write_document_bundle
+
+        def write(store,*args,**kwargs):
+            before=store._connection.total_changes
+            statements=[]
+            store._connection.set_trace_callback(statements.append)
+            try:
+                result=original(store,*args,**kwargs)
+            finally:
+                store._connection.set_trace_callback(None)
+            changes.append(store._connection.total_changes-before)
+            section_sql.append([sql for sql in statements
+                if sql.startswith(('DELETE FROM source_document_section',
+                                   'INSERT INTO source_document_section',
+                                   'UPDATE source_document_section'))])
+            return result
+
+        body=sections.CREATE+"""
+            D.Lines.Add().Flag=True;
+            D.Other.Add().OtherFlag=True;
+            D.Write();
+            D.Number="B";
+            D.Write();
+            D.Lines[0].Flag=False;
+            D.Write();
+            D.Lines.Clear();
+            D.Write();
+            O=D.Ref.GetObject();
+            Message(O.Number);
+            Message(O.Lines.Count());
+            Message(O.Other[0].OtherFlag);
+        """
+        output=[]
+        app=SourceApplication(sections.package(body,children=children),
+                              scratch_database=self.path,source_document_sections=True,output=output.append)
+        self.addCleanup(app.close)
+        with patch.object(SourceDocumentSectionStore,'write_document_bundle',write):
+            app.start()
+        self.assertEqual(output,['B','0','Да'])
+        # Header insert/update is one change; only actual section changes add to it.
+        self.assertEqual(changes,[3,1,2,2])
+        # Two UPSERT commands still run for each write, but only changed payloads mutate.
+        self.assertEqual([len(sql) for sql in section_sql],[2,2,2,2])
+        self.assertTrue(all(sql.startswith('INSERT INTO source_document_section')
+                            for statements in section_sql for sql in statements))
+
     def test_bundle_failure_after_scalar_write_rolls_back_all(self):
         from unittest.mock import patch
         from uuid import uuid4
