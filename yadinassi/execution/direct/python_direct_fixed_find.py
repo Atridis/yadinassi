@@ -8,7 +8,7 @@ from yadinassi.execution.codegen.direct_scalar_semantics import (
 
 from .python_direct_plain_map import _DIRECT_PLAIN_MAP_FIND_TYPES
 
-_FIND,_ABI=_DIRECT_FIXED_FIND_ABI
+_FIND,_FIND_INDEX,_ABI=_DIRECT_FIXED_FIND_ABI
 _IDENTITY_NEEDLE_IDS = _FIND_DIRECT_COLLECTION_IDS | frozenset(map(id,_DIRECT_PLAIN_MAP_FIND_TYPES))
 
 
@@ -67,7 +67,7 @@ def _bind(boundary,receiver,operation,name,*,function=None,callback=None,allow_r
                 return find_date(items,needle)
             if id(kind) in _IDENTITY_NEEDLE_IDS:
                 return find_by_identity(items,needle)
-            return _FIND(receiver,needle)
+            return _FIND_INDEX(receiver,needle)
         finally:check()
     if allow_references:invoke.requires_reference=lambda index:False
     return invoke

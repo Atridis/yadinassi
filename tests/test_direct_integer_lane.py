@@ -205,6 +205,55 @@ class IntegerLaneTests(unittest.TestCase):
             from yadinassi.types.values import BSLType
             self.assertIs(vm.variables['kind'],BSLType.NUMBER)
 
+    def test_array_find_positions_stay_int_inside_bsl(self):
+        import sys
+
+        source = """
+        A=New Array; A.Add(True); A.Add(1); A.Add("x");
+        D=Date(2026,12,24); A.Add(D);
+        U=New UUID("d2303a3a-5d52-4ce8-afa0-5f60ef30a100"); A.Add(U);
+        M=New Map; A.Add(M); A.Add("x");
+        F=New FixedArray(A);
+        N=A.Find(1); S=A.Найти("x"); B=A.Find(True);
+        DT=A.Find(D); ID=A.Find(U); Identity=A.Find(M);
+        FN=F.Find(1); FS=F.Найти("x"); FB=F.Find(True);
+        FD=F.Find(D); FID=F.Find(U); FIdentity=F.Find(M);
+        Capture=A.Find; Saved=F.Find;
+        CS=Capture("x"); CF=Saved("x"); CD=Saved(D); CI=Saved(M);
+        Miss=F.Find("missing"); Count=F.Count();
+        Fraction=FS+0.5;
+        """
+        expected = {'n': 1, 's': 2, 'b': 0, 'dt': 3, 'id': 4, 'identity': 5,
+                    'fn': 1, 'fs': 2, 'fb': 0, 'fd': 3, 'fid': 4, 'fidentity': 5,
+                    'cs': 2, 'cf': 2, 'cd': 3, 'ci': 5, 'count': 7}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm = Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                plan = vm.prepare(source)
+                observed = {}
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+
+                previous = sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in expected.items():
+                    with self.subTest(key=key):
+                        self.assertEqual(observed[key], value)
+                        self.assertIs(type(observed[key]), int)
+                        self.assertEqual(vm.variables[key], D(value))
+                        self.assertIs(type(vm.variables[key]), D)
+                self.assertIsNone(observed['miss'])
+                self.assertIs(type(observed['fraction']), D)
+                self.assertEqual(observed['fraction'], D('2.5'))
+                self.assertIs(type(vm.variables['f'].find('x')), D)
+
     def test_declared_name_written_by_execute_is_public_number(self):
         vm = Interpreter()
         self.addCleanup(vm.close)

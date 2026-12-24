@@ -83,7 +83,7 @@ def find_by_identity(items, needle):
     sequence = tuple.__iter__(items) if type(items) is tuple else list.__iter__(items)
     for index, item in enumerate(sequence):
         if item is needle:
-            return Decimal(index)
+            return index
     return None
 
 
@@ -93,7 +93,7 @@ def find_date(items, needle):
     sequence = tuple.__iter__(items) if type(items) is tuple else list.__iter__(items)
     for index, item in enumerate(sequence):
         if type(item) is _DATE_TYPE and _date_order_ticks(item) == ticks:
-            return Decimal(index)
+            return index
     return None
 
 
@@ -110,7 +110,7 @@ def typed_find(array, value):
         for index, item in enumerate(iterate(array)):
             item_type = type(item)
             if (item_type is int or item_type is Decimal) and item == value:
-                return Decimal(index)
+                return index
         return None
     if value_type is _DATE_TYPE:
         return find_date(array, value)
@@ -126,7 +126,7 @@ def typed_find(array, value):
                 if type(text) is not str:
                     raise UnsupportedScalarSemantics('invalid UUID text')
                 if text == needle:
-                    return Decimal(index)
+                    return index
         return None
     # Fixed descendants and the admitted enum singletons use identity.
     # This grants no fields, methods, equality hooks or payload traversal.
@@ -143,7 +143,7 @@ def typed_find(array, value):
     for index, item in enumerate(iterate(array)):
         # Different exact types cannot compare equal and need no callback.
         if type(item) is value_type and item == value:
-            return Decimal(index)
+            return index
     return None
 
 
