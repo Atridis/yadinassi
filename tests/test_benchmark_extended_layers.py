@@ -289,6 +289,25 @@ class ExtendedReferenceTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     bench.validate(case, 'bsl', result)
 
+    def test_bsl_xml_reader_checks_numeric_domain_not_internal_integer_type(self):
+        # Alter the retained attribute list, not the checksum or XML itself.
+        # Equal numeric representations pass; Boolean/float/text do not.
+        original = bench.PlainArray._bsl_proc_add
+        for route in ('default', 'prepared'):
+            for replacement in (Decimal(0), 0, False, 0.0, '0'):
+                with self.subTest(route=route, replacement=type(replacement)), ExitStack() as stack:
+                    case = bench.make_case('xml.roundtrip', 3, route, stack)
+                    def add(array, value):
+                        return original(array, replacement if value == 0 else value)
+                    with patch.object(bench.PlainArray, '_bsl_proc_add', add):
+                        result = case.runs['bsl']()
+                    self.assertEqual(result, case.expected)
+                    if type(replacement) in (int, Decimal):
+                        bench.validate(case, 'bsl', result)
+                    else:
+                        with self.assertRaises(AssertionError):
+                            bench.validate(case, 'bsl', result)
+
     def test_shared_prepared_api_once_without_losing_special_notes_or_json(self):
         base = render_case('structure.fields', 'prepared')
         cases = [dict(copy.deepcopy(base), case=name) for name in

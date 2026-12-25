@@ -9,6 +9,22 @@ from yadinassi.text.collation import string_key
 _INTEGER_QUANTUM = Decimal(1)
 
 
+def _number(value: object) -> int | Decimal:
+    kind = type(value)
+    if kind is int:
+        return value
+    if kind is bool:
+        return int(value)
+    result = number(value)
+    # Preserve the sign of zero, fractional scale and compact exponents;
+    # only exponent-zero coefficients use the native integer lane.
+    if result.same_quantum(_INTEGER_QUANTUM):
+        whole = int(result)
+        if whole or not result.is_signed():
+            return whole
+    return result
+
+
 def integer_part(value: object) -> Decimal:
     value = number(value)
     # Unlike quantize or unary +, this preserves arbitrarily long integer
@@ -142,7 +158,7 @@ def number_from_hex_string(value: object) -> Decimal:
     return Decimal(_number_from_hex_string(value))
 
 
-BUILTINS = (("Цел", _integer_part, "Int"), ("Мин", minimum, "Min"),
+BUILTINS = (("Число", _number, "Number"), ("Цел", _integer_part, "Int"), ("Мин", minimum, "Min"),
             ("Макс", maximum, "Max"), ("Окр", round_number, "Round"),
             ("ЧислоИзДвоичнойСтроки", _number_from_binary_string, "NumberFromBinaryString"),
             ("ЧислоИзШестнадцатеричнойСтроки", _number_from_hex_string, "NumberFromHexString"))
