@@ -187,9 +187,66 @@ class SourceEnumQueryTests(unittest.TestCase):
                     with patch.object(SourceCatalogStore, 'read_records', side_effect=AssertionError('unexpected read')):
                         with self.assertRaisesRegex(TypeError, 'canonical owned enum'):
                             query.read(app.interpreter)
+                    # Package binding runs against the already frozen snapshot,
+                    # but must enforce the same canonical owner contract.
+                    with self.assertRaises(TypeError):
+                        query.read(app.interpreter, batch=True)
                 query.set_parameter('Wanted', parameter(canonical))
                 self.assertIs(query.read(app.interpreter)._rows[0][0], canonical)
+                self.assertIs(query.read(app.interpreter, batch=True).items[0]._rows[0][0], canonical)
         self.assertFalse(store.transaction_active)
+
+    def test_enum_parameter_and_literal_keep_single_and_batch_results(self):
+        self.assertEqual(self.query(
+            'SELECT Code, Choice AS Result FROM Catalog.Items WHERE Choice=&Wanted',
+            'Q.SetParameter("Wanted",Enums.State.Active); '
+            'S=Q.Execute().Select(); S.Next(); Message(S.Code); '
+            'Message(S.Result=Enums.State.Active); '
+            'S=Q.ExecuteBatch()[0].Select(); S.Next(); Message(S.Code); '
+            'Message(S.Result=Enums.State.Active); '
+            'Q.Text="SELECT Code FROM Catalog.Items WHERE Choice=VALUE(Enum.State.EmptyRef)"; '
+            'S=Q.ExecuteBatch()[0].Select(); S.Next(); Message(S.Code);'),
+            ['A', 'Да', 'A', 'Да', 'E'])
+
+    def test_enum_array_membership_in_shared_temporary_table(self):
+        self.assertEqual(self.query(
+            'SELECT Code, Choice INTO Saved FROM Catalog.Items; '
+            'SELECT Code FROM Saved WHERE Choice IN (&Wanted) ORDER BY Code; '
+            'SELECT Code FROM Saved WHERE Choice NOT IN (&Wanted) ORDER BY Code',
+            'A=New Array; A.Add(Enums.State.Active); A.Add(Enums.State.EmptyRef()); '
+            'Q.SetParameter("Wanted",New FixedArray(A)); R=Q.ExecuteBatch(); '
+            'For I=1 To 2 Do S=R[I].Select(); While S.Next() Do Message(S.Code); EndDo; EndDo;'),
+            ['A','E','B'])
+
+    def test_enum_external_report_requery_with_parameter(self):
+        self.assertEqual(self.query(
+            'SELECT Code, Choice FROM Catalog.Items',
+            'T=Q.Execute().Unload(); Q.Text="SELECT Code FROM &Input WHERE Choice=&Wanted"; '
+            'Q.SetParameter("Input",T); Q.SetParameter("Wanted",Enums.State.Inactive); '
+            'S=Q.Execute().Select(); S.Next(); Message(S.Code); Message(S.Next());'),
+            ['B','Нет'])
+
+    def test_enum_package_with_document_and_section_uses_same_context(self):
+        for where, table, assign in (
+            ('document', 'Document.Invoice', 'D.Choice=Enums.State.Active;'),
+            ('section', 'Document.Invoice.Lines', 'R=D.Lines.Add(); R.Choice=Enums.State.Active;'),
+        ):
+            with self.subTest(where=where):
+                prefix = ('D=Documents.Invoice.CreateDocument(); D.Number="A"; D.Date=Date(2026,1,1);'
+                          + assign + 'D.Write();')
+                self.assertEqual(self.query(
+                    'SELECT Choice FROM '+table+' WHERE Choice=VALUE(Enum.State.Active)',
+                    'S=Q.ExecuteBatch()[0].Select(); S.Next(); Message(S.Choice=Enums.State.Active);',
+                    prefix, where), ['Да'])
+
+    def test_invalid_enum_package_does_not_publish_temporary_table(self):
+        self.assertEqual(self.query(
+            'SELECT Code, Choice INTO Saved FROM Catalog.Items; '
+            'SELECT Code FROM Saved WHERE Choice=&Wanted',
+            'M=New TempTablesManager; Q.TempTablesManager=M; Q.SetParameter("Wanted","Active"); '
+            'Try Q.Execute(); Except Message("refused"); EndTry; '
+            'Q.Text="SELECT Code FROM Saved"; '
+            'Try Q.Execute(); Except Message("absent"); EndTry;'), ['refused','absent'])
 
     def test_scalar_package_from_enum_bearing_table(self):
         out = self.query('SELECT Code INTO T FROM Catalog.Items; SELECT COUNT(*) AS N FROM T',

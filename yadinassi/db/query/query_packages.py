@@ -252,7 +252,8 @@ def execute_package(statements, catalogs, parameters, manager=None, documents=No
                     raise ValueError('Temporary table already exists')
                 plan_type = _UnionPlan if type(statement) is syntax.Union else _Plan
                 plan = plan_type(statement, catalogs, parameters, tables, external, documents=documents,
-                                 information_registers=information_registers, enum_scope=_enum_scope)
+                                 information_registers=information_registers, enum_scope=_enum_scope,
+                                 source_app=_source_scope.ownerapp() if _source_scope is not None else None)
                 source_manager = next((m for m in plan.all_managers if m is not None), None)
                 if _source_scope is not None and source_manager is not None:
                     raise ValueError('Source package cannot acquire legacy manager view')
