@@ -1,4 +1,4 @@
-"""Only the canonical mutable Array family receives an opaque display label."""
+"""Exact collection display labels grant no receiver or payload authority."""
 from decimal import Decimal
 import unittest
 from unittest.mock import patch
@@ -34,13 +34,21 @@ class ArrayPresentationSecurityTests(unittest.TestCase):
         self.assertEqual(presentation(value),'Массив')
         self.assertEqual(concatenate('x:',value),'x:Массив')
 
-    def test_foreign_spoof_and_fixed_array_are_not_added_to_domain(self):
+    def test_foreign_spoof_and_fixed_array_subclass_are_not_added_to_domain(self):
         class Fake:
             @property
             def __class__(self):return BSLArray
             def __str__(self):raise AssertionError('host str')
-        for value in (Fake(),BSLFixedArray(BSLArray())):
+        class ForeignFixed(BSLFixedArray):
+            def __str__(self):raise AssertionError('host str')
+        for value in (Fake(),object.__new__(ForeignFixed)):
             with self.assertRaises(BoundaryViolation):presentation(value)
+        # Developer Guide 8.3.27 §4.3.9 and §4.5.2: implicit String conversion
+        # uses the same presentation as String(). The exact FixedArray label
+        # is observed in native collections.out, internal.fixed-array.present.
+        fixed=BSLFixedArray(BSLArray())
+        self.assertEqual(presentation(fixed),'ФиксированныйМассив')
+        self.assertEqual(concatenate('x:',fixed),'x:ФиксированныйМассив')
         with patch('yadinassi.types.values.BSLArray',Fake):
             with self.assertRaises(BoundaryViolation):presentation(Fake())
 

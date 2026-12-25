@@ -52,6 +52,76 @@ A=New Structure("Value",1);B=New Structure("Value",1);EqualContents=(A=B);'''
 
 
 class DirectCollectionStringTests(unittest.TestCase):
+    def test_concatenation_uses_same_collection_presentation_for_every_storage(self):
+        # Official Developer Guide 8.3.27 §4.3.9 and §4.5.2 specify the
+        # same conversion for implicit concatenation and explicit String().
+        from decimal import Decimal
+        fixture=(Path(__file__).resolve().parents[1]/'tests/fixtures/native_windows/collections.out').read_text(encoding='utf-8-sig')
+        cases=(
+            ('array', 'New Array'), ('array', 'StrSplit("a,b",",")'),
+            ('structure', 'New Structure("X",1)'),
+            ('structure', 'ValueFromStringInternal(ValueToStringInternal(New Structure("X",1)))'),
+            ('map', 'New Map'), ('map', 'ValueFromStringInternal(ValueToStringInternal(New Map))'),
+            ('fixed-array', 'New FixedArray(New Array)'),
+            ('fixed-structure', 'New FixedStructure("X",1)'),
+            ('fixed-map', 'New FixedMap(New Map)'),
+            ('fixed-map', 'ValueFromStringInternal(ValueToStringInternal(New FixedMap(New Map)))'),
+        )
+        native={kind: next(line.split(": [",1)[1][:-1] for line in fixture.splitlines()
+                           if line.startswith("internal."+kind+".present: ["))
+                for kind, _ in cases}
+        for extensions in (False,True):
+            for kind, expression in cases:
+                with self.subTest(extensions=extensions, expression=expression):
+                    vm=Interpreter(allow_extensions=extensions)
+                    self.addCleanup(vm.close)
+                    vm.execute('A='+expression+';')
+                    self.assertEqual(vm.execute('String(A)'),native[kind])
+                    plan=vm.prepare('R="tag:"+A; S="tag:"+Строка(A); N=2+3; T="a"+"b";')
+                    vm.execute_prepared(plan)
+                    self.assertEqual(vm.variables['r'],'tag:'+native[kind])
+                    self.assertEqual(vm.variables['r'],vm.variables['s'])
+                    self.assertEqual(vm.variables['n'],Decimal(5))
+                    self.assertEqual(vm.variables['t'],'ab')
+
+    def test_collection_presentation_does_not_visit_payload_or_foreign_hooks(self):
+        from yadinassi.collections.maps import BSLMap
+        from yadinassi.execution.codegen.direct_scalar_semantics import UnsupportedScalarSemantics
+        from yadinassi.execution.direct.python_direct_plain_map import PlainMap
+        calls=[]
+        class Foreign(BSLMap):
+            def __str__(self):
+                calls.append('foreign')
+                raise AssertionError('foreign presentation')
+        class Payload:
+            def __str__(self):
+                calls.append('payload')
+                raise AssertionError('payload presentation')
+        vm=Interpreter(allow_extensions=True)
+        self.addCleanup(vm.close)
+        vm.variables['foreign']=object.__new__(Foreign)
+        vm.variables['payload']=Payload()
+        vm.execute('A=New Array; A.Add(Payload); A.Add(A); M=New Map; M.Insert("X",Payload); M.Insert("Self",M);')
+        self.assertIs(type(vm.variables['m']),PlainMap)
+        self.assertEqual(vm.execute('"tag:"+A'),'tag:Массив')
+        self.assertEqual(vm.execute('"tag:"+M'),'tag:Соответствие')
+        with self.assertRaises(UnsupportedScalarSemantics):
+            vm.execute('"tag:"+Foreign')
+        self.assertEqual(calls,[])
+
+    def test_source_startup_concatenates_collection_presentations(self):
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        source=b"""Procedure OnStart()
+            A=New Array; M=New Map; F=New FixedStructure("X",1);
+            Message("array:"+A); Message("map:"+M); Message("fixed:"+F);
+        EndProcedure"""
+        output=[]
+        app=SourceApplication(package(code=source), output=output.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(output,['array:Массив','map:Соответствие','fixed:ФиксированнаяСтруктура'])
+
     def test_exact_containers_aliases_and_nested_cycles_do_not_visit_payload(self):
         vm=Interpreter();calls=[]
         class Hostile:
