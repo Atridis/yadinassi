@@ -74,6 +74,29 @@ class SourceCatalogRelationTests(unittest.TestCase):
                     'Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref=&Wanted"); '
                     'Q.SetParameter("Wanted",G.Ref); Q.Execute();')
 
+    def test_reference_membership_rejects_wrong_target_and_mixed_values_before_read(self):
+        from unittest.mock import patch
+
+        for i,(value,error) in enumerate((
+                ('G.Ref','same metadata snapshot and target'),
+                ('True','exact operand types'),
+                ('Undefined','Unsupported query parameter type'))):
+            self.path=self.path.with_name(f'membership{i}.sqlite')
+            with self.subTest(value=value),patch.object(
+                    SourceCatalogStore,'read_records',side_effect=AssertionError('unexpected read')):
+                with self.assertRaisesRegex(BSLError,error):
+                    self.run_body(CREATE+
+                        'A=New Array; A.Add(I.Ref); A.Add('+value+'); '
+                        'Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref IN (&Wanted)"); '
+                        'Q.SetParameter("Wanted",A); Q.Execute();')
+
+    def test_reference_membership_on_custom_reference_does_not_filter_owner_identity(self):
+        _,out=self.run_body(CREATE+
+            'A=New Array; A.Add(G.Ref); '
+            'Q=New Query("SELECT Code FROM Catalog.Items WHERE Category IN (&Wanted)"); '
+            'Q.SetParameter("Wanted",A); S=Q.Execute().Select(); S.Next(); Message(S.Code);')
+        self.assertEqual(out,['I'])
+
     def test_query_relation_unload(self):
         _,out=self.run_body(CREATE+'Q=New Query("SELECT Category AS Link FROM Catalog.Items"); T=Q.Execute().Unload(); Message(T.Get(0).Link=G.Ref);');self.assertEqual(out,['Да'])
     def test_query_mismatched_target(self):

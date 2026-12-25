@@ -167,6 +167,46 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
         self.assertEqual(out,['A','2','1','Да'])
         self.assertEqual(calls,[(1,1),(1,1),(1,1),(0,0)])
 
+    def test_reference_membership_batches_matching_owner_sections(self):
+        from yadinassi.db.document import source_document_store
+
+        calls=[]
+        reads=[]
+        execute=source_catalog_queries.read
+
+        def observe(query,*args,**kwargs):
+            connection=query._source_owner._application().constant_store._connection
+            statements=[]
+            connection.set_trace_callback(statements.append)
+            try:
+                with patch.object(source_document_store,'decode_record',
+                                  wraps=source_document_store.decode_record) as headers, \
+                     patch.object(source_document_section_store,'decode_section',
+                                  wraps=source_document_section_store.decode_section) as sections:
+                    result=execute(query,*args,**kwargs)
+                calls.append((headers.call_count,sections.call_count))
+                reads.append([sql for sql in statements if sql.startswith('SELECT ')
+                    and not sql.startswith('SELECT 1 ') and 'payload' in sql
+                    and 'source_document_section' in sql])
+                return result
+            finally:
+                connection.set_trace_callback(None)
+
+        with patch.object(source_catalog_queries,'read',observe):
+            _,out=self.run_body(
+                'A=New Array; A.Add(D.Ref); '+support.CREATE.replace('"A"','"B"')+
+                'D.Lines.Add().Flag=True; D.Write(); A.Add(D.Ref); A.Add(D.Ref); '
+                +support.CREATE.replace('"A"','"C"')+'D.Lines.Add().Flag=False; D.Write(); '
+                'Q=New Query("SELECT Number FROM Document.Invoice WHERE Ref IN (&Wanted) ORDER BY Number"); '
+                'Q.SetParameter("Wanted",A); S=Q.Execute().Select(); While S.Next() Do Message(S.Number); EndDo; '
+                'Q.Text="SELECT Flag FROM Document.Invoice.Lines WHERE Ref IN (&Wanted)"; '
+                'Q.SetParameter("Wanted",New FixedArray(A)); Message(Q.Execute().Unload().Count()); '
+                'A.Clear(); Q.SetParameter("Wanted",A); Message(Q.Execute().IsEmpty());')
+        self.assertEqual(out,['A','B','3','Да'])
+        self.assertEqual(calls,[(2,2),(2,2),(0,0)])
+        self.assertEqual([len(sql) for sql in reads],[1,1,0])
+        self.assertTrue(all('AND R.record_identity IN (' in sql for statements in reads for sql in statements))
+
     def test_unknown_section(self):
         with self.assertRaises(BSLError):self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice.Missing"); Q.Execute();')
     def test_catalog_section_unsupported(self):

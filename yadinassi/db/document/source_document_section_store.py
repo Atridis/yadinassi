@@ -69,14 +69,16 @@ class SourceDocumentSectionStore(SourceDocumentStore):
         rows=self._connection.execute('SELECT section_identity,payload FROM source_document_section WHERE document_identity=? AND record_identity=? ORDER BY section_identity',(str(definition.identity),str(identity))).fetchall()
         return _decode_sections({str(s.identity):s for s in definition.sections},rows)
 
-    def _all_sections(self,definition):
-        # One ordered read for this document type; LEFT JOIN keeps owners with
+    def _all_sections(self,definition,identities=None):
+        # Ordered reads of this document type; LEFT JOIN keeps owners with
         # missing/empty section inventories visible to the existing validator.
-        rows=self._connection.execute(
-            'SELECT R.record_identity,S.section_identity,S.payload FROM source_document_record AS R '
-            'LEFT JOIN source_document_section AS S ON S.document_identity=R.document_identity '
-            'AND S.record_identity=R.record_identity WHERE R.document_identity=? '
-            'ORDER BY R.record_identity,S.section_identity',(str(definition.identity),))
+        sql=('SELECT R.record_identity,S.section_identity,S.payload FROM source_document_record AS R '
+             'LEFT JOIN source_document_section AS S ON S.document_identity=R.document_identity '
+             'AND S.record_identity=R.record_identity WHERE R.document_identity=?')
+        args=(str(definition.identity),)
+        order='R.record_identity,S.section_identity'
+        rows=(self._connection.execute(sql+' ORDER BY '+order,args) if identities is None else
+              self._read_identity_batches(sql,args,identities,column='R.record_identity',order=order))
         known={str(s.identity):s for s in definition.sections}
         for rid,group in groupby(rows,key=lambda row:row[0]):
             sections=[(sid,raw) for _,sid,raw in group if sid is not None]
@@ -89,15 +91,19 @@ class SourceDocumentSectionStore(SourceDocumentStore):
             for _ in self._all_sections(known[did]):
                 pass
         if self._connection.execute('PRAGMA foreign_key_check').fetchone() is not None:raise ValueError('section foreign key integrity')
-    def read_documents(self,name,identity=None,*,_section_bundles=None,missing_ok=False):
+    def read_documents(self,name,identity=None,*,_section_bundles=None,missing_ok=False,identities=None):
         owned=not self.transaction_active
         try:
             if owned:self.begin_transaction()
-            result=super().read_documents(name,identity,missing_ok=missing_ok)
+            result=super().read_documents(name,identity,missing_ok=missing_ok,identities=identities)
             definition=self.document(name)
             if result:
-                sections=(self._all_sections(definition) if identity is None else
-                          ((rid,self._sections(definition,rid)) for rid,_,_ in result))
+                if identities is not None:
+                    sections=self._all_sections(definition,tuple(rid for rid,_,_ in result))
+                elif identity is None:
+                    sections=self._all_sections(definition)
+                else:
+                    sections=((rid,self._sections(definition,rid)) for rid,_,_ in result)
                 for rid,bundle in sections:
                     if _section_bundles is not None:_section_bundles[rid]=bundle
             if owned:self.rollback_transaction()
