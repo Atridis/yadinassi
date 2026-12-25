@@ -90,6 +90,23 @@ class SourceDocumentSectionTests(unittest.TestCase):
         self.assertEqual(len(s.read_document_bundle('Invoice',rid)[3]['lines']),1)
     def test_bsl_cycle(self):
         _,out=self.run_body('R=D.Lines.Add(); R.Flag=True; Message(R.LineNumber); D.Write(); O=D.Ref.GetObject(); Message(O.Lines.Count()); Message(O.Lines.Get(0).Flag);');self.assertEqual(out,['1','1','Да'])
+    def test_find_returns_first_live_row_and_undefined_on_miss(self):
+        _, out = self.run_body("""
+            A=D.Lines.Add(); A.Flag=False;
+            B=D.Lines.Add(); B.Flag=True;
+            C=D.Lines.Add(); C.Flag=True;
+            Hit=D.Lines.Find(True, "fLAG");
+            Message(Hit.LineNumber);
+            Hit.Flag=False;
+            Message(D.Lines.Get(1).Flag);
+            Message(D.Lines.Найти(True).LineNumber);
+            Message(D.Lines.Find("missing", "Flag") = Undefined);
+            D.Write();
+            O=D.Ref.GetObject();
+            Message(O.Lines.Find(True, "").LineNumber);
+        """)
+        self.assertEqual(out, ['2', 'Нет', '3', 'Да', '3'])
+
     def test_find_rows_returns_separate_array_of_live_rows_in_order(self):
         _, out = self.run_body("""
             A=D.Lines.Add(); A.Flag=True;

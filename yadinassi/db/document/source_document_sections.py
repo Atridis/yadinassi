@@ -7,7 +7,7 @@ from yadinassi.numeric.numbers import exact_sum
 from yadinassi.text.sort_keys import text_sort_key
 
 _METHODS={'add':'add','добавить':'add','get':'get','получить':'get','count':'count','количество':'count','clear':'clear','очистить':'clear','delete':'delete','удалить':'delete',
-          'findrows':'findrows','найтистроки':'findrows','unload':'unload','выгрузить':'unload',
+          'find':'find','найти':'find','findrows':'findrows','найтистроки':'findrows','unload':'unload','выгрузить':'unload',
           'load':'load','загрузить':'load','total':'total','итог':'total','sort':'sort','сортировать':'sort'}
 
 def _index(value,length):
@@ -78,6 +78,26 @@ class SourceDocumentSection(BSLObject):
         return self.get_index(_section_caller(self), index)
 
     _bsl_proc_get = _bsl_value_get
+
+    def _bsl_value_find(self, value, columns=''):
+        self.authorize(_section_caller(self))
+        return self._find(value, columns)
+
+    _bsl_proc_find = _bsl_value_find
+
+    def _find(self, value, columns=''):
+        if type(columns) is not str:
+            raise TypeError('section Find columns must be String')
+        keys = self.fields
+        if columns:
+            keys = tuple(name.strip().casefold() for name in columns.split(','))
+            if any(key not in self.fields for key in keys):
+                raise ValueError('unknown section column')
+        for row in self.rows:
+            for key in keys:
+                if _filter_equal(row.values[key], value):
+                    return row
+        return None
 
     def _bsl_value_findrows(self, filters):
         self.authorize(_section_caller(self))
@@ -241,6 +261,10 @@ class SourceDocumentSectionCall:
     def __call__(self,*args):raise ValueError('section methods require interpreter invocation')
     def invoke(self,caller,values):
         section=self.section;section.authorize(caller);op=self.operation
+        if op == 'find':
+            if len(values) not in (1, 2):
+                raise TypeError('section Find requires one or two arguments')
+            return section._find(*values)
         if op in ('get','delete','findrows','load','total','sort'):
             if len(values)!=1:raise TypeError('section method requires one argument')
         elif values:raise TypeError('section method takes no arguments')
