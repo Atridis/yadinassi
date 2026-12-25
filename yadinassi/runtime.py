@@ -74,7 +74,7 @@ from .execution.codegen.native_targets import WINDOWS_8_3_27_2342, validate_nati
 from .collections.structures import BSLFixedStructure, BSLStructure, fill_property_values
 from .types.values import (
     BSLArray, BSLFixedArray, BSLObject, BSLType, HostFunction, InterpreterCall, NULL, Reference as _Reference,
-    boolean, divide, equal, number, require_number, to_string,
+    boolean, divide, equal, require_number, to_string,
 )
 
 
@@ -260,7 +260,6 @@ class Interpreter:
         register_type("ОписаниеОповещения", callback_description_marker, "CallbackDescription")
         register_function("Сообщить", self._message, "Message")
         register_function("Строка", to_string, "String")
-        register_function("Число", number, "Number")
         register_function("Булево", boolean, "Boolean")
         # Bind only immutable startup data, never the interpreter's client frame.
         connection_string = (database_context.connection_string if database_context is not None

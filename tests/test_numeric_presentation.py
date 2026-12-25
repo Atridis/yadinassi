@@ -63,6 +63,92 @@ class NumericPresentationTests(unittest.TestCase):
                 self.assertEqual(to_string(value), expected)
         self.assertEqual(self.vm.execute('String("1.2500")'), '1.2500')
 
+    def test_number_keeps_exact_integers_in_the_translated_module(self):
+        import sys
+
+        source = """
+        Whole=Number(7); Flag=Число(True); FalseValue=Number(False);
+        Text=Number("00123"); Grouped=Число("-1 234"); External=Number(ExternalNumber);
+        Signed=Number("-0"); Scaled=Number("7.00"); Fraction=Number("1,25");
+        Compact=Number(CompactNumber); Scientific=Number("1.25e2");
+        """
+        integers = {'whole': 7, 'flag': 1, 'falsevalue': 0, 'text': 123,
+                    'grouped': -1234, 'external': -15, 'scientific': 125}
+        decimal_values = {'signed': Decimal('-0'), 'scaled': Decimal('7.00'),
+                          'fraction': Decimal('1.25'), 'compact': Decimal('1E+1000000')}
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions):
+                vm=Interpreter(allow_extensions=extensions)
+                self.addCleanup(vm.close)
+                vm.variables['externalnumber'] = Decimal(-15)
+                vm.variables['compactnumber'] = decimal_values['compact']
+                plan=vm.prepare(source)
+                observed={}
+
+                def capture(frame, event, result):
+                    if event == 'return' and frame.f_code.co_name == 'naked_module' and type(result) is dict:
+                        observed.update(result)
+
+                previous=sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for key, value in integers.items():
+                    with self.subTest(key=key):
+                        self.assertIs(type(observed[key]), int)
+                        self.assertEqual(observed[key], value)
+                        self.assertIs(type(vm.variables[key]), Decimal)
+                        self.assertEqual(vm.variables[key], Decimal(value))
+                for key, value in decimal_values.items():
+                    with self.subTest(key=key):
+                        self.assertIs(type(observed[key]), Decimal)
+                        self.assertEqual(observed[key].as_tuple(), value.as_tuple())
+                        self.assertEqual(vm.variables[key].as_tuple(), value.as_tuple())
+
+    def test_integer_number_string_arithmetic_matches_literal(self):
+        # The existing local integer lane is exact; this is not a new native
+        # 1C assertion about the platform's maximum number of digits.
+        for extensions in (False, True):
+            vm=Interpreter(allow_extensions=extensions)
+            self.addCleanup(vm.close)
+            vm.execute('Parsed=Number("340282366920938463463374607431768211455")+1; '
+                       'Literal=340282366920938463463374607431768211455+1;')
+            self.assertEqual(vm.variables['parsed'], vm.variables['literal'])
+            self.assertEqual(vm.variables['literal'], Decimal(2**128))
+
+    def test_source_startup_uses_native_integer_number_conversion(self):
+        import sys
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+
+        source=b"""Procedure OnStart()
+            Whole=Number(12); Converted=Number("23"); Flag=Number(True);
+            Message(Whole+Converted+Flag=36);
+            Message(TypeOf(Converted)=Type("Number"));
+        EndProcedure"""
+        expected={'whole':12,'converted':23,'flag':1}
+        log, observed=[], {}
+        app=SourceApplication(package(code=source), output=log.append)
+        self.addCleanup(app.close)
+
+        def capture(frame,event,result):
+            if (event == 'return'
+                    and frame.f_code.co_filename == '<configuration:Ext/ManagedApplicationModule.bsl>'
+                    and expected.keys() <= frame.f_locals.keys()):
+                observed.update({key:frame.f_locals[key] for key in expected})
+
+        previous=sys.getprofile()
+        sys.setprofile(capture)
+        try:
+            self.assertTrue(app.start())
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(log,['Да','Да'])
+        self.assertEqual(observed,expected)
+        self.assertTrue(all(type(value) is int for value in observed.values()))
+
     def test_number_accepts_canonical_dot_and_single_decimal_comma_exactly(self):
         cases = ['0', '-0.000', '1.25', '-1234.5600', '0.0000000000000000000001',
                  '123456789012345678901234567890123456789.1234567890123456789']
