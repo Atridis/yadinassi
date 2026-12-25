@@ -101,7 +101,7 @@ class SourceDocumentStore(SourceCatalogStore):
             self._connection.execute('ROLLBACK')
         self._explicit_transaction = False
 
-    def read_documents(self, name, identity=None, *, missing_ok=False):
+    def read_documents(self, name, identity=None, *, missing_ok=False, identities=None):
         definition = self.document(name)
         owned = not self.transaction_active
         try:
@@ -111,8 +111,8 @@ class SourceDocumentStore(SourceCatalogStore):
             args = [str(definition.identity)]
             if identity is not None:
                 sql += ' AND record_identity=?'; args.append(str(identity))
-            sql += ' ORDER BY record_identity'
-            rows = self._connection.execute(sql, args)
+            rows = (self._connection.execute(sql+' ORDER BY record_identity', args)
+                    if identities is None else self._read_identity_batches(sql,args,identities))
             result=[]
             for rid,rev,raw,number in rows:
                 if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:

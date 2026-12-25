@@ -20,26 +20,45 @@ def has_catalog(statements):
                for n in syntax.walk_nodes(statements))
 
 
-def _point_read_identity(plan,catalogs):
-    """Use a bound equality on an owner's Ref, not a shared package snapshot."""
-    from .relational_queries import _Plan, _BoundField
+def _reference_read_options(plan,catalogs):
+    """Use bound owner-reference equality or positive IN in one source snapshot."""
+    from .relational_queries import _Plan, _BoundField, _BoundMembership
 
-    if (type(plan) is not _Plan or len(plan.sources)!=1 or plan.memberships
+    if (type(plan) is not _Plan or len(plan.sources)!=1
             or plan.sources[0].derived is not None or plan.sources[0].catalog.casefold() not in catalogs):
-        return None
+        return {}
     predicate=plan.predicate
-    if type(predicate) is not syntax.Comparison or predicate.operator!='eq':
-        return None
+    point=type(predicate) is syntax.Comparison and predicate.operator=='eq' and not plan.memberships
+    member=(type(predicate) is _BoundMembership and predicate.plan is None and predicate.constant
+            and len(plan.memberships)==1)
+    if not point and not member:
+        return {}
     from uuid import UUID
     from yadinassi.db.catalog.catalog_types import BSLCatalogReference
     from yadinassi.db.document.document_types import BSLDocumentReference
+    from yadinassi.types.values import NULL
 
-    for field,value in ((predicate.field,predicate.value),(predicate.value,predicate.field)):
-        if (type(field) is _BoundField and field.column.name.casefold() in ('ref','ссылка')
-                and type(value) in (BSLCatalogReference,BSLDocumentReference)
-                and type(value.reference_uuid) is UUID):
-            return value.reference_uuid
-    return None
+    def owner(field):
+        return type(field) is _BoundField and field.column.name.casefold() in ('ref','ссылка')
+
+    def reference(value):
+        return (type(value) in (BSLCatalogReference,BSLDocumentReference)
+                and type(value.reference_uuid) is UUID)
+
+    if point:
+        for field,value in ((predicate.field,predicate.value),(predicate.value,predicate.field)):
+            if owner(field) and reference(value):
+                return {'identity':value.reference_uuid,'missing_ok':True}
+    elif owner(predicate.field):
+        identities=[]
+        for value in predicate.values:
+            if value is NULL:
+                continue
+            if not reference(value):
+                return {}
+            identities.append(value.reference_uuid)
+        return {'identities':identities}
+    return {}
 
 
 def read(query, caller, statements, *, batch=False):
@@ -143,8 +162,7 @@ def read(query, caller, statements, *, batch=False):
     parameters=snapshot_parameters(dict(query._parameters))
     plan = None if package_mode else (_UnionPlan if type(translated) is syntax.Union else _Plan)(
         translated, query._catalogs, parameters, external_tables=tables, source_app=app)
-    identity=_point_read_identity(plan,catalogs)
-    read_options={} if identity is None else {'identity':identity,'missing_ok':True}
+    read_options=_reference_read_options(plan,catalogs)
     owned=not store.transaction_active
     try:
         if owned:store.begin_transaction()

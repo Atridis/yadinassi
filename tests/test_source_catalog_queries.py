@@ -71,6 +71,101 @@ class SourceCatalogQueryTests(unittest.TestCase):
         self.assertEqual(len(reads),4)
         self.assertTrue(all('AND record_identity=' in sql for sql in reads),reads)
 
+    def test_reference_membership_reads_only_distinct_matching_records(self):
+        from uuid import UUID
+        from yadinassi.db.catalog import source_catalog_store
+
+        identities=[UUID(int=i+1) for i in range(16)]
+        source=package(f"""
+            A=New Array;
+            Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref IN (&Wanted)");
+            Q.SetParameter("Wanted",A);
+            A.Add(Catalogs.Items.GetRef(New UUID("{identities[7]}")));
+            A.Add(Catalogs.Items.GetRef(New UUID("{identities[1]}")));
+            A.Add(Catalogs.Items.GetRef(New UUID("{identities[7]}")));
+            A.Add(Catalogs.Items.EmptyRef());
+            A.Add(Catalogs.Items.GetRef(New UUID("{UUID(int=999)}")));
+            S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;
+            Q.SetParameter("Wanted",New FixedArray(A));
+            Q.Text="ВЫБРАТЬ Код КАК Code ИЗ Справочник.Items ГДЕ Ссылка В &Wanted";
+            S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;
+            A.Clear(); Q.SetParameter("Wanted",A); Message(Q.Execute().IsEmpty());
+            Q.Text="SELECT Code FROM Catalog.Items WHERE Ref IN (NULL)";
+            Message(Q.Execute().IsEmpty());
+        """)
+        with closing(SourceCatalogStore.create(self.path,source)) as store:
+            for i,identity in enumerate(identities):
+                store.write_record('Items',identity,0,
+                    {'code':str(i),'description':f'Item {i}','deletionmark':False})
+        output=[]
+        with closing(SourceApplication(source,existing_scratch_database=self.path,
+                                       source_catalog_records=True,output=output.append)) as app:
+            statements=[]
+            app.constant_store._connection.set_trace_callback(statements.append)
+            try:
+                with patch.object(source_catalog_store,'decode_record',
+                                  wraps=source_catalog_store.decode_record) as decode:
+                    app.start()
+            finally:
+                app.constant_store._connection.set_trace_callback(None)
+        self.assertEqual(output,['1','7','1','7','Да','Да'])
+        self.assertEqual(decode.call_count,4)
+        reads=[sql for sql in statements if 'SELECT record_identity,revision,payload' in sql]
+        self.assertEqual(len(reads),2)
+        self.assertTrue(all('AND record_identity IN (' in sql for sql in reads),reads)
+
+    def test_reference_membership_controls_for_null_not_in_and_shared_sources(self):
+        _,out=self.run_body(
+            'R=Catalogs.Items.FindByCode("1"); '
+            'Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref IN (NULL,&R)"); '
+            'Q.SetParameter("R",R); Message(Q.Execute().Unload().Count()); '
+            'Q.Text="SELECT Code FROM Catalog.Items WHERE Ref NOT IN (NULL,&R)"; '
+            'Message(Q.Execute().Unload().Count()); '
+            'Q.Text="SELECT Code FROM Catalog.Items WHERE Ref NOT IN (&R)"; '
+            'Message(Q.Execute().Unload().Count()); '
+            'Q.Text="SELECT Code FROM Catalog.Items WHERE Ref IN (SELECT Ref FROM Catalog.Items WHERE Code=""1"")"; '
+            'Message(Q.Execute().Unload().Count()); '
+            'A=New Array; Q.SetParameter("Wanted",A); A.Add(R); '
+            'Q.Text="SELECT Code FROM Catalog.Items WHERE Ref IN (&Wanted) OR Code=""2"""; '
+            'Message(Q.Execute().Unload().Count()); '
+            'Q.Text="SELECT Ref FROM Catalog.Items WHERE Ref IN &Wanted; SELECT Ref FROM Catalog.Items"; '
+            'B=Q.ExecuteBatch(); Message(B[0].Unload().Count()); Message(B[1].Unload().Count()); '
+            'A.Clear(); Q.Text="SELECT Code FROM Catalog.Items WHERE 1/0=0 AND Ref IN (&Wanted)"; '
+            'Try Q.Execute(); Except Message("error"); EndTry;')
+        self.assertEqual(out,['1','0','1','1','2','1','2','error'])
+
+    def test_reference_membership_batches_at_physical_variable_limit(self):
+        from uuid import UUID
+
+        identities=[UUID(int=i+1) for i in range(8)]
+        body='A=New Array; '+''.join(
+            f'A.Add(Catalogs.Items.GetRef(New UUID("{identities[i]}"))); ' for i in (7,1,4,0,6,7))
+        source=package(body+
+            'Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref IN (&Wanted)"); '
+            'Q.SetParameter("Wanted",A); S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;')
+        with closing(SourceCatalogStore.create(self.path,source)) as store:
+            for i,identity in enumerate(identities):
+                store.write_record('Items',identity,0,
+                    {'code':str(i),'description':'','deletionmark':False})
+        output=[]
+        with closing(SourceApplication(source,existing_scratch_database=self.path,
+                                       source_catalog_records=True,output=output.append)) as app:
+            connection=app.constant_store._connection
+            setlimit=getattr(connection,'setlimit',None)
+            old=setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,3) if setlimit else None
+            statements=[]
+            connection.set_trace_callback(statements.append)
+            try:
+                app.start()
+            finally:
+                connection.set_trace_callback(None)
+                if setlimit:
+                    setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,old)
+        self.assertEqual(output,['0','1','4','6','7'])
+        reads=[sql for sql in statements if 'SELECT record_identity,revision,payload' in sql]
+        self.assertEqual(len(reads),3 if setlimit else 1)
+        self.assertTrue(all('AND record_identity IN (' in sql for sql in reads),reads)
+
     def test_reference_filter_controls_for_combined_predicates_and_shared_package(self):
         _,out=self.run_body(
             'Wanted=Catalogs.Items.FindByCode("1"); '
