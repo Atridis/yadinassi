@@ -100,7 +100,11 @@ class Instrumentation:
     def write(self, value):
         if type(value) in (BSLValueList, BSLValueListItem):
             raise AssertionError('raw list/item serialization is forbidden')
-        return serialization.value_to_string_internal(value)
+        # The synthetic host observer receives internal compiler numbers in
+        # retained item fields/arrays. Project exact ints at its public codec
+        # edge, just like the interpreter's scalar publication; keep every
+        # other type and every observed value unchanged.
+        return serialization.value_to_string_internal(Decimal(value) if type(value) is int else value)
 
     def item_text(self, item):
         if self.policy == 'tagged':

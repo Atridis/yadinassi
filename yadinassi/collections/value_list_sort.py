@@ -62,6 +62,8 @@ def _value_key(value):
         return "scalar", (1, 0)
     if kind is bool:
         return "scalar", (2, value)
+    if kind is int:
+        return "scalar", (3, value)
     if kind is Decimal:
         if not value.is_finite():
             raise ValueError("Сортировка списка: ожидается конечное число")

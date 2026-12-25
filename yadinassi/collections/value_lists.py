@@ -69,9 +69,7 @@ def _position(value, count, *, inserting=False):
 def _presentation(value):
     if value is None:
         return ""
-    if type(value) is int:
-        value = Decimal(value)
-    if type(value) is Decimal:
+    if type(value) is int or type(value) is Decimal:
         value = to_string(value)
     if type(value) is not str:
         _unsupported("это преобразование представления")
@@ -92,14 +90,10 @@ def _value(value):
     # Stored objects are references, never recursively traversed or copied.
     # Exact built-in types avoid invoking arbitrary extension equality hooks.
     kind = type(value)
-    if kind is list or kind is PlainArray or kind is _DirectStructure:
-        return value  # Direct collection storage keeps its identity.
+    if kind is int or kind is list or kind is PlainArray or kind is _DirectStructure:
+        return value  # Already native BSL Number or collection storage.
     from yadinassi.types.type_values import (_STATIC_VALUE_TYPES, _VALUE_TYPES,
                               _DIRECT_REGION_VALUE_TYPES)
-    if kind is int:
-        # The existing codec and typed value registry expose canonical BSL numbers.
-        value = Decimal(value)
-    kind = type(value)
     # Canonical registry membership is invariant across stored values. Reuse
     # its retained identity index instead of rebuilding a linear search on each
     # mutation. Private registry replacement keeps its existing live semantics.
@@ -165,7 +159,7 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
                 text = "<Пустое значение>"
             elif kind is str:
                 text = value
-            elif kind is Decimal:
+            elif kind is Decimal or kind is int:
                 text = to_string(value)
             elif kind is bool or kind is BSLDate:
                 text = to_string(value)
@@ -175,19 +169,22 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
                 _unsupported("строковое представление этого типа значения элемента")
         return text
 
-    def get_id(self):
+    def _native_id(self):
         if self._decoded_standalone:
             _unsupported("идентификатор отдельно восстановленного элемента")
         if self._detached:
-            return Decimal(-1)
+            return -1
         owner = self._owner_ref()
         if owner is None:
             # The old observer's returned-item stream has -1 after release,
             # but this is not a direct GetID observation on a released owner.
             _unsupported("идентификатор элемента после освобождения списка")
-        return Decimal(self._id if owner._by_id.get(self._id) is self else -1)
+        return self._id if owner._by_id.get(self._id) is self else -1
 
-    def get_member(self, name):
+    def get_id(self):
+        return Decimal(self._native_id())
+
+    def __getitem__(self, name):
         key = name.casefold()
         if key in {"value", "значение"}:
             return self.value
@@ -198,6 +195,10 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
         if key in {"picture", "картинка"}:
             return self.picture
         return super().get_member(name)
+
+    def get_member(self, name):
+        value = self[name]
+        return Decimal(value) if type(value) is int else value
 
     def set_member(self, name, value):
         key = name.casefold()
@@ -210,8 +211,7 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
         else:
             super().set_member(name, value)
 
-    _bsl_value_getid = _bsl_proc_getid = get_id
-    __getitem__ = get_member
+    _bsl_value_getid = _bsl_proc_getid = _native_id
     __setitem__ = set_member
 
     def _check_reference_member(self, name):
@@ -225,7 +225,7 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
 
     def reference_get_member(self, name):
         self._check_reference_member(name)
-        return self.get_member(name)
+        return self[name]
 
     def reference_set_member(self, name, value):
         self._check_reference_member(name)
@@ -233,7 +233,7 @@ class BSLValueListItem(BSLObject, DirectMethodNames):
 
     def get_method(self, name):
         if name.casefold() in {"getid", "получитьидентификатор"}:
-            return HostFunction(name, self.get_id)
+            return HostFunction(name, self._native_id)
         return super().get_method(name)
 
 
@@ -397,8 +397,13 @@ class BSLValueList(BSLObject, DirectMethodNames):
 
     def find_by_value(self, value):
         value = _value(value)
-        if type(value) is list or type(value) is PlainArray or type(value) is _DirectStructure:
+        kind = type(value)
+        if kind is list or kind is PlainArray or kind is _DirectStructure:
             return next((item for item in self.items if item.value is value), None)
+        if kind is int or kind is Decimal:
+            return next((item for item in self.items
+                         if (type(item.value) is int or type(item.value) is Decimal)
+                         and item.value == value), None)
         return next((item for item in self.items if equal(item.value, value)), None)
 
     def find_by_id(self, identifier):
@@ -434,9 +439,15 @@ class BSLValueList(BSLObject, DirectMethodNames):
         self._revision += 1
         self._iteration_epoch += 1
 
-    def unload_values(self):
+    def _native_unload_values(self):
         result = BSLArray()
         result.items = [item.value for item in self.items]
+        return result
+
+    def unload_values(self):
+        result = BSLArray()
+        result.items = [Decimal(value) if type(value := item.value) is int else value
+                        for item in self.items]
         return result
 
     def sort_by_value(self, direction=None):
@@ -467,7 +478,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
     _bsl_value_findbyid = _bsl_proc_findbyid = find_by_id
     _bsl_value_findbyvalue = _bsl_proc_findbyvalue = find_by_value
     _bsl_value_copy = _bsl_proc_copy = copy
-    _bsl_value_unloadvalues = _bsl_proc_unloadvalues = unload_values
+    _bsl_value_unloadvalues = _bsl_proc_unloadvalues = _native_unload_values
     _bsl_proc_clear = clear
     _bsl_proc_delete = delete
     _bsl_proc_move = move
@@ -504,7 +515,7 @@ class BSLValueList(BSLObject, DirectMethodNames):
             "findbyvalue": self.find_by_value, "найтипозначению": self.find_by_value,
             "findbyid": self.find_by_id, "найтипоидентификатору": self.find_by_id,
             "copy": self.copy, "скопировать": self.copy,
-            "unloadvalues": self.unload_values, "выгрузитьзначения": self.unload_values,
+            "unloadvalues": self._native_unload_values, "выгрузитьзначения": self._native_unload_values,
         }
         procedures = {
             "delete": self.delete, "удалить": self.delete,
