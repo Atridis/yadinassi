@@ -65,6 +65,15 @@ class SourceCatalogRelationTests(unittest.TestCase):
             self.run_body('I=Catalogs.Items.CreateItem(); I.Code="I"; I.Category=Catalogs.Groups.GetRef(New UUID("01234567-89ab-cdef-0123-456789abcdef")); I.Write(); I.Category.GetObject();')
     def test_query_join_relation(self):
         _,out=self.run_body(CREATE+'Q=New Query("SELECT G.Description AS Name FROM Catalog.Items AS I INNER JOIN Catalog.Groups AS G ON I.Category=G.Ref"); S=Q.Execute().Select(); S.Next(); Message(S.Name);');self.assertEqual(out,['Group'])
+    def test_reference_filter_rejects_another_catalog_before_read(self):
+        from unittest.mock import patch
+
+        with patch.object(SourceCatalogStore,'read_records',side_effect=AssertionError('unexpected read')):
+            with self.assertRaisesRegex(BSLError,'same database and catalog'):
+                self.run_body(CREATE+
+                    'Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref=&Wanted"); '
+                    'Q.SetParameter("Wanted",G.Ref); Q.Execute();')
+
     def test_query_relation_unload(self):
         _,out=self.run_body(CREATE+'Q=New Query("SELECT Category AS Link FROM Catalog.Items"); T=Q.Execute().Unload(); Message(T.Get(0).Link=G.Ref);');self.assertEqual(out,['Да'])
     def test_query_mismatched_target(self):

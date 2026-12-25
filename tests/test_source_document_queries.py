@@ -51,6 +51,28 @@ class SourceDocumentQueryTests(unittest.TestCase):
         self.assertEqual(out, ['B', 'A'])
         self.assertEqual(calls, [('Flag',)])
 
+    def test_reference_filter_reads_only_matching_document(self):
+        from yadinassi.db.document import source_document_store
+        from yadinassi.db.query import source_catalog_queries
+
+        calls=[]
+        execute=source_catalog_queries.read
+
+        def observe(*args,**kwargs):
+            with patch.object(source_document_store,'decode_record',
+                              wraps=source_document_store.decode_record) as decode:
+                result=execute(*args,**kwargs)
+            calls.append(decode.call_count)
+            return result
+
+        with patch.object(source_catalog_queries,'read',observe):
+            _,out=self.run_body(
+                'Q=New Query("SELECT Number FROM Document.Invoice WHERE &Wanted=Ref"); '
+                'Q.SetParameter("Wanted",D.Ref); S=Q.Execute().Select(); S.Next(); Message(S.Number); '
+                'Q.SetParameter("Wanted",Documents.Invoice.EmptyRef()); Message(Q.Execute().IsEmpty());')
+        self.assertEqual(out,['B','Да'])
+        self.assertEqual(calls,[1,0])
+
     def test_batch_snapshot_once(self):
         calls=[];original=SourceDocumentStore.read_documents
         def read(store,name,identity=None):calls.append(name);return original(store,name,identity)
