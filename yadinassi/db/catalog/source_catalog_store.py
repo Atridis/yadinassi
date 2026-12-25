@@ -134,7 +134,7 @@ class SourceCatalogStore(SourceConstantStore):
             self._connection.execute('ROLLBACK')
         self._explicit_transaction = False
 
-    def read_records(self, name, identity=None):
+    def read_records(self, name, identity=None, *, missing_ok=False):
         definition = self.catalog(name)
         owned = not self.transaction_active
         try:
@@ -153,7 +153,7 @@ class SourceCatalogStore(SourceConstantStore):
                 values=decode_record(definition,raw)
                 if values['code']!=code:raise ValueError('source catalog code integrity')
                 result.append((UUID(rid),rev,values))
-            if identity is not None and not result:raise ValueError('source catalog record not found')
+            if identity is not None and not result and not missing_ok:raise ValueError('source catalog record not found')
             if owned:self._connection.execute('ROLLBACK')
             return result
         except BaseException:
