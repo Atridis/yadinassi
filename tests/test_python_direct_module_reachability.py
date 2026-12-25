@@ -384,26 +384,39 @@ class LiveTablePrefixTests(unittest.TestCase):
         from decimal import Decimal
         from yadinassi.collections.value_tables import BSLValueTable
 
-        observed=[]
-        replacement=BSLValueTable()
-        def output(text):
-            self.assertEqual(text,'observe')
-            state=vm.variables
-            observed.append((state['t'] is state['alias'],type(state['r']),state['r']))
-            state['r']=Decimal(8)
-            state['t']=replacement
-        vm=self.vm(output=output)
-        plan=vm.prepare(TABLE+'''
-            Alias=T;
-            Message("observe");
-            Execute("R=R+7; Alias[0].X=18;");
-            N=T.Count();
-        ''')
-        vm.execute_prepared(plan)
-        self.assertEqual(observed,[(True,Decimal,210)])
-        self.assertEqual((vm.variables['r'],vm.variables['n']),(15,0))
-        self.assertIs(vm.variables['t'],replacement)
-        self.assertEqual(vm.variables['alias'].get_index(0).get_member('X'),18)
+        # During a callback, the exact live module dictionary contains the
+        # current Python representation, just like the ordinary scalar path.
+        # The completed Interpreter call still publishes Python-facing Decimal.
+        for column,number_type in (('Add("X")',int),
+                                   ('Add("X",New TypeDescription("Number"))',Decimal)):
+            for extensions in (False,True):
+                with self.subTest(column=column,extensions=extensions):
+                    observed=[]
+                    replacement=BSLValueTable()
+                    def output(text):
+                        self.assertEqual(text,'observe')
+                        state=vm.variables
+                        observed.append((state['t'] is state['alias'],
+                                         type(state['r']),state['r'],
+                                         type(state['ordinary']),state['ordinary'],
+                                         type(state['fraction']),state['fraction']))
+                        state['r']=Decimal(8)
+                        state['t']=replacement
+                    vm=self.vm(output=output,allow_extensions=extensions)
+                    plan=vm.prepare(TABLE.replace('Add("X")',column)+'''
+                        Alias=T;
+                        Ordinary=1+2; Fraction=1.25+0.75;
+                        Message("observe");
+                        Execute("R=R+7; Alias[0].X=18;");
+                        N=T.Count();
+                    ''')
+                    vm.execute_prepared(plan)
+                    self.assertEqual(observed,[(True,number_type,210,int,3,Decimal,2)])
+                    self.assertEqual((vm.variables['r'],vm.variables['n']),(15,0))
+                    for name in ('r','n','ordinary','fraction'):
+                        self.assertIs(type(vm.variables[name]),Decimal)
+                    self.assertIs(vm.variables['t'],replacement)
+                    self.assertEqual(vm.variables['alias'].get_index(0).get_member('X'),18)
 
     def test_declined_origin_uses_same_generic_path_without_retry(self):
         from unittest.mock import patch
