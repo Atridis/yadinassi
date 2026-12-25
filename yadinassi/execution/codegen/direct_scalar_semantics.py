@@ -153,14 +153,18 @@ def presentation(value):
         if entry[2] is not None:raise ValueError(entry[2])
         return entry[1]
     kind = type(value)
-    if kind is list or any(base is _DIRECT_ARRAY_TYPE for base in _TYPE_MRO.__get__(kind)):
-        return 'Массив'
-    if kind is _TypedMap:
-        return 'Соответствие'
-    if (kind is dict or kind is _DirectStructure):
-        return 'Структура'
     if kind is int or id(kind) in _SCALAR_TYPE_IDS or value is NULL:
         return to_string(value)
+    if kind is dict:
+        return 'Структура'
+    # PlainMap imports scalar kernels, so use the shared String labels only
+    # on the collection path, after those classes have been defined.
+    from yadinassi.execution.direct.python_direct_text_calls import _COLLECTION_PRESENTATIONS
+    collection = _COLLECTION_PRESENTATIONS.get(id(kind))
+    if collection is not None:
+        return collection
+    if any(base is _DIRECT_ARRAY_TYPE for base in _TYPE_MRO.__get__(kind)):
+        return 'Массив'
     raise UnsupportedScalarSemantics('host presentation requires an explicit service boundary')
 
 

@@ -2,24 +2,36 @@
 from yadinassi.application.direct_callbacks import CallbackDescription
 from yadinassi.execution.codegen.direct_collections import _DIRECT_MAP_ENTRY_TYPE, _TypedMap
 from yadinassi.execution.codegen.direct_structure import _DirectStructure
-from yadinassi.types.values import _DIRECT_TO_STRING_ABI
+from yadinassi.collections.maps import BSLMap, BSLFixedMap
+from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
+from yadinassi.types.values import BSLArray, BSLFixedArray, _DIRECT_TO_STRING_ABI
 from .python_direct_fixed import PlainFixedMap
 from .python_direct_plain_array import PlainArray
 from .python_direct_plain_map import PlainMap
 
 
+# Native checkpoint internal.*.present establishes the labels for ordinary
+# and fixed collections. Both compiler-native and decoded containers represent
+# the same BSL type; their contents are not part of the presentation.
+_COLLECTION_PRESENTATIONS = {
+    id(kind): label
+    for label, kinds in (
+        ('Массив', (list, PlainArray, BSLArray)),
+        ('Структура', (_DirectStructure, BSLStructure)),
+        ('Соответствие', (PlainMap, _TypedMap, BSLMap)),
+        ('ФиксированныйМассив', (BSLFixedArray,)),
+        ('ФиксированнаяСтруктура', (BSLFixedStructure,)),
+        ('ФиксированноеСоответствие', (PlainFixedMap, BSLFixedMap)),
+    )
+    for kind in kinds
+}
+
+
 def native_presentation(value):
-    # Collections oracle internal.array.present describes a BSL Array,
-    # not the repr of the native Python storage underneath it.
     kind = type(value)
-    if kind is list or kind is PlainArray:
-        return 'Массив'
-    if kind is _DirectStructure:
-        return 'Структура'
-    if kind is PlainMap or kind is _TypedMap:
-        return 'Соответствие'
-    if kind is PlainFixedMap:
-        return 'ФиксированноеСоответствие'
+    collection = _COLLECTION_PRESENTATIONS.get(id(kind))
+    if collection is not None:
+        return collection
     if kind is _DIRECT_MAP_ENTRY_TYPE:
         return 'КлючИЗначение'
     if kind is CallbackDescription:
