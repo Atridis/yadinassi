@@ -232,6 +232,11 @@ class ValueListSortBoundaryTests(unittest.TestCase):
             pass
         class HostDecimal(D, Host):
             pass
+        class HostInt(int):
+            __str__ = Host.__str__
+            __eq__ = Host.__eq__
+            __lt__ = Host.__lt__
+            __hash__ = Host.__hash__
         class HostArray(BSLArray, Host):
             pass
         class HostStructure(BSLStructure, Host):
@@ -239,7 +244,7 @@ class ValueListSortBoundaryTests(unittest.TestCase):
         class HostDate(BSLDate, Host):
             pass
         for value in (Host(), HostString("a"), HostDecimal(1), HostArray(),
-                      HostStructure(), HostDate(0), 1, 1.0):
+                      HostStructure(), HostDate(0), HostInt(1), 1.0):
             owner = list_for(D(2), D(1), None)
             owner.items[-1].value = value  # Deliberate host API corruption.
             self.assert_atomic_rejection(owner, owner.sort_by_value)
