@@ -11,11 +11,11 @@ from yadinassi.text.chars import CHARS
 from yadinassi.temporal.dates import _DIRECT_EQUALITY_DATE_STATE, _DIRECT_ORDER_DATE_TICKS, UnsupportedDateRange
 from yadinassi.types.unique_identifiers import BSLUUID
 from yadinassi.types.values import BSLType, NULL, to_string, _DIRECT_TYPE_PRESENTATIONS, _DIRECT_ARRAY_TYPE, _DIRECT_FIXED_ARRAY_TYPE, _DIRECT_FIXED_COLLECTION_TYPE, divide as _divide
-from yadinassi.collections.structures import _DIRECT_FIXED_STRUCTURE_SNAPSHOT
+from yadinassi.collections.structures import BSLStructure, _DIRECT_FIXED_STRUCTURE_SNAPSHOT
 from yadinassi.collections.search_directions import BSLSearchDirection
 from yadinassi.collections.sort_directions import BSLSortDirection
 from yadinassi.numeric.round_modes import BSLRoundMode
-from yadinassi.collections.maps import _DIRECT_FIXED_MAP_SNAPSHOT
+from yadinassi.collections.maps import BSLMap, _DIRECT_FIXED_MAP_SNAPSHOT
 from .direct_boundaries import BoundaryViolation
 from .direct_collections import _TypedMap
 from .direct_structure import _DirectStructure
@@ -36,7 +36,7 @@ _SCALAR_TYPE_IDS=tuple(map(id,_SCALAR_TYPES))
 _COLLECTION_TYPE_IDS=tuple(map(id,_COLLECTION_TYPES))
 _SUPPORTED_TYPE_IDS=_SCALAR_TYPE_IDS+_COLLECTION_TYPE_IDS
 _FIND_DIRECT_COLLECTION_IDS = frozenset(map(id, (
-    _PlainArray, _DIRECT_ARRAY_TYPE, _TypedMap, _DirectStructure,
+    _PlainArray, _DIRECT_ARRAY_TYPE, _TypedMap, _DirectStructure, BSLMap, BSLStructure,
 )))
 _FIND_IDENTITY_TYPE_IDS=frozenset(_COLLECTION_TYPE_IDS+tuple(map(id,_FIND_IDENTITY_TYPES))) | _FIND_DIRECT_COLLECTION_IDS
 
