@@ -40,7 +40,10 @@ def decode_record(definition, raw):
             if type(row) is not list or len(row) != 2 or row[0] != str(field.identity):
                 raise ValueError('source catalog field identity')
             values[field.name.casefold()] = _decode(_json(row[1]), field)
-        if encode_record(definition, values) != raw:
+        if not values['code']:
+            raise ValueError('source catalog requires a nonempty explicit Code')
+        # Each cell has already passed _decode's canonical validation.
+        if _json(rows) != raw:
             raise ValueError('source catalog canonical payload')
         return values
     except (TypeError, KeyError, IndexError, RecursionError) as error:
