@@ -32,6 +32,15 @@ class SourceConstantQueryTests(unittest.TestCase):
         app,out=self.run_body('Константы.Text.Установить("hello"); З=Новый Запрос("ВЫБРАТЬ К.Text КАК Имя ИЗ Константы КАК К ГДЕ К.Text = &Текст"); З.УстановитьПараметр("Текст","hello"); Р=З.Выполнить().Выбрать(); Сообщить(Р.Следующий()); Сообщить(Р.Имя);')
         self.assertEqual(out,['Да','hello'])
 
+    def test_parenthesized_array_membership_single_and_batch(self):
+        _,out=self.run_body(
+            'Constants.Text.Set("hello"); A=New Array; A.Add("hello"); '
+            'Q=New Query("SELECT Text FROM Constants WHERE Text IN (&Wanted)"); '
+            'Q.SetParameter("Wanted",A); Message(Q.Execute().Unload().Count()); '
+            'Message(Q.ExecuteBatch()[0].Unload().Count()); '
+            'A.Clear(); Message(Q.ExecuteBatch()[0].Unload().Count());')
+        self.assertEqual(out,['1','1','0'])
+
     def test_filter_empty_result(self):
         _,out=self.run_body('Q=New Query("SELECT Text AS X FROM Constants WHERE Text = &Value"); Q.SetParameter("Value","absent"); Message(Q.Execute().IsEmpty());')
         self.assertEqual(out,['Да'])

@@ -13,6 +13,41 @@ class SourceCatalogPackageTests(unittest.TestCase):
     def test_batch_two_results(self):
         _,out=self.run_body('Q=New Query("SELECT Code FROM Catalog.Items; SELECT COUNT(*) AS N FROM Catalog.Items"); R=Q.ExecuteBatch(); Message(R.Count()); S=R[1].Select(); S.Next(); Message(S.N);')
         self.assertEqual(out,['2','2'])
+    def test_parenthesized_array_reference_membership_in_package(self):
+        # Both statements share the same frozen catalog, including duplicate
+        # array members and the missing empty reference.
+        _,out=self.run_body(
+            'A=New Array; A.Add(Catalogs.Items.FindByCode("1")); '
+            'A.Add(A[0]); A.Add(Catalogs.Items.EmptyRef()); '
+            'Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref IN (&Wanted); '
+            'SELECT Code FROM Catalog.Items WHERE Ref NOT IN (&Wanted)"); '
+            'Q.SetParameter("Wanted",New FixedArray(A)); R=Q.ExecuteBatch(); '
+            'For Each T In R Do S=T.Select(); While S.Next() Do Message(S.Code); EndDo; EndDo;')
+        self.assertEqual(out,['1','2'])
+
+    def test_package_bare_and_parenthesized_membership_share_snapshot(self):
+        original=SourceCatalogStore.read_records; reads=[]
+        def read(store,name,identity=None,**kwargs):
+            statements=[]
+            store._connection.set_trace_callback(statements.append)
+            try:
+                return original(store,name,identity,**kwargs)
+            finally:
+                store._connection.set_trace_callback(None)
+                reads.append([sql for sql in statements if 'SELECT record_identity,revision,payload' in sql])
+        with patch.object(SourceCatalogStore,'read_records',read):
+            _,out=self.run_body(
+                'A=New Array; A.Add("1"); Q=New Query("SELECT Code INTO Saved FROM Catalog.Items; '
+                'SELECT Code FROM Saved WHERE Code IN &Wanted"); '
+                'Q.SetParameter("Wanted",A); S=Q.Execute().Select(); '
+                'While S.Next() Do Message(S.Code); EndDo; '
+                'Q.Text="SELECT Code INTO Saved FROM Catalog.Items; '
+                'SELECT Code FROM Saved WHERE Code IN (&Wanted)"; S=Q.Execute().Select(); '
+                'While S.Next() Do Message(S.Code); EndDo;')
+        self.assertEqual(out,['1','1'])
+        self.assertEqual([len(batch) for batch in reads],[1,1])
+        self.assertEqual(reads[0],reads[1])
+
     def test_typed_temp_across_queries(self):
         _,out=self.run_body('M=New TempTablesManager; Q=New Query("SELECT Ref AS R INTO Saved FROM Catalog.Items"); Q.TempTablesManager=M; Q.Execute(); Q.Text="SELECT R FROM Saved"; S=Q.Execute().Select(); S.Next(); Message(S.R.IsEmpty());')
         self.assertEqual(out,['Нет'])
