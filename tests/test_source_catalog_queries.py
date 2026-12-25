@@ -35,6 +35,56 @@ class SourceCatalogQueryTests(unittest.TestCase):
         _,out=self.query('ВЫБРАТЬ Наименование КАК X ИЗ Справочник.Items УПОРЯДОЧИТЬ ПО Код');self.assertEqual(out,['Alpha','Beta'])
     def test_filter(self):
         _,out=self.query("SELECT Description AS X FROM Catalog.Items WHERE Code = \"2\"");self.assertEqual(out,['Beta'])
+    def test_reference_filter_reads_only_the_matching_catalog_record(self):
+        from yadinassi.db.catalog import source_catalog_store
+
+        identities=[uuid4() for _ in range(16)]
+        source=package(f"""
+            Q=New Query("SELECT Description AS Name FROM Catalog.Items WHERE Ref=&Wanted");
+            Q.SetParameter("Wanted",Catalogs.Items.GetRef(New UUID("{identities[2]}")));
+            S=Q.Execute().Select(); S.Next(); Message(S.Name);
+            Q.Text="ВЫБРАТЬ Наименование КАК Name ИЗ Справочник.Items ГДЕ &Wanted=Ссылка";
+            S=Q.Execute().Select(); S.Next(); Message(S.Name);
+            Q.SetParameter("Wanted",Catalogs.Items.GetRef(New UUID("{uuid4()}")));
+            Message(Q.Execute().IsEmpty());
+            Q.SetParameter("Wanted",Catalogs.Items.EmptyRef());
+            Message(Q.Execute().IsEmpty());
+        """)
+        with closing(SourceCatalogStore.create(self.path,source)) as store:
+            for i,identity in enumerate(identities):
+                store.write_record('Items',identity,0,
+                    {'code':str(i),'description':f'Item {i}','deletionmark':False})
+        output=[]
+        with closing(SourceApplication(source,existing_scratch_database=self.path,
+                                       source_catalog_records=True,output=output.append)) as app:
+            statements=[]
+            app.constant_store._connection.set_trace_callback(statements.append)
+            try:
+                with patch.object(source_catalog_store,'decode_record',
+                                  wraps=source_catalog_store.decode_record) as decode:
+                    app.start()
+            finally:
+                app.constant_store._connection.set_trace_callback(None)
+        self.assertEqual(output,['Item 2','Item 2','Да','Да'])
+        self.assertEqual(decode.call_count,2)
+        reads=[sql for sql in statements if 'SELECT record_identity,revision,payload' in sql]
+        self.assertEqual(len(reads),4)
+        self.assertTrue(all('AND record_identity=' in sql for sql in reads),reads)
+
+    def test_reference_filter_controls_for_combined_predicates_and_shared_package(self):
+        _,out=self.run_body(
+            'Wanted=Catalogs.Items.FindByCode("1"); '
+            'Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref=&Wanted AND Code=""1"""); '
+            'Q.SetParameter("Wanted",Wanted); Message(Q.Execute().Unload().Count()); '
+            'Q.Text="SELECT Code FROM Catalog.Items WHERE Ref=&Wanted OR Code=""2"""; '
+            'Message(Q.Execute().Unload().Count()); '
+            'Q.Text="SELECT Ref FROM Catalog.Items WHERE Ref=&Wanted; SELECT Ref FROM Catalog.Items"; '
+            'B=Q.ExecuteBatch(); Message(B[0].Unload().Count()); Message(B[1].Unload().Count()); '
+            'Q.Text="SELECT Code FROM Catalog.Items WHERE 1/0=0 AND Ref=&Wanted"; '
+            'Q.SetParameter("Wanted",Catalogs.Items.EmptyRef()); '
+            'Try Q.Execute(); Except Message("error"); EndTry;')
+        self.assertEqual(out,['1','2','1','2','error'])
+
     def test_count_empty(self):
         _,out=self.query('SELECT COUNT(*) AS X FROM Catalog.Items',rows=False);self.assertEqual(out,['0'])
     def test_count(self):

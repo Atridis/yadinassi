@@ -139,6 +139,34 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
                 'Q.Text="SELECT R FROM U"; Try Q.Execute(); Except Message("not published"); EndTry;',
                 children=children)
         self.assertEqual(out,['rejected','2','not published'])
+    def test_reference_filter_reads_only_matching_document_and_owner_sections(self):
+        from yadinassi.db.document import source_document_store
+
+        calls=[]
+        execute=source_catalog_queries.read
+
+        def observe(*args,**kwargs):
+            with patch.object(source_document_store,'decode_record',
+                              wraps=source_document_store.decode_record) as headers, \
+                 patch.object(source_document_section_store,'decode_section',
+                              wraps=source_document_section_store.decode_section) as sections:
+                result=execute(*args,**kwargs)
+            calls.append((headers.call_count,sections.call_count))
+            return result
+
+        with patch.object(source_catalog_queries,'read',observe):
+            _,out=self.run_body(
+                'Wanted=D.Ref; '+support.CREATE.replace('"A"','"B"')+
+                'D.Lines.Add().Flag=True; D.Write(); '
+                'Q=New Query("SELECT Number FROM Document.Invoice WHERE Ref=&Wanted"); '
+                'Q.SetParameter("Wanted",Wanted); S=Q.Execute().Select(); S.Next(); Message(S.Number); '
+                'Q.Text="SELECT Flag FROM Document.Invoice.Lines WHERE Ref=&Wanted"; '
+                'Message(Q.Execute().Unload().Count()); '
+                'Q.SetParameter("Wanted",D.Ref); Message(Q.Execute().Unload().Count()); '
+                'Q.SetParameter("Wanted",Documents.Invoice.EmptyRef()); Message(Q.Execute().IsEmpty());')
+        self.assertEqual(out,['A','2','1','Да'])
+        self.assertEqual(calls,[(1,1),(1,1),(1,1),(0,0)])
+
     def test_unknown_section(self):
         with self.assertRaises(BSLError):self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice.Missing"); Q.Execute();')
     def test_catalog_section_unsupported(self):

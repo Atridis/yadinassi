@@ -101,7 +101,7 @@ class SourceDocumentStore(SourceCatalogStore):
             self._connection.execute('ROLLBACK')
         self._explicit_transaction = False
 
-    def read_documents(self, name, identity=None):
+    def read_documents(self, name, identity=None, *, missing_ok=False):
         definition = self.document(name)
         owned = not self.transaction_active
         try:
@@ -120,7 +120,7 @@ class SourceDocumentStore(SourceCatalogStore):
                 values=decode_record(definition,raw)
                 if values['number']!=number:raise ValueError('source document number integrity')
                 result.append((UUID(rid),rev,values))
-            if identity is not None and not result:raise ValueError('source document record not found')
+            if identity is not None and not result and not missing_ok:raise ValueError('source document record not found')
             if owned:self._connection.execute('ROLLBACK')
             return result
         except BaseException:

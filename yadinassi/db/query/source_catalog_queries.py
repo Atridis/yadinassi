@@ -20,6 +20,28 @@ def has_catalog(statements):
                for n in syntax.walk_nodes(statements))
 
 
+def _point_read_identity(plan,catalogs):
+    """Use a bound equality on an owner's Ref, not a shared package snapshot."""
+    from .relational_queries import _Plan, _BoundField
+
+    if (type(plan) is not _Plan or len(plan.sources)!=1 or plan.memberships
+            or plan.sources[0].derived is not None or plan.sources[0].catalog.casefold() not in catalogs):
+        return None
+    predicate=plan.predicate
+    if type(predicate) is not syntax.Comparison or predicate.operator!='eq':
+        return None
+    from uuid import UUID
+    from yadinassi.db.catalog.catalog_types import BSLCatalogReference
+    from yadinassi.db.document.document_types import BSLDocumentReference
+
+    for field,value in ((predicate.field,predicate.value),(predicate.value,predicate.field)):
+        if (type(field) is _BoundField and field.column.name.casefold() in ('ref','ссылка')
+                and type(value) in (BSLCatalogReference,BSLDocumentReference)
+                and type(value.reference_uuid) is UUID):
+            return value.reference_uuid
+    return None
+
+
 def read(query, caller, statements, *, batch=False):
     store=query._source_owner._store(caller)
     app=query._source_owner._application()
@@ -121,6 +143,8 @@ def read(query, caller, statements, *, batch=False):
     parameters=snapshot_parameters(dict(query._parameters))
     plan = None if package_mode else (_UnionPlan if type(translated) is syntax.Union else _Plan)(
         translated, query._catalogs, parameters, external_tables=tables, source_app=app)
+    identity=_point_read_identity(plan,catalogs)
+    read_options={} if identity is None else {'identity':identity,'missing_ok':True}
     owned=not store.transaction_active
     try:
         if owned:store.begin_transaction()
@@ -131,11 +155,11 @@ def read(query, caller, statements, *, batch=False):
             rows=[];cache_key=(family,definition.name.casefold())
             if cache_key not in record_cache:
                 if family=='catalog':
-                    records=store.read_records(definition.name)
+                    records=store.read_records(definition.name,**read_options)
                 elif definition.identity in section_bundles:
-                    records=store.read_documents(definition.name,_section_bundles=section_bundles[definition.identity])
+                    records=store.read_documents(definition.name,_section_bundles=section_bundles[definition.identity],**read_options)
                 else:
-                    records=store.read_documents(definition.name)
+                    records=store.read_documents(definition.name,**read_options)
                 record_cache[cache_key]=records
             for identity,_,values in record_cache[cache_key]:
                 reference=app.references.ref(family.title(),definition.name,identity)

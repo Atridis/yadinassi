@@ -89,11 +89,11 @@ class SourceDocumentSectionStore(SourceDocumentStore):
             for _ in self._all_sections(known[did]):
                 pass
         if self._connection.execute('PRAGMA foreign_key_check').fetchone() is not None:raise ValueError('section foreign key integrity')
-    def read_documents(self,name,identity=None,*,_section_bundles=None):
+    def read_documents(self,name,identity=None,*,_section_bundles=None,missing_ok=False):
         owned=not self.transaction_active
         try:
             if owned:self.begin_transaction()
-            result=super().read_documents(name,identity)
+            result=super().read_documents(name,identity,missing_ok=missing_ok)
             definition=self.document(name)
             if result:
                 sections=(self._all_sections(definition) if identity is None else
