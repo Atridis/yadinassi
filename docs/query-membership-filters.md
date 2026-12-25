@@ -15,8 +15,9 @@ as user SQL. Database layout and metadata admission are unchanged.
   using exact scalar/reference types. List elements may be computed expressions
   or fields in the same scope. String comparison retains the existing casefold
   policy, not regional database collation.
-- `value [NOT] IN &Values` accepts Array or FixedArray. Query captures a detached
-  tuple of its scalar values once at the beginning of Execute/ExecuteBatch,
+- `value [NOT] IN &Values` and `value [NOT] IN (&Values)` accept Array or
+  FixedArray in ordinary typed predicates, including packages. Query captures a
+  detached tuple of its scalar values once at the beginning of Execute/ExecuteBatch,
   before opening a database snapshot. Changes made before Execute are observed;
   later buffer changes do not alter any statement of that execution. Nested
   arrays, arbitrary host objects, mixed non-Null types and oversized buffers are

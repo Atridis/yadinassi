@@ -74,6 +74,21 @@ class MembershipTests(unittest.TestCase):
             with self.subTest(type=type(value).__name__):
                 self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN &Values', [('Values', value)]), (('1',),('3',)))
 
+    def test_parenthesized_array_matches_bare_membership(self):
+        for value in (array(Decimal(10), Decimal(30)), BSLFixedArray(array(Decimal(10), Decimal(30)))):
+            for operator, expected in (('IN', (('1',), ('3',))), ('NOT IN', (('2',),))):
+                with self.subTest(value_type=type(value).__name__, operator=operator):
+                    self.assertEqual(self.rows('SELECT Code FROM Catalog.Products WHERE Amount '+operator+' (&Values)',
+                                               [('Values', value)]), expected)
+
+    def test_parenthesized_array_keeps_type_errors(self):
+        for value in (array(Decimal(10), True), array('10')):
+            with self.assertRaises(TypeError):
+                self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (&Values)', [('Values', value)])
+        with self.assertRaises(TypeError):
+            self.rows('SELECT Code FROM Catalog.Products WHERE Amount IN (&Values,20)',
+                      [('Values', array(Decimal(10)))])
+
     def test_array_snapshot_observes_changes_before_execution_not_during_read(self):
         values = array(Decimal(10))
         query = self.query('SELECT Code FROM Catalog.Products WHERE Amount IN &Values', [('Values', values)])

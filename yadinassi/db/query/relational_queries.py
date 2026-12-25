@@ -557,7 +557,7 @@ class _Plan:
             values, constant = value.values, True
         else:
             values = tuple(self.bind(e, aggregates=aggregates, source_limit=source_limit) for e in node.values)
-            if (self.source_app is not None and len(node.values) == 1
+            if (len(node.values) == 1
                     and type(node.values[0]) is syntax.Parameter and type(values[0]) is _ParameterList):
                 values = values[0].values
                 if enum_left and any(type(value) is not BSLEnumReference for value in values):

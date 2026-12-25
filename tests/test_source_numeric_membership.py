@@ -24,6 +24,17 @@ class SourceNumericMembershipTests(unittest.TestCase):
         ''', children=catalog.attribute("CalendarYear", NUMBER))
         return out
 
+    def test_package_numeric_membership(self):
+        _,out=self.run_app(
+            'D=Documents.Invoice.CreateDocument(); D.Number="A"; D.Date=Date(2027,1,1); '
+            'D.CalendarYear=2027; D.Write(); Years=New Array; Years.Add(2027); '
+            'Q=New Query("SELECT CalendarYear INTO YearsTable FROM Document.Invoice; '
+            'SELECT CalendarYear FROM YearsTable WHERE CalendarYear IN (&Years)"); '
+            'Q.SetParameter("Years",Years); S=Q.Execute().Select(); '
+            'While S.Next() Do Message(S.CalendarYear=2027); EndDo;',
+            children=catalog.attribute("CalendarYear", NUMBER))
+        self.assertEqual(out,['Да'])
+
     def test_scalar_control(self):
         self.assertEqual(self.run_query('IN','2027'), ['Да'])
 
