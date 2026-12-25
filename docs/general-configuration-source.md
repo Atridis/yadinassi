@@ -172,9 +172,12 @@ A source query can compare an enum field with
 This is the enum type's own empty reference, just like an `EmptyRef()`
 parameter. It does not match `NULL` from an unmatched outer join.
 An explicit `IN (...)` or `NOT IN (...)` list can also combine enum literals
-and scalar parameters. A `NULL` from an outer join remains unknown, even for
-`NOT IN`. This does not add array parameters or enum subqueries to source
-queries.
+and scalar parameters. For imported record queries, a single parenthesized
+Array or FixedArray parameter of owned enum values is supported as well.
+A `NULL` from an outer join remains unknown, even for `NOT IN`.
+The same enum predicates work in source-owned query packages, temporary
+tables and detached source reports. Enum membership subqueries remain
+unsupported.
 
 Rich source metadata remains preserved even when an enum's runtime declaration
 is unsupported; accessing that enum reports the specific limitation. Manager
