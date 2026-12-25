@@ -561,7 +561,13 @@ def make_case(name, n, route, stack, *, catalog_rows=32):
             values = vm.variables['readvalues']
             if type(values) is BSLArray: values = values.items
             elif type(values) is PlainArray: values = list(values)
-            exact(values, [D(i) for i in range(n)])
+            if type(values) is not list:
+                raise AssertionError('unexpected XML attribute array representation')
+            # An internal BSL Number may be a native int. Normalize only
+            # that representation, outside timing; Boolean, float and String
+            # are still wrong types, and the ordered values must all match.
+            exact([D(value) if type(value) is int else value for value in values],
+                  [D(i) for i in range(n)])
         case.checks['bsl'] = check_bsl_xml
     return case
 
