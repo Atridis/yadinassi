@@ -127,8 +127,13 @@ class SourceDocumentSectionStore(SourceDocumentStore):
             encoded=[(str(s.identity),encode_section(s,sections[s.name.casefold()])) for s in definition.sections]
             if owned:self.begin_transaction()
             new_revision=super().write_document(name,identity,revision,values,_handled=_handled)
-            self._connection.execute('DELETE FROM source_document_section WHERE document_identity=? AND record_identity=?',(str(definition.identity),str(identity)))
-            self._connection.executemany('INSERT INTO source_document_section VALUES(?,?,?,?)',[(str(definition.identity),str(identity),sid,raw) for sid,raw in encoded])
+            owner=(str(definition.identity),str(identity))
+            self._connection.executemany(
+                'INSERT INTO source_document_section VALUES(?,?,?,?) '
+                'ON CONFLICT(document_identity,record_identity,section_identity) '
+                'DO UPDATE SET payload=excluded.payload '
+                'WHERE source_document_section.payload<>excluded.payload',
+                ((*owner,sid,raw) for sid,raw in encoded))
             self._open();self._sections(definition,identity)
             if owned:self.commit_transaction()
             return new_revision
