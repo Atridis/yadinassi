@@ -126,6 +126,9 @@ class ValueListItemStringTests(unittest.TestCase):
             def is_finite(self):
                 raise AssertionError("host decimal")
 
+        class HostInt(int):
+            __str__ = Hostile.__str__
+
         class HostDate(BSLDate):
             __str__ = Hostile.__str__
 
@@ -136,7 +139,7 @@ class ValueListItemStringTests(unittest.TestCase):
         cycle = BSLArray()
         cycle.items.append(cycle)
         values = (Hostile(), Host(), HostString("x"), HostDecimal(1),
-                  HostDate(0), HostArray(), object(), 1, 1.5, cycle,
+                  HostDate(0), HostArray(), object(), HostInt(1), 1.5, cycle,
                   BSLStructure(), BSLMap(), BSLType.STRING, owner)
         with patch.object(value_lists, "to_string",
                           side_effect=AssertionError("unobserved formatter")):

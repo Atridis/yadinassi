@@ -30,7 +30,10 @@ class ValueListExactTypeIndexTests(unittest.TestCase):
             def __eq__(cls,other):effects.append('eq');raise AssertionError
         class Hostile(metaclass=Meta):pass
         class Number(Decimal):pass
-        for value in (Hostile(),Number(1)):
+        class Integer(int):
+            def __eq__(self, other):effects.append('integer_eq');raise AssertionError
+            def __str__(self):effects.append('integer_str');raise AssertionError
+        for value in (Hostile(),Number(1),Integer(1)):
             with self.assertRaises(ValueError):_value(value)
         self.assertEqual(effects,[])
 

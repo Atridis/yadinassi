@@ -31,6 +31,103 @@ class DirectValueListTests(unittest.TestCase):
             self.assertEqual(vm.variables[name],value)
         self.assertEqual(vm.execute('L[1].Value'),3)
 
+    def test_integer_value_list_fields_remain_native_across_all_mutations(self):
+        from decimal import Decimal
+        from contextlib import closing
+        import sys
+
+        # Project-local exact integer lane, not a new native 1C precision claim.
+        wide=2**128-1
+        source=f"""
+        Procedure Inc(X)
+            X=X+1;
+        EndProcedure
+        L=New ValueList; First=L.Add({wide}); L.Insert(0,7);
+        Added=First.Value+1; Inserted=L.Get(0).Value;
+        First.Value={wide}; Inc(First.Value); ByRef=First.Value;
+        C=L.Copy(); Copied=C.Get(1).Value;
+        A=L.UnloadValues(); Unloaded=A.Get(1);
+        B=New ValueList; B.LoadValues(A); Loaded=B.Get(1).Value;
+        Identifier=First.GetID(); L.Delete(First); Detached=First.GetID();
+        """
+        expected={'added':wide+1,'inserted':7,'byref':wide+1,'copied':wide+1,
+                  'unloaded':wide+1,'loaded':wide+1,'identifier':0,'detached':-1}
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan=vm.prepare(source)
+                observed={}
+                def capture(frame,event,result):
+                    if event=='return' and frame.f_code.co_name=='naked_module' and type(result) is dict:
+                        observed.update(result)
+                previous=sys.getprofile()
+                sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                for name,value in expected.items():
+                    with self.subTest(name=name):
+                        self.assertEqual(observed[name],value)
+                        self.assertIs(type(observed[name]),int)
+                        self.assertEqual(vm.variables[name],Decimal(value))
+                        self.assertIs(type(vm.variables[name]),Decimal)
+                item=vm.variables['first']
+                self.assertIs(type(item.get_member('Value')),Decimal)
+                self.assertIs(type(item.get_id()),Decimal)
+                self.assertEqual(item.get_id(),Decimal(-1))
+
+    def test_value_list_numbers_keep_typed_lookup_sort_presentation_and_codec(self):
+        vm=Interpreter()
+        self.addCleanup(vm.close)
+        vm.execute("""
+            L=New ValueList; Flag=L.Add(True); Whole=L.Add(1,1234);
+            Scaled=L.Add(1.00); Negative=L.Add(-3); Fraction=L.Add(1.25); Text=L.Add("1");
+            Match=L.FindByValue(1.000); M1=L.FindByValue(True);
+            Alias=L.Get(1); Before=Alias.Value;
+            L.SortByValue(); After=Alias.Value;
+            Payload=ValueToStringInternal(L); Restored=ValueFromStringInternal(Payload);
+        """)
+        self.assertIs(vm.variables['match'],vm.variables['whole'])
+        self.assertIs(vm.variables['m1'],vm.variables['flag'])
+        self.assertIs(vm.variables['alias'],vm.variables['whole'])
+        owner=vm.variables['l']
+        self.assertEqual([item.value for item in owner.items],[True,-3,1,Decimal('1.00'),Decimal('1.25'),'1'])
+        self.assertIs(type(owner.items[1].value),int)
+        self.assertIs(owner.items[2],vm.variables['whole'])
+        self.assertIs(owner.items[3],vm.variables['scaled'])
+        self.assertIs(type(owner.items[2].value),int)
+        self.assertIs(type(owner.items[3].value),Decimal)
+        self.assertEqual(owner.items[3].value.as_tuple(),Decimal('1.00').as_tuple())
+        self.assertEqual(vm.execute('String(Whole)'), '1\u00a0234')
+        self.assertEqual(vm.execute('String(Negative)'), '-3')
+        self.assertEqual(vm.execute('ValueToStringInternal(Restored)'),vm.variables['payload'])
+        # Public Python serialization and object getter preserve the old ABI.
+        from yadinassi.formats.storage.serialization import value_to_string_internal
+        self.assertEqual(value_to_string_internal(owner),vm.variables['payload'])
+        self.assertIs(type(owner.items[1].get_member('Value')),Decimal)
+        host_values=owner.unload_values()
+        self.assertIs(type(host_values.items[1]),Decimal)
+        self.assertEqual(value_to_string_internal(host_values),
+                         vm.execute('ValueToStringInternal(L.UnloadValues())'))
+        vm.execute('L.SortByValue(SortDirection.Desc);')
+        self.assertIs(owner.items[2],vm.variables['whole'])
+        self.assertIs(owner.items[3],vm.variables['scaled'])
+        vm.execute('L.Delete(Whole);')
+        self.assertIs(vm.execute('L.FindByValue(1)'),vm.variables['scaled'])
+
+    def test_source_startup_preserves_value_list_integers(self):
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        source=b"""Procedure OnStart()
+            L=New ValueList; L.Add(340282366920938463463374607431768211455); A=L.UnloadValues();
+            Message(A.Get(0)+1=340282366920938463463374607431768211456);
+        EndProcedure"""
+        output=[]
+        app=SourceApplication(package(code=source),output=output.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(output,['Да'])
+
     def test_rejection_precedes_all_argument_effects(self):
         vm=Interpreter(allow_extensions=True);seen=[]
         vm.register_function('Effect',lambda:seen.append(1) or Decimal(0))

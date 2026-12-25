@@ -560,7 +560,7 @@ class _Writer:
         self.emit('{')
         self.string(presentation)
         self.emit(',' + ('1' if check else '0') + ',\n')
-        self.value(value, depth + 1)
+        self.value(value, depth + 1, native_numbers=True)
         self.emit(',\n' + _LIST_PICTURE + ',' + str(identifier) + ',0,""}')
 
     def table(self, table, depth):
