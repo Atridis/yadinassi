@@ -134,3 +134,83 @@ class ValueTreeIntegerPositionsTests(unittest.TestCase):
                     else:
                         vm.execute(source)
                     self.assertEqual(vm.variables['r'], expected)
+
+    def test_native_tree_lookup_and_total_share_integer_cells_with_host(self):
+        from contextlib import closing
+        from yadinassi.collections.structures import BSLStructure
+        import sys
+        wide=2**128-1  # Project-local integer lane; not a native 1C precision claim.
+        source=f"""
+        T=New ValueTree; T.Columns.Add("N"); T.Columns.Add("Tag");
+        A=T.Rows.Add(); A.N={wide}; A.Tag="integer";
+        B=A.Rows.Add(); B.N=1; B.Tag="child";
+        C=T.Rows.Add(); C.N=True; C.Tag="bool";
+        Local=T.Rows.Total("N")+1;
+        Recursive=T.Rows.Итог(0,1)+1;
+        Direct=T.Rows.Find({wide},"N")=A;
+        Mixed=T.Rows.FindRows(New Structure("N,Tag",{wide},"integer"))[0]=A;
+        BoolMatch=T.Rows.Найти(True,"N")=C;
+        NumberMatch=T.Rows.НайтиСтроки(New Structure("N",1),1)[0]=B;
+        Empty=A.Rows.Get(0).Rows.Total("N");
+        """
+        expected={'local':wide+1,'recursive':wide+2,'empty':0}
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                from yadinassi.collections.value_trees import _bsl_tree_number
+                plan=vm.prepare(source); observed={}; conversions=[]
+                def capture(frame,event,result):
+                    if event=='return' and frame.f_code.co_name=='naked_module' and type(result) is dict:
+                        observed.update(result)
+                    if event=='call' and frame.f_code is _bsl_tree_number.__code__:
+                        conversions.append(frame.f_locals['value'])
+                previous=sys.getprofile();sys.setprofile(capture)
+                try:vm.execute_prepared(plan)
+                finally:sys.setprofile(previous)
+                for name,value in expected.items():
+                    with self.subTest(name=name):
+                        self.assertEqual(observed[name],value)
+                        self.assertIs(type(observed[name]),int)
+                        self.assertEqual(vm.variables[name],D(value))
+                        self.assertIs(type(vm.variables[name]),D)
+                for name in ('direct','mixed','boolmatch','numbermatch'):
+                    self.assertIs(vm.variables[name],True)
+                with self.subTest(name='native reads do not box'):
+                    self.assertEqual(conversions,[])
+                tree=vm.variables['t'];a,b,c=(vm.variables[key] for key in ('a','b','c'))
+                for name,fn,value in (
+                    ('host local',lambda:tree.rows.total('N'),D(wide)),
+                    ('host recursive',lambda:tree.rows.total('N',True),D(wide+1)),
+                    ('host find',lambda:tree.rows.find(D(wide),'N'),a),
+                    ('host findrows',lambda:tree.rows.find_rows(BSLStructure('N',D(wide))).get(0),a),
+                    ('host integer find',lambda:tree.rows.find(wide,'N'),a),
+                    ('host integer findrows',lambda:tree.rows.find_rows(BSLStructure('N',wide)).get(0),a)):
+                    with self.subTest(name=name):
+                        result=fn()
+                        if type(value) is D:
+                            self.assertIs(type(result),D)
+                            self.assertEqual(result,value)
+                        else:self.assertIs(result,value)
+
+    def test_native_tree_search_mixed_number_and_boolean_domains(self):
+        from yadinassi.collections.structures import BSLStructure
+        vm=Interpreter();self.addCleanup(vm.close)
+        vm.execute("""
+        T=New ValueTree; T.Columns.Add("N");
+        A=T.Rows.Add(); A.N=True;
+        B=T.Rows.Add(); B.N=1;
+        C=T.Rows.Add(); C.N=1.00;
+        D=T.Rows.Add(); D.N=0.25;
+        R=T.Rows.FindRows(New Structure("N",1.0)).Count();
+        Q=T.Rows.Find(1,"N")=B;
+        P=T.Rows.Find(True,"N")=A;
+        Total=T.Rows.Total("N");
+        """)
+        self.assertEqual(vm.variables['r'],D(2))
+        self.assertIs(vm.variables['q'],True)
+        self.assertIs(vm.variables['p'],True)
+        self.assertEqual(vm.variables['total'],D('2.25'))
+        tree=vm.variables['t']
+        self.assertEqual(tree.rows.total('N').as_tuple(),D('2.25').as_tuple())
+        self.assertEqual(tree.rows.find_rows(BSLStructure('N',D(1))).items,
+                         [vm.variables['b'],vm.variables['c']])
+        self.assertIs(tree.rows.find(True,'N'),vm.variables['a'])

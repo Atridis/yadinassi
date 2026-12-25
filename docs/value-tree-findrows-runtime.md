@@ -38,8 +38,9 @@ The implementation walks hierarchy lists iteratively using iterator frames;
 
 The initial matching domain is String, Number, Boolean, Undefined and Null.
 Types remain distinct (Number 1 is not True), strings retain case and trailing
-spaces, and Undefined differs from Null. Generic bounded values in these scalar
-families use the existing typed equality helper; neither runtime operator
+spaces, and Undefined differs from Null. Exact Python int and finite Decimal
+represent the same Number domain, without converting stored integer cells.
+The typed search equality is shared with Find; neither runtime operator
 Number/Boolean coercion nor ValueTable indexes/typed-cell adjustment is used.
 Representative native witnesses support this model, not every numeric/Unicode
 edge. Date, UUID, Type/TypeDescription, collections and arbitrary objects are
@@ -64,8 +65,8 @@ TypeDescription itself maps Undefined to False, so its default cannot leak into
 FindRows. Host objects and primitive subclasses cannot spoof a gate with
 metaclass equality or invoke conversion/equality hooks.
 
-All bounded finite Decimal recursion arguments follow nonzero→True, zero→False
-as an **explicit local compositional extension**, not a measured native
+All exact int and finite Decimal recursion arguments follow nonzero→True,
+zero→False as an **explicit local compositional extension**, not a measured native
 FindRows-wide coercion rule. The separate unchanged `values.bsl` checkpoint
 `types.adjust.boolean.text/zero/number/undefined` observed TypeDescription
 conversion of `"True"`, 0, 2 and Undefined. That evidence supports the converter,
