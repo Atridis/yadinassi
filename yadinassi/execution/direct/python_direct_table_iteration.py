@@ -1,6 +1,5 @@
 """Detached canonical table iteration, without invoking receiver or payload hooks."""
 from yadinassi.collections.value_tables import _DIRECT_ITERATION_TYPES, _DIRECT_ITERATION_DICT
-from yadinassi.collections.plain_value_table_runtime import public_cell
 from yadinassi.collections.plain_table_storage import _DIRECT_CLASSES
 from yadinassi.execution.codegen.direct_boundaries import BoundaryViolation
 
@@ -81,6 +80,6 @@ def resolve(boundary,value):
                         invalid()
                     column_check(item,root,names,metadata,index)
                 index+=1
-                yield public_cell(item) if expected is None else item
+                yield item
         return iterator()
     return invoke

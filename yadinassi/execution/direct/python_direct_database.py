@@ -351,7 +351,7 @@ class CatalogBoundary:
             raise ValueError('Поле объекта не обнаружено: '+name)
         verify=_verify_collection(self,value)
         self._catalog_owner(value,verify=verify)
-        try:return value.get_member(name)
+        try:return value[name] if kind is _CALL_ROW else value.get_member(name)
         finally:
             if verify:self._check_effect()
 
@@ -628,6 +628,8 @@ class CatalogBoundary:
             function=value.item
         elif name=='__getitem__' and type(value) in (BSLCatalogSection, BSLDocumentLines):
             function=value._read_bsl_index
+        elif name=='__getitem__' and type(value) is _CALL_ROW:
+            function=value.__getitem__
         elif name=='__getitem__':
             function=value.get if type(value) in (BSLFixedArray, BSLMap, BSLFixedStructure) else lambda index:value.get_index(index)
         elif name=='__setitem__':

@@ -172,7 +172,7 @@ def get_member(boundary,value,name):
         if type(result) is not expected:
             raise BoundaryViolation('source qualifier field changed')
         return result
-    try:return value.get_member(name)
+    try:return value[name] if type(value) is BSLValueTableRow else value.get_member(name)
     finally:boundary._check()
 
 
@@ -205,6 +205,8 @@ def resolve_member(boundary,value,name,*,require_value=False,argument_count=None
             try:
                 if type(value) in (BSLArray,BSLFixedArray):
                     return value.get(*args) if name=='__getitem__' else value.set(*args)
+                if name=='__getitem__' and type(value) is BSLValueTableRow:
+                    return value.__getitem__(*args)
                 return value.get_index(*args) if name=='__getitem__' else value.set_index(*args)
             finally:boundary._check()
         return index
@@ -230,6 +232,7 @@ def resolve_member(boundary,value,name,*,require_value=False,argument_count=None
 def iterate(boundary,value):
     _require(boundary,value)
     if type(value) not in _ITERABLE:raise ValueError('source query data is not iterable')
-    for item in value:
+    items=list.__iter__(value) if type(value) is BSLValueTableRow and not value._deleted else iter(value)
+    for item in items:
         _require(boundary,value);yield item
     _require(boundary,value)

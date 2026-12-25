@@ -87,3 +87,78 @@ class PlainTableIntegerValuesTests(unittest.TestCase):
         self.assertIs(type(_sum([1, 2])), D)
         self.assertTrue(scalar_equal(1, D(1)))
         self.assertFalse(scalar_equal(True, D(1)))
+
+    def test_native_integer_cells_across_bsl_read_protocols(self):
+        from yadinassi import Interpreter
+        from contextlib import closing
+        import sys
+        # Project-local Python integer lane, not a claim of 1C precision.
+        wide=2**128-1
+        source=f"""
+        Procedure Inc(X)
+            X=X+1;
+        EndProcedure
+        T=New ValueTable; T.Columns.Add("N"); Row=T.Add(); Row.N={wide};
+        Dot=Row.N+1; Named=Row["n"]+1; Indexed=Row[0]+1;
+        Get=Row.Get(0)+1; Ru=Row.Получить(0)+1;
+        Unload=T.UnloadColumn("N").Get(0)+1;
+        Total=T.Итог("N")+1;
+        For Each Cell In Row Do Iterated=Cell+1; EndDo;
+        Inc(Row.N); ByRef=Row.N; Row.N={wide}; Inc(Row[0]); PosRef=Row.N;
+        """
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan=vm.prepare(source); observed={}
+                def capture(frame,event,result):
+                    if event=='return' and frame.f_code.co_name=='naked_module' and type(result) is dict:
+                        observed.update(result)
+                previous=sys.getprofile(); sys.setprofile(capture)
+                try:vm.execute_prepared(plan)
+                finally:sys.setprofile(previous)
+                for name in ('dot','named','indexed','get','ru','unload','total','iterated','byref','posref'):
+                    with self.subTest(name=name):
+                        self.assertEqual(observed[name],wide+1)
+                        self.assertIs(type(observed[name]),int)
+                        self.assertEqual(vm.variables[name],D(wide+1))
+                row=vm.variables['row']; table=vm.variables['t']
+                for value in (row.get_member('N'), row.get_index(0), row.get(0),
+                              next(iter(row)), table.total('N'), table.unload_column('N').get(0)):
+                    self.assertIs(type(value),D)
+                    self.assertEqual(value, D(wide+1))
+
+    def test_native_integer_reads_preserve_decimal_and_bool_controls(self):
+        from yadinassi import Interpreter
+        vm=Interpreter(); self.addCleanup(vm.close)
+        vm.execute("""
+            Т=Новый ТаблицаЗначений; Т.Колонки.Добавить("N");
+            Стр=Т.Добавить(); Стр.N=Истина; BoolValue=Стр.N;
+            Стр=Т.Добавить(); Стр.N=1.25; Fraction=Стр.Получить(0)+0.25;
+            Стр=Т.Добавить(); Стр.N=2; Sum=Т.Итог("N");
+            Typed=New ValueTable;
+            Typed.Columns.Add("N", New TypeDescription("Number", New NumberQualifiers(6,2)));
+            Row=Typed.Add(); Row.N=1.234; Adjusted=Row.N;
+        """)
+        self.assertIs(vm.variables['boolvalue'],True)
+        self.assertEqual(vm.variables['fraction'],D('1.50'))
+        self.assertEqual(vm.variables['sum'],D('3.25'))
+        self.assertEqual(vm.variables['adjusted'],D('1.23'))
+
+    def test_source_startup_native_integer_table_reads(self):
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        wide=2**128-1
+        source=f"""Procedure OnStart()
+        T=New ValueTable; T.Columns.Add("N"); Row=T.Add(); Row.N={wide};
+        Message(Row.N+1={wide+1});
+        Message(Row["N"]+1={wide+1});
+        Message(Row[0]+1={wide+1});
+        Message(Row.Get(0)+1={wide+1});
+        Message(T.UnloadColumn("N").Get(0)+1={wide+1});
+        Message(T.Total("N")+1={wide+1});
+        For Each Cell In Row Do Message(Cell+1={wide+1}); EndDo;
+        EndProcedure""".encode()
+        output=[]
+        app=SourceApplication(package(code=source),output=output.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(output,['Да']*7)

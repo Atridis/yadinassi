@@ -311,10 +311,11 @@ class BSLValueTableRow(RowStorage,BSLObject):
     __ne__=object.__ne__
     def __init__(self,owner,schema,values=None):
         RowStorage.__init__(self,owner,schema,values);self.table=owner
-    def get_member(self,name):
+    def _named_value(self,name):
         if type(self.table) is not BSLValueTable:raise ValueError('noncanonical value table owner')
-        value = RowStorage.get_value(self,name)
-        return Decimal(value) if type(value) is int else value
+        return RowStorage.get_value(self,name)
+    def get_member(self,name):
+        return public_cell(self._named_value(name))
     def set_member(self,name,value):
         table,schema=self.table,self.schema
         if type(table) is not BSLValueTable:raise ValueError('noncanonical value table owner')
@@ -342,14 +343,12 @@ class BSLValueTableRow(RowStorage,BSLObject):
         search=schema._index_search
         if search is not None and type(search) is not SearchIndexes:raise ValueError('noncanonical index declarations')
         _write_cell(self,table._storage,_STORAGE_EPOCH,position,value,search)
-    _bsl_value_get = _bsl_proc_get = get
+    _bsl_value_get = _bsl_proc_get = _positional_value
     _bsl_proc_set = set
     def get_index(self,index):return self.get_member(index) if type(index) is str else self.get(index)
     def set_index(self,index,value):return self.set_member(index,value) if type(index) is str else self.set(index,value)
     def __getitem__(self,index):
-        # Names use the schema. Positional reads leave native numbers
-        # unboxed; Get() is the separate, Python-facing boxed method.
-        return self.get_member(index) if type(index) is str else self._positional_value(index)
+        return self._named_value(index) if type(index) is str else self._positional_value(index)
     __setitem__=set_index
     def owner(self):
         if self._deleted:raise ValueError('row is deleted')
@@ -378,7 +377,7 @@ class BSLValueTableRow(RowStorage,BSLObject):
         if self._deleted:return iter(self.table.rows)
         return map(public_cell,list.__iter__(self))
     def get_method(self,name):return _method(self,name,(
-        (('get','получить'),'get',True),(('set','установить'),'set',False),(('owner','владелец'),'owner',True)))
+        (('get','получить'),'_positional_value',True),(('set','установить'),'set',False),(('owner','владелец'),'owner',True)))
     def __str__(self):return 'СтрокаТаблицыЗначений'
 
 
@@ -715,7 +714,11 @@ class BSLValueTable(BSLObject):
         if self._bounded_slice_read:raise ValueError('only bounded slice reads are admitted')
         name=self.columns.resolve(column).name
         return _array(row.get_member(name) for row in self.rows)
-    _bsl_value_unloadcolumn = _bsl_proc_unloadcolumn = unload_column
+    def _bsl_value_unloadcolumn(self,column):
+        if self._bounded_slice_read:raise ValueError('only bounded slice reads are admitted')
+        name=self.columns.resolve(column).name
+        return _array(row._named_value(name) for row in self.rows)
+    _bsl_proc_unloadcolumn = _bsl_value_unloadcolumn
     def load_column(self,values,column):
         _writable(self)
         if type(values) is BSLArray:values=values.items
@@ -726,12 +729,14 @@ class BSLValueTable(BSLObject):
     _bsl_proc_loadcolumn = load_column
 
     def total(self,column):
+        return public_cell(self._bsl_value_total(column))
+    def _bsl_value_total(self,column):
         if self._bounded_slice_read:raise ValueError('only bounded slice reads are admitted')
         descriptor=self.columns.resolve(_text(column))
         position=self._storage.schema.offset(descriptor.name)
         rows=self.rows
         return _column_total(descriptor.value_type, lambda: map(list.__getitem__,list.__iter__(rows),repeat(position)))
-    _bsl_value_total = _bsl_proc_total = total
+    _bsl_proc_total = _bsl_value_total
     def sort(self,order,comparator=None):
         _writable(self)
         if comparator is not None:
@@ -924,8 +929,8 @@ class BSLValueTable(BSLObject):
         (('count','количество'),'count',True),(('delete','удалить'),'delete',False),(('clear','очистить'),'clear',False),
         (('move','сдвинуть'),'move',False),(('indexof','индекс'),'index_of',True),(('find','найти'),'find',True),
         (('findrows','найтистроки'),'find_rows',True),(('fillvalues','заполнитьзначения'),'fill_values',False),
-        (('loadcolumn','загрузитьколонку'),'load_column',False),(('unloadcolumn','выгрузитьколонку'),'unload_column',True),
-        (('total','итог'),'total',True),(('sort','сортировать'),'sort',False),(('copy','скопировать'),'copy',True),
+        (('loadcolumn','загрузитьколонку'),'load_column',False),(('unloadcolumn','выгрузитьколонку'),'_bsl_value_unloadcolumn',True),
+        (('total','итог'),'_bsl_value_total',True),(('sort','сортировать'),'sort',False),(('copy','скопировать'),'copy',True),
         (('copycolumns','скопироватьколонки'),'copy_columns',True),(('groupby','свернуть'),'group_by',False)))
     def __str__(self):return 'ТаблицаЗначений'
 

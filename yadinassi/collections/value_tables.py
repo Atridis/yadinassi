@@ -57,7 +57,7 @@ def _column_total(description, cells):
         elif kind is Decimal or (single and (kind is str or kind is bool)):
             break
     else:
-        return Decimal(integer)
+        return integer
     # Only the mixed/Decimal lane needs operand ranges and carry precision.
     # Re-read the raw cells to retain each integer's range and Decimal quantum.
     numeric = []

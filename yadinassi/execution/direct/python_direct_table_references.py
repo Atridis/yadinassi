@@ -284,8 +284,7 @@ class _RowAddress(_Reference):
     def value(self):
         position,_=self._locate()
         try:
-            value=list.__getitem__(self.row,position)
-            return Decimal(value) if type(value) is int else value
+            return list.__getitem__(self.row,position)
         finally:
             if owner(self.row) is not self.root:fail()
 
