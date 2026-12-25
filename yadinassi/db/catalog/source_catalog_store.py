@@ -134,7 +134,17 @@ class SourceCatalogStore(SourceConstantStore):
             self._connection.execute('ROLLBACK')
         self._explicit_transaction = False
 
-    def read_records(self, name, identity=None, *, missing_ok=False):
+    def _read_identity_batches(self,sql,args,identities,*,column='record_identity',order='record_identity'):
+        if not identities:
+            return
+        from yadinassi.db.sqlite.sqlite_section_delta import _limit,_batches,_marks
+        keys=sorted({str(identity) for identity in identities})
+        for chunk in _batches(keys,_limit(self._connection)-len(args),1):
+            yield from self._connection.execute(
+                sql+' AND '+column+' IN ('+_marks(len(chunk))+') ORDER BY '+order,
+                (*args,*chunk))
+
+    def read_records(self, name, identity=None, *, missing_ok=False, identities=None):
         definition = self.catalog(name)
         owned = not self.transaction_active
         try:
@@ -144,8 +154,8 @@ class SourceCatalogStore(SourceConstantStore):
             args = [str(definition.identity)]
             if identity is not None:
                 sql += ' AND record_identity=?'; args.append(str(identity))
-            sql += ' ORDER BY record_identity'
-            rows = self._connection.execute(sql, args)
+            rows = (self._connection.execute(sql+' ORDER BY record_identity', args)
+                    if identities is None else self._read_identity_batches(sql,args,identities))
             result=[]
             for rid,rev,raw,code in rows:
                 if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:
