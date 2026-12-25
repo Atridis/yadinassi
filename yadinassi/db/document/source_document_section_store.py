@@ -39,7 +39,8 @@ def decode_section(section,raw):
             if type(row) is not list or len(row)!=len(section.fields):raise ValueError('section field inventory')
             result.append({f.name.casefold():_decode(_json(v),f) for f,v in zip(section.fields,row)})
         result=tuple(result)
-        if encode_section(section,result)!=raw:raise ValueError('section canonical integrity')
+        # Each cell has already passed _decode's canonical validation.
+        if _json(rows)!=raw:raise ValueError('section canonical integrity')
         return result
     except (TypeError,KeyError,RecursionError) as error:raise ValueError('section payload integrity') from error
 

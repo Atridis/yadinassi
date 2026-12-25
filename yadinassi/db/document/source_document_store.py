@@ -42,7 +42,12 @@ def decode_record(definition, raw):
             if type(row) is not list or len(row) != 2 or row[0] != str(field.identity):
                 raise ValueError('source document field identity')
             values[field.name.casefold()] = _decode(_json(row[1]), field)
-        if encode_record(definition, values) != raw:
+        if not values['number']:
+            raise ValueError('source document requires a nonempty explicit Number')
+        if values['posted'] is not False:
+            raise ValueError('source document posting unsupported')
+        # Each cell has already passed _decode's canonical validation.
+        if _json(rows) != raw:
             raise ValueError('source document canonical payload')
         return values
     except (TypeError, KeyError, IndexError, RecursionError) as error:

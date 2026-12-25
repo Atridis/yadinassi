@@ -33,6 +33,79 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
         def read(store,name,identity=None,**kwargs):calls.append((name,store.transaction_active));return original(store,name,identity,**kwargs)
         with patch.object(SourceDocumentSectionStore,'read_documents',read):self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice; SELECT Ref FROM Document.Invoice.Lines"); Q.ExecuteBatch();')
         self.assertEqual(calls,[('Invoice',True)])
+    def test_query_checks_each_catalog_document_and_section_cell_once(self):
+        from yadinassi.db.catalog import source_catalog_store
+        from yadinassi.db.document import source_document_store
+        from yadinassi.db.metadata import source_constant_store
+
+        execute=source_catalog_queries.read
+        calls=[]
+        def observe(query,*args,**kwargs):
+            connection=query._source_owner._application().constant_store._connection
+            statements=[]
+            connection.set_trace_callback(statements.append)
+            try:
+                with patch.object(source_constant_store,'_encode',wraps=source_constant_store._encode) as validated, \
+                     patch.object(source_catalog_store,'_encode',wraps=source_catalog_store._encode) as cat_again, \
+                     patch.object(source_document_store,'_encode',wraps=source_document_store._encode) as doc_again, \
+                     patch.object(source_document_section_store,'_encode',wraps=source_document_section_store._encode) as sec_again:
+                    result=execute(query,*args,**kwargs)
+                    calls.append((validated.call_count,cat_again.call_count,doc_again.call_count,sec_again.call_count))
+            finally:
+                connection.set_trace_callback(None)
+            reads=[sql for sql in statements if sql.startswith('SELECT ') and
+                   ('SELECT record_identity,revision,payload' in sql or 'SELECT R.record_identity,S.section_identity,S.payload' in sql)]
+            self.assertEqual(len(reads),3,reads)
+            return result
+
+        with patch.object(source_catalog_queries,'read',observe):
+            _,out=self.run_body(
+                'C=Catalogs.Items.CreateItem(); C.Code="C"; C.Description="Product"; C.Write(); '
+                'Q=New Query("SELECT Description AS V FROM Catalog.Items; '
+                'SELECT Number AS V FROM Document.Invoice; '
+                'SELECT Flag AS V FROM Document.Invoice.Lines ORDER BY LineNumber"); '
+                'B=Q.ExecuteBatch(); For Each T In B Do '
+                'S=T.Select(); While S.Next() Do Message(S.V); EndDo; EndDo;')
+        self.assertEqual(out,['Product','A','Да','Нет'])
+        # 3 catalog + 4 document header + 2 section values; no second
+        # encode of already validated scalar cells by the record codec.
+        self.assertEqual(calls,[(9,0,0,0)])
+
+    def test_record_canonical_validation_and_required_values_remain(self):
+        import json
+        from yadinassi.db.catalog import source_catalog_store
+        from yadinassi.db.document import source_document_store
+        from yadinassi.db.metadata.source_constant_store import _json
+
+        app,_=self.run_body('C=Catalogs.Items.CreateItem(); C.Code="C"; C.Write();')
+        store=app.constant_store
+        for family,definition,decode,changes in (
+            ('catalog',store.catalog('Items'),source_catalog_store.decode_record,
+             {'Code':['string',''], 'DeletionMark':['boolean',1]}),
+            ('document',store.document('Invoice'),source_document_store.decode_record,
+             {'Number':['string',''], 'Posted':['boolean',True]}),
+        ):
+            raw,=store._connection.execute('SELECT payload FROM source_'+family+'_record').fetchone()
+            self.assertTrue(decode(definition,raw))
+            invalid=[' '+raw,_json(json.loads(raw)[1:])]
+            for name,cell in changes.items():
+                rows=json.loads(raw)
+                index=next(i for i,f in enumerate(definition.fields) if f.name==name)
+                rows[index][1]=cell
+                invalid.append(_json(rows))
+            rows=json.loads(raw); rows[0][0]='not-a-field-id'; invalid.append(_json(rows))
+            for malformed in invalid:
+                with self.subTest(family=family,malformed=malformed), self.assertRaises(ValueError):
+                    decode(definition,malformed)
+
+        section=store.document('Invoice').sections[0]
+        raw,=store._connection.execute('SELECT payload FROM source_document_section').fetchone()
+        decode=source_document_section_store.decode_section
+        self.assertEqual(decode(section,raw),({'flag':True},{'flag':False}))
+        for malformed in (' '+raw, '[[]]', '[[["boolean",1]]]', '[[["string","True"]]]'):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                decode(section,malformed)
+
     def test_batch_decodes_sections_once_per_owner(self):
         calls=[]
         original=SourceDocumentSectionStore._all_sections
