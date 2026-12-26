@@ -41,11 +41,15 @@ def source_assigned_value(value, definition):
             definition.kind == 'composite'
             and any(kind == 'number' for kind, _ in definition.qualifiers))):
         value = Decimal(value)
-    _encode(value, definition)
+    _encode_value(value, definition)
     return value
 
 
 def _encode(value, definition):
+    return _json(_encode_value(value, definition))
+
+
+def _encode_value(value, definition):
     kind = definition.kind
     if kind == 'composite':
         if value is None:
@@ -54,7 +58,7 @@ def _encode(value, definition):
             candidates = []
             for member_kind, member_qualifiers in definition.qualifiers:
                 try:
-                    candidates.append(json.loads(_encode(value, replace(definition, kind=member_kind, qualifiers=member_qualifiers))))
+                    candidates.append(_encode_value(value, replace(definition, kind=member_kind, qualifiers=member_qualifiers)))
                 except (ValueError, TypeError):
                     pass
             if len(candidates) != 1:
@@ -124,14 +128,25 @@ def _encode(value, definition):
         encoded = ['datetime', str(value.ticks)]
     else:
         raise ValueError('unsupported constant type')
-    return _json(encoded)
+    return encoded
 
 
 def _decode(raw, definition):
     if type(raw) is not str:
         raise ValueError('constant storage integrity')
     try:
-        data = json.loads(raw)
+        value, encoded = _decode_value(json.loads(raw), definition)
+        if _json(encoded) != raw:
+            raise ValueError('constant storage integrity')
+        return value
+    except (ValueError, TypeError, ArithmeticError, RecursionError, IndexError, KeyError, AttributeError):
+        raise ValueError('constant storage integrity') from None
+
+
+def _decode_value(data, definition):
+    # Return the decoded value and its validated canonical wire tree; the
+    # caller compares the complete serialized payload at the storage boundary.
+    try:
         if type(data) is not list or len(data) != 2 or data[0] != definition.kind:
             raise ValueError('constant storage integrity')
         value = data[1]
@@ -147,7 +162,7 @@ def _decode(raw, definition):
                 if len(members) != 1:
                     raise ValueError('constant storage integrity')
                 k, q = members[0]
-                value = _decode(_json(value), replace(definition, kind=k, qualifiers=q))
+                value, _ = _decode_value(value, replace(definition, kind=k, qualifiers=q))
         elif definition.kind == 'object_ref':
             from uuid import UUID
             family, metadata_id, name = definition.qualifiers
@@ -182,9 +197,7 @@ def _decode(raw, definition):
             if type(value) is not str or not value.isascii() or not value.isdigit() or len(value) > 20:
                 raise ValueError('constant storage integrity')
             value = BSLDate(int(value))
-        if _encode(value, definition) != raw:
-            raise ValueError('constant storage integrity')
-        return value
+        return value, _encode_value(value, definition)
     except (ValueError, TypeError, ArithmeticError, RecursionError, IndexError, KeyError, AttributeError):
         raise ValueError('constant storage integrity') from None
 

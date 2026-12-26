@@ -3,7 +3,7 @@ import json
 import sqlite3
 from uuid import UUID
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
-from yadinassi.db.metadata.source_constant_store import _json, _encode, _decode
+from yadinassi.db.metadata.source_constant_store import _json, _encode_value, _decode_value
 
 _HANDLED_DOCUMENT_WRITE = object()
 
@@ -21,7 +21,7 @@ def _definitions(source,enums=None,refs=None):
 def encode_record(definition, values):
     if type(values) is not dict or set(values) != {f.name.casefold() for f in definition.fields}:
         raise ValueError('all source document fields require explicit values')
-    result = [[str(f.identity), json.loads(_encode(values[f.name.casefold()], f))] for f in definition.fields]
+    result = [[str(f.identity), _encode_value(values[f.name.casefold()], f)] for f in definition.fields]
     raw = _json(result)
     if not values['number']:
         raise ValueError('source document requires a nonempty explicit Number')
@@ -41,12 +41,12 @@ def decode_record(definition, raw):
         for field, row in zip(definition.fields, rows):
             if type(row) is not list or len(row) != 2 or row[0] != str(field.identity):
                 raise ValueError('source document field identity')
-            values[field.name.casefold()] = _decode(_json(row[1]), field)
+            values[field.name.casefold()], row[1] = _decode_value(row[1], field)
         if not values['number']:
             raise ValueError('source document requires a nonempty explicit Number')
         if values['posted'] is not False:
             raise ValueError('source document posting unsupported')
-        # Each cell has already passed _decode's canonical validation.
+        # Compare canonical wire cells as one complete payload.
         if _json(rows) != raw:
             raise ValueError('source document canonical payload')
         return values

@@ -5,7 +5,7 @@ import sqlite3
 from uuid import UUID
 from .source_document_store import SourceDocumentStore
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
-from yadinassi.db.metadata.source_constant_store import _json, _encode, _decode
+from yadinassi.db.metadata.source_constant_store import _json, _encode_value, _decode_value
 
 _SECTION_DDL=(
  'CREATE TABLE source_document_section(document_identity TEXT NOT NULL, record_identity TEXT NOT NULL, section_identity TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(document_identity,record_identity,section_identity), FOREIGN KEY(document_identity,record_identity) REFERENCES source_document_record(document_identity,record_identity))',
@@ -22,11 +22,7 @@ def encode_section(section,rows):
     for row in rows:
         if type(row) is not dict or set(row)!={f.name.casefold() for f in section.fields}:
             raise ValueError('all section fields require explicit assignment')
-        cells=[]
-        for field in section.fields:
-            raw_value=_encode(row[field.name.casefold()],field)
-            cells.append(json.loads(raw_value))
-        result.append(cells)
+        result.append([_encode_value(row[field.name.casefold()],field) for field in section.fields])
     return _json(result)
 
 def decode_section(section,raw):
@@ -37,9 +33,12 @@ def decode_section(section,raw):
         result=[]
         for row in rows:
             if type(row) is not list or len(row)!=len(section.fields):raise ValueError('section field inventory')
-            result.append({f.name.casefold():_decode(_json(v),f) for f,v in zip(section.fields,row)})
+            values={}
+            for i,field in enumerate(section.fields):
+                values[field.name.casefold()],row[i]=_decode_value(row[i],field)
+            result.append(values)
         result=tuple(result)
-        # Each cell has already passed _decode's canonical validation.
+        # Compare canonical wire cells as one complete payload.
         if _json(rows)!=raw:raise ValueError('section canonical integrity')
         return result
     except (TypeError,KeyError,RecursionError) as error:raise ValueError('section payload integrity') from error
