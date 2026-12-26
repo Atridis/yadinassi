@@ -589,14 +589,17 @@ class SourceConstantStore:
 
     def has(self, name):
         self._open()
+        return self._has_definition(name)
+
+    def _has_definition(self, name):
         return type(name) is str and (name.casefold() in self._definitions or name.casefold() in self._unsupported)
 
     def _definition(self, name):
         self._open()
-        return self._admitted_definition(name)
+        return self._definition_by_name(name)
 
-    def _admitted_definition(self, name):
-        """Resolve within the caller's already admitted SQLite snapshot."""
+    def _definition_by_name(self, name):
+        """Resolve imported metadata; storage admission belongs to the data read/write."""
         if type(name) is not str or not 1 <= len(name) <= 128:
             raise TypeError('constant name requires String')
         key = name.casefold()
@@ -685,7 +688,7 @@ class SourceConstantStore:
             for name in names:
                 # Preserve ordered name/uninitialized/codec errors; prefetch
                 # neither approves missing declarations nor decodes later data.
-                definition = self._admitted_definition(name)
+                definition = self._definition_by_name(name)
                 identity = str(definition.identity)
                 if identity not in values:
                     raise ValueError('uninitialized constant: ' + definition.name)
