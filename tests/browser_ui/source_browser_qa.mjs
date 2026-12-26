@@ -33,7 +33,7 @@ try {
  const probe=await context.newPage();await probe.goto('chrome://sandbox');report.sandbox=sandboxStatus(await probe.locator('body').innerText());await probe.close();
  for(const form of [false,true,'workspace','workspace_loss','workspace_startup']) {
   phase=typeof form==='string'?form:form?'selected_form':'diagnostics';
-  if(form==='workspace_startup')await writeFile(path.join(fixture,'Ext/ManagedApplicationModule.bsl'),'Procedure OnStart()\n OpenForm("CommonForm.Payload",New Structure("Greeting","via startup"));\nEndProcedure');
+  if(form==='workspace_startup')await writeFile(path.join(fixture,'Ext/ManagedApplicationModule.bsl'),'Procedure OnStart()\n OpenForm("CommonForm.Main");\n OpenForm("CommonForm.Payload",New Structure("Greeting","via startup"));\nEndProcedure');
   host=spawn('python',['-m','yadinassi','--ui','--configuration-source',fixture,'--run-startup',...(typeof form==='string'?['--source-workspace']:form?['--source-form','CommonForm.Main']:[])],{cwd:repo,env,stdio:['ignore','pipe','ignore']});
   const url=await new Promise((resolve,reject)=>{const parse=launchOutputReader();const timer=setTimeout(()=>reject(Error('host_timeout')),10000);host.once('exit',()=>{clearTimeout(timer);reject(Error('host_exit'));});host.stdout.on('data',b=>{try{const u=parse(b);if(u){clearTimeout(timer);resolve(u);}}catch(e){clearTimeout(timer);reject(e);}});});
   const origin=new URL(url).origin;
@@ -58,7 +58,17 @@ try {
    await page.waitForFunction(()=>Array.from(document.querySelectorAll('input')).some(x=>x.value==='via startup / NoContext Demo'&&x.getClientRects().length));
    await page.screenshot({path:path.join(output,'startup-openform.png')});
    await page.getByRole('button',{name:'Close form',exact:true}).click();await page.getByText('Closed',{exact:true}).waitFor();
-   await page.getByRole('button',{name:'Закрыть сеанс',exact:true}).click();await page.getByText('Сеанс закрыт',{exact:true}).waitFor();
+   const tabs=page.getByRole('navigation',{name:'Открытые формы'});
+   await tabs.getByRole('button',{name:'CommonForm.Payload (закрыта)',exact:true}).waitFor();
+   const other=tabs.getByRole('button',{name:'CommonForm.Main',exact:true});
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('nav button')).some(x=>x.textContent==='CommonForm.Main'&&!x.disabled));
+   const closeSession=page.getByRole('button',{name:'Закрыть сеанс',exact:true});
+   assert.equal(await closeSession.isDisabled(),true, 'An unmounted startup form is still live');
+   await other.click();
+   await page.getByRole('textbox',{name:'GreetingLabel',exact:true}).waitFor();
+   assert.equal(await page.getByRole('textbox',{name:'GreetingLabel',exact:true}).inputValue(),'Demo');
+   await page.getByRole('button',{name:'Close form',exact:true}).click();await page.getByText('Closed',{exact:true}).waitFor();
+   await closeSession.click();await page.getByText('Сеанс закрыт',{exact:true}).waitFor();
   }
   else if(form==='workspace_loss'){
    phase='workspace_loss:open';
