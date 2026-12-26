@@ -672,6 +672,20 @@ class SourceConstantStore:
             if owned:
                 self._connection.execute('BEGIN')
             self._open()
+            return self._read_constant_values(names)
+        except BaseException as error:
+            if self.transaction_active:
+                self.rollback_transaction()
+            if isinstance(error, sqlite3.Error):
+                raise ValueError('source constants storage failure') from None
+            raise
+        finally:
+            if owned and self._connection.in_transaction:
+                self._connection.execute('ROLLBACK')
+
+    def _read_constant_values(self, names):
+        """Read selected values within the caller's admitted SQLite snapshot."""
+        try:
             identities = tuple(dict.fromkeys(str(self._definitions[name.casefold()].identity)
                 for name in names if type(name) is str and name.casefold() in self._definitions))
             api = getattr(self._connection, 'getlimit', None)
@@ -694,15 +708,8 @@ class SourceConstantStore:
                     raise ValueError('uninitialized constant: ' + definition.name)
                 result[name.casefold()] = _decode(values[identity], definition)
             return result
-        except BaseException as error:
-            if self.transaction_active:
-                self.rollback_transaction()
-            if isinstance(error, sqlite3.Error):
-                raise ValueError('source constants storage failure') from None
-            raise
-        finally:
-            if owned and self._connection.in_transaction:
-                self._connection.execute('ROLLBACK')
+        except sqlite3.Error:
+            raise ValueError('source constants storage failure') from None
 
     def set_many(self, values):
         """Atomic batch; never commit an enclosing explicit transaction."""

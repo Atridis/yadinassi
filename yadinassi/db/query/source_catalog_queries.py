@@ -165,7 +165,9 @@ def read(query, caller, statements, *, batch=False):
     read_options=_reference_read_options(plan,catalogs)
     owned=not store.transaction_active
     try:
-        if owned:store.begin_transaction()
+        if owned:
+            store._require_transaction_lifecycle()
+            store._connection.execute('BEGIN')
         store._open()
         record_cache={}
         section_bundles={definition.identity:{} for _,definition,section in catalogs.values() if section is not None}
@@ -173,11 +175,11 @@ def read(query, caller, statements, *, batch=False):
             rows=[];cache_key=(family,definition.name.casefold())
             if cache_key not in record_cache:
                 if family=='catalog':
-                    records=store.read_records(definition.name,**read_options)
+                    records=store._read_catalog_rows(definition,**read_options)
                 elif definition.identity in section_bundles:
-                    records=store.read_documents(definition.name,_section_bundles=section_bundles[definition.identity],**read_options)
+                    records=store._read_document_rows(definition,_section_bundles=section_bundles[definition.identity],**read_options)
                 else:
-                    records=store.read_documents(definition.name,**read_options)
+                    records=store._read_document_rows(definition,**read_options)
                 record_cache[cache_key]=records
             for identity,_,values in record_cache[cache_key]:
                 reference=app.references.ref(family.title(),definition.name,identity)
@@ -195,12 +197,12 @@ def read(query, caller, statements, *, batch=False):
                     rows.append(tuple(row))
             tables[parameter]=_Table(tables[parameter].columns,tuple(rows))
         if constant_parameter is not None:
-            values=store.get_many(tuple(d.name for d in constant_definitions))
+            values=store._read_constant_values(tuple(d.name for d in constant_definitions))
             tables[constant_parameter]=_Table(tables[constant_parameter].columns,(tuple(values[d.name.casefold()] for d in constant_definitions),))
         query._source_owner._store(caller)
-        if owned:store.rollback_transaction()
+        if owned:store._connection.execute('ROLLBACK')
     except BaseException:
-        if store.transaction_active:store.rollback_transaction()
+        store._abort()
         raise
     if package_mode:
         import weakref

@@ -65,8 +65,32 @@ class SourceCatalogQueryTests(unittest.TestCase):
         for table in ('sqlite_master','source_binding','constant_schema'):
             with self.subTest(table=table):
                 counts=[sum('FROM '+table in sql for sql in t) for t in traces]
-                self.assertEqual(counts,[5,5])
+                self.assertEqual(counts,[1,1])
         self.assertEqual([sum('FROM constant_value' in sql for sql in t) for t in traces],[1,1])
+
+    def test_mixed_constant_data_read_failure_keeps_bsl_exception_contract(self):
+        from yadinassi.db.query import source_catalog_queries
+        original=source_catalog_queries.read
+
+        def read(query,*args,**kwargs):
+            connection=query._source_owner._application().constant_store._connection
+            def authorize(action,table,*rest):
+                if action==sqlite3.SQLITE_READ and table=='constant_value':
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+            connection.set_authorizer(authorize)
+            try:
+                return original(query,*args,**kwargs)
+            finally:
+                connection.set_authorizer(None)
+
+        with patch.object(source_catalog_queries,'read',read):
+            app,out=self.run_body(
+                'Q=New Query("SELECT I.Code FROM Catalog.Items AS I INNER JOIN Constants AS C ON C.Flag=TRUE"); '
+                'Try Q.Execute(); Except Message("refused"); EndTry;',constants=True)
+        self.assertEqual(out,['refused'])
+        self.assertFalse(app.constant_store.transaction_active)
+        self.assertFalse(app.constant_store._connection.in_transaction)
 
     def test_reference_filter_reads_only_the_matching_catalog_record(self):
         from yadinassi.db.catalog import source_catalog_store
@@ -297,7 +321,7 @@ class SourceCatalogQueryTests(unittest.TestCase):
         _,out=self.query('SELECT A.Description AS X FROM Catalog.Items AS A INNER JOIN Constants AS C ON C.Flag=TRUE ORDER BY A.Code',constants=True);self.assertEqual(out,['Alpha','Beta'])
     def test_order_alias_does_not_read_unused_constant_in_mixed_query(self):
         calls = []
-        original = SourceCatalogStore.get_many
+        original = SourceCatalogStore._read_constant_values
 
         def read(store, names):
             calls.append(names)
@@ -313,7 +337,7 @@ class SourceCatalogQueryTests(unittest.TestCase):
             S=Q.ExecuteBatch()[0].Select();
             While S.Next() Do Message(S.Amount); EndDo;
         """
-        with patch.object(SourceCatalogStore, 'get_many', read):
+        with patch.object(SourceCatalogStore, '_read_constant_values', read):
             _,out=self.run_body(body, constants=True)
         self.assertEqual(out, ['Beta', 'Alpha'] * 2)
         self.assertEqual(calls, [('Flag',)] * 2)
