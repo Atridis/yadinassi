@@ -160,7 +160,7 @@ class SourceConstantSet(BSLObject):
             raise ValueError('constant is not selected: ' + name)
         from .source_constant_store import _encode_value
         value = constant_runtime_value(value)
-        _encode_value(value, store._definition(self.keys[key]))
+        _encode_value(value, store._definition_by_name(self.keys[key]))
         self.values[key] = value
 
 
@@ -220,8 +220,9 @@ class ConstantSetCall:
             if not names or len(names) > 1024 or len({name.casefold() for name in names}) != len(names):
                 raise ValueError('empty or duplicate constant selection unsupported')
             reserved = {'read', 'прочитать', 'write', 'записать'}
+            store._open()
             for name in names:
-                store._definition(name)
+                store._definition_by_name(name)
                 if name.casefold() in reserved:
                     raise ValueError('constant set method/name conflict unsupported')
             return SourceConstantSet(owner, names)
