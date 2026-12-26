@@ -126,9 +126,9 @@ class SourceConstantQuery(BSLQuery):
                 if len(node.parts) == 2 and node.parts[0].casefold() not in direct_aliases:
                     continue  # Derived names and invalid aliases are checked by the binder.
                 if len(node.parts) == 1:
-                    if not direct_aliases or not store.has(name):
+                    if not direct_aliases or not store._has_definition(name):
                         continue
-                definition = store._definition(name)
+                definition = store._definition_by_name(name)
                 if definition.kind not in ('string', 'number', 'boolean', 'datetime'):
                     raise ValueError('source constant query supports only scalar fields: ' + name)
                 names[name.casefold()] = definition

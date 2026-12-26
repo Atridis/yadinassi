@@ -72,6 +72,37 @@ class SourceConstantQueryTests(unittest.TestCase):
         self.assertEqual(out, ['', ''])
         self.assertEqual(calls, [('Text',)] * 2)
 
+    def test_query_metadata_resolution_uses_one_storage_admission(self):
+        original=SourceConstantQuery.read
+        traces=[]
+        def read(query,*args,**kwargs):
+            connection=query._source_owner._application().constant_store._connection
+            statements=[]
+            connection.set_trace_callback(statements.append)
+            try:
+                return original(query,*args,**kwargs)
+            finally:
+                connection.set_trace_callback(None)
+                traces.append(statements)
+
+        with patch.object(SourceConstantQuery,'read',read):
+            _,out=self.run_body(
+                'Constants.Text.Set("hello"); Constants.Flag.Set(True); Constants.Amount.Set(2); '
+                'Q=New Query("SELECT Text AS T, Flag AS F, Amount AS A FROM Constants '
+                'WHERE Text=Text AND Flag=TRUE AND Amount>=2 ORDER BY A"); '
+                'S=Q.Execute().Select(); S.Next(); Message(S.T); Message(S.F); Message(S.A); '
+                'S=Q.ExecuteBatch()[0].Select(); S.Next(); Message(S.T); '
+                'Q.Text="SELECT COUNT(*) AS N FROM Constants"; S=Q.Execute().Select(); '
+                'S.Next(); Message(S.N); '
+                'Q.Text="SELECT C.Text AS T FROM Constants AS C WHERE C.Flag=FALSE"; '
+                'Message(Q.Execute().IsEmpty());')
+        self.assertEqual(out,['hello','Да','2','hello','1','Да'])
+        self.assertEqual(len(traces),4)
+        for table in ('sqlite_master','source_binding','constant_schema'):
+            with self.subTest(table=table):
+                self.assertEqual([sum('FROM '+table in sql for sql in t) for t in traces],[1]*4)
+        self.assertEqual([sum('FROM constant_value' in sql for sql in t) for t in traces],[1,1,0,1])
+
     def test_unload(self):
         _,out=self.run_body('Q=New Query("SELECT Text AS Name FROM Constants"); T=Q.Execute().Unload(); Message(T.Count()); Message(T[0].Name);')
         self.assertEqual(out,['1',''])
@@ -142,11 +173,18 @@ class SourceConstantQueryTests(unittest.TestCase):
         import sqlite3
         app=SourceApplication(package(),scratch_database=self.path);self.addCleanup(app.close)
         app.start()
-        query=SourceConstantQuery(app.interpreter,app,'SELECT COUNT(*) AS N FROM Constants')
         app.interpreter._context_stack.append('server');self.addCleanup(app.interpreter._context_stack.pop)
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
-        with self.assertRaisesRegex(ValueError,'binding'):query.read(app.interpreter)
+        for text,batch in (
+            ('SELECT COUNT(*) AS N FROM Constants',False),
+            ('SELECT Text FROM Constants',False),
+            ('SELECT Text FROM Constants WHERE 1=0',True),
+        ):
+            with self.subTest(text=text,batch=batch):
+                query=SourceConstantQuery(app.interpreter,app,text)
+                with self.assertRaisesRegex(ValueError,'binding'):
+                    query.read(app.interpreter,batch=batch)
 
     def test_existing_external_query_without_scratch_preserved(self):
         out=[]
