@@ -45,10 +45,10 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
             statements=[]
             connection.set_trace_callback(statements.append)
             try:
-                with patch.object(source_constant_store,'_encode',wraps=source_constant_store._encode) as validated, \
-                     patch.object(source_catalog_store,'_encode',wraps=source_catalog_store._encode) as cat_again, \
-                     patch.object(source_document_store,'_encode',wraps=source_document_store._encode) as doc_again, \
-                     patch.object(source_document_section_store,'_encode',wraps=source_document_section_store._encode) as sec_again:
+                with patch.object(source_constant_store,'_encode_value',wraps=source_constant_store._encode_value) as validated, \
+                     patch.object(source_catalog_store,'_encode_value',wraps=source_catalog_store._encode_value) as cat_again, \
+                     patch.object(source_document_store,'_encode_value',wraps=source_document_store._encode_value) as doc_again, \
+                     patch.object(source_document_section_store,'_encode_value',wraps=source_document_section_store._encode_value) as sec_again:
                     result=execute(query,*args,**kwargs)
                     calls.append((validated.call_count,cat_again.call_count,doc_again.call_count,sec_again.call_count))
             finally:
@@ -70,6 +70,43 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
         # 3 catalog + 4 document header + 2 section values; no second
         # encode of already validated scalar cells by the record codec.
         self.assertEqual(calls,[(9,0,0,0)])
+
+    def test_json_serialization_only_at_record_and_section_boundaries(self):
+        import json
+        from contextlib import ExitStack
+        from yadinassi.db.catalog import source_catalog_store
+        from yadinassi.db.document import source_document_store
+
+        calls={}
+        def observe(label,fn):
+            def call(*args,**kwargs):
+                with patch.object(json,'loads',wraps=json.loads) as loads, \
+                     patch.object(json,'dumps',wraps=json.dumps) as dumps:
+                    result=fn(*args,**kwargs)
+                calls.setdefault(label,[]).append((loads.call_count,dumps.call_count))
+                return result
+            return call
+
+        with ExitStack() as stack:
+            for label,module in (('catalog',source_catalog_store),
+                                 ('document',source_document_store),
+                                 ('section',source_document_section_store)):
+                suffix='section' if label=='section' else 'record'
+                for operation in ('encode','decode'):
+                    name=operation+'_'+suffix
+                    stack.enter_context(patch.object(module,name,observe(label+'_'+operation,getattr(module,name))))
+            _,out=self.run_body(
+                'C=Catalogs.Items.CreateItem(); C.Code="C"; C.Description="Product"; C.Write(); '
+                'Q=New Query("SELECT Description AS V FROM Catalog.Items; '
+                'SELECT Number AS V FROM Document.Invoice; '
+                'SELECT Flag AS V FROM Document.Invoice.Lines ORDER BY LineNumber"); '
+                'B=Q.ExecuteBatch(); For Each T In B Do '
+                'S=T.Select(); While S.Next() Do Message(S.V); EndDo; EndDo;')
+        self.assertEqual(out,['Product','A','Да','Нет'])
+        for family in ('catalog','document','section'):
+            for operation,expected in (('encode',(0,1)),('decode',(1,1))):
+                with self.subTest(family=family,operation=operation):
+                    self.assertEqual(set(calls[family+'_'+operation]),{expected})
 
     def test_record_canonical_validation_and_required_values_remain(self):
         import json

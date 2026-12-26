@@ -50,7 +50,7 @@ class SourceRecordAssignmentTests(unittest.TestCase):
         for kind, qualifiers in (('value_storage', ()),
                                  ('composite', (('value_storage', ()), ('string', (10,))))):
             definition = SimpleNamespace(kind=kind, qualifiers=qualifiers)
-            with self.subTest(kind=kind), patch.object(codec, '_encode') as encode:
+            with self.subTest(kind=kind), patch.object(codec, '_encode_value') as encode:
                 self.assertIs(codec.source_assigned_value(value, definition), value)
                 self.assertIs(encode.call_args.args[0], value)
 

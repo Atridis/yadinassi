@@ -158,9 +158,9 @@ class SourceConstantSet(BSLObject):
         key = name.casefold()
         if key not in self.keys:
             raise ValueError('constant is not selected: ' + name)
-        from .source_constant_store import _encode
+        from .source_constant_store import _encode_value
         value = constant_runtime_value(value)
-        _encode(value, store._definition(self.keys[key]))
+        _encode_value(value, store._definition(self.keys[key]))
         self.values[key] = value
 
 

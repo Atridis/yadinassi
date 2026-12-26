@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from uuid import UUID
-from yadinassi.db.metadata.source_constant_store import SourceConstantStore, _json, _encode, _decode, _DDL
+from yadinassi.db.metadata.source_constant_store import SourceConstantStore, _json, _encode_value, _decode_value, _DDL
 
 _RECORD_DDL = (
  'CREATE TABLE source_catalog_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)',
@@ -21,7 +21,7 @@ def _definitions(source, enums=None, refs=None):
 def encode_record(definition, values):
     if type(values) is not dict or set(values) != {f.name.casefold() for f in definition.fields}:
         raise ValueError('all source catalog fields require explicit values')
-    result = [[str(f.identity), json.loads(_encode(values[f.name.casefold()], f))] for f in definition.fields]
+    result = [[str(f.identity), _encode_value(values[f.name.casefold()], f)] for f in definition.fields]
     raw = _json(result)
     if not values['code']:
         raise ValueError('source catalog requires a nonempty explicit Code')
@@ -39,10 +39,10 @@ def decode_record(definition, raw):
         for field, row in zip(definition.fields, rows):
             if type(row) is not list or len(row) != 2 or row[0] != str(field.identity):
                 raise ValueError('source catalog field identity')
-            values[field.name.casefold()] = _decode(_json(row[1]), field)
+            values[field.name.casefold()], row[1] = _decode_value(row[1], field)
         if not values['code']:
             raise ValueError('source catalog requires a nonempty explicit Code')
-        # Each cell has already passed _decode's canonical validation.
+        # Compare canonical wire cells as one complete payload.
         if _json(rows) != raw:
             raise ValueError('source catalog canonical payload')
         return values
@@ -183,7 +183,7 @@ class SourceCatalogStore(SourceConstantStore):
     def _find_unique_record(self, definition, key, value, sql, decode, family):
         """Read one existing unique key; validate only its matching record."""
         field = next(f for f in definition.fields if f.name.casefold() == key)
-        _encode(value, field)
+        _encode_value(value, field)
         owned = not self.transaction_active
         try:
             if owned:
