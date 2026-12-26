@@ -58,10 +58,7 @@ class BSLDate:
     def __add__(self, other):
         # Direct generated Python uses the same pure tick arithmetic as the
         # reference backend, without routing ordinary numeric operations here.
-        if type(other) is int:other=Decimal(other)
-        if type(other) is not Decimal:
-            raise TypeError("Арифметика даты: ожидается число секунд")
-        return shift_date(self, other)
+        return _shift_date(self, other)
 
     def __radd__(self, other):
         # Number + Date remains invalid; ordinary numeric addition pays nothing.
@@ -72,10 +69,11 @@ class BSLDate:
     def __sub__(self, other):
         if type(other) is BSLDate:
             return date_difference(self, other)
-        if type(other) is int:other=Decimal(other)
+        if type(other) is int:
+            return _shift_date(self, -other)
         if type(other) is not Decimal:
             raise TypeError("Арифметика даты: ожидается число секунд")
-        return shift_date(self, other.copy_negate())
+        return _shift_date(self, other.copy_negate())
 
     def __hash__(self):
         self.require_known()
@@ -201,20 +199,28 @@ def _delta_ticks(value: Decimal) -> int:
     return -result if sign else result
 
 
-def shift_date(value: BSLDate, seconds: Decimal) -> BSLDate:
+def _shift_date(value: BSLDate, seconds: int | Decimal) -> BSLDate:
     value = _require_date(value)
-    delta = _delta_ticks(seconds)
+    # BSL whole seconds and stored ticks already use Python integers.
+    delta = seconds * TICKS_PER_SECOND if type(seconds) is int else _delta_ticks(seconds)
     ticks = value.ticks + delta
     if 0 <= ticks <= MAX_TICKS:
         return BSLDate(ticks)
     # Owner probes establish only the endpoint stream for whole-second range
     # crossings, not a saturated internal Date. Keep that uncertainty explicit.
     if (value.ticks % TICKS_PER_SECOND or delta % TICKS_PER_SECOND
-            or seconds != seconds.to_integral_value()):
+            or (type(seconds) is Decimal and seconds != seconds.to_integral_value())):
         raise UnsupportedDateRange("Дата: дробная арифметика у границы диапазона пока не поддерживается")
     if ticks < -TICKS_PER_SECOND or ticks > MAX_TICKS + TICKS_PER_SECOND:
         raise UnsupportedDateRange("Дата: выход более чем на одну секунду за границу пока не поддерживается")
     return BSLDate(0 if ticks < 0 else MAX_TICKS, boundary=True)
+
+
+def shift_date(value: BSLDate, seconds: Decimal) -> BSLDate:
+    """Explicit Python helper retains its Decimal-only argument contract."""
+    if type(seconds) is not Decimal:
+        raise TypeError("Арифметика даты: ожидается конечное число секунд")
+    return _shift_date(value, seconds)
 
 
 def date_difference(left: BSLDate, right: BSLDate) -> Decimal:

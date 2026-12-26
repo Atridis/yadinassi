@@ -34,6 +34,72 @@ class DirectDateArithmeticTests(unittest.TestCase):
                 finally:
                     vm.close()
 
+    def test_whole_seconds_do_not_enter_decimal_tick_conversion(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.temporal.dates import _delta_ticks
+
+        source = """
+        Start=Date(2024,2,29,12,0,0);
+        Next=Start+86400; Previous=Next-86401;
+        Same=Previous+1; Fraction=Same+0.00005;
+        Difference=Fraction-Start; WholeDifference=Next-Start;
+        """
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan=vm.prepare(source)
+                converted=[]
+                def capture(frame,event,result):
+                    if event=='call' and frame.f_code is _delta_ticks.__code__:
+                        converted.append(frame.f_locals['value'])
+                previous=sys.getprofile(); sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                values=vm.variables
+                self.assertEqual(values['next'].ticks-values['start'].ticks,86400*10000)
+                self.assertEqual(values['previous'].ticks-values['start'].ticks,-10000)
+                self.assertEqual(values['same'],values['start'])
+                self.assertEqual(values['difference'].as_tuple(),Decimal('0.0001').as_tuple())
+                self.assertEqual(values['wholedifference'].as_tuple(),Decimal('86400.0000').as_tuple())
+                self.assertEqual(converted,[Decimal('0.00005')])
+
+    def test_integer_and_decimal_deltas_preserve_range_and_tick_contracts(self):
+        for start in (BSLDate(0),BSLDate(1),BSLDate(123456789),
+                      BSLDate(MAX_TICKS-1),BSLDate(MAX_TICKS)):
+            for seconds in (-315537897600,-2,-1,0,1,2,315537897600):
+                with self.subTest(start=start.ticks,seconds=seconds):
+                    try:
+                        expected=shift_date(start,Decimal(seconds))
+                    except UnsupportedDateRange:
+                        with self.assertRaises(UnsupportedDateRange): start+seconds
+                        with self.assertRaises(UnsupportedDateRange): start-(-seconds)
+                    else:
+                        self.assertEqual((start+seconds).ticks,expected.ticks)
+                        self.assertEqual((start+seconds).boundary,expected.boundary)
+                        self.assertEqual((start-(-seconds)).ticks,expected.ticks)
+                        self.assertEqual((start-(-seconds)).boundary,expected.boundary)
+        with self.assertRaises(TypeError):
+            shift_date(BSLDate(0),1)
+
+    def test_bsl_whole_seconds_keep_operand_direction_and_boundary_rules(self):
+        from contextlib import closing
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.execute('Low=Date(1,1,1); High=Дата(9999,12,31,23,59,59); '
+                           'Before=Low-1; After=High+1; '
+                           'Same=Low+1+(-1); Back=High-1-(-1);')
+                values=vm.variables
+                self.assertEqual(values['same'],values['low'])
+                self.assertEqual(values['back'],values['high'])
+                self.assertTrue(values['before'].boundary)
+                self.assertTrue(values['after'].boundary)
+                for expression in ('1+Low','1-Low','Low+True','Low-False',
+                                   'Low-2','High+2','Before+0','After-0'):
+                    with self.subTest(expression=expression), self.assertRaises(BSLRuntimeError):
+                        vm.execute(expression)
+
     def test_direct_date_operands_keep_left_to_right_effect_order(self):
         vm = Interpreter(allow_extensions=True)
         seen = []
