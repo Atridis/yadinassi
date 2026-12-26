@@ -115,6 +115,71 @@ class TextDocumentLocalPolicyTests(unittest.TestCase):
             self.doc.insert_line(huge, 'X')
         self.assertEqual(self.snapshot(), ('A\r\nB\nX\n', D(3), ['A', 'B', 'X']))
 
+    def test_bsl_line_edits_scan_only_replacement_text_and_affected_line(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.streams.text_documents import _spans
+
+        expected = ['x', 'q', 'r'] + ['H']*62 + ['tail'] + ['z']*8
+        source = """
+        For I=1 To 8 Do D.AddLine("z"); EndDo;
+        D.InsertLine(2,"x");
+        D.ReplaceLine(3,"q"+Chars.LF+"r");
+        D.DeleteLine(1);
+        Result=D.GetText(); Counted=D.LineCount();
+        """
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables['input']='H\n'*64+'tail'
+                vm.execute('D=New TextDocument; D.SetText(Input);')
+                plan=vm.prepare(source)
+                scanned=[]
+                def capture(frame,event,result):
+                    if event=='call' and frame.f_code is _spans.__code__:
+                        scanned.append(frame.f_locals['text'])
+                previous=sys.getprofile();sys.setprofile(capture)
+                try:
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                self.assertEqual(vm.variables['result'],'\n'.join(expected)+'\n')
+                self.assertEqual(vm.variables['counted'],D(len(expected)))
+                document=vm.variables['d']
+                self.assertEqual([document.get_line(D(i)) for i in range(1,len(expected)+1)],expected)
+                self.assertEqual(document._spans,_spans(document.get_text()))
+                self.assertEqual(scanned,['tail\nz\n']+['z\n']*7+['x\n','q\nr\n',''])
+
+    def test_incremental_line_spans_match_full_parse_for_all_edit_seams(self):
+        from yadinassi.streams.text_documents import _spans
+
+        initial_texts = ('', 'A', 'A\r', 'A\n', 'A\r\n', '\n', '\r', '\r\n',
+                         'A\rB', 'A\nB', 'A\r\nB', 'A\rX\n\nB', '\r\n\n\r',
+                         'Ж😀e\u0301\r\nB\rC')
+        payloads = ('', 'X', 'a\nb', '\nX', 'Ж😀e\u0301')
+        for initial in initial_texts:
+            spans = _spans(initial)
+            edits = [('add_line', (payload,)) for payload in payloads]
+            for index in range(len(spans)+3):
+                edits.append(('delete_line',(D(index),)))
+                edits.extend((method,(D(index),payload))
+                             for method in ('insert_line','replace_line') for payload in payloads)
+            for method,args in edits:
+                with self.subTest(initial=initial,method=method,args=args):
+                    self.doc.set_text(initial)
+                    # Independent full-parse reference is intentionally retained
+                    # for the test, not for runtime edits.
+                    try:
+                        getattr(self.doc,method)(*args)
+                    except ValueError as exc:
+                        self.assertIn('новый CRLF на границе',str(exc))
+                        self.assertEqual(self.doc.get_text(),initial)
+                    raw=self.doc.get_text()
+                    parsed=_spans(raw)
+                    self.assertEqual(self.doc._spans,parsed)
+                    self.assertEqual(self.doc.line_count(),D(len(parsed)))
+                    self.assertEqual([self.doc.get_line(D(i)) for i in range(1,len(parsed)+1)],
+                                     [raw[a:b] for a,b,_ in parsed])
+
     def test_algorithmic_extensions_do_not_hardcode_captured_witnesses(self):
         # Generic bounded model beyond the original A/B/X/Y witnesses, not new
         # native measurements. Unchanged mixed separators survive every edit.

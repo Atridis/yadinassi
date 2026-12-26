@@ -45,6 +45,15 @@ class SourceResourceSecurity(unittest.TestCase):
         with self.assertRaises(BoundaryViolation):resources.resolve(boundary,doc,'GetText')
         self.assertEqual(calls,[])
 
+    def test_line_edit_rejects_rebound_span_search_before_callback(self):
+        from yadinassi.streams import text_documents
+        boundary=self.boundary();doc=BSLTextDocument();doc.set_text('A')
+        bound=resources.resolve(boundary,doc,'AddLine');calls=[]
+        with patch.object(text_documents,'bisect_left',lambda *args:calls.append(args) or 0):
+            with self.assertRaises(BoundaryViolation):bound('B')
+        self.assertEqual(calls,[])
+        self.assertEqual(doc.get_text(),'A')
+
     def test_factory_init_module_and_alias_replacement(self):
         from yadinassi.streams import text_documents
         boundary=self.boundary();create=resources.resolve_constructor(boundary,'textdocument');calls=[]
