@@ -596,6 +596,8 @@ class IntegerLaneTests(unittest.TestCase):
     def test_binary_buffer_fields_indices_and_iteration_stay_native(self):
         import sys
         from contextlib import closing
+        from decimal import getcontext
+        original_flags=dict(getcontext().flags)
         wide=2**128-1  # Project-local int lane, not a native 1C precision claim.
         source=f"""
         B=New BinaryDataBuffer(3); B.Set(0,7); B[1]=5; B[2]=1;
@@ -622,6 +624,7 @@ class IntegerLaneTests(unittest.TestCase):
                 previous=sys.getprofile();sys.setprofile(capture)
                 try:vm.execute_prepared(plan)
                 finally:sys.setprofile(previous)
+                self.assertEqual(dict(getcontext().flags),original_flags)
                 for key,value in expected.items():
                     with self.subTest(key=key):
                         self.assertEqual(observed[key],value)
@@ -630,14 +633,17 @@ class IntegerLaneTests(unittest.TestCase):
                         self.assertIs(type(vm.variables[key]),D)
                 self.assertIs(observed['missing'],False); self.assertIs(observed['hasmarker'],True)
                 self.assertEqual(observed['fraction'],D('7.25'))
-                self.assertEqual(observed['quotient'],D(7)/3)
+                self.assertEqual(observed['quotient'],D('2.333333333333333333333333333'))
                 self.assertIs(type(observed['quotient']),D)
                 buffer=vm.variables['b']; result=vm.variables['q']; found=vm.variables['found']
                 for value in (buffer.get(0),buffer.get_index(0),buffer.get_member('Size'),
                               next(iter(buffer)),result.get_member('Size'),result.get_member('MarkerIndex'),
                               found.get_member('ИндексМаркера')):
                     self.assertIs(type(value),D)
-                    self.assertIs(type(value/3),D)
+                    # Python's inexact division intentionally sets Decimal flags.
+                    # Isolate only this host reference assertion, not the BSL run.
+                    with localcontext():
+                        self.assertIs(type(value/3),D)
                 self.assertEqual(tuple(iter(buffer)),(D(7),D(5),D(1)))
                 with self.subTest(key='raw property protocol'):
                     self.assertIs(type(buffer['Size']),int)
@@ -645,6 +651,7 @@ class IntegerLaneTests(unittest.TestCase):
                 # The native BSL iterator remains live, not a copied snapshot.
                 vm.execute('Live=0; For Each X In B Do Live=Live+X; B.Set(1,9); EndDo;')
                 self.assertEqual(vm.variables['live'],D(17))
+                self.assertEqual(dict(getcontext().flags),original_flags)
 
     def test_binary_single_byte_and_fixed_width_operations_validate_only_supplied_arguments(self):
         import sys
