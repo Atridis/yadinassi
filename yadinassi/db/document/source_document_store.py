@@ -112,24 +112,29 @@ class SourceDocumentStore(SourceCatalogStore):
         try:
             if owned:self._connection.execute('BEGIN')
             self._open()
-            sql = 'SELECT record_identity,revision,payload,number FROM source_document_record WHERE document_identity=?'
-            args = [str(definition.identity)]
-            if identity is not None:
-                sql += ' AND record_identity=?'; args.append(str(identity))
-            rows = (self._connection.execute(sql+' ORDER BY record_identity', args)
-                    if identities is None else self._read_identity_batches(sql,args,identities))
-            result=[]
-            for rid,rev,raw,number in rows:
-                if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:
-                    raise ValueError('source document record identity/revision integrity')
-                values=decode_record(definition,raw)
-                if values['number']!=number:raise ValueError('source document number integrity')
-                result.append((UUID(rid),rev,values))
-            if identity is not None and not result and not missing_ok:raise ValueError('source document record not found')
+            result=self._read_document_rows(definition,identity,missing_ok=missing_ok,identities=identities)
             if owned:self._connection.execute('ROLLBACK')
             return result
         except BaseException:
             self._abort();raise
+
+    def _read_document_rows(self, definition, identity=None, *, missing_ok=False, identities=None):
+        """Read headers within the caller's admitted SQLite snapshot."""
+        sql = 'SELECT record_identity,revision,payload,number FROM source_document_record WHERE document_identity=?'
+        args = [str(definition.identity)]
+        if identity is not None:
+            sql += ' AND record_identity=?'; args.append(str(identity))
+        rows = (self._connection.execute(sql+' ORDER BY record_identity', args)
+                if identities is None else self._read_identity_batches(sql,args,identities))
+        result=[]
+        for rid,rev,raw,number in rows:
+            if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:
+                raise ValueError('source document record identity/revision integrity')
+            values=decode_record(definition,raw)
+            if values['number']!=number:raise ValueError('source document number integrity')
+            result.append((UUID(rid),rev,values))
+        if identity is not None and not result and not missing_ok:raise ValueError('source document record not found')
+        return result
 
     def find_document_number(self, name, number):
         """Use the existing unique document/number index without loading objects."""
