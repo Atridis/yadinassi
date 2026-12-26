@@ -30,6 +30,106 @@ class StringTests(unittest.TestCase):
                 self.assertIs(type(result), type(expected))
                 self.assertEqual(result, expected)
 
+    def test_shared_ascii_and_bmp_operations_avoid_per_character_and_decimal_work(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+        from yadinassi.types.values import number
+        for text,needle,chunk,left,right,middle,replaced,joined,upper,lower,code in (
+                ('abcabcXYZ','b','abc','abc','XYZ','bca','qqXYZ','ab/ab/XYZ','ABCABCXYZ','abcabcxyz',98),
+                ('абвабвЯЁж','б','абв','абв','ЯЁж','бва','qqЯЁж','аб/аб/ЯЁж','АБВАБВЯЁЖ','абвабвяёж',1073)):
+            source=f"""
+            S="{text}"; N="{needle}"; Chunk="{chunk}";
+            L=Left(S,3); R=Прав(S,3); M=Mid(S,2,3);
+            Position=Find(S,N); Second=СтрНайти(S,N,,,2);
+            Count=StrOccurrenceCount(S,Chunk); Replaced=StrReplace(S,Chunk,"q");
+            Prefix=StrStartsWith(S,Chunk); Suffix=СтрЗаканчиваетсяНа(S,Right(S,3));
+            Code=CharCode(S,2); Letter=Символ(65);
+            U=Upper(S); Lowered=НРег(S);
+            Parts=StrSplit(S,Right(Chunk,1)); Joined=StrConcat(Parts,"/");
+            Line=StrGetLine(S,1);
+            """
+            expected={'l':left,'r':right,'m':middle,'position':Decimal(2),
+                      'second':Decimal(5),'count':Decimal(2),'replaced':replaced,
+                      'prefix':True,'suffix':True,'code':Decimal(code),'letter':'A',
+                      'u':upper,'lowered':lower,'joined':joined,'line':text}
+            for extensions in (False,True):
+                with self.subTest(text=text,extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                    plan=vm.prepare(source)
+                    calls={'ord':0,'encode':0,'decode':0,'number':0,'simple_case':0}
+                    def capture(frame,event,arg):
+                        if event=='call':
+                            if frame.f_code is number.__code__:
+                                calls['number']+=1
+                            elif frame.f_code in (strings._simple_upper.__code__,strings._simple_lower.__code__):
+                                calls['simple_case']+=1
+                        if event=='c_call' and frame.f_code.co_filename==strings.__file__:
+                            name=getattr(arg,'__name__','')
+                            if name in ('ord','encode','decode'):
+                                calls[name]+=1
+                    previous=sys.getprofile();sys.setprofile(capture)
+                    try:vm.execute_prepared(plan)
+                    finally:sys.setprofile(previous)
+                    self.assertEqual({key:vm.variables[key] for key in expected},expected)
+                    expected_calls={'ord':1,'number':0,'decode':0}
+                    if text.isascii():expected_calls.update(encode=0,simple_case=0)
+                    for name,count in expected_calls.items():
+                        with self.subTest(work=name):
+                            self.assertEqual(calls[name],count)
+
+
+    def test_utf16_surrogate_and_nonexpanding_case_controls(self):
+        cases=(
+            ('Left("A😀B",2)','A\ud83d'),
+            ('Right("A😀B",2)','\ude00B'),
+            ('Mid("A😀B",2,2)','😀'),
+            ('Find("A😀B","B")',Decimal(4)),
+            ('CharCode("A😀B",3)',Decimal(56832)),
+            ('StrReplace("A😀B",Char(55357),"X")','AX\ude00B'),
+            ('Left(Char(55357),1)','\ud83d'),
+            ('StrConcat(New Array)',''),
+            ('Upper("Straße")','STRAßE'),
+            ('Lower("ΟΣ")','οσ'),
+            ('Upper("aéя漢")','AÉЯ漢'),
+        )
+        self.assert_cases(cases)
+
+    def test_utf16_normalization_of_raw_inputs_matches_codec_units(self):
+        from contextlib import closing
+        samples=('', 'ascii\0', 'кириллица', 'é漢Ω', 'A😀B',
+                 '\ud83d\ude00', '\ud83dX\ude00', '\ude00\ud83d',
+                 '\ud83d😀', '\ud83d\ude00\ud83d')
+        source='Whole=Left(S,StrLen(S)); Copy=StrReplace(S,"","ignored"); First=CharCode(S,1); Last=CharCode(S,StrLen(S));'
+        for extensions in (False,True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan=vm.prepare(source)
+                for text in samples:
+                    with self.subTest(text=repr(text),extensions=extensions):
+                        data=text.encode('utf-16-le',errors='surrogatepass')
+                        expected=data.decode('utf-16-le',errors='surrogatepass')
+                        vm.variables['s']=text
+                        vm.execute_prepared(plan)
+                        self.assertEqual(vm.variables['whole'],expected)
+                        self.assertEqual(vm.variables['copy'],expected)
+                        self.assertEqual(vm.variables['first'],Decimal(int.from_bytes(data[:2],'little') if data else -1))
+                        self.assertEqual(vm.variables['last'],Decimal(int.from_bytes(data[-2:],'little') if data else -1))
+
+    def test_source_startup_uses_same_utf16_and_integer_position_contract(self):
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        source="""Procedure OnStart()
+        Message(Left("abc",2)="ab");
+        Message(Left("абв",2)="аб");
+        Message(Mid("A😀B",2,2)="😀");
+        Message(CharCode("A😀B",3)=56832);
+        Message(StrFind("abcabc","b",,,2)=5);
+        Message(Upper("Straße")="STRAßE");
+        EndProcedure""".encode()
+        output=[]
+        app=SourceApplication(package(code=source),output=output.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(output,['Да']*6)
+
     def test_bilingual_aliases_and_case_insensitive_names(self):
         cases = [
             ('сТрДлИнА("Ёж")', Decimal(2)), ('STRLEN("Ёж")', Decimal(2)),

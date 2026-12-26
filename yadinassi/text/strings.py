@@ -34,17 +34,16 @@ _SIMPLE_LOWER_ALTERNATIVES = {"\u0130": "\u0069"}
 
 
 def _units(value: object) -> str:
-    text = to_string(value)
-    if all(ord(character) <= 0xffff for character in text):
+    text = value if type(value) is str else to_string(value)
+    if str.isascii(text):
         return text
-    data = text.encode("utf-16-le", errors="surrogatepass")
+    data = str.encode(text, "utf-16-le", errors="surrogatepass")
+    # BMP characters (including isolated surrogate units) already occupy one
+    # UTF-16 unit. Only astral characters require a temporary unit string.
+    if len(data) == 2 * len(text):
+        return text
     return "".join(chr(data[index] | data[index + 1] << 8)
                    for index in range(0, len(data), 2))
-
-
-def _text(units: str) -> str:
-    return units.encode("utf-16-le", errors="surrogatepass").decode(
-        "utf-16-le", errors="surrogatepass")
 
 
 def normalize_utf16_pairs(text: str) -> str:
@@ -54,7 +53,8 @@ def normalize_utf16_pairs(text: str) -> str:
     try:
         str.encode(text, "utf-16-le")
     except UnicodeEncodeError:
-        return _text(text)
+        return str.encode(text, "utf-16-le", errors="surrogatepass").decode(
+            "utf-16-le", errors="surrogatepass")
     return text
 
 
@@ -64,7 +64,8 @@ def concatenate(left: str, right: str) -> str:
 
 
 def _index(value: object, minimum: int, maximum: int) -> int:
-    value = number(value)
+    if type(value) is not int:
+        value = number(value)
     # Clamp while still a Decimal: int(Decimal("1e1000000")) would allocate
     # an enormous integer for a position whose result is already determined.
     if value <= minimum:
@@ -72,7 +73,7 @@ def _index(value: object, minimum: int, maximum: int) -> int:
     if value >= maximum:
         return maximum
     # Decimal -> int truncates toward zero, without a float round trip.
-    return int(value)
+    return value if type(value) is int else int(value)
 
 
 def _string_length_units(value: object) -> int:
@@ -105,7 +106,7 @@ def line_count(value: object) -> Decimal:
 
 
 def get_line(value: object, position: object) -> str:
-    text = to_string(value)
+    text = value if type(value) is str else to_string(value)
     # Bound before integer conversion: enormous Decimals cannot allocate huge ints.
     index = _index(position, 0, len(text) + 1)
     if index < 1:
@@ -113,22 +114,22 @@ def get_line(value: object, position: object) -> str:
     start = 0
     for boundary in _LINE_BREAK.finditer(text):
         if index == 1:
-            return _text(text[start:boundary.start()])
+            return normalize_utf16_pairs(text[start:boundary.start()])
         start = boundary.end()
         index -= 1
-    return _text(text[start:]) if index == 1 else ""
+    return normalize_utf16_pairs(text[start:]) if index == 1 else ""
 
 
 def character(value: object) -> str:
     # Truncate without host-context rounding or expanding enormous exponents.
     # Native Char returns an empty string outside the UTF-16 code-unit range.
-    code = number(value).to_integral_value(rounding=ROUND_DOWN)
+    code = value if type(value) is int else number(value).to_integral_value(rounding=ROUND_DOWN)
     if code < 0 or code > 0xffff:
         return ""
-    return chr(int(code))
+    return chr(code if type(code) is int else int(code))
 
 
-def _character_code_units(value: object, position: object = Decimal(1)) -> int:
+def _character_code_units(value: object, position: object = 1) -> int:
     text = _units(value)
     index = _index(position, 0, len(text) + 1)
     if index < 1 or index > len(text):
@@ -142,21 +143,21 @@ def character_code(value: object, position: object = Decimal(1)) -> Decimal:
 
 def left(value: object, count: object) -> str:
     text = _units(value)
-    return _text(text[:_index(count, 0, len(text))])
+    return normalize_utf16_pairs(text[:_index(count, 0, len(text))])
 
 
 def right(value: object, count: object) -> str:
     text = _units(value)
     count = _index(count, 0, len(text))
     # A zero count must not become Python's [-0:] (the entire string).
-    return _text(text[max(0, len(text) - count):])
+    return normalize_utf16_pairs(text[max(0, len(text) - count):])
 
 
 def mid(value: object, start: object, count: object = _OMITTED) -> str:
     text = _units(value)
     offset = _index(start, 1, len(text) + 1) - 1
     length = -1 if count is _OMITTED else _index(count, -1, len(text))
-    return _text(text[offset:] if length < 0 else text[offset:offset + length])
+    return normalize_utf16_pairs(text[offset:] if length < 0 else text[offset:offset + length])
 
 
 def _find_units(value: object, needle: object) -> int:
@@ -185,15 +186,19 @@ def _str_find_units(value: object, needle: object, direction: object = _OMITTED,
     if default_start:
         position = max(1, len(text)) if backward else 1
     else:
-        raw = number(start).to_integral_value(rounding=ROUND_DOWN)
+        raw = start if type(start) is int else number(start).to_integral_value(rounding=ROUND_DOWN)
         # Compare before integer conversion; enormous decimal exponents cannot
         # allocate integers whose position is already known to be out of range.
         if raw < 1 or raw > max(1, len(text)):
             raise ValueError("СтрНайти: неверная начальная позиция")
-        position = int(raw)
-    count = (Decimal(1) if occurrence is _OMITTED else
-             number(occurrence).to_integral_value(rounding=ROUND_DOWN))
-    if count.is_zero():
+        position = raw if type(raw) is int else int(raw)
+    if occurrence is _OMITTED:
+        count = 1
+    elif type(occurrence) is int:
+        count = occurrence
+    else:
+        count = number(occurrence).to_integral_value(rounding=ROUND_DOWN)
+    if count == 0:
         raise ValueError("СтрНайти: номер вхождения не может быть равен нулю")
     if count < 0:
         return 0
@@ -208,17 +213,18 @@ def _str_find_units(value: object, needle: object, direction: object = _OMITTED,
     width = len(search)
     if count > len(text) // width:
         return 0
+    count = count if type(count) is int else int(count)
     if backward:
         # Native start is the latest allowed match START, not its final unit.
         stop = min(len(text), position + width - 1)
-        for _ in range(int(count)):
+        for _ in range(count):
             found = text.rfind(search, 0, stop)
             if found < 0:
                 return 0
             stop = found
     else:
         offset = position - 1
-        for _ in range(int(count)):
+        for _ in range(count):
             found = text.find(search, offset)
             if found < 0:
                 return 0
@@ -248,7 +254,7 @@ def ends_with(value: object, needle: object) -> bool:
 def replace(value: object, needle: object, replacement: object) -> str:
     text, old, new = _units(value), _units(needle), _units(replacement)
     # An empty needle is a no-op, not Python's insertion at every boundary.
-    return _text(text.replace(old, new) if old else text)
+    return normalize_utf16_pairs(text.replace(old, new) if old else text)
 
 
 def trim_left(value: object) -> str:
@@ -280,11 +286,17 @@ def _simple_lower(character: str) -> str:
 def upper(value: object) -> str:
     # Native samples are consistent with simple, nonexpanding casing. Map each
     # character independently, without full or contextual string casing rules.
-    return "".join(_simple_upper(character) for character in to_string(value))
+    text = value if type(value) is str else to_string(value)
+    if str.isascii(text):
+        return str.upper(text)
+    return "".join(_simple_upper(character) for character in text)
 
 
 def lower(value: object) -> str:
-    return "".join(_simple_lower(character) for character in to_string(value))
+    text = value if type(value) is str else to_string(value)
+    if str.isascii(text):
+        return str.lower(text)
+    return "".join(_simple_lower(character) for character in text)
 
 
 def split(value: object, separators: object, include_empty: object = True) -> BSLArray:
@@ -297,10 +309,10 @@ def split(value: object, separators: object, include_empty: object = True) -> BS
     for index, character in enumerate(text):
         if character in delimiters:
             if include_empty or index > start:
-                result.add(_text(text[start:index]))
+                result.add(normalize_utf16_pairs(text[start:index]))
             start = index + 1
     if include_empty or start < len(text):
-        result.add(_text(text[start:]))
+        result.add(normalize_utf16_pairs(text[start:]))
     return result
 
 
@@ -321,7 +333,7 @@ def join(values: object, separator: object = "") -> str:
         return to_string(value)
     delimiter = convert(separator)
     items = list.__iter__(values) if native_list else values
-    return _text(delimiter.join(convert(value) for value in items))
+    return normalize_utf16_pairs(delimiter.join(convert(value) for value in items))
 
 
 def _occurrence_count_units(value: object, substring: object) -> int:
@@ -377,7 +389,7 @@ def template(value: object, *values: object) -> str:
     for part in parts:
         if isinstance(part, int) and part not in presentations:
             presentations[part] = to_string(values[part - 1]) if part <= len(values) else ""
-    return _text("".join(presentations[part] if isinstance(part, int) else part
+    return normalize_utf16_pairs("".join(presentations[part] if isinstance(part, int) else part
                          for part in parts))
 
 
@@ -487,7 +499,7 @@ def nstr(value: object, language: object = _OMITTED) -> str:
                 selected = text[start:position].strip(_NSTR_SPACE)
         if position < length:
             position += 1  # The verified separator; every loop moves forward.
-    return "" if selected is None else _text(selected)
+    return "" if selected is None else normalize_utf16_pairs(selected)
 
 
 def _bsl_nstr(value: object, language: object = _OMITTED) -> str:
