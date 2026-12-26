@@ -11,13 +11,11 @@ from weakref import ref
 
 from yadinassi.temporal.dates import BSLDate, _sort_date_ticks
 from yadinassi.text.sort_keys import text_sort_key
-from yadinassi.types.values import BSLArray, BSLType, NULL
+from yadinassi.types.values import BSLArray, BSLNull, BSLType, NULL
 from yadinassi.types.unique_identifiers import BSLUUID, _exact_uuid_text
 from yadinassi.execution.direct.python_direct_plain_array import _DIRECT_PLAIN_ARRAY_TYPE
 from yadinassi.execution.codegen.direct_structure import _DirectStructure
 from .structures import BSLStructure
-
-_SCALAR_TYPES = (type(None), str, bool, int, Decimal, type(NULL))
 
 
 class StorageError(ValueError):
@@ -171,11 +169,17 @@ def mutable_array_kind(kind):
     return kind is list or kind is _DIRECT_PLAIN_ARRAY_TYPE or kind is BSLArray
 
 
+def scalar_kind(kind):
+    """Exact shared scan/index scalar domain without host type hooks."""
+    return (kind is int or kind is Decimal or kind is str or kind is bool
+            or kind is type(None) or kind is BSLNull)
+
+
 def scalar_equal(left, right):
     """Exact scalar or mutable Array identity, never host payload equality."""
     left_kind, right_kind = type(left), type(right)
-    if (not any(left_kind is kind for kind in _SCALAR_TYPES)
-            or not any(right_kind is kind for kind in _SCALAR_TYPES)):
+    left_scalar, right_scalar = scalar_kind(left_kind), scalar_kind(right_kind)
+    if not (left_scalar and right_scalar):
         if left_kind is BSLUUID:
             left_text = _exact_uuid_text(left)
             if left_text is None: raise TypeError('invalid exact UUID table value')
@@ -183,16 +187,16 @@ def scalar_equal(left, right):
                 right_text = _exact_uuid_text(right)
                 if right_text is None: raise TypeError('invalid exact UUID table value')
                 return left_text == right_text
-            if mutable_array_kind(right_kind) or any(right_kind is kind for kind in _SCALAR_TYPES): return False
+            if mutable_array_kind(right_kind) or right_scalar: return False
         elif right_kind is BSLUUID and (mutable_array_kind(left_kind)
-                                        or any(left_kind is kind for kind in _SCALAR_TYPES)):
+                                        or left_scalar):
             if _exact_uuid_text(right) is None: raise TypeError('invalid exact UUID table value')
             return False
         left_array, right_array = mutable_array_kind(left_kind), mutable_array_kind(right_kind)
         if left_array and right_array:
             return left is right
-        if (left_array and any(right_kind is kind for kind in _SCALAR_TYPES)
-                or right_array and any(left_kind is kind for kind in _SCALAR_TYPES)):
+        if (left_array and right_scalar
+                or right_array and left_scalar):
             return False
         raise NotImplementedError('comparison of opaque values is not supported')
     if left_kind is not right_kind and not (
@@ -505,6 +509,6 @@ _DIRECT_FUNCTIONS=tuple((fn,fn.__code__,fn.__defaults__,tuple((fn.__kwdefaults__
     for fn in [*globals().values(),*(fn for cls,_,fields in _DIRECT_CLASSES for _,v in fields
         for fn in ((v.fget,v.fset,v.fdel) if type(v) is property else (v,)) if fn is not None)]
     if type(fn) is type(lambda:None))
-_DIRECT_BINDINGS=tuple((name,value) for name,value in tuple(globals().items()) if callable(value) or name=='_SCALAR_TYPES')
+_DIRECT_BINDINGS=tuple((name,value) for name,value in tuple(globals().items()) if callable(value))
 
 _DIRECT_NAMES=frozenset((*globals(), "_DIRECT_NAMES"))
