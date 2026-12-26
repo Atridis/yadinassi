@@ -244,7 +244,8 @@ class SourceConstantStore:
         return not self._closed and self._explicit_transaction
 
     def begin_transaction(self):
-        self._open()
+        if self._closed:
+            raise ValueError('source constants store is closed')
         if self._explicit_transaction:
             raise ValueError("nested source transactions are unsupported")
         try:
@@ -567,22 +568,24 @@ class SourceConstantStore:
             raise ValueError('source constants storage failure') from None
 
     def require_empty_extension_registry(self):
-        self._open()
+        if self._closed:
+            raise ValueError('source constants store is closed')
         owned = not self.transaction_active
         try:
             if owned:
                 self._connection.execute('BEGIN')
             self._open()
-            extensions = self._connection.execute('SELECT identity,source_archive FROM source_extension_registry LIMIT 1').fetchone()
-            issues = self._connection.execute('SELECT identity,description FROM source_extension_issues LIMIT 1').fetchone()
-            if extensions is not None or issues is not None:
-                raise ValueError('populated extension registry is not supported by source host')
-        except BaseException as error:
-            if self.transaction_active:
-                self.rollback_transaction()
-            if isinstance(error, sqlite3.Error):
-                raise ValueError('source extension registry storage failure') from None
-            raise
+            try:
+                extensions = self._connection.execute('SELECT identity,source_archive FROM source_extension_registry LIMIT 1').fetchone()
+                issues = self._connection.execute('SELECT identity,description FROM source_extension_issues LIMIT 1').fetchone()
+                if extensions is not None or issues is not None:
+                    raise ValueError('populated extension registry is not supported by source host')
+            except BaseException:
+                if self.transaction_active:
+                    self.rollback_transaction()
+                raise
+        except sqlite3.Error:
+            raise ValueError('source extension registry storage failure') from None
         finally:
             if owned and self._connection.in_transaction:
                 self._connection.execute('ROLLBACK')

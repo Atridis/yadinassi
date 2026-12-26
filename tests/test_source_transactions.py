@@ -77,6 +77,106 @@ class SourceTransactionTests(unittest.TestCase):
         app = self.app('If TransactionActive() Then Raise "bad"; EndIf; BeginTransaction(); If Not TransactionActive() Then Raise "bad"; EndIf; Constants.Flag.Set(True); RollbackTransaction();')
         self.assertTrue(app.start()); self.assertEqual(self.count(), 0)
 
+    def test_bsl_transaction_and_registry_use_one_admission_per_snapshot(self):
+        from test_source_catalog_records import package as catalog
+        from test_source_document_records import package as document
+        from test_source_document_sections import package as section
+        body=('BeginTransaction(); Message(ConfigurationExtensions.Get().Count()); '
+              'CommitTransaction(); Message(ConfigurationExtensions.GetSessionApplicationIssuesInformation().Count()); '
+              'BeginTransaction(); RollbackTransaction();')
+        for factory,flags in (
+            (package,{}),(catalog,{'source_catalog_records':True}),
+            (document,{'source_document_records':True}),
+            (section,{'source_document_sections':True}),
+        ):
+            with self.subTest(flags=flags):
+                path=self.path.with_name(factory.__module__+'.sqlite')
+                out=[];trace=[]
+                app=SourceApplication(factory(body),scratch_database=path,output=out.append,**flags)
+                self.addCleanup(app.close)
+                store=app.constant_store
+                store._connection.set_trace_callback(trace.append)
+                try:
+                    self.assertTrue(app.start())
+                finally:
+                    store._connection.set_trace_callback(None)
+                self.assertEqual(out,['0','0'])
+                # Track actual SQL snapshots, not implementation method calls.
+                blocks=[];block=None
+                for sql in trace:
+                    if sql in ('BEGIN','BEGIN IMMEDIATE'):
+                        self.assertIsNone(block);block=[sql]
+                    elif block is not None:
+                        block.append(sql)
+                        if sql in ('COMMIT','ROLLBACK'):
+                            blocks.append(block);block=None
+                self.assertIsNone(block)
+                self.assertEqual([b[0] for b in blocks],['BEGIN IMMEDIATE','BEGIN','BEGIN IMMEDIATE'])
+                for block,expected in zip(blocks,(3,1,1)):
+                    for table in ('sqlite_master','source_binding','constant_schema'):
+                        self.assertEqual(sum('FROM '+table in sql for sql in block),expected)
+                self.assertEqual(sum('FROM source_binding' in sql for sql in trace),5)
+                self.assertEqual(sum('FROM source_extension_registry' in sql for sql in trace),2)
+                self.assertEqual(sum('FROM source_extension_issues' in sql for sql in trace),2)
+                self.assertFalse(store.transaction_active)
+                self.assertFalse(store._connection.in_transaction)
+
+    def test_begin_refuses_tampered_binding_and_releases_writer_lock(self):
+        store=self.store()
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
+        with self.assertRaisesRegex(ValueError,'binding'):
+            store.begin_transaction()
+        self.assertFalse(store.transaction_active)
+        self.assertFalse(store._connection.in_transaction)
+        with closing(sqlite3.connect(self.path,timeout=0)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.rollback()
+
+    def test_begin_does_not_enter_competing_writer_transaction(self):
+        store=self.store()
+        store._connection.execute("PRAGMA busy_timeout=0")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            with self.assertRaisesRegex(sqlite3.OperationalError,'locked'):
+                store.begin_transaction()
+            self.assertFalse(store.transaction_active)
+            self.assertFalse(store._connection.in_transaction)
+            db.rollback()
+        store.begin_transaction()
+        store.set('Flag',True)
+        store.commit_transaction()
+        self.assertTrue(store.get('Flag'))
+
+    def test_registry_admission_failure_preserves_existing_transaction(self):
+        store=self.store();store.begin_transaction()
+        store.set('Flag',True)
+        store._connection.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
+        with self.assertRaisesRegex(ValueError,'binding'):
+            store.require_empty_extension_registry()
+        # The prior admission failed before the registry data read; caller
+        # still owns the transaction and can roll back its pending mutations.
+        self.assertTrue(store.transaction_active)
+        store.rollback_transaction()
+        self.assertEqual(self.count(),0)
+
+    def test_registry_payload_failure_aborts_existing_transaction(self):
+        store=self.store();store.begin_transaction()
+        store.set('Flag',True)
+        store._connection.execute('INSERT INTO source_extension_registry VALUES(?,?)',('x',b'data'))
+        with self.assertRaisesRegex(ValueError,'populated extension registry'):
+            store.require_empty_extension_registry()
+        self.assertFalse(store.transaction_active)
+        self.assertEqual(self.count(),0)
+
+    def test_registry_read_has_no_writer_reservation(self):
+        store=self.store()
+        with closing(sqlite3.connect(self.path,timeout=0)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            store.require_empty_extension_registry()
+            self.assertFalse(store._connection.in_transaction)
+            db.rollback()
+
     def test_unhandled_exception_rolls_back(self):
         app = self.app('BeginTransaction(); Constants.Flag.Set(True); Raise "stop";')
         with self.assertRaises(BSLError): app.start()
