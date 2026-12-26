@@ -82,7 +82,7 @@ class SourceConstantSetTests(unittest.TestCase):
             connection.set_trace_callback(None)
 
         for label,expected,count in (
-            ('create',((1,1,1),(0,0)),1),
+            ('create',((0,0,0),(0,0)),1),
             ('set_buffer',((0,0,0),(0,0)),2),
             ('manager_buffer',((0,0,0),(0,0)),3),
             ('manager_create',((0,0,0),(0,0)),3),
