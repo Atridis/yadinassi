@@ -164,11 +164,12 @@ BUILTINS = (("Число", _number, "Number"), ("Цел", _integer_part, "Int"),
             ("ЧислоИзШестнадцатеричнойСтроки", _number_from_hex_string, "NumberFromHexString"))
 
 
-def exact_sum(values, *, rounding=None):
+def exact_sum(values, *, rounding=None, native_int=False):
     if not values:
-        return Decimal(0)
+        return 0 if native_int else Decimal(0)
     if all(type(value) is int for value in values):
-        return Decimal(sum(values))
+        total = sum(values)
+        return total if native_int else Decimal(total)
     terms = [Decimal(value) if type(value) is int else value for value in values]
     if any(type(value) is not Decimal or not value.is_finite() for value in terms):
         raise ValueError("Ожидается конечное число")

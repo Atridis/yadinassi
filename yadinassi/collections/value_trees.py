@@ -9,7 +9,7 @@ from weakref import WeakKeyDictionary, ref
 
 from decimal import Context, Decimal, DecimalException, InvalidOperation, MAX_EMAX, MIN_EMIN, Overflow, ROUND_DOWN, ROUND_HALF_EVEN, Rounded, localcontext
 
-from yadinassi.types.values import BSLArray, BSLObject, BSLType, HostFunction, NULL, equal, number
+from yadinassi.types.values import BSLArray, BSLObject, BSLType, HostFunction, NULL, number
 from yadinassi.execution.direct.python_direct_plain_array import PlainArray
 from yadinassi.types.unique_identifiers import BSLUUID, _ZERO as _ZERO_UUID
 from .structures import BSLStructure, _key
@@ -215,13 +215,20 @@ def _clear_fields(value, names):
 def _search_scalar(value):
     # Exact types only: never call host conversion or equality hooks.
     kind = type(value)
-    if value is None or value is NULL or kind is bool or kind is str:
+    if value is None or value is NULL or kind is bool or kind is str or kind is int:
         return
     if kind is Decimal:
         if not value.is_finite():
             raise ValueError("ДеревоЗначений: ожидается конечное число поиска")
         return
     raise TypeError("ДеревоЗначений: этот тип значения поиска пока не поддерживается")
+
+
+def _search_equal(left, right):
+    # Both operands have already passed exact scalar admission. BSL Number
+    # has one equality domain, whether Python stores it as int or Decimal.
+    a, b = type(left), type(right)
+    return (a is b or (a in (int, Decimal) and b in (int, Decimal))) and left == right
 
 
 def _bsl_tree_number(value):
@@ -240,6 +247,8 @@ def _search_name(name):
 def _search_recursive(value):
     # Undefined differs from omission here, unlike TypeDescription's converter.
     kind = type(value)
+    if kind is int:
+        return value != 0
     if value is None or value is NULL or not (kind is bool or kind is Decimal or kind is str):
         raise TypeError("ДеревоЗначений: неподдерживаемый флаг поиска")
     _search_scalar(value)
@@ -1063,18 +1072,15 @@ class BSLValueTreeRowCollection(BSLObject):
 
     def _find(self, value, columns="", recursive=False, *, admit=None, direct=False):
         self._live()
-        if direct or admit is not None:
-            value = _bsl_tree_number(value)
-            recursive = _bsl_tree_number(recursive)
         _search_scalar(value)
         # Only the two measured scalar forms extend the Boolean domain here.
         # Keep FindRows' separately documented converter policy unchanged.
         if type(recursive) is not bool:
             kind = type(recursive)
-            if kind is not Decimal and kind is not str:
+            if kind is not int and kind is not Decimal and kind is not str:
                 raise TypeError("ДеревоЗначений: неподдерживаемый флаг поиска")
             _search_scalar(recursive)  # Before equality, including sNaN.
-            if not ((kind is Decimal and recursive == Decimal(1))
+            if not (((kind is int or kind is Decimal) and recursive == 1)
                     or (kind is str and recursive == "True")):
                 raise ValueError("ДеревоЗначений: неизмеренный флаг поиска")
             recursive = True
@@ -1138,11 +1144,9 @@ class BSLValueTreeRowCollection(BSLObject):
             values = []
             for column in selected:
                 cell = row.cells[column]
-                if (direct or admit is not None) and type(cell) is int:
-                    cell = _bsl_tree_number(cell)
                 _search_scalar(cell)
                 values.append(cell)
-            if any(equal(cell, value) for cell in values):
+            if any(_search_equal(cell, value) for cell in values):
                 return row
             if recursive:
                 children = row.rows
@@ -1179,8 +1183,6 @@ class BSLValueTreeRowCollection(BSLObject):
             fields = filters
         else:
             raise TypeError("Ожидается Структура отбора")
-        if direct or admit is not None:
-            recursive = _bsl_tree_number(recursive)
         recursive = _search_recursive(recursive)
         if direct and (BSLArray is not _DIRECT_TREE_ARRAY_CLASS
                        or _DIRECT_TREE_ARRAY_CLASS.__init__ is not _DIRECT_TREE_ARRAY_INIT):
@@ -1200,8 +1202,6 @@ class BSLValueTreeRowCollection(BSLObject):
             column = columns.get(key)
             if column is None:
                 raise ValueError("Колонка поиска дерева не найдена")
-            if (direct or admit is not None) and type(value) is int:
-                value = _bsl_tree_number(value)
             selected.append((column, value))
         for _, value in selected:
             _search_scalar(value)
@@ -1231,11 +1231,9 @@ class BSLValueTreeRowCollection(BSLObject):
             # Charge both operands before equality, including repeated query text.
             for column, query in selected:
                 value = row.cells[column]
-                if (direct or admit is not None) and type(value) is int:
-                    value = _bsl_tree_number(value)
                 _search_scalar(value)
                 values.append(value)
-            if all(equal(value, query) for value, (_, query) in zip(values, selected)):
+            if all(_search_equal(value, query) for value, (_, query) in zip(values, selected)):
                 result.items.append(row)
             if recursive:
                 children = row.rows
@@ -1319,8 +1317,7 @@ class BSLValueTreeRowCollection(BSLObject):
         return self._total(column, recursive)
 
     def _bsl_value_total(self, column, recursive=False):
-        return self._total(_bsl_tree_number(column), _bsl_tree_number(recursive),
-                           direct=True)
+        return self._total(column, recursive, direct=True)
 
     _bsl_proc_total = _bsl_value_total
 
@@ -1335,15 +1332,12 @@ class BSLValueTreeRowCollection(BSLObject):
         elif (self.parent.tree is not self.tree or self.parent.rows is not self
               or type(self.parent.depth) is not int or self.parent.depth < 0):
             raise ValueError("ДеревоЗначений: посторонний дочерний получатель итога")
-        if admit is not None:
-            column = _bsl_tree_number(column)
-            recursive = _bsl_tree_number(recursive)
         if type(recursive) is not bool:
             kind = type(recursive)
-            if kind is not Decimal and kind is not str:
+            if kind is not int and kind is not Decimal and kind is not str:
                 raise TypeError("ДеревоЗначений: неподдерживаемый флаг итога")
             _search_scalar(recursive)
-            if not ((kind is Decimal and recursive == Decimal(1))
+            if not (((kind is int or kind is Decimal) and recursive == 1)
                     or (kind is str and recursive == "True")):
                 raise ValueError("ДеревоЗначений: неизмеренный флаг итога")
             recursive = True
@@ -1353,11 +1347,11 @@ class BSLValueTreeRowCollection(BSLObject):
         kind = type(column)
         if kind is str:
             key = _search_name(column)
-        elif kind is Decimal:
+        elif kind is int or kind is Decimal:
             _search_scalar(column)
             # Total witnesses0,.5,-.5 select0. Unlike Move, range-check after
             # truncation toward zero; other methods keep their own contracts.
-            integral = column.to_integral_value(rounding=ROUND_DOWN)
+            integral = column if kind is int else column.to_integral_value(rounding=ROUND_DOWN)
             if not 0 <= integral < len(columns):
                 raise IndexError("Индекс колонки итога вне границ")
             index = int(integral)
@@ -1369,7 +1363,7 @@ class BSLValueTreeRowCollection(BSLObject):
                     or candidate.table is not self.tree or candidate._deleted):
                 raise ValueError("ДеревоЗначений: чужая колонка итога")
             matches = (_search_name(candidate.name) == key if kind is str
-                       else position == index if kind is Decimal else candidate is column)
+                       else position == index if kind is int or kind is Decimal else candidate is column)
             if matches:
                 if selected is not None:
                     raise ValueError("ДеревоЗначений: неоднозначная колонка итога")
@@ -1428,10 +1422,8 @@ class BSLValueTreeRowCollection(BSLObject):
                     if type(cell) is not bool:
                         raise TypeError("ДеревоЗначений: небулева ячейка итога")
                     value = Decimal(int(cell))
-                elif type(cell) is Decimal:
+                elif type(cell) is Decimal or type(cell) is int:
                     value = cell
-                elif (direct or admit is not None) and type(cell) is int:
-                    value = _bsl_tree_number(cell)
                 elif kinds == frozenset((BSLType.NUMBER,)):
                     raise TypeError("ДеревоЗначений: нечисловая ячейка итога")
                 else:
@@ -1449,7 +1441,7 @@ class BSLValueTreeRowCollection(BSLObject):
                     pending.append((children, iter(children.items)))
         if undefined:
             return None
-        return exact_sum(numbers, rounding=ROUND_HALF_EVEN)
+        return exact_sum(numbers, rounding=ROUND_HALF_EVEN, native_int=direct or admit is not None)
 
     def unload_column(self, column):
         """Local-row value snapshot; cells are shared, array membership is not."""

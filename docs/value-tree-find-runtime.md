@@ -28,9 +28,10 @@ duplicate/empty-token combinations follow the model policy. Nonempty selectors
 containing no names at all remain rejected as unmeasured. Number/Boolean/object
 column selectors are not coerced.
 
-Search values and selected cells are limited to exact String, finite Decimal,
-Boolean, Undefined and Null. Number and Boolean are distinct; strings compare
-with exact case and trailing spaces. Date, UUID, Type, TypeDescription, collections,
+Search values and selected cells are limited to exact String, Number (Python
+int or finite Decimal), Boolean, Undefined and Null. Integer and fractional
+Number representations share one equality domain; Number and Boolean remain
+distinct; strings compare with exact case and trailing spaces. Date, UUID, Type, TypeDescription, collections,
 objects and extension subclasses are not silently assigned native equality.
 All selected cells of a visited row are validated before equality short-circuits.
 Later rows after the first match are not traversed. No mutation occurs during

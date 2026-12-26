@@ -55,7 +55,9 @@ Empty untyped and Number collections return0 after selector/flag validation.
 The 29-digit value10000000000000000000000000000 plus1 remains exact; adding its
 negative afterward yields1, and0.1+0.2 yields0.3. Only the existing GroupBy helper's
 **exact addition** is reused, not GroupBy/Table type selection or conversion
-policy. It runs inside a fresh Decimal Context after method-local validation,
+policy. All-integer BSL totals use Python integer addition and retain a native int;
+the explicit Python total() result remains Decimal. Mixed and fractional sums
+run inside a fresh Decimal Context after method-local validation,
 so caller precision, exponent limits, rounding, flags and traps do not affect
 or leak from the sum. Coefficient bounds are checked before tuple expansion.
 

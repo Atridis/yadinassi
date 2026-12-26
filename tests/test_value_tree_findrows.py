@@ -104,7 +104,7 @@ class FindRowsLocalPolicy(unittest.TestCase):
         self.query = BSLStructure('Key', 'yes')
 
     def test_decimal_flag_extension_is_separately_evidenced_conversion_policy(self):
-        for flag, count in [(D(0), 2), (D('-0'), 2), (D(2), 6),
+        for flag, count in [(0, 2), (1, 6), (2, 6), (D(0), 2), (D('-0'), 2), (D(2), 6),
                             (D('-3.5'), 6), (D('1E+999999'), 6), (D('1E-999999'), 6), (D('9' * 4097), 6)]:
             self.assertEqual(len(self.tree.rows.find_rows(self.query, flag).items), count)
         with localcontext() as context:
@@ -145,7 +145,7 @@ class FindRowsLocalPolicy(unittest.TestCase):
                 self.assertFalse(any(context.flags.values()))
 
     def test_flag_rejection_precedes_converter_and_empty_filter_shortcut(self):
-        for flag in (None, NULL, [], {}, object(), 1, 'true', 'False', 'Истина', 'True '):
+        for flag in (None, NULL, [], {}, object(), 1.0, 'true', 'False', 'Истина', 'True '):
             with patch.object(trees, '_boolean_value', side_effect=AssertionError('converter called')):
                 for query in (self.query, BSLStructure()):
                     with self.assertRaises((TypeError, ValueError)):
@@ -162,7 +162,7 @@ class FindRowsLocalPolicy(unittest.TestCase):
 
     def test_deferred_scalar_types_are_not_silent_identity_comparisons(self):
         for value in (BSLDate(0), BSLUUID('00000000-0000-0000-0000-000000000000'),
-                      BSLArray(), BSLStructure(), object(), 7):
+                      BSLArray(), BSLStructure(), object(), 7.0):
             with self.assertRaises(TypeError):
                 self.tree.rows.find_rows(BSLStructure('Key', value), True)
 
@@ -200,8 +200,12 @@ class FindRowsLocalPolicy(unittest.TestCase):
         class Number(D, metaclass=Meta):
             def is_finite(self): calls.append('finite'); return True
             def as_tuple(self): calls.append('tuple'); raise AssertionError()
+        class Integer(int, metaclass=Meta):
+            def __eq__(self, other): calls.append('int-eq'); return True
+            def __bool__(self): calls.append('int-bool'); return True
+            def __int__(self): calls.append('int'); return 1
         class Structure(BSLStructure, metaclass=Meta): pass
-        for value in (Hostile(), Hostile, Text('True'), Number(1), Structure('Key', 'yes')):
+        for value in (Hostile(), Hostile, Text('True'), Number(1), Integer(1), Structure('Key', 'yes')):
             with self.assertRaises(TypeError): self.tree.rows.find_rows(value)
             with self.assertRaises(TypeError): self.tree.rows.find_rows(self.query, value)
             with self.assertRaises(TypeError): self.tree.rows.find_rows(BSLStructure('Key', value))
