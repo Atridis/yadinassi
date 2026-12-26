@@ -2,7 +2,7 @@
 import ast
 from decimal import Decimal as D, localcontext
 import unittest
-from yadinassi import Interpreter
+from yadinassi import Interpreter, BSLError
 from yadinassi.syntax.parser import parse
 
 class IntegerLaneTests(unittest.TestCase):
@@ -592,3 +592,112 @@ class IntegerLaneTests(unittest.TestCase):
                 self.assertIs(type(table.indexes.count()), D)
                 self.assertIs(type(table.index_of(vm.variables['row'])), D)
                 self.assertIs(type(table.columns.index_of(vm.variables['removed'])), D)
+
+    def test_binary_buffer_fields_indices_and_iteration_stay_native(self):
+        import sys
+        from contextlib import closing
+        from decimal import getcontext
+        original_flags=dict(getcontext().flags)
+        wide=2**128-1  # Project-local int lane, not a native 1C precision claim.
+        source=f"""
+        B=New BinaryDataBuffer(3); B.Set(0,7); B[1]=5; B[2]=1;
+        W={wide}; Counted=B.Size+W; RussianSize=B.Размер+W;
+        Indexed=B[0]+W; Method=B.Get(0)+W; Sum=W;
+        For Each ByteValue In B Do Sum=Sum+ByteValue;EndDo;
+        S=New MemoryStream(B); R=New DataReader(S); Q=R.Read(3);
+        DataSize=Q.Size+W; Marker=Q.MarkerIndex+W; Missing=Q.MarkerFound;
+        M=New Array; M.Add(":"); M.Add("::");
+        R=New DataReader(GetBinaryDataFromString("a::b")); Found=R.ReadTo(M);
+        FoundSize=Found.Размер+W; FoundIndex=Found.ИндексМаркера+W;
+        HasMarker=Found.MarkerFound; Fraction=B[0]+0.25;
+        Quotient=B[0]/3;
+        """
+        expected={'counted':wide+3,'russiansize':wide+3,
+                  'indexed':wide+7,'method':wide+7,'sum':wide+13,'bytevalue':1,
+                  'datasize':wide+3,'marker':wide-1,'foundsize':wide+1,'foundindex':wide+1}
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan=vm.prepare(source);observed={}
+                def capture(frame,event,result):
+                    if event=='return' and frame.f_code.co_name=='naked_module' and type(result) is dict:
+                        observed.update(result)
+                previous=sys.getprofile();sys.setprofile(capture)
+                try:vm.execute_prepared(plan)
+                finally:sys.setprofile(previous)
+                self.assertEqual(dict(getcontext().flags),original_flags)
+                for key,value in expected.items():
+                    with self.subTest(key=key):
+                        self.assertEqual(observed[key],value)
+                        self.assertIs(type(observed[key]),int)
+                        self.assertEqual(vm.variables[key],D(value))
+                        self.assertIs(type(vm.variables[key]),D)
+                self.assertIs(observed['missing'],False); self.assertIs(observed['hasmarker'],True)
+                self.assertEqual(observed['fraction'],D('7.25'))
+                self.assertEqual(observed['quotient'],D('2.333333333333333333333333333'))
+                self.assertIs(type(observed['quotient']),D)
+                buffer=vm.variables['b']; result=vm.variables['q']; found=vm.variables['found']
+                for value in (buffer.get(0),buffer.get_index(0),buffer.get_member('Size'),
+                              next(iter(buffer)),result.get_member('Size'),result.get_member('MarkerIndex'),
+                              found.get_member('ИндексМаркера')):
+                    self.assertIs(type(value),D)
+                    # Python's inexact division intentionally sets Decimal flags.
+                    # Isolate only this host reference assertion, not the BSL run.
+                    with localcontext():
+                        self.assertIs(type(value/3),D)
+                self.assertEqual(tuple(iter(buffer)),(D(7),D(5),D(1)))
+                with self.subTest(key='raw property protocol'):
+                    self.assertIs(type(buffer['Size']),int)
+                    self.assertIs(type(found['MarkerIndex']),int)
+                # The native BSL iterator remains live, not a copied snapshot.
+                vm.execute('Live=0; For Each X In B Do Live=Live+X; B.Set(1,9); EndDo;')
+                self.assertEqual(vm.variables['live'],D(17))
+                self.assertEqual(dict(getcontext().flags),original_flags)
+
+    def test_binary_single_byte_and_fixed_width_operations_validate_only_supplied_arguments(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.streams.binary_streams import _number
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.execute('B=New BinaryDataBuffer(4);')
+                plan=vm.prepare('B.Set(0,7); A=B.Get(0); B[1]=5; C=B[1]; '
+                                'B.WriteInt16(2,258,ByteOrder.BigEndian); '
+                                'Word=B.ReadInt16(2,ByteOrder.BigEndian);')
+                checks=[]
+                def capture(frame,event,result):
+                    if event=='call' and frame.f_code is _number.__code__:
+                        checks.append(frame.f_locals['value'])
+                previous=sys.getprofile();sys.setprofile(capture)
+                try:vm.execute_prepared(plan)
+                finally:sys.setprofile(previous)
+                self.assertEqual(checks,[0,7,0,1,5,1,2,258,2])
+                self.assertEqual((vm.variables['a'],vm.variables['c'],vm.variables['word']),
+                                 (D(7),D(5),D(258)))
+                self.assertEqual(vm.execute('B.ReadInt16(2,ByteOrder.LittleEndian)'),D(513))
+                self.assertEqual(tuple(vm.variables['b']),(D(7),D(5),D(1),D(2)))
+                for code in ('B.Get(-1)','B[4]','B.Set(0,256)','B[0.5]','B.Get(True)',
+                             'B.ReadInt16(3)','B.WriteInt16(3,1)'):
+                    with self.subTest(code=code),self.assertRaises(BSLError):
+                        vm.execute(code)
+                vm.execute('B.SetReadOnly();')
+                for code in ('B.Set(0,1)','B[1]=2','B.WriteInt16(0,1)'):
+                    with self.subTest(code=code),self.assertRaises(BSLError):
+                        vm.execute(code)
+
+    def test_source_native_binary_size_and_result_fields(self):
+        from test_source_language_metadata import package
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        wide=2**128-1
+        source=f"""Procedure OnStart()
+        B=New BinaryDataBuffer(3); B.Set(0,7);
+        Message(B.Size+{wide}={wide+3});
+        Message(B.Get(0)+{wide}={wide+7});
+        S=New MemoryStream(B); R=New DataReader(S); X=R.Read(3);
+        Message(X.Size+{wide}={wide+3});
+        Message(X.MarkerIndex+{wide}={wide-1});
+        EndProcedure""".encode()
+        output=[]
+        app=SourceApplication(package(code=source),output=output.append)
+        self.addCleanup(app.close)
+        self.assertTrue(app.start())
+        self.assertEqual(output,['Да','Да','Да','Да'])
