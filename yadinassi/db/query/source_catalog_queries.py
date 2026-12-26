@@ -122,8 +122,8 @@ def read(query, caller, statements, *, batch=False):
             if len(node.parts)==2 and node.parts[0].casefold() not in aliases:continue
             if len(node.parts) not in (1,2):continue
             name=node.parts[-1]
-            if len(node.parts)==1 and not store.has(name):continue
-            definition=store._definition(name);constant_names[name.casefold()]=definition
+            if len(node.parts)==1 and not store._has_definition(name):continue
+            definition=store._definition_by_name(name);constant_names[name.casefold()]=definition
     from .source_query_references import make_binding, make_enum_binding
     for parameter,(family,definition,section) in catalogs.items():
         binding=make_binding(app,query._catalogs,definition.name,family.title())

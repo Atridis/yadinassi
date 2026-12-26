@@ -35,6 +35,39 @@ class SourceCatalogQueryTests(unittest.TestCase):
         _,out=self.query('ВЫБРАТЬ Наименование КАК X ИЗ Справочник.Items УПОРЯДОЧИТЬ ПО Код');self.assertEqual(out,['Alpha','Beta'])
     def test_filter(self):
         _,out=self.query("SELECT Description AS X FROM Catalog.Items WHERE Code = \"2\"");self.assertEqual(out,['Beta'])
+    def test_mixed_constant_fields_do_not_repeat_storage_admission(self):
+        from yadinassi.db.query import source_catalog_queries
+
+        original=source_catalog_queries.read
+        traces=[]
+        def read(query,*args,**kwargs):
+            connection=query._source_owner._application().constant_store._connection
+            statements=[]
+            connection.set_trace_callback(statements.append)
+            try:
+                return original(query,*args,**kwargs)
+            finally:
+                connection.set_trace_callback(None)
+                traces.append(statements)
+
+        with patch.object(source_catalog_queries,'read',read):
+            _,out=self.run_body(
+                'Q=New Query("SELECT I.Code FROM Catalog.Items AS I INNER JOIN Constants AS C ON C.Flag=TRUE '
+                'WHERE C.Flag=TRUE ORDER BY I.Code"); '
+                'S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo; '
+                'Q.Text="SELECT I.Code FROM Catalog.Items AS I INNER JOIN Constants AS C ON C.Flag=TRUE '
+                'WHERE C.Flag=TRUE AND C.Flag=TRUE AND C.Flag=TRUE ORDER BY I.Code"; '
+                'S=Q.Execute().Select(); While S.Next() Do Message(S.Code); EndDo;',constants=True)
+        self.assertEqual(out,['1','2','1','2'])
+        self.assertEqual(len(traces),2)
+        # Additional references in the lexical expression must not repeat
+        # the admissions for the existing shared data snapshot.
+        for table in ('sqlite_master','source_binding','constant_schema'):
+            with self.subTest(table=table):
+                counts=[sum('FROM '+table in sql for sql in t) for t in traces]
+                self.assertEqual(counts,[5,5])
+        self.assertEqual([sum('FROM constant_value' in sql for sql in t) for t in traces],[1,1])
+
     def test_reference_filter_reads_only_the_matching_catalog_record(self):
         from yadinassi.db.catalog import source_catalog_store
 
