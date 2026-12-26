@@ -21,8 +21,8 @@ class SourceRecordEnumGuardTests(unittest.TestCase):
                 source = fixture.package(body, where)
                 app = SourceApplication(source, scratch_database=path, source_document_sections=True)
                 self.addCleanup(app.close)
-                with patch.object(app.constant_store, 'read_records', side_effect=AssertionError('catalog read')), \
-                     patch.object(app.constant_store, 'read_documents', side_effect=AssertionError('document read')):
+                with patch.object(app.constant_store, '_read_catalog_rows', side_effect=AssertionError('catalog read')), \
+                     patch.object(app.constant_store, '_read_document_rows', side_effect=AssertionError('document read')):
                     with self.assertRaisesRegex(BSLError, 'Enum query ordering'):
                         app.start()
 

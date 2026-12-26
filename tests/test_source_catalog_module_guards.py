@@ -34,6 +34,15 @@ class SourceCatalogModuleGuardTests(unittest.TestCase):
             'Procedure BeforeWrite(Cancel) Try Constants.Flag.Set("wrong"); Except EndTry; Description="after"; EndProcedure')
         app.start();self.assertEqual(out,['failed']);self.assertEqual(app.constant_store.read_records('Items'),[])
 
+    def test_caught_catalog_handler_error_cannot_restart_query_snapshot(self):
+        app,out=self.app('O=Catalogs.Items.CreateItem(); O.Code="A"; Try O.Write(); Except Message("failed"); EndTry;',
+            'Procedure BeforeWrite(Cancel) '
+            'Try Constants.Flag.Set("wrong"); Except EndTry; '
+            'Try Q=New Query("SELECT Code FROM Catalog.Items"); Q.Execute(); '
+            'Message("query ran"); Except Message("query refused"); EndTry; EndProcedure')
+        app.start(); self.assertEqual(out,['query refused','failed'])
+        self.assertEqual(app.constant_store.read_records('Items'),[])
+
     def test_explicit_transaction_failure_rolls_prior_write(self):
         app,out=self.app('Constants.Flag.Set(False); BeginTransaction(); Constants.Flag.Set(True); O=Catalogs.Items.CreateItem(); O.Code="A"; Try O.Write(); Except Message("failed"); EndTry; Message(TransactionActive()); Message(Constants.Flag.Get());',
             'Procedure OnWrite(Cancel) Cancel=True; EndProcedure')

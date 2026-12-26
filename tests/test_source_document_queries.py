@@ -34,13 +34,13 @@ class SourceDocumentQueryTests(unittest.TestCase):
         files = {f.path: f.content for f in configuration().files
                  if f.path == 'Configuration.xml' or f.path.startswith('Constants/')}
         calls = []
-        original = SourceConstantStore.get_many
+        original = SourceConstantStore._read_constant_values
 
         def read(store, names):
             calls.append(names)
             return original(store, names)
 
-        with patch.object(SourceConstantStore, 'get_many', read):
+        with patch.object(SourceConstantStore, '_read_constant_values', read):
             _,out=support.SourceDocumentRecordTests.run_app(self, SEED + """
                 Constants.Flag.Set(True);
                 Q=New Query("SELECT D.Number AS Amount FROM Document.Invoice AS D
@@ -97,9 +97,14 @@ class SourceDocumentQueryTests(unittest.TestCase):
         self.assertEqual(calls,[1,0])
 
     def test_batch_snapshot_once(self):
-        calls=[];original=SourceDocumentStore.read_documents
-        def read(store,name,identity=None):calls.append(name);return original(store,name,identity)
-        with patch.object(SourceDocumentStore,'read_documents',read):self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice; SELECT Ref FROM Document.Invoice"); Q.ExecuteBatch();')
+        calls=[];original=SourceDocumentStore._read_document_rows
+        def read(store,definition,identity=None,**kwargs):
+            calls.append(definition.name)
+            return original(store,definition,identity,**kwargs)
+        with patch.object(SourceDocumentStore,'_read_document_rows',read):
+            _,out=self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice; SELECT Ref FROM Document.Invoice"); '
+                                'R=Q.ExecuteBatch(); Message(R[0].Unload().Count()); Message(R[1].Unload().Count());')
+        self.assertEqual(out,['2','2'])
         self.assertEqual(calls,['Invoice'])
     def test_package_failure_atomic(self):
         _,out=self.run_body('M=New TempTablesManager; Q=New Query("SELECT Ref AS R INTO T FROM Document.Invoice"); Q.TempTablesManager=M; Q.Execute(); Q.Text="DESTROY T; SELECT Missing FROM Document.Invoice"; Try Q.Execute(); Except EndTry; Q.Text="SELECT R FROM T"; Message(Q.Execute().Unload().Count());');self.assertEqual(out,['2'])

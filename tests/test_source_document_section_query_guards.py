@@ -34,12 +34,39 @@ class SourceDocumentSectionQueryGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'injected'):q.read(app.interpreter)
         self.assertEqual(manager._tables,{})
         self.assertFalse(app.constant_store.transaction_active)
+    def test_actual_query_read_admission_and_section_integrity_remain(self):
+        app,_=self.app()
+        store=app.constant_store
+        query=SourceConstantQuery(app.interpreter,app,'SELECT Flag FROM Document.Invoice.Lines')
+        app.interpreter._context_stack.append('server')
+        self.addCleanup(app.interpreter._context_stack.pop)
+        for statement,message in (
+            ("UPDATE source_binding SET source_sha256='wrong'",'binding'),
+            ("DELETE FROM source_document_section",'section inventory integrity'),
+        ):
+            with self.subTest(statement=statement):
+                store.begin_transaction()
+                store._connection.execute(statement)
+                with self.assertRaisesRegex(ValueError,message):
+                    query.read(app.interpreter)
+                self.assertFalse(store.transaction_active)
+                self.assertFalse(store._connection.in_transaction)
+                self.assertEqual(query.read(app.interpreter)._rows,((True,),))
+        store._connection.execute("UPDATE source_binding SET source_sha256='wrong'")
+        with self.assertRaisesRegex(ValueError,'binding'):
+            query.read(app.interpreter)
+        self.assertFalse(store.transaction_active)
+        self.assertFalse(store._connection.in_transaction)
+
     def test_owner_and_sections_share_active_transaction(self):
         app,_=self.app();query=SourceConstantQuery(app.interpreter,app,'SELECT L.Flag FROM Document.Invoice.Lines AS L INNER JOIN Document.Invoice AS D ON L.Ref=D.Ref')
         app.interpreter._context_stack.append('server');self.addCleanup(app.interpreter._context_stack.pop)
         original=SourceDocumentSectionStore._all_sections;states=[]
         def read(store,definition):
-            states.append(store.transaction_active)
+            states.append(store._connection.in_transaction)
             yield from original(store,definition)
-        with patch.object(SourceDocumentSectionStore,'_all_sections',read):query.read(app.interpreter)
+        with patch.object(SourceDocumentSectionStore,'_all_sections',read):
+            result=query.read(app.interpreter)
+        self.assertEqual(result._rows,((True,),))
         self.assertTrue(states);self.assertTrue(all(states));self.assertFalse(app.constant_store.transaction_active)
+        self.assertFalse(app.constant_store._connection.in_transaction)
