@@ -90,6 +90,114 @@ class SourceDocumentSectionTests(unittest.TestCase):
         self.assertEqual(len(s.read_document_bundle('Invoice',rid)[3]['lines']),1)
     def test_bsl_cycle(self):
         _,out=self.run_body('R=D.Lines.Add(); R.Flag=True; Message(R.LineNumber); D.Write(); O=D.Ref.GetObject(); Message(O.Lines.Count()); Message(O.Lines.Get(0).Flag);');self.assertEqual(out,['1','1','Да'])
+    def test_document_reads_admit_one_read_snapshot(self):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+
+        source=package(CREATE+
+            'R=D.Lines.Add(); R.Flag=True; D.Write(); '
+            'O=D.Ref.GetObject(); Message(O.Lines[0].Flag); O.Read(); Message(O.Number); '
+            'Message(D.Ref.Number); S=Documents.Invoice.Select(); S.Next(); Message(S.Number); '
+            'P=S.GetObject(); Message(P.Lines[0].Flag); '
+            'BeginTransaction(); D.Lines[0].Flag=False; D.Write(); O.Read(); Message(O.Lines[0].Flag); '
+            'S=Documents.Invoice.Select(); Message(S.Next()); '
+            'Message(TransactionActive()); RollbackTransaction(); O.Read(); Message(O.Lines[0].Flag);')
+        out=[]
+        app=SourceApplication(source,scratch_database=self.path,source_document_sections=True,output=out.append)
+        self.addCleanup(app.close)
+        connection=app.constant_store._connection
+        statements=[]; calls={}
+        def track(fn,label):
+            def read(store,*args,**kwargs):
+                start=len(statements)
+                active=store.transaction_active
+                result=fn(store,*args,**kwargs)
+                trace=statements[start:]
+                checks=tuple(sum('FROM '+table in sql for sql in trace) for table in
+                             ('sqlite_master','source_binding','constant_schema'))
+                payloads=sum('payload' in sql and sql.startswith('SELECT ') and
+                             ('SELECT record_identity,revision,payload' in sql or
+                              'SELECT section_identity,payload' in sql or
+                              'SELECT R.record_identity,S.section_identity,S.payload' in sql)
+                             for sql in trace)
+                calls.setdefault(label,[]).append((active,checks,trace.count('BEGIN'),
+                                                   trace.count('BEGIN IMMEDIATE'),trace.count('ROLLBACK'),payloads))
+                return result
+            return read
+        connection.set_trace_callback(statements.append)
+        try:
+            with ExitStack() as stack:
+                for name in ('read_documents','read_document_bundle'):
+                    stack.enter_context(patch.object(SourceDocumentSectionStore,name,
+                                        track(getattr(SourceDocumentSectionStore,name),name)))
+                app.start()
+        finally:
+            connection.set_trace_callback(None)
+        self.assertEqual(out,['Да','A','A','A','Да','Нет','Да','Да','Да'])
+        own=(False,(1,1,1),1,0,1,2)
+        active=(True,(1,1,1),0,0,0,2)
+        for label,expected in (
+            ('read_document_bundle',[own,own,own,active,own]),
+            ('read_documents',[own,own,active]),
+        ):
+            with self.subTest(operation=label):
+                self.assertEqual(calls[label],expected)
+        self.assertFalse(app.constant_store.transaction_active)
+
+    def test_public_document_reads_do_not_need_a_writer_reservation(self):
+        from contextlib import closing
+        import sqlite3
+        for sections in (False,True):
+            with self.subTest(sections=sections):
+                rid=uuid4()
+                body=(f'R=Documents.Invoice.GetRef(New UUID("{rid}")); '
+                      'O=R.GetObject(); Message(O.Number); '
+                      'S=Documents.Invoice.Select(); S.Next(); Message(S.Number); O.Read(); Message(O.Number);')
+                if sections:
+                    body+='Message(O.Lines[0].Flag);'
+                    source=package(body)
+                    store_type=SourceDocumentSectionStore
+                else:
+                    source=base.package(body)
+                    store_type=SourceDocumentStore
+                path=self.path.with_name('sections.sqlite' if sections else 'headers.sqlite')
+                with closing(store_type.create(path,source)) as store:
+                    if sections:
+                        store.write_document_bundle('Invoice',rid,0,self.values(),{'lines':({'flag':True},)})
+                    else:
+                        store.write_document('Invoice',rid,0,self.values())
+                out=[]
+                app=SourceApplication(source,existing_scratch_database=path,output=out.append,
+                                      **{'source_document_sections' if sections else 'source_document_records':True})
+                self.addCleanup(app.close)
+                app.constant_store._connection.execute('PRAGMA busy_timeout=0')
+                with closing(sqlite3.connect(path,isolation_level=None)) as competing:
+                    competing.execute('BEGIN IMMEDIATE')
+                    try:
+                        app.start()
+                        self.assertEqual(out,['A','A','A','Да'] if sections else ['A','A','A'])
+                        self.assertTrue(competing.in_transaction)
+                        self.assertFalse(app.constant_store.transaction_active)
+                    finally:
+                        competing.execute('ROLLBACK')
+
+    def test_bundle_read_admission_and_section_integrity_rollback(self):
+        store=self.store()
+        rid=uuid4()
+        store.write_document_bundle('Invoice',rid,0,self.values(),{'lines':({'flag':True},)})
+        for statement,message in (
+            ("UPDATE source_binding SET source_sha256='wrong'",'binding'),
+            ("DELETE FROM source_document_section",'section inventory integrity'),
+        ):
+            with self.subTest(statement=statement):
+                store.begin_transaction()
+                store._connection.execute(statement)
+                with self.assertRaisesRegex(ValueError,message):
+                    store.read_document_bundle('Invoice',rid)
+                self.assertFalse(store.transaction_active)
+                self.assertFalse(store._connection.in_transaction)
+                self.assertEqual(store.read_document_bundle('Invoice',rid)[3],{'lines':({'flag':True},)})
+
     def test_find_rows_returns_separate_array_of_live_rows_in_order(self):
         _, out = self.run_body("""
             A=D.Lines.Add(); A.Flag=True;

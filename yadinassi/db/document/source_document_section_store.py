@@ -94,9 +94,10 @@ class SourceDocumentSectionStore(SourceDocumentStore):
     def read_documents(self,name,identity=None,*,_section_bundles=None,missing_ok=False,identities=None):
         owned=not self.transaction_active
         try:
-            if owned:self.begin_transaction()
-            result=super().read_documents(name,identity,missing_ok=missing_ok,identities=identities)
+            if owned:self._connection.execute('BEGIN')
+            self._open()
             definition=self.document(name)
+            result=self._read_document_rows(definition,identity,missing_ok=missing_ok,identities=identities)
             if result:
                 if identities is not None:
                     sections=self._all_sections(definition,tuple(rid for rid,_,_ in result))
@@ -106,18 +107,19 @@ class SourceDocumentSectionStore(SourceDocumentStore):
                     sections=((rid,self._sections(definition,rid)) for rid,_,_ in result)
                 for rid,bundle in sections:
                     if _section_bundles is not None:_section_bundles[rid]=bundle
-            if owned:self.rollback_transaction()
+            if owned:self._connection.execute('ROLLBACK')
             return result
         except BaseException:
             self._abort();raise
     def read_document_bundle(self,name,identity):
         owned=not self.transaction_active
         try:
-            if owned:self.begin_transaction()
+            if owned:self._connection.execute('BEGIN')
             self._open()
-            rid,revision,values=super().read_documents(name,identity)[0]
-            sections=self._sections(self.document(name),rid)
-            if owned:self.rollback_transaction()
+            definition=self.document(name)
+            rid,revision,values=self._read_document_rows(definition,identity)[0]
+            sections=self._sections(definition,rid)
+            if owned:self._connection.execute('ROLLBACK')
             return rid,revision,values,sections
         except BaseException:
             self._abort();raise
