@@ -184,7 +184,7 @@ class SourceEnumQueryTests(unittest.TestCase):
                     'SELECT Choice FROM Catalog.Items WHERE '+condition)
                 for value in (other.enumerations.get_index('State')._named['active'], replace(canonical)):
                     query.set_parameter('Wanted', parameter(value))
-                    with patch.object(SourceCatalogStore, 'read_records', side_effect=AssertionError('unexpected read')):
+                    with patch.object(SourceCatalogStore, '_read_catalog_rows', side_effect=AssertionError('unexpected read')):
                         with self.assertRaisesRegex(TypeError, 'canonical owned enum'):
                             query.read(app.interpreter)
                     # Package binding runs against the already frozen snapshot,

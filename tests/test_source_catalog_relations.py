@@ -68,7 +68,7 @@ class SourceCatalogRelationTests(unittest.TestCase):
     def test_reference_filter_rejects_another_catalog_before_read(self):
         from unittest.mock import patch
 
-        with patch.object(SourceCatalogStore,'read_records',side_effect=AssertionError('unexpected read')):
+        with patch.object(SourceCatalogStore,'_read_catalog_rows',side_effect=AssertionError('unexpected read')):
             with self.assertRaisesRegex(BSLError,'same database and catalog'):
                 self.run_body(CREATE+
                     'Q=New Query("SELECT Code FROM Catalog.Items WHERE Ref=&Wanted"); '
@@ -83,7 +83,7 @@ class SourceCatalogRelationTests(unittest.TestCase):
                 ('Undefined','Unsupported query parameter type'))):
             self.path=self.path.with_name(f'membership{i}.sqlite')
             with self.subTest(value=value),patch.object(
-                    SourceCatalogStore,'read_records',side_effect=AssertionError('unexpected read')):
+                    SourceCatalogStore,'_read_catalog_rows',side_effect=AssertionError('unexpected read')):
                 with self.assertRaisesRegex(BSLError,error):
                     self.run_body(CREATE+
                         'A=New Array; A.Add(I.Ref); A.Add('+value+'); '

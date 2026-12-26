@@ -12,6 +12,94 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
     setUp=support.SourceDocumentSectionTests.setUp
     def run_body(self,body,children=support.SECTION):
         out=[];app=SourceApplication(support.package(SEED+body,children=children),scratch_database=self.path,source_document_sections=True,output=out.append);self.addCleanup(app.close);app.start();return app,out
+    def test_public_queries_use_one_read_snapshot_without_writer_reservation(self):
+        from contextlib import closing
+        import sqlite3
+        from uuid import uuid4
+        from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
+        from yadinassi.db.document.source_document_store import SourceDocumentStore
+        from yadinassi.temporal.dates import BSLDate
+        import test_source_catalog_queries as catalog
+        import test_source_document_records as document
+
+        for mode,store_type,source_factory,text,expected in (
+            ('catalog',SourceCatalogStore,catalog.package,
+             'SELECT Code AS V FROM Catalog.Items',['C']),
+            ('document',SourceDocumentStore,document.package,
+             'SELECT Number AS V FROM Document.Invoice',['A']),
+            ('section',SourceDocumentSectionStore,support.package,
+             'SELECT Flag AS V FROM Document.Invoice.Lines',['Да']),
+        ):
+            with self.subTest(mode=mode):
+                source=source_factory('Q=New Query("'+text+'"); S=Q.Execute().Select(); '
+                                      'While S.Next() Do Message(S.V); EndDo;')
+                path=self.path.with_name(mode+'.sqlite')
+                with closing(store_type.create(path,source)) as store:
+                    if mode=='catalog':
+                        store.write_record('Items',uuid4(),0,{'code':'C','description':'','deletionmark':False})
+                    else:
+                        values={'number':'A','date':BSLDate(0),'deletionmark':False,'posted':False}
+                        if mode=='section':
+                            store.write_document_bundle('Invoice',uuid4(),0,values,{'lines':({'flag':True},)})
+                        else:
+                            store.write_document('Invoice',uuid4(),0,values)
+                out=[]
+                flag={'catalog':'source_catalog_records','document':'source_document_records','section':'source_document_sections'}[mode]
+                app=SourceApplication(source,existing_scratch_database=path,output=out.append,**{flag:True})
+                self.addCleanup(app.close)
+                app.constant_store._connection.execute('PRAGMA busy_timeout=0')
+                with closing(sqlite3.connect(path,isolation_level=None)) as competing:
+                    competing.execute('BEGIN IMMEDIATE')
+                    try:
+                        app.start()
+                        self.assertEqual(out,expected)
+                        self.assertFalse(app.constant_store.transaction_active)
+                        self.assertFalse(app.constant_store._connection.in_transaction)
+                        self.assertTrue(competing.in_transaction)
+                    finally:
+                        competing.execute('ROLLBACK')
+
+    def test_mixed_package_uses_one_admission_in_owned_and_explicit_snapshots(self):
+        original=source_catalog_queries.read
+        traces=[]
+        def read(query,*args,**kwargs):
+            store=query._source_owner._application().constant_store
+            active=store.transaction_active
+            trace=[]
+            store._connection.set_trace_callback(trace.append)
+            try:
+                return original(query,*args,**kwargs)
+            finally:
+                store._connection.set_trace_callback(None)
+                traces.append((active,trace))
+
+        with patch.object(source_catalog_queries,'read',read):
+            _,out=self.run_body(
+                'C=Catalogs.Items.CreateItem(); C.Code="C"; C.Write(); '
+                'Q=New Query("SELECT Code AS V FROM Catalog.Items; '
+                'SELECT Number AS V FROM Document.Invoice; '
+                'SELECT Flag AS V FROM Document.Invoice.Lines ORDER BY LineNumber"); '
+                'B=Q.ExecuteBatch(); For Each T In B Do S=T.Select(); '
+                'While S.Next() Do Message(S.V); EndDo; EndDo; '
+                'BeginTransaction(); D.Lines[0].Flag=False; D.Write(); '
+                'B=Q.ExecuteBatch(); For Each T In B Do S=T.Select(); '
+                'While S.Next() Do Message(S.V); EndDo; EndDo; '
+                'Message(TransactionActive()); RollbackTransaction();')
+        self.assertEqual(out,['C','A','Да','Нет','C','A','Нет','Нет','Да'])
+        self.assertEqual(len(traces),2)
+        for (active,trace),expected_active in zip(traces,(False,True)):
+            with self.subTest(active=active):
+                self.assertEqual(active,expected_active)
+                self.assertEqual([sum('FROM '+table in sql for sql in trace) for table in
+                                  ('sqlite_master','source_binding','constant_schema')],[1]*3)
+                self.assertEqual(trace.count('BEGIN'),int(not active))
+                self.assertEqual(trace.count('BEGIN IMMEDIATE'),0)
+                self.assertEqual(trace.count('ROLLBACK'),int(not active))
+                reads=[sql for sql in trace if sql.startswith('SELECT ') and
+                       ('SELECT record_identity,revision,payload' in sql or
+                        'SELECT R.record_identity,S.section_identity,S.payload' in sql)]
+                self.assertEqual(len(reads),3,reads)
+
     def test_rows(self):
         _,out=self.run_body('Q=New Query("SELECT LineNumber AS N, Flag FROM Document.Invoice.Lines ORDER BY LineNumber"); S=Q.Execute().Select(); While S.Next() Do Message(S.N); Message(S.Flag); EndDo;');self.assertEqual(out,['1','Да','2','Нет'])
     def test_owner_join(self):
@@ -29,9 +117,14 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
     def test_derived(self):
         _,out=self.run_body('Q=New Query("SELECT T.N FROM (SELECT LineNumber AS N FROM Document.Invoice.Lines) AS T"); Message(Q.Execute().Unload().Count());');self.assertEqual(out,['2'])
     def test_same_record_read_once(self):
-        original=SourceDocumentSectionStore.read_documents;calls=[]
-        def read(store,name,identity=None,**kwargs):calls.append((name,store.transaction_active));return original(store,name,identity,**kwargs)
-        with patch.object(SourceDocumentSectionStore,'read_documents',read):self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice; SELECT Ref FROM Document.Invoice.Lines"); Q.ExecuteBatch();')
+        original=SourceDocumentSectionStore._read_document_rows;calls=[]
+        def read(store,definition,identity=None,**kwargs):
+            calls.append((definition.name,store._connection.in_transaction))
+            return original(store,definition,identity,**kwargs)
+        with patch.object(SourceDocumentSectionStore,'_read_document_rows',read):
+            _,out=self.run_body('Q=New Query("SELECT Ref FROM Document.Invoice; SELECT Ref FROM Document.Invoice.Lines"); '
+                                'R=Q.ExecuteBatch(); Message(R[0].Unload().Count()); Message(R[1].Unload().Count());')
+        self.assertEqual(out,['1','2'])
         self.assertEqual(calls,[('Invoice',True)])
     def test_query_checks_each_catalog_document_and_section_cell_once(self):
         from yadinassi.db.catalog import source_catalog_store
@@ -148,7 +241,7 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
         original=SourceDocumentSectionStore._all_sections
         def read(store,definition):
             for identity,bundle in original(store,definition):
-                calls.append((str(identity),store.transaction_active))
+                calls.append((str(identity),store._connection.in_transaction))
                 yield identity,bundle
         children=support.SECTION+support.SECTION.replace(support.catalog.attribute('Flag'),support.catalog.attribute('OtherFlag')).replace('000099','000098').replace('Lines','Other')
         execute=source_catalog_queries.read

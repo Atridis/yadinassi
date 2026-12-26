@@ -26,16 +26,16 @@ class SourceCatalogPackageTests(unittest.TestCase):
         self.assertEqual(out,['1','2'])
 
     def test_package_bare_and_parenthesized_membership_share_snapshot(self):
-        original=SourceCatalogStore.read_records; reads=[]
-        def read(store,name,identity=None,**kwargs):
+        original=SourceCatalogStore._read_catalog_rows; reads=[]
+        def read(store,definition,identity=None,**kwargs):
             statements=[]
             store._connection.set_trace_callback(statements.append)
             try:
-                return original(store,name,identity,**kwargs)
+                return original(store,definition,identity,**kwargs)
             finally:
                 store._connection.set_trace_callback(None)
                 reads.append([sql for sql in statements if 'SELECT record_identity,revision,payload' in sql])
-        with patch.object(SourceCatalogStore,'read_records',read):
+        with patch.object(SourceCatalogStore,'_read_catalog_rows',read):
             _,out=self.run_body(
                 'A=New Array; A.Add("1"); Q=New Query("SELECT Code INTO Saved FROM Catalog.Items; '
                 'SELECT Code FROM Saved WHERE Code IN &Wanted"); '
@@ -91,10 +91,14 @@ class SourceCatalogPackageTests(unittest.TestCase):
     def test_foreign_persistent_source(self):
         with self.assertRaises(BSLError):self.run_body('Q=New Query("SELECT Ref INTO T FROM Catalog.Items; SELECT Ref FROM Document.Unknown"); Q.Execute();')
     def test_single_snapshot_read_per_catalog(self):
-        original=SourceCatalogStore.read_records;calls=[]
-        def read(store,name,identity=None):calls.append(name);return original(store,name,identity)
-        with patch.object(SourceCatalogStore,'read_records',read):
-            self.run_body('Q=New Query("SELECT Ref FROM Catalog.Items; SELECT Ref FROM Catalog.Items"); Q.ExecuteBatch();')
+        original=SourceCatalogStore._read_catalog_rows;calls=[]
+        def read(store,definition,identity=None,**kwargs):
+            calls.append(definition.name)
+            return original(store,definition,identity,**kwargs)
+        with patch.object(SourceCatalogStore,'_read_catalog_rows',read):
+            _,out=self.run_body('Q=New Query("SELECT Ref FROM Catalog.Items; SELECT Ref FROM Catalog.Items"); '
+                                'R=Q.ExecuteBatch(); Message(R[0].Unload().Count()); Message(R[1].Unload().Count());')
+        self.assertEqual(out,['2','2'])
         self.assertEqual(calls,['Items'])
     def test_external_empty_reference_report(self):
         _,out=self.run_body('Q=New Query("SELECT Ref AS R FROM Catalog.Items WHERE Code=""absent"""); T=Q.Execute().Unload(); Q.Text="SELECT COUNT(*) AS N FROM &Input"; Q.SetParameter("Input",T); S=Q.Execute().Select(); S.Next(); Message(S.N);')

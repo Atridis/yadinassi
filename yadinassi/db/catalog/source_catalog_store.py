@@ -54,11 +54,14 @@ class SourceCatalogStore(SourceConstantStore):
     PROFILE = 'source-catalog-records-v4'
 
     def begin_transaction(self):
+        self._require_transaction_lifecycle()
+        return super().begin_transaction()
+
+    def _require_transaction_lifecycle(self):
         from .source_catalog_runtime import _active_write, _constructing
         from yadinassi.db.document.source_document_runtime import _active_write as document_write, _constructing as document_construction
         if (_active_write.get() or _constructing.get() or document_write.get() or document_construction.get()) and not self.transaction_active:
             raise ValueError('catalog lifecycle transaction aborted; cannot restart')
-        return super().begin_transaction()
 
     @staticmethod
     def scopes(source, enum_namespace=None, reference_scope=None):
@@ -153,24 +156,29 @@ class SourceCatalogStore(SourceConstantStore):
         try:
             if owned:self._connection.execute('BEGIN')
             self._open()
-            sql = 'SELECT record_identity,revision,payload,code FROM source_catalog_record WHERE catalog_identity=?'
-            args = [str(definition.identity)]
-            if identity is not None:
-                sql += ' AND record_identity=?'; args.append(str(identity))
-            rows = (self._connection.execute(sql+' ORDER BY record_identity', args)
-                    if identities is None else self._read_identity_batches(sql,args,identities))
-            result=[]
-            for rid,rev,raw,code in rows:
-                if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:
-                    raise ValueError('source catalog record identity/revision integrity')
-                values=decode_record(definition,raw)
-                if values['code']!=code:raise ValueError('source catalog code integrity')
-                result.append((UUID(rid),rev,values))
-            if identity is not None and not result and not missing_ok:raise ValueError('source catalog record not found')
+            result=self._read_catalog_rows(definition,identity,missing_ok=missing_ok,identities=identities)
             if owned:self._connection.execute('ROLLBACK')
             return result
         except BaseException:
             self._abort();raise
+
+    def _read_catalog_rows(self, definition, identity=None, *, missing_ok=False, identities=None):
+        """Read records within the caller's admitted SQLite snapshot."""
+        sql = 'SELECT record_identity,revision,payload,code FROM source_catalog_record WHERE catalog_identity=?'
+        args = [str(definition.identity)]
+        if identity is not None:
+            sql += ' AND record_identity=?'; args.append(str(identity))
+        rows = (self._connection.execute(sql+' ORDER BY record_identity', args)
+                if identities is None else self._read_identity_batches(sql,args,identities))
+        result=[]
+        for rid,rev,raw,code in rows:
+            if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:
+                raise ValueError('source catalog record identity/revision integrity')
+            values=decode_record(definition,raw)
+            if values['code']!=code:raise ValueError('source catalog code integrity')
+            result.append((UUID(rid),rev,values))
+        if identity is not None and not result and not missing_ok:raise ValueError('source catalog record not found')
+        return result
 
     def find_catalog_code(self, name, code):
         definition = self.catalog(name)

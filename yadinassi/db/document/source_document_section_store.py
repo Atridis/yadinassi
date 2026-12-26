@@ -97,27 +97,32 @@ class SourceDocumentSectionStore(SourceDocumentStore):
             if owned:self._connection.execute('BEGIN')
             self._open()
             definition=self.document(name)
-            result=self._read_document_rows(definition,identity,missing_ok=missing_ok,identities=identities)
-            if result:
-                if identities is not None:
-                    sections=self._all_sections(definition,tuple(rid for rid,_,_ in result))
-                elif identity is None:
-                    sections=self._all_sections(definition)
-                else:
-                    sections=((rid,self._sections(definition,rid)) for rid,_,_ in result)
-                for rid,bundle in sections:
-                    if _section_bundles is not None:_section_bundles[rid]=bundle
+            result=self._read_document_rows(definition,identity,_section_bundles=_section_bundles,
+                                            missing_ok=missing_ok,identities=identities)
             if owned:self._connection.execute('ROLLBACK')
             return result
         except BaseException:
             self._abort();raise
+    def _read_document_rows(self,definition,identity=None,*,_section_bundles=None,missing_ok=False,identities=None):
+        result=super()._read_document_rows(definition,identity,missing_ok=missing_ok,identities=identities)
+        if result:
+            if identities is not None:
+                sections=self._all_sections(definition,tuple(rid for rid,_,_ in result))
+            elif identity is None:
+                sections=self._all_sections(definition)
+            else:
+                sections=((rid,self._sections(definition,rid)) for rid,_,_ in result)
+            for rid,bundle in sections:
+                if _section_bundles is not None:_section_bundles[rid]=bundle
+        return result
+
     def read_document_bundle(self,name,identity):
         owned=not self.transaction_active
         try:
             if owned:self._connection.execute('BEGIN')
             self._open()
             definition=self.document(name)
-            rid,revision,values=self._read_document_rows(definition,identity)[0]
+            rid,revision,values=super()._read_document_rows(definition,identity)[0]
             sections=self._sections(definition,rid)
             if owned:self._connection.execute('ROLLBACK')
             return rid,revision,values,sections
