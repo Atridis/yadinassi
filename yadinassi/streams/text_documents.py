@@ -8,6 +8,7 @@ No streams, encoding/UI properties, codecs or cross-context transport.
 """
 
 from decimal import Decimal
+from bisect import bisect_left
 import re
 
 from yadinassi.types.direct_method_names import exclude_inherited_native_methods
@@ -140,8 +141,24 @@ class BSLTextDocument(BSLObject):
         if start > 0 and self._text[start - 1] == "\r" and following_lf:
             raise ValueError("ТекстовыйДокумент: новый CRLF на границе изменения пока не поддерживается")
         text = self._text[:start] + replacement + self._text[end:]
-        spans = _spans(text)
-        self._text, self._spans = text, spans
+        spans = self._spans
+        # Edits start/end at line boundaries. Appending to an unterminated
+        # last line also changes its delimiter, so include that line.
+        first = bisect_left(spans, (start,))
+        last = bisect_left(spans, (end,))
+        local_start = start
+        if first and spans[first - 1][1] == start:
+            first -= 1
+            local_start = spans[first][0]
+        updated = [(a + local_start, b + local_start, c + local_start)
+                   for a, b, c in _spans(self._text[local_start:start] + replacement)]
+        shift = len(replacement) - (end - start)
+        if shift:
+            updated.extend((a + shift, b + shift, c + shift)
+                           for a, b, c in spans[last:])
+            last = len(spans)
+        spans[first:last] = updated
+        self._text = text
 
     def add_line(self, value):
         value = _line_text(value)
@@ -228,4 +245,4 @@ _DIRECT_TEXT_DOCUMENT_ABI=tuple((name,getattr(BSLTextDocument,name)) for name in
     '__new__','__init__','__getattribute__','__setattr__','get_method','__str__','get_text','line_count','_line_count','get_line',
     'set_text','read','write','_replace','add_line','insert_line','replace_line','delete_line','clear'))
 _DIRECT_TEXT_HELPERS=tuple((name,globals()[name]) for name in (
-    '_text','_line_text','_index','_separator','_spans'))
+    '_text','_line_text','_index','_separator','_spans','bisect_left'))
