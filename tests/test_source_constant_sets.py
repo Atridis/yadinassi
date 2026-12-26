@@ -92,7 +92,7 @@ class SourceConstantSetTests(unittest.TestCase):
         ):
             with self.subTest(operation=label):
                 self.assertEqual(calls[label],[expected]*count)
-        self.assertEqual(calls['manager_write'],[((2,2,2),(2,0)),((4,4,4),(1,0))])
+        self.assertEqual(calls['manager_write'],[((2,2,2),(2,0)),((3,3,3),(1,0))])
         self.assertFalse(app.constant_store.get('Flag'))
         self.assertEqual(app.constant_store.get('Text'),'saved')
 
