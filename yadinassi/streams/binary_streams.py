@@ -16,10 +16,15 @@ from .file_io import (_FileMethods, _methods, _file_errors, _path, MAX_BYTES,
 
 
 def _number(value, maximum=MAX_BYTES, minimum=0):
-    if (type(value) not in (int, Decimal) or (type(value) is Decimal and not value.is_finite())
-            or not (minimum <= value <= maximum) or value != int(value)):
-        raise ValueError('Двоичные данные: недопустимое целое число')
-    return int(value)
+    kind = type(value)
+    if kind is int:
+        if minimum <= value <= maximum:
+            return value
+    elif kind is Decimal and value.is_finite() and minimum <= value <= maximum:
+        integer = int(value)
+        if value == integer:
+            return integer
+    raise ValueError('Двоичные данные: недопустимое целое число')
 
 
 class _Enum(Enum):
@@ -99,6 +104,8 @@ class BSLBinaryDataBuffer(_FileMethods):
     def __str__(self): return 'БуферДвоичныхДанных'
     def __iter__(self):
         for value in self._view: yield Decimal(value)
+    def _bsl_iter(self):
+        return iter(self._view)
     def _range(self, position, count):
         start, size = _number(position), _number(count)
         if start + size > len(self._view): raise ValueError('Выход за границы буфера')
@@ -106,8 +113,11 @@ class BSLBinaryDataBuffer(_FileMethods):
     def _writable(self):
         if self._readonly: raise ValueError('Буфер доступен только для чтения')
     def get_member(self, name):
+        value = self[name]
+        return Decimal(value) if type(value) is int else value
+    def __getitem__(self, name):
         key = name.casefold()
-        if key in ('size', 'размер'): return Decimal(len(self._view))
+        if key in ('size', 'размер'): return len(self._view)
         if key in ('readonly', 'толькочтение'): return self._readonly
         if key in ('byteorder', 'порядокбайтов'): return self._order
         return super().get_member(name)
@@ -115,15 +125,13 @@ class BSLBinaryDataBuffer(_FileMethods):
         if name.casefold() in ('byteorder', 'порядокбайтов'):
             self._order = _order(value); return
         return super().set_member(name, value)
-    __getitem__ = get_member
     __setitem__ = set_member
 
     def get(self, position): return Decimal(self._byte_at(position))
     def _byte_at(self, position):
-        start, _ = self._range(position, 1)
-        return self._view[start]
+        return self._view[_number(position, len(self._view) - 1)]
     def set(self, position, value):
-        self._writable(); start, _ = self._range(position, 1)
+        self._writable(); start = _number(position, len(self._view) - 1)
         self._view[start] = _number(value, 255)
     def get_index(self, position): return self.get(position)
     def set_index(self, position, value): return self.set(position, value)
@@ -146,11 +154,12 @@ class BSLBinaryDataBuffer(_FileMethods):
         start, count = self._range(position, count); other._range(0, count)
         self._view[start:start+count] = bytes(other._view[:count])
     def _read_int(self, position, width, order):
-        start, _ = self._range(position, width)
+        # Width is fixed by the ReadInt16/32/64 methods, not a BSL argument.
+        start = _number(position, len(self._view) - width)
         endian = 'little' if _order(order, self._order) is BSLByteOrder.LITTLE else 'big'
         return int.from_bytes(self._view[start:start+width], endian)
     def _write_int(self, position, value, width, order):
-        self._writable(); start, _ = self._range(position, width)
+        self._writable(); start = _number(position, len(self._view) - width)
         value = _number(value, (1 << (8*width)) - 1)
         endian = 'little' if _order(order, self._order) is BSLByteOrder.LITTLE else 'big'
         self._view[start:start+width] = value.to_bytes(width, endian)

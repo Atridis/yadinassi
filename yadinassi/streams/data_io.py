@@ -65,12 +65,14 @@ class BSLReadDataResult(_FileMethods):
         return result
     def __str__(self): return 'РезультатЧтенияДанных'
     def get_member(self, name):
+        value = self[name]
+        return Decimal(value) if type(value) is int else value
+    def __getitem__(self, name):
         key = name.casefold()
-        if key in ('size', 'размер'): return Decimal(len(self._data))
+        if key in ('size', 'размер'): return len(self._data)
         if key in ('markerfound', 'маркернайден'): return self._marker >= 0
-        if key in ('markerindex', 'индексмаркера'): return Decimal(self._marker)
+        if key in ('markerindex', 'индексмаркера'): return self._marker
         return super().get_member(name)
-    __getitem__ = get_member
 
     def get_binary_data(self): return BSLBinaryData.from_bytes(self._data)
     def get_buffer(self): return BSLBinaryDataBuffer.from_bytes(self._data)
