@@ -200,16 +200,23 @@ def _delta_ticks(value: Decimal) -> int:
 
 
 def _shift_date(value: BSLDate, seconds: int | Decimal) -> BSLDate:
-    value = _require_date(value)
-    # BSL whole seconds and stored ticks already use Python integers.
-    delta = seconds * TICKS_PER_SECOND if type(seconds) is int else _delta_ticks(seconds)
+    kind = type(seconds)
+    if kind is int:
+        value = _require_date(value)
+        # BSL whole seconds and stored ticks already use Python integers.
+        delta = seconds * TICKS_PER_SECOND
+    elif kind is Decimal:
+        value = _require_date(value)
+        delta = _delta_ticks(seconds)
+    else:
+        raise TypeError("Арифметика даты: ожидается число секунд")
     ticks = value.ticks + delta
     if 0 <= ticks <= MAX_TICKS:
         return BSLDate(ticks)
     # Owner probes establish only the endpoint stream for whole-second range
     # crossings, not a saturated internal Date. Keep that uncertainty explicit.
     if (value.ticks % TICKS_PER_SECOND or delta % TICKS_PER_SECOND
-            or (type(seconds) is Decimal and seconds != seconds.to_integral_value())):
+            or (kind is Decimal and seconds != seconds.to_integral_value())):
         raise UnsupportedDateRange("Дата: дробная арифметика у границы диапазона пока не поддерживается")
     if ticks < -TICKS_PER_SECOND or ticks > MAX_TICKS + TICKS_PER_SECOND:
         raise UnsupportedDateRange("Дата: выход более чем на одну секунду за границу пока не поддерживается")
