@@ -36,6 +36,102 @@ class SourceConstantSetTests(unittest.TestCase):
         self.assertTrue(app.constant_store.get('Flag'))
         self.assertEqual(app.constant_store.get('Text'), 'saved')
 
+    def test_buffer_operations_and_actual_reads_writes_have_separate_admission(self):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+        from yadinassi.db.metadata import source_constant_managers
+        from yadinassi.db.metadata.source_constant_managers import SourceConstantValueManager
+
+        app=self.app(
+            'S=Constants.CreateSet("Flag,Text"); S.Flag=True; S.Text="saved"; S.Write(); '
+            'S.Read(); If Not S.Flag Or S.Text<>"saved" Then Raise "set"; EndIf; '
+            'M=Constants.Flag.CreateValueManager(); M.Value=False; M.Write(); M.Read(); '
+            'If M.Value Then Raise "manager"; EndIf;')
+        statements=[]; calls={}
+        connection=app.constant_store._connection
+        def track(fn,label):
+            def call(receiver,*args,**kwargs):
+                start=len(statements)
+                result=fn(receiver,*args,**kwargs)
+                trace=statements[start:]
+                key=label(receiver) if callable(label) else label
+                checks=tuple(sum('FROM '+table in sql for sql in trace)
+                             for table in ('sqlite_master','source_binding','constant_schema'))
+                data=(sum('INSERT INTO constant_value' in sql for sql in trace),
+                      sum('FROM constant_value' in sql for sql in trace))
+                calls.setdefault(key,[]).append((checks,data))
+                return result
+            return call
+
+        connection.set_trace_callback(statements.append)
+        try:
+            with ExitStack() as stack:
+                for cls,name,label in (
+                    (ConstantSetCall,'invoke',lambda receiver:receiver.operation),
+                    (SourceConstantSet,'write_property','set_buffer'),
+                    (SourceConstantValueManager,'value_write','manager_buffer'),
+                    (source_constant_managers,'create_manager','manager_create'),
+                    (source_constant_managers,'write_managers','manager_write'),
+                    (SourceConstantStore,'_set','data_write'),
+                    (SourceConstantStore,'get','data_read'),
+                    (SourceConstantStore,'get_many','batch_read'),
+                ):
+                    stack.enter_context(patch.object(cls,name,track(getattr(cls,name),label)))
+                app.start()
+        finally:
+            connection.set_trace_callback(None)
+
+        for label,expected,count in (
+            ('create',((1,1,1),(0,0)),1),
+            ('set_buffer',((0,0,0),(0,0)),2),
+            ('manager_buffer',((0,0,0),(0,0)),3),
+            ('manager_create',((0,0,0),(0,0)),3),
+            ('data_write',((1,1,1),(1,0)),3),
+            ('data_read',((1,1,1),(0,1)),1),
+            ('batch_read',((1,1,1),(0,1)),1),
+        ):
+            with self.subTest(operation=label):
+                self.assertEqual(calls[label],[expected]*count)
+        self.assertEqual(calls['manager_write'],[((2,2,2),(2,0)),((4,4,4),(1,0))])
+        self.assertFalse(app.constant_store.get('Flag'))
+        self.assertEqual(app.constant_store.get('Text'),'saved')
+
+    def test_buffer_changes_do_not_bypass_later_storage_admission(self):
+        from yadinassi.db.metadata.source_constant_managers import create_manager, ValueManagerCall
+
+        app=self.app('Constants.Flag.Set(False);')
+        app.start()
+        caller=app._session_owner
+        caller._context_stack.append('server')
+        self.addCleanup(caller._context_stack.pop)
+        owner=SourceConstants(app)
+        receiver=ConstantSetCall(owner,'create').invoke(caller,['Flag'])
+        manager=create_manager(caller,owner,'Flag')
+        receiver.write_property(caller,'Flag',False)
+        manager.value_write(caller,False)
+
+        # Buffer operations are not SQL. A later real data operation must
+        # still refuse the modified storage, including when the value is valid.
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
+        receiver.write_property(caller,'Flag',True)
+        manager.value_write(caller,True)
+        self.assertIs(receiver.read_property(caller,'Flag'),True)
+        self.assertIs(manager.value_read(caller),True)
+        for operation in (
+            lambda:ConstantSetCall(receiver,'read').dispatch(caller,[]),
+            lambda:ConstantSetCall(receiver,'write').dispatch(caller,[]),
+            lambda:ValueManagerCall(manager,'read').invoke(caller,[]),
+            lambda:ValueManagerCall(manager,'write').invoke(caller,[]),
+            lambda:app.constant_store.set('Flag',True),
+        ):
+            with self.assertRaisesRegex(ValueError,'binding'):
+                operation()
+            self.assertFalse(app.constant_store.transaction_active)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute('SELECT value_json FROM constant_value').fetchone()[0],
+                             '["boolean",false]')
+
     def test_russian_aliases_and_read_refresh(self):
         app = self.app('Константы.Flag.Установить(Истина); Н = Константы.СоздатьНабор("Flag"); Н.Прочитать(); Если Не Н.Flag Тогда ВызватьИсключение "bad"; КонецЕсли; Н.Flag = Ложь; Н.Записать();')
         app.start(); self.assertFalse(app.constant_store.get('Flag'))

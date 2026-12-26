@@ -642,7 +642,7 @@ class SourceConstantStore:
             raise ValueError('source constants store is closed')
         owned = not self.transaction_active
         try:
-            definition = self._definition(name)
+            definition = self._definition_by_name(name)
             blockers = tuple(item for item in definition.write_blockers if not (handled and item == 'constant module execution is not supported'))
             if blockers:
                 raise ValueError('unsupported constant write: ' + definition.name + ': ' + '; '.join(blockers))

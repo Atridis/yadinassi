@@ -28,6 +28,46 @@ class SourceConstantModuleLifecycleTests(unittest.TestCase):
         app=self.app('M=Constants.Text.CreateValueManager();If M.Counter<>1 Then Raise "init";EndIf;If M.Next()<>2 Then Raise "next";EndIf;If M.Next()<>3 Then Raise "repeat";EndIf;', 'Var Counter Export; Function Next() Export Counter=Counter+1;Return Counter;EndFunction Counter=1;')
         app.start();self.assertEqual(self.count(),0)
 
+    def test_storage_admitted_before_actual_initializer_and_beforewrite(self):
+        from yadinassi.db.metadata.source_constant_managers import create_manager, write_managers, SourceConstantValueManager
+        from yadinassi.db.metadata.source_constants_runtime import SourceConstants
+        from yadinassi.execution.direct.source import python_direct_source_constants as runtime
+
+        captured=[]
+        app=self.app(
+            'M=Constants.Text.CreateValueManager(); M.Value="input"; M.Write();',
+            'Value="init"; Procedure BeforeWrite(Cancel) Value="handler"; EndProcedure')
+        original=SourceConstantValueManager.__init__
+        def init(manager,*args):
+            original(manager,*args)
+            captured.append(manager)
+        with patch.object(SourceConstantValueManager,'__init__',init):
+            app.start()
+        self.assertEqual(len(captured),1)
+        caller=app._session_owner
+        caller._context_stack.append('server')
+        self.addCleanup(caller._context_stack.pop)
+        owner=SourceConstants(app)
+        store=app.constant_store
+        manager=captured[0]
+        manager.value_write(caller,'buffer')
+
+        store.begin_transaction()
+        store._connection.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
+        with patch.object(runtime,'prepare_and_execute',side_effect=AssertionError('initializer ran')):
+            with self.assertRaisesRegex(ValueError,'binding'):
+                create_manager(caller,owner,'Text')
+        store.rollback_transaction()
+
+        store.begin_transaction()
+        store._connection.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
+        with patch.object(runtime,'invoke_event',side_effect=AssertionError('handler ran')):
+            with self.assertRaisesRegex(ValueError,'binding'):
+                write_managers(caller,owner,[manager])
+        self.assertFalse(store.transaction_active)
+        self.assertEqual(self.count(),1)
+        self.assertEqual(store.get('Text'),'handler')
+
     def test_exported_procedure_byref_and_defaults(self):
         app=self.app('M=Constants.Text.CreateValueManager();X="old";M.Change(X);If X<>"changed" Then Raise "ref";EndIf;If M.Prefix()<>"default" Then Raise "default";EndIf;', 'Procedure Change(V) Export V="changed";EndProcedure Function Prefix(Val P="default") Export Return P;EndFunction')
         app.start()

@@ -103,7 +103,7 @@ class SourceConstantValueManager(BSLObject):
         from .source_constant_store import _encode_value
         from .source_constants_runtime import constant_runtime_value
         value = constant_runtime_value(value)
-        _encode_value(value, store._definition(self.name))
+        _encode_value(value, store._definition_by_name(self.name))
         self.value = value
 
     def event(self, caller, names):
@@ -119,6 +119,8 @@ class SourceConstantValueManager(BSLObject):
         if (routine.is_function or routine.is_async or len(routine.parameters) != 1
                 or routine.parameters[0].by_value or routine.parameters[0].default is not None):
             raise ValueError('unsupported constant event signature')
+        if names[0] == 'beforewrite':
+            self.authorize(caller)._open()
         # Reserved internal storage remains reachable when Write is called from
         # an exported routine with an active local frame. It never aliases user locals.
         from yadinassi.execution.direct.source.python_direct_source_constants import invoke_event
@@ -135,7 +137,7 @@ def create_manager(caller, owner, name):
         raise ValueError('constant initialization transaction aborted')
     if caller._scheduler.pending:
         raise ValueError('constant value managers require no pending asynchronous tasks')
-    definition = store._definition(name)
+    definition = store._definition_by_name(name)
     app = owner._application()
     if any(item.family == 'EventSubscription' for item in app.source.metadata):
         raise ValueError('constant event subscriptions unsupported')
@@ -146,6 +148,11 @@ def create_manager(caller, owner, name):
         raise ValueError('unsupported constant module location')
     manager = SourceConstantValueManager(owner, definition.name)
     if module_files:
+        # An initializer may execute BSL before any storage operation. The
+        # transaction opened below admits owned calls; an existing transaction
+        # needs admission at this actual callback boundary.
+        if store.transaction_active:
+            store._open()
         from yadinassi.configuration.configuration_modules import compile_module
         program = compile_module(app.files[path], path, 'server', common=False,
                                  compilation_profile=app.compilation_profile)
@@ -211,7 +218,7 @@ def write_managers(caller, owner, managers):
             for manager in managers:
                 if manager.owner._application() is not owner._application():
                     raise ValueError('foreign constant value manager')
-                definition = store._definition(manager.name)
+                definition = store._definition_by_name(manager.name)
                 blockers = tuple(item for item in definition.write_blockers if item != _MODULE_BLOCKER)
                 if blockers:
                     raise ValueError('unsupported constant write: ' + '; '.join(blockers))
