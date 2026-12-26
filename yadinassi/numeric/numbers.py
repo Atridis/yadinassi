@@ -48,16 +48,19 @@ def _integer_part(value: object) -> int | Decimal:
     return result
 
 
-def round_number(value: object, precision: object = Decimal(0),
-                 mode: object = BSLRoundMode.ROUND15_AS20) -> Decimal:
-    """Round decimal coefficients exactly, bounded by the input's digit count.
+def _round_number(value: object, precision: object = 0,
+                  mode: object = BSLRoundMode.ROUND15_AS20, *, native_int=True) -> int | Decimal:
+    """Round coefficients exactly, with native integer arithmetic when possible.
 
     Native PR25 confirms truncation of precision/numeric mode and symmetric
     tie rules. This does not impose inferred platform precision limits. Huge
     precision/mode inputs are compared as Decimal, never expanded to integers.
     """
-    value = number(value)
-    precision = number(precision).to_integral_value(rounding=ROUND_DOWN)
+    integer = native_int and type(value) is int
+    if not integer:
+        value = number(value)
+    if type(precision) is not int:
+        precision = number(precision).to_integral_value(rounding=ROUND_DOWN)
     if type(mode) is BSLRoundMode:
         increase_tie = mode is BSLRoundMode.ROUND15_AS20
     elif type(mode) is int:
@@ -66,13 +69,29 @@ def round_number(value: object, precision: object = Decimal(0),
         increase_tie = not mode.to_integral_value(rounding=ROUND_DOWN).is_zero()
     else:
         raise TypeError("Окр: ожидается число или значение РежимОкругления")
+    if integer:
+        if not value or precision >= 0:
+            return value
+        magnitude = abs(value)
+        # A decimal place beyond the operand's binary width cannot round it
+        # up, even in the half-away mode. Do not allocate that huge power.
+        if precision < -magnitude.bit_length():
+            return 0
+        scale = 10 ** -int(precision)
+        quotient, remainder = divmod(magnitude, scale)
+        twice = remainder * 2
+        if twice > scale or (increase_tie and twice == scale):
+            quotient += 1
+        result = quotient * scale
+        return -result if value < 0 else result
     if value.is_zero():
-        return Decimal(0)
+        return 0 if native_int else Decimal(0)
     sign, digits, exponent = value.as_tuple()
     if precision >= -exponent:
-        return value  # No padding or allocation proportional to requested precision.
+        # No padding or allocation proportional to requested precision.
+        return int(value) if native_int and exponent == 0 else value
     if precision < -value.adjusted() - 1:
-        return Decimal(0)
+        return 0 if native_int else Decimal(0)
     # Now conversion is bounded by the actual stored exponent, not user input.
     target_exponent = -int(precision)
     retained = len(digits) - (target_exponent - exponent)
@@ -91,10 +110,18 @@ def round_number(value: object, precision: object = Decimal(0),
         else:
             result[index] += 1
     if not any(result):
-        return Decimal(0)
+        return 0 if native_int else Decimal(0)
     # Exact construction ignores host precision, rounding, exponent limits,
     # traps and flags. Applying the sign arithmetically would not be exact.
-    return Decimal((sign, tuple(result), target_exponent))
+    value = Decimal((sign, tuple(result), target_exponent))
+    return int(value) if native_int and target_exponent == 0 else value
+
+
+def round_number(value: object, precision: object = Decimal(0),
+                 mode: object = BSLRoundMode.ROUND15_AS20) -> Decimal:
+    """Explicit Python helper retains Decimal coefficient and quantum."""
+    return _round_number(value, precision, mode, native_int=False)
+
 
 def _extreme(first: object, rest: tuple[object, ...], *, maximum: bool) -> object:
     values = (first, *rest)
@@ -159,7 +186,7 @@ def number_from_hex_string(value: object) -> Decimal:
 
 
 BUILTINS = (("Число", _number, "Number"), ("Цел", _integer_part, "Int"), ("Мин", minimum, "Min"),
-            ("Макс", maximum, "Max"), ("Окр", round_number, "Round"),
+            ("Макс", maximum, "Max"), ("Окр", _round_number, "Round"),
             ("ЧислоИзДвоичнойСтроки", _number_from_binary_string, "NumberFromBinaryString"),
             ("ЧислоИзШестнадцатеричнойСтроки", _number_from_hex_string, "NumberFromHexString"))
 
