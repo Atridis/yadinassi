@@ -60,6 +60,67 @@ class PlainTableIntegerValuesTests(unittest.TestCase):
         self.assertIs(type(restored.get(0).get(0)), D)
         self.assertEqual(restored.get(0).get(0), 7)
 
+    def test_bsl_unload_column_resolves_each_column_once(self):
+        import sys
+        from contextlib import closing
+        from yadinassi import Interpreter
+        from yadinassi.collections.plain_table_storage import Schema
+
+        wide=2**128-1  # Local unbounded integer lane, not a native precision claim.
+        setup=f"""
+        T=New ValueTable; C=T.Columns.Add("N"); T.Columns.Add("Payload");
+        For I=0 To 127 Do R=T.Add(); R.N=I+{wide}; EndDo;
+        """
+        source = """
+        A=T.UnloadColumn("n"); B=T.ВыгрузитьКолонку(0); H=T.UnloadColumn(C);
+        N=A.Count()+B.Count()+H.Count();
+        """
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.execute(setup)
+                plan=vm.prepare(source)
+                lookups=[]
+                def capture(frame,event,result):
+                    if event=='call' and frame.f_code is Schema.offset.__code__:
+                        lookups.append(frame.f_locals['name'])
+                previous=sys.getprofile();sys.setprofile(capture)
+                try:vm.execute_prepared(plan)
+                finally:sys.setprofile(previous)
+                self.assertEqual(vm.variables['n'],D(384))
+                for name in ('a','b','h'):
+                    values=vm.variables[name].items
+                    self.assertEqual(values,[wide+i for i in range(128)])
+                    self.assertTrue(all(type(value) is int for value in values))
+                self.assertEqual(lookups,['N']*3)
+
+    def test_unload_preserves_cell_aliases_and_invalid_row_errors(self):
+        from contextlib import closing
+        from yadinassi import Interpreter, BSLError
+        from yadinassi.collections.plain_table_storage import Schema, StorageError
+
+        with closing(Interpreter()) as vm:
+            vm.execute('T=New ValueTable; C=T.Columns.Add("N"); R=T.Add(); '
+                       'R.N=New Array; R.N.Add("old"); A=T.UnloadColumn(C); '
+                       'A.Get(0).Add("new"); A.Delete(0);')
+            table,row=vm.variables['t'],vm.variables['r']
+            self.assertEqual(vm.variables['a'].items,[])
+            self.assertEqual(list(row.get_member('N').items),['old','new'])
+            self.assertIs(table.unload_column('N').items[0],row.get_member('N'))
+            for attribute,replacement,error in (('table',object(),ValueError),
+                                                ('_deleted',True,StorageError),
+                                                ('schema',Schema(),StorageError)):
+                original=getattr(row,attribute)
+                with self.subTest(attribute=attribute):
+                    setattr(row,attribute,replacement)
+                    try:
+                        with self.assertRaises(error):table.unload_column('N')
+                        with self.assertRaises(BSLError):vm.execute('T.UnloadColumn("N");')
+                    finally:
+                        setattr(row,attribute,original)
+            vm.execute('T.Delete(R);')
+            self.assertEqual(vm.execute('T.UnloadColumn("N")').items,[])
+            with self.assertRaises(BSLError):vm.execute('T.UnloadColumn("Missing");')
+
     def test_search_numeric_domain_and_mutation(self):
         table = BSLValueTable(); table.columns.add('N')
         for value in (True, 1, D(1), 2): table.add().set_member('N', value)
