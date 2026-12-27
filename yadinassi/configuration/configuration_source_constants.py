@@ -6,7 +6,7 @@ not silently bypassed by the direct Get/Set subset.
 """
 from dataclasses import dataclass, field
 from uuid import UUID
-from .configuration_source import ConfigurationSource
+from .configuration_source import ConfigurationSource, source_module_paths
 from .configuration_source_metadata import SourceMetadataRoot
 from .configuration_xml import MD, XSI, XS, CFG, V8, _object, _props, _type, _text, _qname
 
@@ -48,6 +48,7 @@ def source_constant_definitions(source, *, enum_namespace=None, reference_scope=
         raise ValueError('source constant count bound')
     files = {item.path: item.content for item in source.files}
     inventory = {item.path: item for item in source.metadata}
+    modules = source_module_paths(files, ('Constants/' + name for name in names), '.bsl')
     result, unsupported = [], {}
     for name in names:
         path = 'Constants/' + name + '.xml'
@@ -57,9 +58,7 @@ def source_constant_definitions(source, *, enum_namespace=None, reference_scope=
             resolved, resolved_namespaces, dependencies = defined_types.resolve(props, namespaces)
             kind, qualifiers = _constant_type(resolved, resolved_namespaces, enum_namespace, reference_scope)
             blockers = []
-            prefix = 'Constants/' + name + '/'
-            if any(p.startswith(prefix) and p.lower().endswith('.bsl') and raw.strip()
-                   for p, raw in files.items()):
+            if any(files[p].strip() for p in modules.get('Constants/' + name, ())):
                 blockers.append('constant module execution is not supported')
             if _text(props, 'DataHistory', 'DontUse') != 'DontUse':
                 blockers.append('constant data history is not supported')
