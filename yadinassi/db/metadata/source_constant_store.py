@@ -635,25 +635,19 @@ class SourceConstantStore:
                 self._connection.execute('ROLLBACK')
 
     def set(self, name, value):
-        return self._set(name, value, handled=False)
-
-    def _set_after_handlers(self, name, value):
-        return self._set(name, value, handled=True)
-
-    def _set(self, name, value, *, handled):
         if self._closed:
             raise ValueError('source constants store is closed')
         owned = not self.transaction_active
         try:
             definition = self._definition_by_name(name)
-            blockers = tuple(item for item in definition.write_blockers if not (handled and item == 'constant module execution is not supported'))
+            blockers = definition.write_blockers
             if blockers:
                 raise ValueError('unsupported constant write: ' + definition.name + ': ' + '; '.join(blockers))
             encoded = _encode(value, definition)
             if owned:
                 self._connection.execute('BEGIN IMMEDIATE')
             self._open()
-            self._connection.execute('INSERT INTO constant_value VALUES(?,?) ON CONFLICT(identity) DO UPDATE SET value_json=excluded.value_json', (str(definition.identity), encoded))
+            self._write_constant_value(definition, encoded)
             if owned:
                 self._connection.execute('COMMIT')
         except BaseException as error:
@@ -663,6 +657,12 @@ class SourceConstantStore:
             if isinstance(error, sqlite3.Error):
                 raise ValueError('source constants storage failure') from None
             raise
+
+    def _write_constant_value(self, definition, encoded):
+        try:
+            self._connection.execute('INSERT INTO constant_value VALUES(?,?) ON CONFLICT(identity) DO UPDATE SET value_json=excluded.value_json', (str(definition.identity), encoded))
+        except sqlite3.Error:
+            raise ValueError('source constants storage failure') from None
 
     def get_many(self, names):
         """One read snapshot; callers publish the result only on complete success."""

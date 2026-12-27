@@ -129,6 +129,7 @@ class SourceConstantValueManager(BSLObject):
             raise TypeError('constant event Cancel requires Boolean')
         if cancelled:
             raise ValueError('constant write cancelled by handler')
+        return True
 
 
 def create_manager(caller, owner, name):
@@ -210,11 +211,14 @@ def write_managers(caller, owner, managers):
     owned = not store.transaction_active
     token = _active_write.set(True)
     from yadinassi.db.database_transactions import admission
+    from .source_constant_store import _encode
     try:
         if owned:
             store.begin_transaction()
         # Event code must not commit/rollback a transaction owned by this write.
         with admission(False):
+            # One admitted sequence of direct DML, ended by actual BSL events.
+            admitted = False
             for manager in managers:
                 if manager.owner._application() is not owner._application():
                     raise ValueError('foreign constant value manager')
@@ -223,11 +227,17 @@ def write_managers(caller, owner, managers):
                 if blockers:
                     raise ValueError('unsupported constant write: ' + '; '.join(blockers))
                 manager.value_read(caller)
-                manager.event(caller, ('beforewrite', 'передзаписью'))
+                if manager.event(caller, ('beforewrite', 'передзаписью')):
+                    admitted = False
                 if not store.transaction_active:
                     raise ValueError('constant write transaction aborted by handler')
-                store._set_after_handlers(manager.name, manager.value_read(caller))
-                manager.event(caller, ('onwrite', 'призаписи'))
+                encoded = _encode(manager.value_read(caller), definition)
+                if not admitted:
+                    store._open()
+                    admitted = True
+                store._write_constant_value(definition, encoded)
+                if manager.event(caller, ('onwrite', 'призаписи')):
+                    admitted = False
                 if not store.transaction_active:
                     raise ValueError('constant write transaction aborted by handler')
                 owner._store(caller)  # Recheck if a handler changed safe mode/ownership.
