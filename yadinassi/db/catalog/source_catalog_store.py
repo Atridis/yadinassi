@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from uuid import UUID
-from yadinassi.db.metadata.source_constant_store import SourceConstantStore, _json, _encode_value, _decode_value, _DDL
+from yadinassi.db.metadata.source_constant_store import SourceConstantStore, _file_identity, _json, _encode_value, _decode_value, _DDL
 
 _RECORD_DDL = (
  'CREATE TABLE source_catalog_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)',
@@ -230,7 +230,10 @@ class SourceCatalogStore(SourceConstantStore):
             else:
                 count=self._connection.execute('UPDATE source_catalog_record SET revision=?,payload=?,code=? WHERE catalog_identity=? AND record_identity=? AND revision=?',(revision+1,raw,values['code'],str(definition.identity),str(identity),revision)).rowcount
                 if count!=1:raise ValueError('source catalog stale revision; Read again')
-            self._open()
+            # The admitted write transaction and exact DDL exclude concurrent
+            # SQL changes to schema/binding; the pathname can still be replaced.
+            if _file_identity(self.path) != self._identity:
+                raise ValueError('source constants file/schema integrity')
             if owned:self._connection.execute('COMMIT')
             return revision+1
         except BaseException as error:

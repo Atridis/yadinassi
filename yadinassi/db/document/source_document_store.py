@@ -3,7 +3,7 @@ import json
 import sqlite3
 from uuid import UUID
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
-from yadinassi.db.metadata.source_constant_store import _json, _encode_value, _decode_value
+from yadinassi.db.metadata.source_constant_store import _file_identity, _json, _encode_value, _decode_value
 
 _HANDLED_DOCUMENT_WRITE = object()
 
@@ -162,7 +162,10 @@ class SourceDocumentStore(SourceCatalogStore):
             else:
                 count=self._connection.execute('UPDATE source_document_record SET revision=?,payload=?,number=? WHERE document_identity=? AND record_identity=? AND revision=?',(revision+1,raw,values['number'],str(definition.identity),str(identity),revision)).rowcount
                 if count!=1:raise ValueError('source document stale revision; Read again')
-            self._open()
+            # The admitted write transaction and exact DDL exclude concurrent
+            # SQL changes to schema/binding; the pathname can still be replaced.
+            if _file_identity(self.path) != self._identity:
+                raise ValueError('source constants file/schema integrity')
             if owned:self._connection.execute('COMMIT')
             return revision+1
         except BaseException as error:
