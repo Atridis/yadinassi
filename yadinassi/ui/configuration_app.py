@@ -613,11 +613,11 @@ class ConfigurationBroker:
             raise ValueError('posting draft is locked')
         if operation == 'posting':
             _keys(payload, 'action command form')
-            if not self.posting_application or sid not in self.objects or not hasattr(self.objects[sid], 'operations'):
+            if not self.posting_application or owned is None or not hasattr(owned, 'operations'):
                 raise ValueError('explicit posting form required')
-            definition = next(d for d in self.definitions.values() if d.name == self.objects[sid].form)
+            definition = self.configuration.forms[owned.form.casefold()]
             binding = next((b for b in server.bindings if b.name == 'YadinassiPostingSync'), None)
-            frame = payload['form']; action = payload['action']; owned = self.objects[sid]
+            frame = payload['form']; action = payload['action']
             if (binding is None or type(frame) is not dict or frame.get('protocol') != FULL_REPLICA_PROTOCOL
                     or frame.get('operation') != 'call' or frame.get('endpoint') != binding.endpoint
                     or action not in ('execute', 'refresh', 'sync')):
@@ -653,7 +653,7 @@ class ConfigurationBroker:
                     return {'allowed': True, 'discard_unknown_catalog': True}
                 return {'allowed': False}
             dirty = (self.posting_application and owned is not None and hasattr(owned, 'operations') and
-                next(d for d in self.definitions.values() if d.name == owned.form)._document_image(server.session) != owned.baseline)
+                self.configuration.forms[owned.form.casefold()]._document_image(server.session) != owned.baseline)
             return {'allowed': not dirty and (owned is None or not (owned.pending_commit or owned.pending_refresh))
                     and (self.application is None or not self.application.interpreter.pending_promises)}
         if operation == 'reference':
@@ -697,7 +697,7 @@ class ConfigurationBroker:
             if (self.posting_application and owned is not None and hasattr(owned, 'operations') and payload.get('operation') == 'open'
                     and response.get('status') == 'ok' and server.session.state == 'open'
                     and owned.object._revision is None):
-                definition = next(d for d in self.definitions.values() if d.name == owned.form)
+                definition = self.configuration.forms[owned.form.casefold()]
                 owned.baseline = definition._document_image(server.session)
             return response
         if operation == 'invoke':
@@ -1132,12 +1132,12 @@ class ConfigurationController:
                 if self.owner_children.get(owned.owner) is owned:
                     del self.owner_children[owned.owner]
 
-    def _form_exchange(self, controller, request):
+    def _form_exchange(self, sid, request):
+        controller, _ = self.sessions[sid]
         queued_before = len(self.pending)
         scope = (nullcontext() if self.application is None else
                  self.application.event_messages(controller.session._record_message))
         previous = self._current_form_sid
-        sid = next((sid for sid, (value, _) in self.sessions.items() if value is controller), None)
         previous_dialog = self.owner_dialogs.get(sid)
         previous_input = self.owner_inputs.get(sid)
         self._current_form_sid = sid
@@ -1562,7 +1562,7 @@ class ConfigurationController:
                 port = InvocationPort(lambda raw: encode_line(self._call('invoke', sid, decode_line(raw))))
                 for binding in definition.program.nocontext_bindings:
                     controller.session.bind_nocontext(port, binding)
-            form = self._form_exchange(controller, {'jsonrpc': '2.0', 'id': 1, 'method': 'form.hello',
+            form = self._form_exchange(sid, {'jsonrpc': '2.0', 'id': 1, 'method': 'form.hello',
                                         'params': {'protocol': FORM_PROTOCOL}})
             if controller.session.uncertain:
                 self._lock()
@@ -1693,7 +1693,7 @@ class ConfigurationController:
                 owned.finish(owned.state)
         if session.uncertain:
             self._lock()
-        reply = self._form_exchange(parent, {'jsonrpc':'2.0','id':1,'method':'form.snapshot','params':{}})
+        reply = self._form_exchange(owned.owner, {'jsonrpc':'2.0','id':1,'method':'form.snapshot','params':{}})
         if self.uncertain:
             reply['result']['error'] = 'outcome_unknown'
         elif failed:
@@ -1737,7 +1737,7 @@ class ConfigurationController:
                 error = error or projection_error
         form = None
         if sid in self.sessions:
-            form = self._form_exchange(self.sessions[sid][0], {
+            form = self._form_exchange(sid, {
                 'jsonrpc':'2.0','id':1,'method':'form.snapshot','params':{}})
             if error == 'completion_failed': form['result']['error'] = 'event_failed'
             elif self.uncertain: form['result']['error'] = 'outcome_unknown'
@@ -1800,7 +1800,7 @@ class ConfigurationController:
                     error = error or projection_error
         form = None
         if sid in self.sessions:
-            form = self._form_exchange(self.sessions[sid][0], {
+            form = self._form_exchange(sid, {
                 'jsonrpc':'2.0','id':1,'method':'form.snapshot','params':{}})
             if error == 'completion_failed': form['result']['error'] = 'event_failed'
             elif self.uncertain: form['result']['error'] = 'outcome_unknown'
@@ -1818,7 +1818,7 @@ class ConfigurationController:
                     return form, self._owner_block_error(sid)
                 if not self._call('guardClose', sid)['allowed']:
                     return form, 'save_recovery_required'
-                form = self._form_exchange(controller, {'jsonrpc':'2.0','id':form['id'],
+                form = self._form_exchange(sid, {'jsonrpc':'2.0','id':form['id'],
                     'method':'form.event','params':{'event':'close','revision':controller.session.revision}})
             if form['result']['error'] is None and controller.session.closed and not controller.session.uncertain:
                 self.owned_results[sid].result = self._close_requests.get(sid)
@@ -1999,7 +1999,7 @@ class ConfigurationController:
                     _keys(params, 'session revision action')
                     sid = params['session']
                     error = self._owner_block_error(sid)
-                    form = self._form_exchange(self.sessions[sid][0], {
+                    form = self._form_exchange(sid, {
                         'jsonrpc':'2.0','id':1,'method':'form.snapshot','params':{}})
                     form['result']['error'] = 'busy'
                 else:
@@ -2063,7 +2063,7 @@ class ConfigurationController:
                                    or guard.get('discard_unknown_catalog') and not discard_catalog))
                     if blocked:
                         error = self._owner_block_error(sid) if owner_blocked else 'save_recovery_required'
-                        form = self._form_exchange(controller, {'jsonrpc': '2.0', 'id': nested_request['id'],
+                        form = self._form_exchange(sid, {'jsonrpc': '2.0', 'id': nested_request['id'],
                             'method': 'form.snapshot', 'params': {}})
                         form['result']['error'] = 'busy'
                     elif discard_catalog:
@@ -2074,14 +2074,14 @@ class ConfigurationController:
                                                     'method': 'form.snapshot', 'params': {}})
                         error = 'outcome_unknown'
                     else:
-                        form = self._form_exchange(controller, nested_request)
+                        form = self._form_exchange(sid, nested_request)
                         form, close_error = self._finish_owned_close(sid, form)
                         error = error or close_error
                         if self.definitions[entry].posting_application and form['result']['error'] is None:
                             command = self._posting_command(entry, nested_request, controller)
                             if command is not None:
                                 self._posting_sync(sid, 'execute', command)
-                                form = self._form_exchange(controller, {'jsonrpc': '2.0', 'id': nested_request['id'],
+                                form = self._form_exchange(sid, {'jsonrpc': '2.0', 'id': nested_request['id'],
                                     'method': 'form.snapshot', 'params': {}})
                     readonly_snapshot = (readonly_snapshot and not blocked and error is None
                         and form['result']['error'] is None and not controller.session.closed
@@ -2103,7 +2103,7 @@ class ConfigurationController:
                             error = 'outcome_unknown' if self.uncertain else 'completion_failed'
                             if owned is not None and owned.owner in self.sessions:
                                 parent = self.sessions[owned.owner][0]
-                                reply = self._form_exchange(parent, {'jsonrpc':'2.0','id':1,'method':'form.snapshot','params':{}})
+                                reply = self._form_exchange(owned.owner, {'jsonrpc':'2.0','id':1,'method':'form.snapshot','params':{}})
                                 reply['result']['error'] = 'outcome_unknown' if parent.session.uncertain else 'event_failed'
                                 updates.append({'session': owned.owner, 'form': reply})
                         if owned is not None and not self.uncertain and self.catalog is not None:
@@ -2128,8 +2128,7 @@ class ConfigurationController:
                     if state is None or state['state'] != 'committed':
                         raise ValueError('known commit awaiting refresh required')
                     self._posting_sync(sid, 'refresh')
-                    controller, _ = self.sessions[sid]
-                    form = self._form_exchange(controller, {'jsonrpc': '2.0', 'id': 1, 'method': 'form.snapshot', 'params': {}})
+                    form = self._form_exchange(sid, {'jsonrpc': '2.0', 'id': 1, 'method': 'form.snapshot', 'params': {}})
                 else:
                     if state is None or state['state'] != 'uncertain' or self.owned_results.get(sid) is not None:
                         raise ValueError('unknown posting draft required')
