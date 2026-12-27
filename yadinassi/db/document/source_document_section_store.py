@@ -5,7 +5,7 @@ import sqlite3
 from uuid import UUID
 from .source_document_store import SourceDocumentStore
 from yadinassi.db.catalog.source_catalog_store import SourceCatalogStore
-from yadinassi.db.metadata.source_constant_store import _json, _encode_value, _decode_value
+from yadinassi.db.metadata.source_constant_store import _file_identity, _json, _encode_value, _decode_value
 
 _SECTION_DDL=(
  'CREATE TABLE source_document_section(document_identity TEXT NOT NULL, record_identity TEXT NOT NULL, section_identity TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(document_identity,record_identity,section_identity), FOREIGN KEY(document_identity,record_identity) REFERENCES source_document_record(document_identity,record_identity))',
@@ -147,7 +147,9 @@ class SourceDocumentSectionStore(SourceDocumentStore):
                 'DO UPDATE SET payload=excluded.payload '
                 'WHERE source_document_section.payload<>excluded.payload',
                 ((*owner,sid,raw) for sid,raw in encoded))
-            self._open();self._sections(definition,identity)
+            if _file_identity(self.path) != self._identity:
+                raise ValueError('source constants file/schema integrity')
+            self._sections(definition,identity)
             if owned:self.commit_transaction()
             return new_revision
         except BaseException:
