@@ -14,7 +14,7 @@ from .plain_table_search import SearchIndexes
 from .value_tables import _adjust, _column_total, _default, _text, _width as _column_width
 from .structures import _key as _identifier_name
 from .value_table_group import _scalar_key, _total_values
-from .plain_table_storage import RowStorage, TableStorage, Schema, scalar_equal, validate_row, _owned_offsets
+from .plain_table_storage import RowStorage, TableStorage, Schema, StorageError, scalar_equal, validate_row, _owned_offsets
 
 
 def _index(value,count):
@@ -710,14 +710,23 @@ class BSLValueTable(BSLObject):
         _writable(self)
         return self.fill_values
 
+    def _unload_column_values(self,column):
+        if self._bounded_slice_read:raise ValueError('only bounded slice reads are admitted')
+        descriptor=self.columns.resolve(column)
+        schema=self._storage.schema
+        position=schema.offset(descriptor.name)
+        for row in self.rows:
+            # Same owner/lifetime checks as a named row read; the table schema
+            # already resolved this single column for every row.
+            if type(row.table) is not BSLValueTable:raise ValueError('noncanonical value table owner')
+            if row._deleted:raise StorageError('row is detached')
+            if row.schema is not schema:raise StorageError('foreign row storage')
+            yield list.__getitem__(row,position)
+
     def unload_column(self,column):
-        if self._bounded_slice_read:raise ValueError('only bounded slice reads are admitted')
-        name=self.columns.resolve(column).name
-        return _array(row.get_member(name) for row in self.rows)
+        return _array(map(public_cell,self._unload_column_values(column)))
     def _bsl_value_unloadcolumn(self,column):
-        if self._bounded_slice_read:raise ValueError('only bounded slice reads are admitted')
-        name=self.columns.resolve(column).name
-        return _array(row._named_value(name) for row in self.rows)
+        return _array(self._unload_column_values(column))
     _bsl_proc_unloadcolumn = _bsl_value_unloadcolumn
     def load_column(self,values,column):
         _writable(self)
