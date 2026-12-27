@@ -121,6 +121,75 @@ class SourceTransactionTests(unittest.TestCase):
                 self.assertFalse(store.transaction_active)
                 self.assertFalse(store._connection.in_transaction)
 
+    def test_record_writes_do_not_read_metadata_again_after_dml(self):
+        from test_source_catalog_records import package as catalog
+        from test_source_document_records import package as document
+        from test_source_document_sections import package as section
+        for factory,flags,create,field,table,section_code in (
+            (catalog,{'source_catalog_records':True},'O=Catalogs.Items.CreateItem();','Code','source_catalog_record',''),
+            (document,{'source_document_records':True},'O=Documents.Invoice.CreateDocument(); O.Date=Date(2026,1,1);','Number','source_document_record',''),
+            (section,{'source_document_sections':True},'O=Documents.Invoice.CreateDocument(); O.Date=Date(2026,1,1);','Number','source_document_record',
+             'R=O.Lines.Add(); R.Flag=True;'),
+        ):
+            with self.subTest(flags=flags):
+                body=(create+section_code+f'O.{field}="A"; O.Write(); O.{field}="B"; O.Write(); '
+                      f'BeginTransaction(); O.{field}="C"; O.Write(); RollbackTransaction(); '
+                      f'Message(O.Ref.{field});')
+                path=self.path.with_name(factory.__module__+'.sqlite')
+                out=[];trace=[]
+                app=SourceApplication(factory(body),scratch_database=path,output=out.append,**flags)
+                self.addCleanup(app.close)
+                store=app.constant_store
+                store._connection.set_trace_callback(trace.append)
+                try:
+                    self.assertTrue(app.start())
+                finally:
+                    store._connection.set_trace_callback(None)
+                self.assertEqual(out,['B'])
+                blocks=[];block=None
+                for sql in trace:
+                    if sql=='BEGIN IMMEDIATE':block=[]
+                    elif block is not None:
+                        block.append(sql)
+                        if sql in ('COMMIT','ROLLBACK'):
+                            blocks.append(block);block=None
+                self.assertEqual(len(blocks),3)
+                for block,expected in zip(blocks,(3,3,2)):
+                    self.assertEqual(sum(q.startswith(('INSERT INTO '+table,'UPDATE '+table)) for q in block),1)
+                    self.assertEqual(sum('FROM source_binding' in q for q in block),expected)
+                    if section_code:
+                        self.assertEqual(sum(q.startswith('SELECT section_identity,payload') for q in block),1)
+                self.assertFalse(store.transaction_active)
+
+    def test_record_write_still_refuses_damaged_binding_before_dml(self):
+        from test_source_catalog_records import package as catalog
+        from test_source_document_records import package as document
+        from test_source_document_sections import package as section
+        for factory,flags,create,table in (
+            (catalog,{'source_catalog_records':True},'O=Catalogs.Items.CreateItem(); O.Code="A";','source_catalog_record'),
+            (document,{'source_document_records':True},'O=Documents.Invoice.CreateDocument(); O.Number="A"; O.Date=Date(2026,1,1);','source_document_record'),
+            (section,{'source_document_sections':True},'O=Documents.Invoice.CreateDocument(); O.Number="A"; O.Date=Date(2026,1,1); R=O.Lines.Add(); R.Flag=True;','source_document_record'),
+        ):
+            with self.subTest(flags=flags):
+                path=self.path.with_name(factory.__module__+'.sqlite')
+                out=[];trace=[]
+                app=SourceApplication(factory(create+'Try O.Write(); Except Message("refused"); EndTry;'),
+                                      scratch_database=path,output=out.append,**flags)
+                self.addCleanup(app.close)
+                store=app.constant_store
+                with closing(sqlite3.connect(path)) as db,db:
+                    db.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
+                store._connection.set_trace_callback(trace.append)
+                try:
+                    self.assertTrue(app.start())
+                finally:
+                    store._connection.set_trace_callback(None)
+                self.assertEqual(out,['refused'])
+                self.assertFalse(any(q.startswith(('INSERT INTO '+table,'UPDATE '+table)) for q in trace))
+                self.assertFalse(store.transaction_active)
+                with closing(sqlite3.connect(path)) as db:
+                    self.assertEqual(db.execute('SELECT count(*) FROM '+table).fetchone(),(0,))
+
     def test_begin_refuses_tampered_binding_and_releases_writer_lock(self):
         store=self.store()
         with closing(sqlite3.connect(self.path)) as db,db:
