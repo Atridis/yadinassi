@@ -351,6 +351,73 @@ class JSONFamilyTests(unittest.TestCase):
                 self.assertEqual(actual, '{' + separator + '"text": "a\\r\\nb\\nc"' + separator + '}')
                 self.assertEqual(self.read(actual).get('text'), 'a\r\nb\nc')
 
+    def test_bsl_pretty_layout_skips_literal_string_contents(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.formats.json.json_processing import _layout
+
+        source = """
+        W=New JSONWriter;
+        W.SetString(New JSONWriterSettings(JSONLineBreak.Unix,"  "));
+        W.WriteStartObject();
+        W.WritePropertyName("text"); W.WriteValue(Input);
+        W.WritePropertyName("empty"); W.WriteStartArray(); W.WriteEndArray();
+        W.WriteEndObject(); Result=W.Close();
+        """
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan=vm.prepare(source)
+                steps=[]
+                for value in ('x','Ж😀{}[],:x'*4096):
+                    vm.variables['input']=value
+                    count=0
+                    def trace(frame,event,arg):
+                        nonlocal count
+                        if frame.f_code is _layout.__code__:
+                            if event=='line':count+=1
+                            return trace
+                    previous=sys.gettrace();sys.settrace(trace)
+                    try:vm.execute_prepared(plan)
+                    finally:sys.settrace(previous)
+                    steps.append(count)
+                    expected='{\n  "text": '+json.dumps(value,ensure_ascii=False)+',\n  "empty": []\n}'
+                    self.assertEqual(vm.variables['result'],expected)
+                self.assertEqual(steps[0],steps[1])
+
+    def test_bsl_layout_preserves_structural_tokens_and_escaping_in_all_modes(self):
+        from contextlib import closing
+
+        # The JSON encoder supplies the string escaping. A literal quote may
+        # be preceded by odd runs of backslashes, a closing quote by even ones.
+        texts = ['','😀Ж\u2028\u2029\r\n\t{}[],:']
+        texts.extend('before'+'\\'*n+'"{}[],:after'+'\\'*n for n in (*range(9),64,1024,4096))
+        for mode,separator,padding in (('Auto',os.linesep,''),('Unix','\n','  '),
+                                       ('Windows','\r\n','\t'),('None',None,'  ')):
+            source = f"""
+            W=New JSONWriter;
+            W.SetString(New JSONWriterSettings(JSONLineBreak.{mode}, Pad));
+            W.WriteStartArray(); W.WriteStartObject();
+            W.WritePropertyName(Name); W.WriteValue(Input);
+            W.WritePropertyName("n"); W.WriteValue(1.25);
+            W.WriteEndObject(); W.WriteStartObject(); W.WriteEndObject();
+            W.WriteStartArray(); W.WriteEndArray(); W.WriteValue(True);
+            W.WriteValue(Undefined); W.WriteEndArray(); Result=W.Close();
+            """
+            with closing(Interpreter()) as vm:
+                vm.variables['pad']=padding
+                plan=vm.prepare(source)
+                for text in texts:
+                    with self.subTest(mode=mode,text=text):
+                        name='key'+text
+                        vm.variables['name'],vm.variables['input']=name,text
+                        vm.execute_prepared(plan)
+                        obj=[{name:text,'n':1.25},{},[],True,None]
+                        expected=json.dumps(obj,ensure_ascii=False,indent=padding if separator else None,
+                                            separators=None if separator else (',',':'))
+                        expected=expected.replace('\u2028','\\u2028').replace('\u2029','\\u2029')
+                        if separator:expected=expected.replace('\n',separator)
+                        self.assertEqual(vm.variables['result'],expected)
+
     def test_layout_and_settings_types(self):
         w = BSLJSONWriter(); w.set_string(BSLJSONWriterSettings(BSLJSONLineBreak.WINDOWS, '  '))
         write_json(w, self.read('{"a":[1,2]}'))
