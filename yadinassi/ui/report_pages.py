@@ -101,13 +101,16 @@ class ReportPages:
             raise ReportPageError('retired_page')
         index = self._cursors.index(cursor)
         start, end = self._bounds[index]
-        result = json.loads(self._header)
-        result['rows'] = [json.loads(raw) for raw in self._rows[start:end]]
-        result['page'] = {'snapshot': snapshot, 'cursor': cursor,
+        page = {'snapshot': snapshot, 'cursor': cursor,
             'previous': self._cursors[index - 1] if index else None,
             'next': self._cursors[index + 1] if index + 1 < len(self._bounds) else None,
             'offset': start, 'total': len(self._rows)}
-        if len(_encode(result)) + 1 > MAX_LINE_BYTES:
+        # The header and rows are already detached JSON bytes. Assemble the
+        # exact frame, enforce its byte boundary and decode it once.
+        raw = b''.join((self._header[:-1], b',"rows":[',
+                        b','.join(self._rows[start:end]), b'],"page":',
+                        _encode(page), b'}'))
+        if len(raw) + 1 > MAX_LINE_BYTES:
             self.clear()
             raise ReportPageError('unsupported')
-        return result
+        return json.loads(raw)
