@@ -3,17 +3,15 @@ from decimal import Decimal
 from types import MappingProxyType
 from dataclasses import dataclass
 
-from yadinassi.types.values import NULL
 from yadinassi.types.unique_identifiers import BSLUUID, _exact_uuid_text
-from .plain_table_storage import mutable_array_kind
+from .plain_table_storage import mutable_array_kind, scalar_kind
 
 _UNSUPPORTED = object()
 _ARRAY_IDENTITY = object()
-_SCALAR_TYPES = (type(None), str, bool, int, Decimal, type(NULL))
 
 def token(value, typed):
     kind = type(value)
-    if not any(kind is allowed for allowed in _SCALAR_TYPES):
+    if not scalar_kind(kind):
         if typed and kind is BSLUUID:
             text = _exact_uuid_text(value)
             if text is not None:
@@ -202,5 +200,5 @@ class SearchIndexes:
 _DIRECT_CLASSES=tuple((cls,cls.__mro__,tuple(vars(cls).items())) for cls in (SearchIndexes,_Entry))
 _DIRECT_FUNCTIONS=tuple((fn,fn.__code__,fn.__defaults__,tuple((fn.__kwdefaults__ or {}).items()))
     for fn in [token,_positions,*vars(SearchIndexes).values()] if type(fn) is type(token))
-_DIRECT_BINDINGS=tuple((name,value) for name,value in tuple(globals().items()) if callable(value) or name in ('_UNSUPPORTED', '_ARRAY_IDENTITY', '_SCALAR_TYPES'))
+_DIRECT_BINDINGS=tuple((name,value) for name,value in tuple(globals().items()) if callable(value) or name in ('_UNSUPPORTED', '_ARRAY_IDENTITY'))
 _DIRECT_NAMES=frozenset((*globals(), '_DIRECT_NAMES'))

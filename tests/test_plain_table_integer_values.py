@@ -79,6 +79,50 @@ class PlainTableIntegerValuesTests(unittest.TestCase):
         self.assertIs(first, table.rows[1])
         self.assertIs(second, table.rows[3])
 
+    def test_bsl_table_search_and_index_tokens_do_not_create_scalar_type_generators(self):
+        import sys
+        from contextlib import closing
+        from yadinassi import Interpreter
+        from yadinassi.collections.plain_table_search import token
+
+        setup = """
+        T=New ValueTable; T.Columns.Add("N"); T.Columns.Add("Name");
+        For I=0 To 127 Do R=T.Add(); R.N=I; R.Name="int"; EndDo;
+        R=T.Add(); R.N=127.0; R.Name="decimal";
+        R=T.Add(); R.N=True; R.Name="boolean";
+        R=T.Add(); R.N="127"; R.Name="text";
+        """
+        search = """
+        Miss=T.Find(-1,"N");
+        First=T.Find(127.0,"N").Name;
+        Matches=T.FindRows(New Structure("N",127)); Counted=Matches.Count();
+        T.Indexes.Add("N");
+        Indexed=T.НайтиСтроки(New Structure("N",127.0)); IndexCount=Indexed.Count();
+        BoolCount=T.FindRows(New Structure("N",True)).Count();
+        TextCount=T.FindRows(New Structure("N","127")).Count();
+        """
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.execute(setup)
+                plan=vm.prepare(search)
+                counts={'scalar_equal':0,'token':0}
+                def capture(frame,event,result):
+                    if event=='call' and frame.f_code.co_name=='<genexpr>' and frame.f_back:
+                        caller=frame.f_back.f_code
+                        if caller is scalar_equal.__code__:counts['scalar_equal']+=1
+                        elif caller is token.__code__:counts['token']+=1
+                previous=sys.getprofile();sys.setprofile(capture)
+                try:vm.execute_prepared(plan)
+                finally:sys.setprofile(previous)
+                values=vm.variables
+                self.assertIsNone(values['miss'])
+                self.assertEqual(values['first'],'int')
+                self.assertEqual((values['counted'],values['indexcount'],values['boolcount'],values['textcount']),
+                                 (D(2),D(2),D(1),D(1)))
+                self.assertEqual([r.get_member('Name') for r in values['matches'].items],['int','decimal'])
+                self.assertEqual([r.get_member('Name') for r in values['indexed'].items],['int','decimal'])
+                self.assertEqual(counts,{'scalar_equal':0,'token':0})
+
     def test_group_numeric_helpers(self):
         self.assertEqual(_scalar_key(1), _scalar_key(D(1)))
         self.assertNotEqual(_scalar_key(True), _scalar_key(1))
