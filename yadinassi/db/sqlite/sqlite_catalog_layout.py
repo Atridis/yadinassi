@@ -36,18 +36,14 @@ def reference_presence(connection, keys, source):
     include missing keys; the consumer raises at its original validation point.
     Chunking stays below SQLite's variable limit, including legacy filters.
     """
-    import sqlite3
+    from .sqlite_section_delta import _limit
     groups = {}
     for key in keys:
         groups.setdefault(key.catalog_id, set()).add(str(key.record_id))
     result = {}
     for catalog_id, identities in groups.items():
         table, where, args = source(catalog_id)
-        # Python 3.10 lacks Connection.getlimit; its supported SQLite builds
-        # allow at least 999 variables. Newer Python honors lowered limits.
-        limit_api = getattr(connection, 'getlimit', None)
-        variables = limit_api(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) if limit_api else 999
-        limit = min(256, variables - len(args))
+        limit = _limit(connection) - len(args)
         if limit < 1:
             raise BackendError('unsupported')
         ids = sorted(identities)

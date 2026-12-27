@@ -691,9 +691,8 @@ class SourceConstantStore:
         try:
             identities = tuple(dict.fromkeys(str(self._definitions[name.casefold()].identity)
                 for name in names if type(name) is str and name.casefold() in self._definitions))
-            api = getattr(self._connection, 'getlimit', None)
-            variables = api(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) if api else 999
-            limit = min(256, variables)
+            from yadinassi.db.sqlite.sqlite_section_delta import _limit
+            limit = _limit(self._connection)
             if limit < 1: raise ValueError('source constants SQL variable bound')
             values = {}
             for offset in range(0, len(identities), limit):

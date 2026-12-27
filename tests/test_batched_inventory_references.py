@@ -44,6 +44,40 @@ class InventoryReferenceBatchTests(unittest.TestCase):
             self.assertEqual(len(view.read_document(key).tabular_sections[0].rows),256)
             self.assertEqual(len(self.lookups(trace)),2)
 
+    def test_public_document_read_batches_distinct_references_to_sqlite_capacity(self):
+        from unittest.mock import patch
+        from yadinassi.db.sqlite import sqlite_catalog_layout
+
+        self.seed()
+        self.vm.execute(
+            'D=Documents.Receipt.CreateDocument(); D.Number="1"; D.Date=Date(2024,1,1); D.Warehouse=W.Ref; '
+            'BeginTransaction(); For I=1 To 300 Do P=Catalogs.Products.CreateItem(); '
+            'P.Code="P"+String(I); P.Description="Product"; P.Write(); '
+            'L=D.Lines.Add(); L.Product=P.Ref; L.Quantity=1; L.Amount=2; EndDo; CommitTransaction(); D.Write();')
+        original=sqlite_catalog_layout.reference_presence
+        for cap, expected in ((None,2),(65,6)):
+            if cap is not None and not hasattr(sqlite3.Connection,'setlimit'):
+                continue
+            with self.subTest(sqlite_limit=cap):
+                trace=[]
+                def observe(connection,keys,source):
+                    old_limit=None
+                    if cap is not None:
+                        old_limit=connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,cap)
+                    connection.set_trace_callback(trace.append)
+                    try:
+                        return original(connection,keys,source)
+                    finally:
+                        connection.set_trace_callback(None)
+                        if old_limit is not None:
+                            connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,old_limit)
+                with patch.object(sqlite_catalog_layout,'reference_presence',observe):
+                    self.vm.execute('Saved=D.Ref.GetObject();')
+                self.assertEqual(self.vm.execute('Saved.Lines.Count()'),300)
+                self.vm.execute('N=0; For Each L In Saved.Lines Do N=N+L.Quantity; EndDo;')
+                self.assertEqual(self.vm.execute('N'),300)
+                self.assertEqual(len(self.lookups(trace)),expected)
+
     def test_document_section_projection_does_not_reintroduce_per_line_queries(self):
         key = self.document(64)
         schema = next(s for s in self.config.documents if s.identity == key.document_id)
@@ -123,9 +157,14 @@ class ReferencePresenceChunkTests(unittest.TestCase):
             db, first, second = uuid4(), uuid4(), uuid4()
             ids = [uuid4() for _ in range(600)]
             connection.executemany('INSERT INTO refs VALUES(?,?)',[(str(first),str(v)) for v in ids])
-            connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,65)
             keys = [CatalogKey(db,first,v) for v in ids]*2 + [CatalogKey(db,second,ids[0])]
             trace = []; connection.set_trace_callback(trace.append)
+            result = reference_presence(connection,keys,lambda cid:('refs','catalog_id=?',(str(cid),)))
+            self.assertTrue(all(result[(first,v)] for v in ids))
+            self.assertFalse(result[(second,ids[0])])
+            self.assertEqual(len(trace),2)  # Both catalogs, one filtered SELECT each.
+            trace.clear()
+            connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,65)
             result = reference_presence(connection,keys,lambda cid:('refs','catalog_id=?',(str(cid),)))
             self.assertTrue(all(result[(first,v)] for v in ids))
             self.assertFalse(result[(second,ids[0])])
@@ -133,3 +172,6 @@ class ReferencePresenceChunkTests(unittest.TestCase):
             connection.execute('INSERT INTO refs VALUES(?,?)',(str(second),str(ids[0])))
             result = reference_presence(connection,[keys[-1]],lambda cid:('refs','catalog_id=?',(str(cid),)))
             self.assertTrue(result[(second,ids[0])])
+            connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,1)
+            with self.assertRaisesRegex(BackendError,'unsupported'):
+                reference_presence(connection,[keys[-1]],lambda cid:('refs','catalog_id=?',(str(cid),)))
