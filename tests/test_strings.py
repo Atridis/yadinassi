@@ -316,6 +316,90 @@ class StringTests(unittest.TestCase):
         self.assertEqual(self.vm.variables['fromleft'], self.output[0])
         self.assertIs(self.vm.variables['fromboolean'], True)
 
+    def test_split_scans_characters_in_native_operations(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+        # Fixed number of fields; varying input length must not increase the
+        # number of Python-level loop iterations inside StrSplit.
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare('R=StrSplit(S,D,KeepEmpty);')
+                for character in ("b", "ж"):
+                    for delimiter, middle in ((',', ','), (',;|', ';'), ('', '')):
+                        for keep_empty in (False, True):
+                            samples = []
+                            for length in (16, 32768):
+                                left, right = 'a' * length, character * length
+                                vm.variables.update(s=left + middle + right,
+                                                    d=delimiter, keepempty=keep_empty)
+                                lines = 0
+                                def trace(frame, event, arg):
+                                    nonlocal lines
+                                    if frame.f_code is strings.split.__code__:
+                                        if event == 'line':
+                                            lines += 1
+                                        return trace
+                                    return None
+                                previous = sys.gettrace()
+                                try:
+                                    sys.settrace(trace)
+                                    vm.execute_prepared(plan)
+                                finally:
+                                    sys.settrace(previous)
+                                result = vm.variables['r']
+                                self.assertIs(type(result), BSLArray)
+                                self.assertEqual(result.items, [left, right] if middle else [left + right])
+                                samples.append(lines)
+                            with self.subTest(extensions=extensions, character=character, delimiter=delimiter,
+                                              keep_empty=keep_empty):
+                                self.assertEqual(samples[0], samples[1])
+
+    def test_split_publishes_native_list_without_individual_array_add_calls(self):
+        from contextlib import closing
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables['s'] = 'a,b;' * 4096
+                plan = vm.prepare('R=StrSplit(S,",;",False);')
+                calls = 0
+                def profile(frame, event, arg):
+                    nonlocal calls
+                    if event == 'call' and frame.f_code is BSLArray.add.__code__:
+                        calls += 1
+                previous = sys.getprofile()
+                try:
+                    sys.setprofile(profile)
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                self.assertEqual(vm.variables['r'].items, ['a', 'b'] * 4096)
+                self.assertEqual(calls, 0)
+
+    def test_split_keeps_utf16_unit_delimiters_and_raw_surrogates(self):
+        from contextlib import closing
+        samples = (
+            ('x😀y😀z', '😀', ['x', '', 'y', '', 'z']),
+            ('A😀B,😀', ',', ['A😀B', '😀']),
+            ('a,b', '😀,', ['a', 'b']),
+            ('a,b', '😀', ['a,b']),
+            ('A😀B', '\ud83d', ['A', '\ude00B']),
+            ('A\ud83dX\ude00B', 'X', ['A\ud83d', '\ude00B']),
+            ('A\ud83d\ude00B', '', ['A😀B']),
+            ('a[-]b\\c^d', '[]-\\^', ['a', '', '', 'b', 'c', 'd']),
+            ('ж[-]б\\в^г', '[]-\\^', ['ж', '', '', 'б', 'в', 'г']),
+            ('a\0b\0', '\0\0', ['a', 'b', '']),
+            ('', '', ['']),
+        )
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                for text, delimiter, expected in samples:
+                    for keep_empty in (False, True):
+                        with self.subTest(extensions=extensions, text=text,
+                                          delimiter=delimiter, keep_empty=keep_empty):
+                            vm.variables.update(s=text, d=delimiter, keepempty=keep_empty)
+                            actual = vm.execute('СтрРазделить(S,D,KeepEmpty)')
+                            self.assertEqual(actual.items,
+                                             expected if keep_empty else [part for part in expected if part])
+
     def test_split_delimiters_are_individual_characters(self):
         result = self.evaluate('StrSplit("red,green;blue|white", ",;|")')
         self.assertIsInstance(result, BSLArray)

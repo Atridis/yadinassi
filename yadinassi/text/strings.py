@@ -300,19 +300,30 @@ def lower(value: object) -> str:
 
 
 def split(value: object, separators: object, include_empty: object = True) -> BSLArray:
-    text, delimiters = _units(value), set(_units(separators))
+    text, delimiters = _units(value), _units(separators)
     # Explicit Undefined is false in the native StrSplit result; omission still
     # uses the True default. Do not broaden global Boolean conversion here.
     include_empty = False if include_empty is None else boolean(include_empty)
+    ascii_text = str.isascii(text)
+    if not delimiters:
+        parts = [text[:]]
+    elif len(delimiters) == 1:
+        parts = str.split(text, delimiters)
+    elif ascii_text:
+        # ASCII translate uses the native byte-sized character table.
+        delimiter = delimiters[0]
+        table = str.maketrans(delimiters, delimiter * len(delimiters))
+        parts = str.split(str.translate(text, table), delimiter)
+    else:
+        # A native literal character-class split avoids the per-character
+        # translation dictionary lookups for non-ASCII UTF-16 units.
+        parts = re.split("[" + re.escape("".join(set(delimiters))) + "]", text)
+    if not include_empty:
+        parts = list(filter(None, parts))
+    if not ascii_text:
+        parts = [normalize_utf16_pairs(part) for part in parts]
     result = BSLArray()
-    start = 0
-    for index, character in enumerate(text):
-        if character in delimiters:
-            if include_empty or index > start:
-                result.add(normalize_utf16_pairs(text[start:index]))
-            start = index + 1
-    if include_empty or start < len(text):
-        result.add(normalize_utf16_pairs(text[start:]))
+    result.items = parts
     return result
 
 
