@@ -84,6 +84,54 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
             with self.subTest(expression=expression), self.assertRaises(BSLError):
                 vm.execute(expression)
 
+    def test_bsl_numeric_format_does_not_repeat_decimal_normalization(self):
+        from yadinassi.text import formatting
+        for extensions in (False, True):
+            vm = Interpreter(allow_extensions=extensions)
+            for expression, expected, normalizations in (
+                    ('Format(1234567, "NG=0")', '1234567', 0),
+                    ('Формат(-12, "NFD=2;NG=0")', '-12,00', 0),
+                    ('Format(12, 1)', '12', 0),
+                    ('Format(12, 1.5)', '12', 0),
+                    ('Format(1234, "NS=1;NFD=2;NG=0")', '123,40', 1),
+                    ('Format(1234.5, "NFD=2;NG=0")', '1234,50', 1),
+                    ('Format(1234.5, "NS=1;NFD=2;NG=0")', '123,45', 1)):
+                with self.subTest(extensions=extensions, expression=expression):
+                    prepared = vm.prepare(expression)
+                    calls = []
+                    def profile(frame, event, arg):
+                        if event == 'call' and frame.f_code in (formatting._check_decimal.__code__, formatting._grouping.__code__):
+                            calls.append(frame.f_code.co_name)
+                    previous = sys.getprofile()
+                    try:
+                        sys.setprofile(profile)
+                        result = vm.execute_prepared(prepared)
+                    finally:
+                        sys.setprofile(previous)
+                    self.assertEqual(result, expected)
+                    self.assertEqual((calls.count("_check_decimal"), calls.count("_grouping")),
+                                     (normalizations, int("NG=" in expression)))
+
+    def test_bsl_integer_formats_keep_wide_values_and_numeric_masks(self):
+        vm = Interpreter()
+        # Local Python integer domain, not a native 1C precision claim.
+        before = sys.get_int_max_str_digits()
+        vm.execute('N=1; For I=1 To 5000 Do N=N*10; EndDo; R=Format(N, "NG=0"); S=Format(-N, "NG=0");')
+        self.assertEqual(vm.variables['r'], '1' + '0' * 5000)
+        self.assertEqual(vm.variables['s'], '-1' + '0' * 5000)
+        self.assertEqual(sys.get_int_max_str_digits(), before)
+        for expression, expected in (
+                ('Format(0)', ''),
+                ('Format(0,"NZ=zero")', 'zero'),
+                ('Format(0,"NZ=;NFD=2")', '0,00'),
+                ('Format(-15,"NS=1;NFD=0;NG=0")', '-2'),
+                ('Format(-4,"NS=1;NFD=0;NG=0")', '0'),
+                ('Format(12,"ND=6;NFD=2;NLZ=;NG=0")', '0012,00'),
+                ('Format(-12,"NN=0;NG=0")', '(12)'),
+                ('Format(True,"BT=Yes")', 'Yes')):
+            with self.subTest(expression=expression):
+                self.assertEqual(vm.execute(expression), expected)
+
     def test_hostile_decimal_context_is_unchanged(self):
         with localcontext() as context:
             context.prec = 1
