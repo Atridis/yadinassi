@@ -61,6 +61,21 @@ class ConfigurationSource:
                                 for d in self.diagnostics]}
 
 
+def source_module_paths(files, owners, suffix):
+    """Group module names by their declared object roots, without loading code."""
+    owners = set(owners)
+    modules = {}
+    if owners:
+        for path in files:
+            if path.lower().endswith(suffix):
+                parent = path.rpartition('/')[0]
+                while parent:
+                    if parent in owners:
+                        modules.setdefault(parent, []).append(path)
+                    parent = parent.rpartition('/')[0]
+    return modules
+
+
 def source_digest(source):
     """Unambiguous whole-source binding, including opaque and unused resources."""
     digest = sha256()

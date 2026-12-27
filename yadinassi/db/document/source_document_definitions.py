@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from yadinassi.syntax.ast import Routine
 from yadinassi.types.errors import BSLError
 from uuid import uuid5
-from yadinassi.configuration.configuration_source import ConfigurationSource
+from yadinassi.configuration.configuration_source import ConfigurationSource, source_module_paths
 from yadinassi.configuration.configuration_source_constants import ScalarConstantDefinition, _constant_type
 from yadinassi.configuration.configuration_xml import MD, _object, _props, _text, _uuid, _name, _int
 from yadinassi.configuration.source_defined_types import SourceDefinedTypes
@@ -87,6 +87,8 @@ def source_document_definitions(source, enum_namespace=None, reference_scope=Non
     definitions, unsupported = {}, {}
     documents = [e for e in source.metadata if e.family == 'Document']
     global_block = any(e.family in ('CommonAttribute','EventSubscription') for e in source.metadata)
+    modules = source_module_paths(files, (e.path[:-4] for e in documents), '/objectmodule.bsl') if not global_block else {}
+    metadata_ids = {e.identity for e in source.metadata} if documents else set()
     for entry in documents:
         try:
             if len(documents) > 1024:
@@ -111,7 +113,7 @@ def source_document_definitions(source, enum_namespace=None, reference_scope=Non
             number_length = _int(props,'NumberLength',1,9)
             prefix = entry.path[:-4]+'/'
             module_path=prefix+'Ext/ObjectModule.bsl'
-            module_files=[path for path,raw in files.items() if path.startswith(prefix) and path.lower().endswith('/objectmodule.bsl') and raw.strip()]
+            module_files=[path for path in modules.get(entry.path[:-4], ()) if files[path].strip()]
             if any(path!=module_path for path in module_files):raise ValueError('document module path unsupported')
             module_path=module_path if module_files else None
             if any(n.tag not in ('{'+MD+'}Properties','{'+MD+'}ChildObjects') for n in obj):
@@ -123,14 +125,14 @@ def source_document_definitions(source, enum_namespace=None, reference_scope=Non
                       for n,k,q in (('Number','string',(number_length,)), ('Date','datetime',('DateTime',)),
                                     ('DeletionMark','boolean',()), ('Posted','boolean',()))]
             used_names = set(_RESERVED)
-            used_ids = {e.identity for e in source.metadata} | {f.identity for f in fields}
+            used_ids = {f.identity for f in fields}
             sections = []
             def parse_field(child, field_names):
                     if set(child.attrib) != {'uuid'} or any(n.tag!='{'+MD+'}Properties' for n in child):
                         raise ValueError('unsupported document attribute envelope')
                     p = _props(child); _policies(p,attribute=True)
                     fn = _name(_text(p,'Name')); identity = _uuid(child.get('uuid'))
-                    if fn.casefold() in field_names or identity in used_ids:
+                    if fn.casefold() in field_names or identity in metadata_ids or identity in used_ids:
                         raise ValueError('document attribute identity/name collision')
                     field_names.add(fn.casefold()); used_ids.add(identity)
                     resolved, scopes, dependencies = aliases.resolve(p,ns)
@@ -150,7 +152,7 @@ def source_document_definitions(source, enum_namespace=None, reference_scope=Non
                     if any(tag not in {'{'+MD+'}'+n for n in _INERT} for tag in sp):
                         raise ValueError('unsupported section policy')
                     sn=_name(_text(sp,'Name'));sid=_uuid(child.get('uuid'))
-                    if sn.casefold() in used_names or sid in used_ids:raise ValueError('section identity/name collision')
+                    if sn.casefold() in used_names or sid in metadata_ids or sid in used_ids:raise ValueError('section identity/name collision')
                     used_names.add(sn.casefold());used_ids.add(sid)
                     containers=child.findall('{'+MD+'}ChildObjects')
                     if len(containers)>1:raise ValueError('duplicate section children')
