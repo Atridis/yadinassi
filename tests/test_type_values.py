@@ -58,6 +58,80 @@ class TypeValueTests(unittest.TestCase):
         self.vm.execute('Var empty;')
         self.assertIs(self.evaluate('TypeOf(empty) = Type("Undefined")'), True)
 
+    def test_static_builtin_types_do_not_resolve_metadata_modules(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.types import type_values
+
+        setup = """
+        S="x"; B=True; U=Undefined; NullValue=Null; N=1.25; I=7;
+        D=Date(2024,2,29); A=New Array; F=New FixedArray(A);
+        T=New ValueTable; L=New ValueList; Doc=New TextDocument;
+        W=New JSONWriter; R=New JSONReader; X=New XMLReader;
+        Buffer=New BinaryDataBuffer(1); K=Type("String");
+        """
+        queries = (
+            ("S","String"),("B","Boolean"),("U","Undefined"),("NullValue","Null"),
+            ("N","Number"),("I","Number"),("D","Date"),("A","Array"),("F","FixedArray"),
+            ("T","ValueTable"),("L","ValueList"),("Doc","TextDocument"),
+            ("W","JSONWriter"),("R","JSONReader"),("X","XMLReader"),
+            ("Buffer","BinaryDataBuffer"),("K","Type"),
+        )
+        source = ";".join(f'R{i}=ТипЗнч({name})=Type("{kind}")'
+                          for i,(name,kind) in enumerate(queries))+";"
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.execute(setup)
+                plan=vm.prepare(source)
+                calls=[]
+                def capture(frame,event,result):
+                    if (event=='call' and frame.f_code is type_values._runtime_module.__code__
+                            and frame.f_back.f_code is type_values.type_of.__code__):
+                        calls.append(frame.f_locals['name'])
+                previous=sys.getprofile();sys.setprofile(capture)
+                try:vm.execute_prepared(plan)
+                finally:sys.setprofile(previous)
+                self.assertTrue(all(vm.variables[f'r{i}'] is True for i in range(len(queries))))
+                self.assertEqual(calls,[])
+
+    def test_known_metadata_references_do_not_resolve_unrelated_modules(self):
+        import sys
+        from contextlib import closing
+        from uuid import UUID
+        from yadinassi.db.catalog.catalog_types import BSLCatalogReference, BSLCatalogType
+        from yadinassi.db.document.document_types import BSLDocumentReference, BSLDocumentType
+        from yadinassi.db.document.document_lines import BSLDocumentLinesType, BSLDocumentSectionType
+        from yadinassi.db.registers.information_registers import BSLInformationRegisterType
+        from yadinassi.types import type_values
+
+        snapshot=object()
+        catalog=BSLCatalogType(UUID(int=1),"Catalog",snapshot)
+        document=BSLDocumentType(UUID(int=2),"Document",snapshot)
+        values={"cref":BSLCatalogReference(catalog,UUID(int=3)),
+                "dref":BSLDocumentReference(document,UUID(int=4)),
+                "ckind":catalog,"dkind":document,
+                "regkind":BSLInformationRegisterType(UUID(int=5),UUID(int=6),"Register",snapshot,"Manager"),
+                "lineskind":BSLDocumentLinesType(UUID(int=2),UUID(int=7),UUID(int=8),"Document","Lines",snapshot,"section"),
+                "sectionkind":BSLDocumentSectionType(UUID(int=2),UUID(int=7),"Lines",snapshot,"row")}
+        source = ('C=TypeOf(cref)=ckind; D=ТипЗнч(dref)=dkind; '
+                  'CK=TypeOf(ckind)=Type("Type"); DK=TypeOf(dkind)=Type("Type"); '
+                  'RK=ТипЗнч(regkind)=Type("Type"); LK=TypeOf(lineskind)=Type("Type"); '
+                  'SK=TypeOf(sectionkind)=Type("Type");')
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                for name,value in values.items():vm.set_variable(name,value)
+                plan=vm.prepare(source)
+                calls=[]
+                def capture(frame,event,result):
+                    if (event=='call' and frame.f_code is type_values._runtime_module.__code__
+                            and frame.f_back.f_code is type_values.type_of.__code__):
+                        calls.append(frame.f_locals['name'])
+                previous=sys.getprofile();sys.setprofile(capture)
+                try:vm.execute_prepared(plan)
+                finally:sys.setprofile(previous)
+                self.assertTrue(all(vm.variables[name] is True for name in ('c','d','ck','dk','rk','lk','sk')))
+                self.assertEqual(calls,[])
+
     def test_fixed_and_mutable_types_remain_distinct_identities(self):
         for mutable, fixed in [('Array', 'FixedArray'), ('Structure', 'FixedStructure'),
                                ('Map', 'FixedMap')]:

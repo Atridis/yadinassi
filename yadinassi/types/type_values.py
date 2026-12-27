@@ -274,71 +274,73 @@ def type_by_name(name: object) -> BSLType:
 
 
 def type_of(value: object) -> BSLType | BSLCatalogType:
+    # The closed, exact built-in class table is independent of runtime metadata.
+    # Its identity lookup never invokes a host metaclass's hash or equality.
+    kind = type(value)
+    entry = _STATIC_VALUE_TYPES.get(id(kind))
+    if entry is not None and entry[0] is kind:
+        return entry[1]
+    # These exact metadata classes are already imported; their own identity
+    # needs no unrelated runtime/module/enum lookup.
+    if kind is BSLInformationRegisterType:
+        return BSLType.TYPE
+    if kind is BSLInformationRegisterManager:
+        return value._manager_type
+    if kind is BSLInformationRegisterRecordSet:
+        return value._set_type
+    if kind is BSLInformationRegisterRecord:
+        return value._row_type
+    if kind is BSLInformationRegisterRecordManager:
+        return value._record_type
+    if kind is BSLInformationRegisterSelection:
+        return value._selection_type
+    if (kind is BSLDocumentLinesType or kind is BSLDocumentSectionType):
+        return BSLType.TYPE
+    if kind is BSLDocumentLines or kind is BSLDocumentLine:
+        descriptor = value._value_type if kind is BSLDocumentLines else value._section._row_type
+        if (type(descriptor) is not BSLDocumentLinesType and type(descriptor) is not BSLDocumentSectionType):
+            raise TypeError('document line type is unavailable')
+        return descriptor
+    if (kind is BSLCatalogReference or kind is BSLDocumentReference):
+        return value.value_type
+    if (kind is BSLCatalogType or kind is BSLDocumentType):
+        return BSLType.TYPE
     # Only explicitly admitted metadata modules carry this identity. Standalone
     # file modules and arbitrary host objects do not become common modules.
     _Module = _runtime_module('runtime')._Module
-    if type(value) is _Module and value._platform_type is BSLType.COMMON_MODULE:
+    if kind is _Module and value._platform_type is BSLType.COMMON_MODULE:
         return BSLType.COMMON_MODULE
     _dependency = _runtime_module('enum_types')
     BSLEnumType = _dependency.BSLEnumType
     BSLEnumReference = _dependency.BSLEnumReference
     BSLEnumManager = _runtime_module('enumerations').BSLEnumManager
-    if type(value) is BSLEnumType: return BSLType.TYPE
-    if type(value) is BSLEnumReference: return value.value_type
-    if type(value) is BSLEnumManager: return value._manager_type
-    if type(value) is BSLInformationRegisterType:
-        return BSLType.TYPE
-    if type(value) is BSLInformationRegisterManager:
-        return value._manager_type
-    if type(value) is BSLInformationRegisterRecordSet:
-        return value._set_type
-    if type(value) is BSLInformationRegisterRecord:
-        return value._row_type
-    if type(value) is BSLInformationRegisterRecordManager:
-        return value._record_type
-    if type(value) is BSLInformationRegisterSelection:
-        return value._selection_type
-    if (type(value) is BSLDocumentLinesType or type(value) is BSLDocumentSectionType):
-        return BSLType.TYPE
-    if type(value) is BSLDocumentLines or type(value) is BSLDocumentLine:
-        descriptor = value._value_type if type(value) is BSLDocumentLines else value._section._row_type
-        if (type(descriptor) is not BSLDocumentLinesType and type(descriptor) is not BSLDocumentSectionType):
-            raise TypeError('document line type is unavailable')
-        return descriptor
-    if (type(value) is BSLCatalogReference or type(value) is BSLDocumentReference):
-        return value.value_type
-    if (type(value) is BSLCatalogType or type(value) is BSLDocumentType):
-        return BSLType.TYPE
+    if kind is BSLEnumType: return BSLType.TYPE
+    if kind is BSLEnumReference: return value.value_type
+    if kind is BSLEnumManager: return value._manager_type
     # Lazy import avoids the catalog adapter/type registry import cycle.
     _dependency = _runtime_module('catalogs')
     BSLCatalogManager = _dependency.BSLCatalogManager
     BSLCatalogSelection = _dependency.BSLCatalogSelection
     BSLCatalogs = _dependency.BSLCatalogs
     BSLCatalogObject = _dependency.BSLCatalogObject
-    if type(value) is BSLCatalogs:
+    if kind is BSLCatalogs:
         return BSLType.CATALOGS_MANAGER
-    if type(value) is BSLCatalogObject:
+    if kind is BSLCatalogObject:
         return value._object_type
-    if type(value) is BSLCatalogManager:
+    if kind is BSLCatalogManager:
         return value._manager_type
-    if type(value) is BSLCatalogSelection:
+    if kind is BSLCatalogSelection:
         return value._selection_type
     _dependency = _runtime_module('documents')
     BSLDocumentManager = _dependency.BSLDocumentManager
     BSLDocumentSelection = _dependency.BSLDocumentSelection
     BSLDocumentObject = _dependency.BSLDocumentObject
-    if type(value) is BSLDocumentObject:
+    if kind is BSLDocumentObject:
         return value._object_type
-    if type(value) is BSLDocumentManager:
+    if kind is BSLDocumentManager:
         return value._manager_type
-    if type(value) is BSLDocumentSelection:
+    if kind is BSLDocumentSelection:
         return value._selection_type
-    # Exact identity keeps bool distinct from numbers and rejects arbitrary host
-    # objects/subclasses without invoking their metaclass equality or hash hooks.
-    kind = type(value)
-    entry = _STATIC_VALUE_TYPES.get(id(kind))
-    if entry is not None and entry[0] is kind:
-        return entry[1]
     raise TypeError("ТипЗнч для этого значения пока не поддерживается")
 
 # Stable canonical identity for direct representations; host overrides stay host code.
