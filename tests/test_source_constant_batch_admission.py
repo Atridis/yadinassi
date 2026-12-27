@@ -83,6 +83,66 @@ class ConstantBatchAdmissionTests(unittest.TestCase):
                 finally:
                     app.close()
 
+    def test_public_constant_set_write_admits_callback_free_fields_once(self):
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        config,names=package(64)
+        files={f.path:f.content for f in config.files}
+        body=('S=Constants.CreateSet(); '+
+              ''.join('S.'+name+'=True; ' for name in names)+
+              'S.Write(); S.Read(); N=0; '+
+              ''.join('If S.'+name+' Then N=N+1; EndIf; ' for name in names)+
+              'Message(N);')
+        files['Ext/SessionModule.bsl']=('Procedure SessionParametersSetting(Names) '+body+' EndProcedure').encode()
+        files['Ext/ManagedApplicationModule.bsl']=b''
+        config=import_source(files)
+        with tempfile.TemporaryDirectory() as tmp:
+            out=[];trace=[]
+            app=SourceApplication(config,scratch_database=Path(tmp)/'scratch.sqlite',output=out.append)
+            try:
+                store=app.constant_store
+                store._connection.set_trace_callback(trace.append)
+                self.assertTrue(app.start())
+                store._connection.set_trace_callback(None)
+                self.assertEqual(out,['64'])
+                write=trace[trace.index('BEGIN IMMEDIATE'):trace.index('COMMIT')+1]
+                self.assertEqual(sum(q.startswith('INSERT INTO constant_value') for q in write),64)
+                # Owned write-admission, the actual contiguous mutation
+                # sequence, and final commit are distinct boundaries.
+                for table in ('sqlite_master','source_binding','constant_schema'):
+                    self.assertEqual(sum('FROM '+table in q for q in write),3)
+                self.assertEqual(sum('FROM constant_value' in q for q in trace),1)
+                self.assertFalse(store.transaction_active)
+            finally:
+                app.close()
+
+    def test_public_batch_sqlite_write_failure_rolls_back_and_is_catchable(self):
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        config,names=package(2)
+        files={f.path:f.content for f in config.files}
+        files['Ext/SessionModule.bsl']=(
+            'Procedure SessionParametersSetting(Names) S=Constants.CreateSet(); '
+            'S.Value0=True; S.Value1=False; Try S.Write(); Except Message("refused"); EndTry; EndProcedure').encode()
+        files['Ext/ManagedApplicationModule.bsl']=b''
+        with tempfile.TemporaryDirectory() as tmp:
+            out=[]
+            app=SourceApplication(import_source(files),scratch_database=Path(tmp)/'scratch.sqlite',output=out.append)
+            try:
+                store=app.constant_store
+                def authorizer(action,table,*args):
+                    if action==sqlite3.SQLITE_INSERT and table=='constant_value':
+                        return sqlite3.SQLITE_DENY
+                    return sqlite3.SQLITE_OK
+                store._connection.set_authorizer(authorizer)
+                try:
+                    self.assertTrue(app.start())
+                finally:
+                    store._connection.set_authorizer(None)
+                self.assertEqual(out,['refused'])
+                self.assertFalse(store.transaction_active)
+                self.assertEqual(store._connection.execute('SELECT count(*) FROM constant_value').fetchone(),(0,))
+            finally:
+                app.close()
+
     def test_later_same_connection_schema_tamper_rechecked(self):
         store,names=self.store(16);self.assertEqual(len(store.get_many(names)),16)
         store._connection.execute('CREATE TABLE foreign_data(x)')
