@@ -132,7 +132,19 @@ class SourceConstantValueManager(BSLObject):
         return True
 
 
-def create_manager(caller, owner, name):
+def _manager_inventory(app):
+    subscriptions = any(item.family == 'EventSubscription' for item in app.source.metadata)
+    modules = {}
+    if not subscriptions:
+        for path in app.files:
+            if path.startswith('Constants/') and path.lower().endswith('.bsl'):
+                name, separator, _ = path[len('Constants/'):].partition('/')
+                if separator:
+                    modules.setdefault(name, []).append(path)
+    return subscriptions, modules
+
+
+def create_manager(caller, owner, name, *, inventory=None):
     store = owner._store(caller)
     if _constructing.get() and not store.transaction_active:
         raise ValueError('constant initialization transaction aborted')
@@ -140,11 +152,13 @@ def create_manager(caller, owner, name):
         raise ValueError('constant value managers require no pending asynchronous tasks')
     definition = store._definition_by_name(name)
     app = owner._application()
-    if any(item.family == 'EventSubscription' for item in app.source.metadata):
+    if inventory is None:
+        inventory = _manager_inventory(app)
+    subscriptions, modules = inventory
+    if subscriptions:
         raise ValueError('constant event subscriptions unsupported')
-    prefix = 'Constants/' + definition.name + '/'
-    path = prefix + 'Ext/ValueManagerModule.bsl'
-    module_files = [p for p, raw in app.files.items() if p.startswith(prefix) and p.lower().endswith('.bsl') and raw.strip()]
+    path = 'Constants/' + definition.name + '/Ext/ValueManagerModule.bsl'
+    module_files = [p for p in modules.get(definition.name, ()) if app.files[p].strip()]
     if any(p != path for p in module_files):
         raise ValueError('unsupported constant module location')
     manager = SourceConstantValueManager(owner, definition.name)
@@ -226,21 +240,22 @@ def write_managers(caller, owner, managers):
                 blockers = tuple(item for item in definition.write_blockers if item != _MODULE_BLOCKER)
                 if blockers:
                     raise ValueError('unsupported constant write: ' + '; '.join(blockers))
-                manager.value_read(caller)
+                value = manager.value_read(caller)
                 if manager.event(caller, ('beforewrite', 'передзаписью')):
                     admitted = False
-                if not store.transaction_active:
-                    raise ValueError('constant write transaction aborted by handler')
-                encoded = _encode(manager.value_read(caller), definition)
+                    if not store.transaction_active:
+                        raise ValueError('constant write transaction aborted by handler')
+                    value = manager.value_read(caller)
+                encoded = _encode(value, definition)
                 if not admitted:
                     store._open()
                     admitted = True
                 store._write_constant_value(definition, encoded)
                 if manager.event(caller, ('onwrite', 'призаписи')):
                     admitted = False
-                if not store.transaction_active:
-                    raise ValueError('constant write transaction aborted by handler')
-                owner._store(caller)  # Recheck if a handler changed safe mode/ownership.
+                    if not store.transaction_active:
+                        raise ValueError('constant write transaction aborted by handler')
+                    owner._store(caller)  # Recheck if a handler changed safe mode/ownership.
         if owned:
             store.commit_transaction()
     except BaseException:
@@ -262,9 +277,16 @@ def write_values(caller, owner, values):
     try:
         if owned:
             store.begin_transaction()
+        inventory = None
         for name, value in values.items():
-            manager = create_manager(caller, owner, name)
+            if inventory is None:
+                inventory = _manager_inventory(owner._application())
+            manager = create_manager(caller, owner, name, inventory=inventory)
             managers.append(manager)
+            # A real module activation can run host/BSL callbacks. Do not
+            # use a file/metadata inventory from before that activation.
+            if manager.interpreter is not None:
+                inventory = None
             manager.value_write(caller, value)
         write_managers(caller, owner, managers)
         if owned:

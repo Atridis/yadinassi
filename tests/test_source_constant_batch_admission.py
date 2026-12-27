@@ -84,7 +84,9 @@ class ConstantBatchAdmissionTests(unittest.TestCase):
                     app.close()
 
     def test_public_constant_set_write_admits_callback_free_fields_once(self):
+        from unittest.mock import patch
         from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        from yadinassi.db.metadata.source_constant_managers import SourceConstantValueManager
         config,names=package(64)
         files={f.path:f.content for f in config.files}
         body=('S=Constants.CreateSet(); '+
@@ -101,9 +103,27 @@ class ConstantBatchAdmissionTests(unittest.TestCase):
             try:
                 store=app.constant_store
                 store._connection.set_trace_callback(trace.append)
-                self.assertTrue(app.start())
+                class CountedFiles(dict):
+                    scans=0
+                    def items(self):
+                        self.scans+=1
+                        return super().items()
+                    def __iter__(self):
+                        self.scans+=1
+                        return super().__iter__()
+                files=CountedFiles(app.files)
+                app.files=files
+                reads=[]
+                read=SourceConstantValueManager.value_read
+                def observe(manager,caller):
+                    reads.append(manager.name)
+                    return read(manager,caller)
+                with patch.object(SourceConstantValueManager,'value_read',observe):
+                    self.assertTrue(app.start())
                 store._connection.set_trace_callback(None)
                 self.assertEqual(out,['64'])
+                self.assertEqual(files.scans,1)
+                self.assertEqual(reads,list(names))
                 write=trace[trace.index('BEGIN IMMEDIATE'):trace.index('COMMIT')+1]
                 self.assertEqual(sum(q.startswith('INSERT INTO constant_value') for q in write),64)
                 # Owned write-admission, the actual contiguous mutation
