@@ -50,6 +50,51 @@ class ConfigurationRecordPagesTests(unittest.TestCase):
             'snapshot':nav['snapshot'],'cursor':nav['next']}})
         self.assertEqual(answer,{'error':'catalog_unavailable'})
 
+    def test_catalog_and_document_filters_reuse_admitted_immutable_rows(self):
+        from datetime import datetime
+        from uuid import UUID
+        from unittest.mock import patch
+        from yadinassi.db.document.document_backend import DocumentDraft, DocumentKey
+        from yadinassi.ui import record_pages
+
+        self.seed(63)
+        with closing(SQLiteDBContext(self.path)) as context:
+            schema=next(s for s in self.config.documents if s.name=='Receipt')
+            values=tuple(CatalogKey(context.backend.database_id,f.target_catalog_id,UUID(int=0))
+                         for f in schema.fields)
+            for n in range(64):
+                with closing(context.backend.begin_document_write(uuid4())) as view:
+                    view.create(DocumentDraft(DocumentKey(context.backend.database_id,schema.identity,uuid4()),
+                        'R'+str(n).zfill(4),datetime(2024,1,1+n%3),False,values,()))
+                    view.commit()
+
+        for form, query, order, column in (
+                ('catalog.warehouses.form.card','X0062','code','code'),
+                ('document.receipt.form.card','R0063','number','number')):
+            with self.subTest(form=form):
+                entry=self.app.names[form]
+                with patch.object(record_pages,'_row',wraps=record_pages._row) as validate, \
+                        patch.object(self.broker.record_pages,'_project',
+                                     wraps=self.broker.record_pages._project) as project:
+                    first=self.rpc('catalog',entry=entry)['state']['catalog']
+                    self.assertEqual(first['navigation']['total'],64)
+                    capture_checks=validate.call_count
+                    capture_projections=project.call_count
+                    validate.reset_mock()
+                    filtered=self.rpc('catalogFilter',entry=entry,snapshot=first['navigation']['snapshot'],
+                                      query=query,order=order)['state']['catalog']
+                    self.assertEqual(filtered['navigation']['total'],1)
+                    self.assertEqual([row[column] for row in filtered['rows']],[query])
+                    if column=='number':
+                        filtered=self.rpc('catalogFilter',entry=entry,snapshot=filtered['navigation']['snapshot'],
+                            query='',order=order,filters={'deletion':'unmarked','posting':'unposted',
+                                'dateFrom':'2024-01-02','dateTo':'2024-01-02','descending':True})['state']['catalog']
+                        self.assertEqual(filtered['navigation']['total'],21)
+                        self.assertEqual([row['number'] for row in filtered['rows']],
+                                         ['R'+str(n).zfill(4) for n in range(61,0,-3)])
+                    self.assertEqual((capture_checks,validate.call_count,capture_projections),(64,0,1))
+                self.assertIsNone(self.broker.record_context.backend._active)
+
     def test_saved_second_page_refresh_preserves_other_draft(self):
         self.seed(60);second=self.next_page(self.listing());record=second['rows'][0]['key']
         sid=self.open('Catalog.Warehouses.Form.Card',record=record,request='edit-page2')
