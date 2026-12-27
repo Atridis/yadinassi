@@ -557,27 +557,39 @@ def _layout(text, settings):
         return text
     newline = "\r\n" if settings.new_lines is BSLJSONLineBreak.WINDOWS else (
         os.linesep if settings.new_lines is BSLJSONLineBreak.AUTO else "\n")
-    def indent(depth):
-        return settings.padding_symbols * depth
-    result, depth, quoted, escaped = [], 0, False, False
-    for index, char in enumerate(text):
+    padding = settings.padding_symbols
+    result, depth, index = [], 0, 0
+    size = len(text)
+    while index < size:
+        char = text[index]
+        if char == '"':
+            # The writer has already escaped this string. Keep its original
+            # text and jump between quotes rather than visiting its contents.
+            end = text.find('"', index + 1)
+            while end >= 0:
+                back = end - 1
+                while text[back] == "\\":
+                    back -= 1
+                if (end - back) % 2:  # Even number of preceding backslashes.
+                    break
+                end = text.find('"', end + 1)
+            end = size if end < 0 else end + 1
+            result.append(text[index:end])
+            index = end
+            continue
         part = char
-        if quoted:
-            if escaped: escaped = False
-            elif char == "\\": escaped = True
-            elif char == '"': quoted = False
-        elif char == '"': quoted = True
-        elif char in "{[":
+        if char in "{[":
             depth += 1
-            if index + 1 < len(text) and text[index + 1] not in "}]":
-                part += newline + indent(depth)
+            if index + 1 < size and text[index + 1] not in "}]":
+                part += newline + padding * depth
         elif char in "}]":
             depth -= 1
             if index and text[index - 1] not in "{[":
-                part = newline + indent(depth) + char
-        elif char == ",": part += newline + indent(depth)
+                part = newline + padding * depth + char
+        elif char == ",": part += newline + padding * depth
         elif char == ":": part += " "
         result.append(part)
+        index += 1
     return "".join(result)
 
 
