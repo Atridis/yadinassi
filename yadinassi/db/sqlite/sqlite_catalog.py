@@ -51,7 +51,6 @@ _APPLICATION_ID = 0x59414449
 _CANONICAL_UUID_GLOB = '-'.join('[0-9a-f]' * digits for digits in (8, 4, 4, 4, 12))
 _ZERO_RECORD_ID = '00000000-0000-0000-0000-000000000000'
 _SELECTION_PAGE_TARGET_BYTES = 16 * 1024 * 1024
-_OWNER_BATCH = 128
 _UNLOADED = object()
 _DEMO_SOURCE_ISSUES = {
     DEMO_PRODUCTS_PROFILE: DEMO_PRODUCTS_SOURCE_ISSUE,
@@ -2572,11 +2571,12 @@ class _View:
         owners = tuple(sorted(set(owners)))
         result = {owner: [] for owner in owners} if materialize else None
         if not schema.tabular_sections: return {owner: () for owner in owners} if materialize else None
+        from .sqlite_section_delta import _limit, _batches
+        capacity = _limit(self._connection)
         prepared = []
         for section in schema.tabular_sections:
             table, columns = self._section_source(schema, section)
-            for offset in range(0, len(owners), _OWNER_BATCH):
-                batch = owners[offset:offset + _OWNER_BATCH]
+            for batch in _batches(owners, capacity, 1):
                 where = 'owner_id IN (%s)' % ','.join('?' for _ in batch)
                 if not verified:
                     invalid = ["typeof(row_id)!='text'", "length(CAST(row_id AS BLOB))!=36",

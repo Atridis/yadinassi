@@ -45,6 +45,44 @@ class ConstantBatchAdmissionTests(unittest.TestCase):
                 self.assertEqual(sum('FROM constant_schema' in sql for sql in trace),1)
                 self.assertEqual(sum('FROM constant_value' in sql for sql in trace),1)
 
+    def test_large_public_constant_set_read_uses_sqlite_parameter_capacity(self):
+        from yadinassi.configuration.configuration_source_runtime import SourceApplication
+        count=512
+        config,names=package(count)
+        files={f.path:f.content for f in config.files}
+        # Read every buffer field through BSL, not the Python store API.
+        body=('S=Constants.CreateSet(); S.Read(); N=0; '+
+              ''.join('If S.'+name+' Then N=N+1; EndIf; ' for name in names)+
+              'Message(N);')
+        files['Ext/SessionModule.bsl']=('Procedure SessionParametersSetting(Names) '+body+' EndProcedure').encode()
+        files['Ext/ManagedApplicationModule.bsl']=b''
+        config=import_source(files)
+        for cap,expected in ((None,1),(64,8)):
+            if cap is not None and not hasattr(sqlite3.Connection,'setlimit'):
+                continue
+            with self.subTest(sqlite_limit=cap), tempfile.TemporaryDirectory() as tmp:
+                out=[];trace=[]
+                app=SourceApplication(config,scratch_database=Path(tmp)/'scratch.sqlite',output=out.append)
+                try:
+                    store=app.constant_store
+                    conn=store._connection
+                    conn.executemany('INSERT INTO constant_value VALUES(?,?)',
+                        [(str(store._definitions[n.casefold()].identity),'["boolean",'+('true' if i%2==0 else 'false')+']')
+                         for i,n in enumerate(names)])
+                    if cap is not None:
+                        conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,cap)
+                    conn.set_trace_callback(trace.append)
+                    self.assertTrue(app.start())
+                    conn.set_trace_callback(None)
+                    self.assertEqual(out,['256'])
+                    self.assertEqual(sum('FROM constant_value' in q for q in trace),expected)
+                    for table in ('sqlite_master','source_binding','constant_schema'):
+                        self.assertEqual(sum('FROM '+table in q for q in trace),1)
+                    self.assertEqual(trace.count('BEGIN'),1)
+                    self.assertEqual(trace.count('ROLLBACK'),1)
+                finally:
+                    app.close()
+
     def test_later_same_connection_schema_tamper_rechecked(self):
         store,names=self.store(16);self.assertEqual(len(store.get_many(names)),16)
         store._connection.execute('CREATE TABLE foreign_data(x)')
