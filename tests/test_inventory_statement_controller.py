@@ -44,6 +44,58 @@ class StatementControllerTests(unittest.TestCase):
         self.assertEqual(first['page']['total'],2)
         return sid, first
 
+    def seed_report_rows(self, count):
+        from contextlib import closing
+        from datetime import datetime
+        from decimal import Decimal
+        from uuid import uuid4
+        from yadinassi.db.database_context import SQLiteDBContext
+        from yadinassi.db.catalog.catalog_backend import CatalogDraft, CatalogKey, TabularSectionRows, TabularRow
+        from yadinassi.db.document.document_backend import DocumentDraft, DocumentKey
+        from yadinassi.configuration.demos.inventory_host_operations import InventoryRootOperations
+
+        labels = [f'Товар "{i:04}" \\ 😀' for i in range(count)]
+        with closing(SQLiteDBContext(self.path)) as context:
+            backend = context.backend
+            schemas = {schema.name: schema for schema in self.config.catalogs}
+            warehouse = CatalogKey(backend.database_id, schemas['Warehouses'].identity, uuid4())
+            products = [CatalogKey(backend.database_id, schemas['Products'].identity, uuid4()) for _ in labels]
+            with closing(backend.begin_write(uuid4())) as view:
+                view.create(CatalogDraft(warehouse, 'W2', 'Report warehouse', False, (), ()))
+                for i, (key, label) in enumerate(zip(products, labels)):
+                    view.create(CatalogDraft(key, f'X{i:04}', label, False, (), ()))
+                self.assertEqual(len(view.commit()), count + 1)
+            schema = next(schema for schema in self.config.documents if schema.name == 'Receipt')
+            draft = DocumentDraft(DocumentKey(backend.database_id, schema.identity, uuid4()), 'R1',
+                datetime(2026, 11, 11, 12), False, (warehouse,),
+                (TabularSectionRows(schema.tabular_sections[0].identity,
+                    tuple(TabularRow(uuid4(), (key, Decimal(i+1), Decimal((i+1)*10)))
+                          for i, key in enumerate(products))),), False)
+            with closing(InventoryRootOperations(context, self.config)) as operations:
+                receipt = operations.execute(uuid4(), draft, None, form='Document.Receipt.Form.Card', command='Post')
+                self.assertEqual(receipt.state, 'committed')
+                self.assertTrue(receipt.accepted)
+        return labels
+
+    def test_real_report_page_reuses_admitted_json_bytes(self):
+        labels = self.seed_report_rows(101)
+        self.setup_report()
+        first = self.read()
+        page = first['page']
+        self.assertEqual((page['total'], len(first['rows'])), (101, 50))
+        with patch.object(report_pages, 'json', wraps=report_pages.json) as codec:
+            second = self.rpc('reportPage', snapshot=page['snapshot'], cursor=page['next'])['state']['report']
+        self.assertEqual((second['page']['offset'], len(second['rows'])), (50, 50))
+        final = self.rpc('reportPage', snapshot=page['snapshot'], cursor=second['page']['next'])['state']['report']
+        self.assertEqual((final['page']['offset'], len(final['rows']), final['page']['next']), (100, 1, None))
+        self.assertEqual(self.rpc('reportPage', snapshot=page['snapshot'], cursor=final['page']['previous'])['state']['report'], second)
+        self.assertEqual(self.rpc('reportPage', snapshot=page['snapshot'], cursor=second['page']['previous'])['state']['report'], first)
+        rows = first['rows'] + second['rows'] + final['rows']
+        self.assertEqual({row[0]['text'] for row in rows}, set(labels))
+        self.assertEqual(codec.loads.call_count, 1)
+        self.assertEqual(codec.dumps.call_count, 1)
+        self.assertEqual(codec.dumps.call_args.args[0], second['page'])
+
     def test_new_declaration_has_explicit_periodicities_and_filter_names_only(self):
         state=self.app._state(); grant=next(r for r in state['reports'] if r['id']=='StockStatement')
         self.assertEqual(grant['periodicities'],['None','Day','Month'])

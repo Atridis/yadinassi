@@ -1,8 +1,10 @@
 """Pure detached presentation pages, never a database reader or root service."""
+import json
 import unittest
 from unittest.mock import patch
 
 from yadinassi.ui.report_pages import ReportPages, ReportPageError
+from yadinassi.ui.protocol import MAX_LINE_BYTES
 
 
 def projection(count=1, text='value'):
@@ -44,11 +46,13 @@ class InventoryReportPagesTests(unittest.TestCase):
             self.assertEqual(page[key], second[key])
 
     def test_multibyte_budget_pages_without_truncating_rows(self):
-        original = projection(50, '界' * 1000)
+        original = projection(50, '界"\\\n😀' * 256)
         page = self.pages.install(original)
         self.assertLess(len(page['rows']), 50)
         rows = []
         while True:
+            self.assertLessEqual(len(json.dumps(page, ensure_ascii=False, separators=(',', ':')).encode()) + 1,
+                                 MAX_LINE_BYTES)
             rows.extend(page['rows'])
             if page['page']['next'] is None: break
             page = self.pages.read(page['page']['snapshot'], page['page']['next'])
