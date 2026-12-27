@@ -72,7 +72,7 @@ class SourceConstantSetTests(unittest.TestCase):
                     (SourceConstantValueManager,'value_write','manager_buffer'),
                     (source_constant_managers,'create_manager','manager_create'),
                     (source_constant_managers,'write_managers','manager_write'),
-                    (SourceConstantStore,'_set','data_write'),
+                    (SourceConstantStore,'_write_constant_value','data_write'),
                     (SourceConstantStore,'get','data_read'),
                     (SourceConstantStore,'get_many','batch_read'),
                 ):
@@ -86,13 +86,13 @@ class SourceConstantSetTests(unittest.TestCase):
             ('set_buffer',((0,0,0),(0,0)),2),
             ('manager_buffer',((0,0,0),(0,0)),3),
             ('manager_create',((0,0,0),(0,0)),3),
-            ('data_write',((1,1,1),(1,0)),3),
+            ('data_write',((0,0,0),(1,0)),3),
             ('data_read',((1,1,1),(0,1)),1),
             ('batch_read',((1,1,1),(0,1)),1),
         ):
             with self.subTest(operation=label):
                 self.assertEqual(calls[label],[expected]*count)
-        self.assertEqual(calls['manager_write'],[((2,2,2),(2,0)),((3,3,3),(1,0))])
+        self.assertEqual(calls['manager_write'],[((1,1,1),(2,0)),((3,3,3),(1,0))])
         self.assertFalse(app.constant_store.get('Flag'))
         self.assertEqual(app.constant_store.get('Text'),'saved')
 

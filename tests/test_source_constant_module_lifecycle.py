@@ -68,6 +68,54 @@ class SourceConstantModuleLifecycleTests(unittest.TestCase):
         self.assertEqual(self.count(),1)
         self.assertEqual(store.get('Text'),'handler')
 
+    def test_mixed_set_keeps_handler_order_and_pending_values(self):
+        out=[]
+        app=self.app(
+            'Constants.Amount.Set(1); S=Constants.CreateSet("Flag,Text,Amount"); '
+            'S.Flag=True; S.Text="input"; S.Amount=3; S.Write(); Message(Constants.Amount.Get());',
+            'Procedure BeforeWrite(Cancel) Message(Constants.Flag.Get()); Value="changed"; EndProcedure '
+            'Procedure OnWrite(Cancel) Message(Constants.Text.Get()); Message(Constants.Amount.Get()); EndProcedure')
+        app.output=out.append
+        app.interpreter.output=out.append
+        app.start()
+        self.assertEqual(out,['Да','changed','1','3'])
+        self.assertEqual(app.constant_store.get('Text'),'changed')
+        self.assertTrue(app.constant_store.get('Flag'))
+        self.assertEqual(app.constant_store.get('Amount'),3)
+
+    def test_mixed_set_readmits_after_actual_before_or_onwrite_callback(self):
+        original=_ValueInterpreter.__init__
+        for event in ('BeforeWrite','OnWrite'):
+            with self.subTest(event=event):
+                # Isolate both event variants in independent admitted DBs.
+                self.path=self.path.with_name(event+'.sqlite')
+                out=[];trace=[]
+                app=self.app(
+                    'S=Constants.CreateSet("Flag,Text,Amount"); S.Flag=True; S.Text="input"; S.Amount=3; '
+                    'Try S.Write(); Except Message("refused"); EndTry;',
+                    'Procedure '+event+'(Cancel) Tamper(); EndProcedure',allow_extensions=True)
+                store=app.constant_store
+                def tamper():
+                    store._connection.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
+                def init(vm,*args,**kwargs):
+                    original(vm,*args,**kwargs)
+                    vm.register_function('Tamper',tamper,returns_value=False)
+                app.output=out.append
+                app.interpreter.output=out.append
+                store._connection.set_trace_callback(trace.append)
+                try:
+                    with patch.object(_ValueInterpreter,'__init__',init):self.assertTrue(app.start())
+                finally:
+                    store._connection.set_trace_callback(None)
+                self.assertEqual(out,['refused'])
+                # Tamper ran after earlier staged writes, but no subsequent
+                # write proceeds using the previous admission.
+                writes=[q for q in trace if q.startswith('INSERT INTO constant_value')]
+                self.assertEqual(len(writes),1 if event=='BeforeWrite' else 2)
+                self.assertFalse(store.transaction_active)
+                self.assertEqual(self.count(),0)
+                self.assertTrue(store.has('Flag'))  # rollback restored binding.
+
     def test_exported_procedure_byref_and_defaults(self):
         app=self.app('M=Constants.Text.CreateValueManager();X="old";M.Change(X);If X<>"changed" Then Raise "ref";EndIf;If M.Prefix()<>"default" Then Raise "default";EndIf;', 'Procedure Change(V) Export V="changed";EndProcedure Function Prefix(Val P="default") Export Return P;EndFunction')
         app.start()
