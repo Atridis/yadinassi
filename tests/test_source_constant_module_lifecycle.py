@@ -116,6 +116,32 @@ class SourceConstantModuleLifecycleTests(unittest.TestCase):
                 self.assertEqual(self.count(),0)
                 self.assertTrue(store.has('Flag'))  # rollback restored binding.
 
+    def test_later_manager_uses_module_inventory_changed_by_actual_initializer(self):
+        original=_ValueInterpreter.__init__
+        for supported in (True,False):
+            with self.subTest(supported=supported):
+                self.path=self.path.with_name(('supported' if supported else 'unsupported')+'.sqlite')
+                app=self.app(
+                    'S=Constants.CreateSet("Flag,Text,Amount"); S.Flag=True; S.Text="input"; S.Amount=3; '
+                    'Try S.Write(); Except Message("refused"); EndTry;',
+                    'AddModule();',allow_extensions=True)
+                path='Constants/Amount/Ext/'+('ValueManagerModule.bsl' if supported else 'OtherModule.bsl')
+                def add_module():
+                    app.files[path]=b'Procedure BeforeWrite(Cancel) Value=9; EndProcedure'
+                def init(vm,*args,**kwargs):
+                    original(vm,*args,**kwargs)
+                    vm.register_function('AddModule',add_module,returns_value=False)
+                out=[];app.output=out.append;app.interpreter.output=out.append
+                with patch.object(_ValueInterpreter,'__init__',init):self.assertTrue(app.start())
+                if supported:
+                    self.assertEqual(out,[])
+                    self.assertEqual(app.constant_store.get('Amount'),9)
+                    self.assertEqual(self.count(),3)
+                else:
+                    self.assertEqual(out,['refused'])
+                    self.assertEqual(self.count(),0)
+                self.assertFalse(app.constant_store.transaction_active)
+
     def test_exported_procedure_byref_and_defaults(self):
         app=self.app('M=Constants.Text.CreateValueManager();X="old";M.Change(X);If X<>"changed" Then Raise "ref";EndIf;If M.Prefix()<>"default" Then Raise "default";EndIf;', 'Procedure Change(V) Export V="changed";EndProcedure Function Prefix(Val P="default") Export Return P;EndFunction')
         app.start()
