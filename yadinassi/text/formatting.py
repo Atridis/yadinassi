@@ -1,7 +1,8 @@
 """Numeric and numeric-mask Date Format; native witnesses are documented.
 
-No host locale, binary float, Decimal context, or host Decimal formatting is
-used. This is not the complete native date/Boolean/numeric format language.
+No host locale, binary float, or Decimal-context rounding is used. Decimal
+fixed-point conversion is only needed for integers beyond the host str limit.
+This is not the complete native date/Boolean/numeric format language.
 """
 from decimal import Decimal
 
@@ -88,7 +89,7 @@ def _parameters(text, *, numeric=False):
             if not (value.isascii() and value.isdigit()):
                 _unsupported()
         elif key == "NG":
-            _grouping(value)
+            value = _grouping(value)
         elif key == "L" and value != "ru" and not (numeric and value == "en"):
             _unsupported()
         elif key == "NDS" and not value:
@@ -212,11 +213,9 @@ def _check_decimal(value):
     return value.as_tuple()
 
 
-def _decimal_parts(value, places):
-    sign, digits, exponent = _check_decimal(value)
-    text = "".join(chr(48 + digit) for digit in digits)
+def _decimal_parts(sign, text, exponent, places, zero):
     point = len(text) + exponent
-    if value.is_zero():
+    if zero:
         integer, fraction = "0", ""
     elif point <= 0:
         # Only digits through the first discarded digit can affect rounding.
@@ -247,27 +246,31 @@ def _decimal_parts(value, places):
         integer = kept[:-places] if places else kept
         fraction = kept[-places:] if places else ""
     integer = integer.lstrip("0") or "0"
-    negative = bool(sign and any(c != "0" for c in integer + fraction))
+    negative = bool(sign and (integer != "0" or fraction.strip("0")))
     return negative, integer, fraction
 
 
-def format_value(value, specification=""):
+def _bsl_format(value, specification=""):
     """Format supported exact scalars; unsupported masks fail explicitly."""
     kind = type(value)
-    if (value is not None and value is not NULL and kind is not Decimal
+    numeric = kind is Decimal or kind is int
+    if (value is not None and value is not NULL and not numeric
             and kind is not str and kind is not bool and kind is not BSLDate):
         raise TypeError("Формат: неподдержанный тип значения")
-    if type(specification) is Decimal:
+    if type(specification) is int:
+        parameters = {}
+    elif type(specification) is Decimal:
         # The numeric second-argument witness is a no-directive format. The
         # broader finite-Number behavior is an explicit local scalar policy.
-        _check_decimal(specification)
+        if not specification.is_finite():
+            _unsupported()
         parameters = {}
     elif type(specification) is str:
-        parameters = _parameters(specification, numeric=kind is Decimal)
+        parameters = _parameters(specification, numeric=numeric)
     else:
         raise TypeError("Формат: формат должен быть строкой или числом")
     english = parameters.get("L") == "en"
-    if kind is not Decimal:
+    if not numeric:
         if kind is BSLDate:
             result = _format_date(value, parameters)
         elif kind is bool and ("BT" if value else "BF") in parameters:
@@ -283,13 +286,34 @@ def format_value(value, specification=""):
     if width > 0 and places >= width:
         # !todo: native width with no integer slots is unmeasured.
         _unsupported()
-    # Validate the source before adjusting its exponent without Decimal context.
-    sign, digits, exponent = _check_decimal(value)
     shift = int(parameters.get("NS", "0"))
-    if width > 0 and not value.is_zero() and value.adjusted() - shift + 1 > width - places:
-        _unsupported()
-    scaled = Decimal((sign, digits, exponent - shift))
-    negative, integer, fraction = _decimal_parts(scaled, places)
+    if kind is int and not shift:
+        zero = value == 0
+        sign = value < 0
+        magnitude = abs(value)
+        try:
+            text = str(magnitude)
+        except ValueError:
+            # Python's int-to-str digit restriction must not restrict Format's
+            # exact numeric domain (e.g. a 5001-digit BSL integer).
+            text = format(Decimal(magnitude), "f")
+        exponent = 0
+    else:
+        if kind is int:
+            # Explicit NS shifts the Decimal exponent; retain the exact
+            # existing Decimal range/diagnostic at that operation.
+            value = Decimal(value)
+        sign, digits, exponent = _check_decimal(value)
+        zero = value.is_zero()
+        if width > 0 and not zero and value.adjusted() - shift + 1 > width - places:
+            _unsupported()
+        if shift:
+            scaled = Decimal((sign, digits, exponent - shift))
+            if not scaled.is_finite():
+                _unsupported()
+            sign, digits, exponent = scaled.as_tuple()
+        text = "".join(map(str, digits))
+    negative, integer, fraction = _decimal_parts(sign, text, exponent, places, zero)
     if width > 0 and len(integer) > width - places:
         # Native overflow does not merely truncate (extended48 cases 07, 08).
         # !todo: measure its rule before rendering instead of inventing one.
@@ -297,10 +321,10 @@ def format_value(value, specification=""):
     if "NLZ" in parameters:
         integer = integer.zfill(width - places)
     # NZ tests the original numeric zero, NOT the rounded or shifted magnitude.
-    if value.is_zero() and parameters.get("NZ") != "":
+    if zero and parameters.get("NZ") != "":
         return parameters.get("NZ", "")
     separator = parameters.get("NGS") or "\u00a0"
-    widths = _grouping(parameters["NG"]) if "NG" in parameters else (3, 0)
+    widths = parameters.get("NG", (3, 0))
     first = widths[0]
     if first and len(integer) > first:
         if english and not parameters.get("NGS"):
@@ -333,13 +357,13 @@ def format_value(value, specification=""):
     return result
 
 
-def _bsl_format(value, specification=""):
-    # Integer-lane numbers enter the same exact formatter as fractional values.
+def format_value(value, specification=""):
+    # Explicit Python API retains its Decimal-only numeric contract.
     if type(value) is int:
-        value = Decimal(value)
+        raise TypeError("Формат: неподдержанный тип значения")
     if type(specification) is int:
-        specification = Decimal(specification)
-    return format_value(value, specification)
+        raise TypeError("Формат: формат должен быть строкой или числом")
+    return _bsl_format(value, specification)
 
 
 BUILTINS = (("Формат", _bsl_format, "Format"),)
