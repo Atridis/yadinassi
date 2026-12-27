@@ -88,6 +88,24 @@ class RecordPagesTests(unittest.TestCase):
             with self.assertRaises(BackendError):self.pages.navigate(self.context,page.snapshot,page.next)
         self.assertIsNone(self.pages._snapshot)
 
+    def test_changed_source_refuses_filter_before_using_detached_rows(self):
+        self.seed(51);self.capture()
+        with patch.object(self.context.backend,'export_configuration',return_value={}):
+            with self.assertRaisesRegex(BackendError,'schema_changed'):
+                self.pages.filter(self.context,query='Warehouse')
+        self.assertIsNone(self.pages._snapshot)
+
+    def test_public_replace_still_validates_each_external_row(self):
+        self.seed(2)
+        snap=load_record_snapshot(self.context.backend,self.schema,source_files=self.files)
+        page=self.pages.replace(snap,entry=1)
+        self.assertEqual(page.total,2)
+        for rows in ((snap.rows[0],)*2,
+                     (replace(snap.rows[0],values=('A','B',0)),)):
+            with self.subTest(rows=rows), self.assertRaises(BackendError):
+                self.pages.replace(replace(snap,rows=rows),entry=1)
+        self.assertIs(self.pages._snapshot,snap)
+
     def test_foreign_typed_row_and_invalid_query_are_refused(self):
         snap=load_record_snapshot(self.context.backend,self.schema,source_files=self.files)
         key=CatalogKey(uuid4(),self.schema.identity,uuid4())
