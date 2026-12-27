@@ -64,10 +64,10 @@ class SourceConstants(BSLObject):
         if type(name) is not str:
             raise TypeError('constant name requires String')
         if name.casefold() in ('createset', 'создатьнабор'):
-            if store.has(name):
+            if store._has_definition(name):
                 raise ValueError('constant name conflicts with CreateSet; unsupported')
             return self.get_member(name)
-        if not store.has(name):
+        if not store._has_definition(name):
             raise ValueError('unknown constant: ' + name)
         return SourceConstant(self, name)
 
@@ -220,7 +220,6 @@ class ConstantSetCall:
             if not names or len(names) > 1024 or len({name.casefold() for name in names}) != len(names):
                 raise ValueError('empty or duplicate constant selection unsupported')
             reserved = {'read', 'прочитать', 'write', 'записать'}
-            store._open()
             for name in names:
                 store._definition_by_name(name)
                 if name.casefold() in reserved:

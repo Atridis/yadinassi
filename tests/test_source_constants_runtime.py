@@ -35,6 +35,58 @@ class SourceConstantsRuntimeTests(unittest.TestCase):
             finally: app.close()
             self.assertTrue(path.is_file())  # Owned artifact is not silently deleted.
 
+    def test_constant_metadata_lookup_has_no_sql_before_data_operations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output=[];trace=[]
+            app=SourceApplication(package(
+                'Message(Constants.Flag.Get()); Message(Constants["Flag"].Get()); '
+                'C=Constants.Flag; Message(C.Get()); M=C.CreateValueManager(); M.Read(); Message(M.Value); '
+                'S=Constants.CreateSet(); S.Read(); Message(S.Flag);'),
+                scratch_database=Path(directory)/'scratch.sqlite',output=output.append)
+            try:
+                store=app.constant_store
+                store.set('Flag',True)
+                store._connection.set_trace_callback(trace.append)
+                self.assertTrue(app.start())
+                store._connection.set_trace_callback(None)
+                self.assertEqual(output,['Да']*5)
+                self.assertEqual(sum('FROM constant_value' in q for q in trace),5)
+                for table in ('sqlite_master','source_binding','constant_schema'):
+                    self.assertEqual(sum('FROM '+table in q for q in trace),5)
+                self.assertEqual(trace.count('BEGIN'),5)
+                self.assertEqual(trace.count('ROLLBACK'),5)
+            finally:
+                app.close()
+
+    def test_metadata_only_buffers_cannot_bypass_storage_admission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'scratch.sqlite'
+            output=[];trace=[]
+            app=SourceApplication(package(
+                'C=Constants.Flag; M=C.CreateValueManager(); M.Value=False; '
+                'S=Constants.CreateSet("Flag"); S.Flag=True; '
+                'Message(M.Value); Message(S.Flag); '
+                'Try C.Get(); Except Message("get refused"); EndTry; '
+                'Try M.Read(); Except Message("read refused"); EndTry; '
+                'Try S.Write(); Except Message("write refused"); EndTry; '
+                'Try C.Set(False); Except Message("set refused"); EndTry;'),
+                scratch_database=path,output=output.append)
+            try:
+                store=app.constant_store
+                store.set('Flag',True)
+                with closing(sqlite3.connect(path)) as db,db:
+                    db.execute("UPDATE source_binding SET source_sha256=?",('0'*64,))
+                store._connection.set_trace_callback(trace.append)
+                self.assertTrue(app.start())
+                store._connection.set_trace_callback(None)
+                self.assertEqual(output,['Нет','Да','get refused','read refused','write refused','set refused'])
+                self.assertEqual(sum('FROM constant_value' in q or 'INSERT INTO constant_value' in q for q in trace),0)
+                self.assertFalse(store.transaction_active)
+                with closing(sqlite3.connect(path)) as db:
+                    self.assertEqual(db.execute('SELECT value_json FROM constant_value').fetchone(),('["boolean",true]',))
+            finally:
+                app.close()
+
     def test_no_implicit_database(self):
         app = SourceApplication(package('Constants.Flag.Get();'))
         try:
