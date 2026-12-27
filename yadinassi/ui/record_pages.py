@@ -241,9 +241,9 @@ class RecordPages:
             snapshot = load_record_snapshot(context.backend,
                 document_schema if document_schema is not None else catalog_schema,
                 document=document_schema is not None, source_files=self._source_files)
-            self.replace(snapshot,entry=entry,query=query,order=order,filters=filters)
-            self._page = min(max(1,page),max(1,(len(self._rows)+PAGE_SIZE-1)//PAGE_SIZE))
-            return self._project()
+            self._validate_header(snapshot, entry, False)
+            return self._select(snapshot, entry=entry, query=query, order=order,
+                                page=page, filters=filters)
         except BaseException:
             self.clear()
             raise
@@ -260,7 +260,8 @@ class RecordPages:
             self.clear()
             raise BackendError('schema_changed')
 
-    def replace(self, snapshot, *, entry, query='', order=None, preserve_page=False, filters=None):
+    @staticmethod
+    def _validate_header(snapshot, entry, preserve_page):
         if (type(snapshot) is not RecordSnapshot or type(entry) is not int or entry < 1
                 or type(preserve_page) is not bool or type(snapshot.document) is not bool
                 or type(snapshot.rows) is not tuple
@@ -270,33 +271,47 @@ class RecordPages:
                 or type(snapshot.source_digest) is not str or len(snapshot.source_digest) != 64
                 or any(c not in '0123456789abcdef' for c in snapshot.source_digest)):
             raise BackendError('invalid_input')
+
+    def replace(self, snapshot, *, entry, query='', order=None, preserve_page=False, filters=None):
+        self._validate_header(snapshot, entry, preserve_page)
         seen = set()
         for row in snapshot.rows:
             _row(row,snapshot.document,snapshot.database_id,snapshot.schema_id)
             if row.key in seen: raise BackendError('unsupported')
             seen.add(row.key)
+        return self._select(snapshot, entry=entry, query=query, order=order,
+                            preserve_page=preserve_page, filters=filters)
+
+    def _select(self, snapshot, *, entry, query, order, filters, page=1, preserve_page=False):
+        # capture and replace admit exact immutable rows; filtering the retained
+        # snapshot only changes presentation and never receives new row data.
         _text(query, 128)
         order = order or ('date' if snapshot.document else 'code')
         if type(order) is not str or order not in (('date','number') if snapshot.document else ('code','description')):
             raise BackendError('invalid_input')
         filters = record_filters(filters, document=snapshot.document)
-        same = (self._snapshot is not None and self._entry == entry and self._query == query
+        same = (preserve_page and self._snapshot is not None and self._entry == entry and self._query == query
             and self._order == order and self._filters == filters and
             (self._snapshot.database_id,self._snapshot.generation,self._snapshot.source_digest,self._snapshot.schema_id) ==
             (snapshot.database_id,snapshot.generation,snapshot.source_digest,snapshot.schema_id))
-        old_page = self._page if preserve_page and same else 1
+        old_page = self._page if same else max(1, page)
         folded = query.casefold()
-        rows = tuple(r for r in snapshot.rows if not folded or
-                     any(folded in v.casefold() for v in (r.values[:1] if snapshot.document else r.values[:2])))
         deletion, posting, start, end, descending = filters
-        def included(row):
-            if deletion != 'all' and row.values[2] != (deletion == 'marked'): return False
-            if snapshot.document:
-                if posting != 'all' and row.values[3] != (posting == 'posted'): return False
-                day = row.values[1].date().isoformat()
-                if start and day < start or end and day > end: return False
-            return True
-        rows = tuple(row for row in rows if included(row))
+        start_date = date.fromisoformat(start) if start else None
+        end_date = date.fromisoformat(end) if end else None
+        rows = snapshot.rows
+        if folded or deletion != 'all' or posting != 'all' or start_date or end_date:
+            def included(row):
+                if folded and not any(folded in v.casefold() for v in (row.values[:1] if snapshot.document else row.values[:2])):
+                    return False
+                if deletion != 'all' and row.values[2] != (deletion == 'marked'): return False
+                if snapshot.document:
+                    if posting != 'all' and row.values[3] != (posting == 'posted'): return False
+                    if start_date or end_date:
+                        day = row.values[1].date()
+                        if start_date and day < start_date or end_date and day > end_date: return False
+                return True
+            rows = (row for row in rows if included(row))
         def sort(row):
             a,b = row.values[:2]
             if snapshot.document: return (b,a,row.key.record_id.int) if order=='date' else (a.casefold(),b,row.key.record_id.int)
@@ -313,8 +328,8 @@ class RecordPages:
 
     def filter(self, context, *, query, order=None, filters=None):
         self._verify_context(context)
-        if self._snapshot is None: raise BackendError('invalid_input')
-        return self.replace(self._snapshot,entry=self._entry,query=query,order=order or self._order,filters=filters)
+        return self._select(self._snapshot, entry=self._entry, query=query,
+                            order=order or self._order, filters=filters)
 
     def navigate(self, context, snapshot_token, cursor):
         self._verify_context(context)
