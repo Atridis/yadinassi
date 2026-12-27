@@ -61,6 +61,29 @@ class ScanOptimizationTests(unittest.TestCase):
                     self.assertIs(type(page.cards[0]), CatalogCard)
                     self.assertEqual(page.cards[0].tabular_sections, self.expected())
 
+    def test_full_catalog_scan_batches_owners_to_sqlite_parameter_capacity(self):
+        import sqlite3
+        drafts=tuple(self.draft(self.expected(self.row('first'),self.row('second')),code=str(i).zfill(4))
+                     for i in range(300))
+        with closing(self.backend.begin_write(uuid4())) as tx:
+            for draft in drafts: tx.create(draft)
+            tx.commit()
+        expected={draft.key: draft.tabular_sections for draft in drafts}
+        for cap, batches in ((None,1),(65,5)):
+            if cap is not None and not hasattr(sqlite3.Connection,'setlimit'):
+                continue
+            with self.subTest(sqlite_limit=cap), closing(SQLiteCatalogBackend(self.path)) as backend, closing(backend.begin_read()) as view:
+                if cap is not None:
+                    view._connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,cap)
+                trace=[];view._connection.set_trace_callback(trace.append)
+                page=view.scan_catalog(self.product.identity,CatalogScanRequest(order=(CatalogOrder('code'),),page_size=300))
+                self.assertEqual([card.code for card in page.cards],[draft.code for draft in drafts])
+                self.assertEqual({card.key:card.tabular_sections for card in page.cards},expected)
+                self.assertIsNone(page.continuation)
+                # Every section retains validation then payload scan, and the
+                # verified page fetch reads payload only.
+                self.assertEqual(sum('owner_id IN (' in q for q in trace),3*len(self.product.tabular_sections)*batches)
+
     def test_projection_has_values_not_partial_cards_and_never_reads_sections(self):
         drafts = self.seed()
         view = self.view()

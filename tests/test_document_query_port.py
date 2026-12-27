@@ -47,6 +47,28 @@ class DocumentQueryPortTests(unittest.TestCase):
         self.assertEqual(numbers, [str(i).zfill(9) for i in range(1, 1002)])
         self.assertEqual(len({card.key for card in (*first.rows, *last.rows)}), 1001)
 
+    def test_document_parts_batch_owners_to_sqlite_capacity_with_schema_bind(self):
+        from yadinassi.db.sqlite.sqlite_document_layout import section_table
+        self.seed(300)
+        section=self.schema.tabular_sections[0]
+        table=section_table(self.schema,section)
+        for cap,batches in ((None,1),(65,5)):
+            if cap is not None and not hasattr(sqlite3.Connection,'setlimit'):
+                continue
+            with self.subTest(sqlite_limit=cap), closing(SQLiteCatalogBackend(self.path)) as backend, closing(backend.begin_query_read()) as view:
+                if cap is not None:
+                    view._connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER,cap)
+                trace=[];view._connection.set_trace_callback(trace.append)
+                page=view.scan_documents(self.schema.identity,DocumentScanRequest(page_size=300))
+                self.assertEqual([card.number for card in page.rows],[str(i).zfill(9) for i in range(1,301)])
+                self.assertEqual(sum(len(card.tabular_sections[0].rows) for card in page.rows),300)
+                self.assertTrue(all(card.tabular_sections[0].rows[0].values[0] for card in page.rows))
+                self.assertIsNone(page.continuation)
+                reads=[q for q in trace if table in q and 'record_id IN (' in q]
+                # Five 64-owner validation reads; a 65-parameter capacity
+                # allows 64 owners plus the document schema argument.
+                self.assertEqual(len(reads),5+batches)
+
     def test_selection_limit_remains_unchanged(self):
         self.seed(1001)
         view = self.view()

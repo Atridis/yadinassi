@@ -349,6 +349,8 @@ class DocumentView:
         return tuple(field for field in schema.fields if field.identity in fields)
 
     def _part_rows(self, schema, rows, sections, *, bounded=False):
+        from .sqlite_section_delta import _limit, _batches
+        capacity = _limit(self._connection) - 1  # document_id
         owners = tuple(dict.fromkeys(row[0] for row in rows))
         contents = {owner:[] for owner in owners}
         for section in sections:
@@ -361,8 +363,7 @@ class DocumentView:
             else:
                 projected.extend(quote_identifier(attribute_column(f)) for f in section.fields)
             result = {owner:[] for owner in owners}
-            for start in range(0,len(owners),128):
-                batch = owners[start:start+128]
+            for batch in _batches(owners, capacity, 1):
                 sql = ('SELECT '+','.join(projected)+' FROM '+table+
                        ' WHERE document_id=? AND record_id IN ('+','.join('?' for _ in batch)+')'
                        ' ORDER BY record_id,row_number')
