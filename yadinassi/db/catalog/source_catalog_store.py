@@ -85,14 +85,11 @@ class SourceCatalogStore(SourceConstantStore):
     def ddl(cls):
         return _DDL + _RECORD_DDL
 
-    @classmethod
-    def initialize_extra(cls, connection, source, enum_namespace, reference_scope):
-        _, _, rows = _definitions(source, enum_namespace, reference_scope)
-        connection.executemany('INSERT INTO source_catalog_schema VALUES(?,?,?)', rows)
+    def initialize_extra(self, connection):
+        connection.executemany('INSERT INTO source_catalog_schema VALUES(?,?,?)', self._catalog_rows)
 
-    @classmethod
-    def attach_extra(cls, result, source, enum_namespace, reference_scope):
-        result.catalog_definitions, result.catalog_errors, result._catalog_rows = _definitions(source, enum_namespace, reference_scope)
+    def attach_extra(self, source, enum_namespace, reference_scope):
+        self.catalog_definitions, self.catalog_errors, self._catalog_rows = _definitions(source, enum_namespace, reference_scope)
 
     def verify_extra(self):
         if self._connection.execute("SELECT count(*) FROM source_catalog_schema WHERE typeof(identity)!='text' OR length(CAST(identity AS BLOB))!=36 OR typeof(name)!='text' OR length(CAST(name AS BLOB))>1024 OR typeof(definition)!='text'").fetchone()[0]:
@@ -280,7 +277,9 @@ class SourceCatalogStore(SourceConstantStore):
             old._connection.execute('ROLLBACK')
             target.execute('BEGIN IMMEDIATE')
             for statement in _RECORD_DDL:target.execute(statement)
-            cls.initialize_extra(target,source,None,None)
+            prepared=object.__new__(cls)
+            prepared.attach_extra(source,None,None)
+            prepared.initialize_extra(target)
             target.execute('UPDATE source_binding SET profile=?',(cls.PROFILE,))
             if _file_identity(path)!=identity:raise ValueError('source catalog copy file identity changed')
             target.execute('COMMIT');target.close();target=None

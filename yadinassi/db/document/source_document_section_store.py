@@ -53,15 +53,9 @@ class SourceDocumentSectionStore(SourceDocumentStore):
     PROFILE='source-document-sections-v6'
     @classmethod
     def ddl(cls):return super().ddl()+_SECTION_DDL
-    @classmethod
-    def initialize_extra(cls,connection,source,enum_namespace,reference_scope):
-        SourceCatalogStore.initialize_extra(connection,source,enum_namespace,reference_scope)
-        _,_,rows=_definitions(source,enum_namespace,reference_scope)
-        connection.executemany('INSERT INTO source_document_schema VALUES(?,?,?)',rows)
-    @classmethod
-    def attach_extra(cls,result,source,enum_namespace,reference_scope):
-        SourceCatalogStore.attach_extra(result,source,enum_namespace,reference_scope)
-        result.document_definitions,result.document_errors,result._document_rows=_definitions(source,enum_namespace,reference_scope)
+    def attach_extra(self,source,enum_namespace,reference_scope):
+        SourceCatalogStore.attach_extra(self,source,enum_namespace,reference_scope)
+        self.document_definitions,self.document_errors,self._document_rows=_definitions(source,enum_namespace,reference_scope)
     def verify_extra(self):
         super().verify_extra()
         if self._connection.execute("SELECT 1 FROM source_document_section WHERE typeof(document_identity)!='text' OR length(CAST(document_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(section_identity)!='text' OR length(CAST(section_identity AS BLOB))!=36 OR typeof(payload)!='text' LIMIT 1").fetchone():raise ValueError('section storage integrity')
