@@ -144,6 +144,40 @@ class OwnedFormHostTests(HostFixture, unittest.TestCase):
         self.assertIs(description.get_member('Module'),app.sessions[owner][0].session.form)
         self.assertIs(description.get_member('AdditionalParameters'),self.extra(app,owner))
 
+    def test_form_rpc_uses_known_session_identity_without_reverse_scan(self):
+        _, app, packets = self.host()
+        owners = [self.open(app, token=f'owner-{i}') for i in range(64)]
+
+        class ObservedSessions(dict):
+            visits = 0
+            def items(self):
+                for pair in super().items():
+                    self.visits += 1
+                    yield pair
+
+        app.sessions = ObservedSessions(app.sessions)
+        before = len(packets)
+        last = owners[-1]
+        result = self.rpc(app, 'form', session=last, request={
+            'jsonrpc':'2.0', 'id':1, 'method':'form.snapshot', 'params':{}})
+        self.assertIsNone(result['error'])
+        self.assertEqual(result['session'], last)
+        self.assertEqual([row['id'] for row in result['state']['sessions']], owners)
+        self.assertEqual(len(packets), before)
+        # One traversal is required to project the session list in the reply.
+        self.assertEqual(app.sessions.visits, len(owners))
+
+        self.event(app, last)
+        child = app.active
+        self.assertNotIn(child, owners)
+        self.event(app, child, 'AcceptButton')
+        self.assertEqual(self.greeting(app, last), 'chosen')
+        self.assertEqual(self.greeting(app, owners[0]), 'owner')
+        self.assertEqual(self.extra(app, last).get('Calls'), 1)
+        retired = self.rpc(app, 'form', session=child, request={
+            'jsonrpc':'2.0', 'id':1, 'method':'form.snapshot', 'params':{}})
+        self.assertEqual(retired['error'], 'retired_session')
+
     def test_close_result_runs_once_after_remote_close_and_retire(self):
         _, app, packets, owner, child = self.pair()
         extra=self.extra(app,owner)
