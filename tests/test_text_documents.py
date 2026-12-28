@@ -76,6 +76,52 @@ class TextDocumentLocalPolicyTests(unittest.TestCase):
         self.assertEqual(self.doc.line_count(), D(1))
         self.assertEqual(self.doc.get_line(D(1)), 'Ж😀e\u0301\u2028Z')
 
+    def test_bsl_text_edits_validate_unicode_without_python_character_loop(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.streams import text_documents
+
+        source=('D.SetText(Input); D.AddLine(Input); D.InsertLine(1,Input); '
+                'D.ReplaceLine(2,Input); Result=D.GetText();')
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.execute('D=New TextDocument;')
+                plan=vm.prepare(source)
+                for payload in ('a'*4096, 'ж'*4096, '漢é'*2048, '😀e\u0301'*1366, '\0\uffff\U0010ffff'):
+                    with self.subTest(extensions=extensions, payload=payload[:4]):
+                        vm.variables['input']=payload
+                        calls={'ord':0,'encode':0}
+                        def profile(frame,event,arg):
+                            if event=='c_call' and frame.f_code.co_filename==text_documents.__file__:
+                                if arg is ord:
+                                    calls['ord']+=1
+                                elif frame.f_code is text_documents._text.__code__ and getattr(arg,'__name__','')=='encode':
+                                    calls['encode']+=1
+                        previous=sys.getprofile()
+                        try:
+                            sys.setprofile(profile);vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        self.assertEqual(vm.variables['result'],(payload+'\n')*3)
+                        self.assertEqual(vm.execute('D.LineCount()'),D(3))
+                        self.assertEqual(calls,{'ord':0,'encode':0 if payload.isascii() else 4})
+
+    def test_bsl_raw_surrogate_rejection_does_not_mutate_document(self):
+        from contextlib import closing
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.execute('D=New TextDocument; D.SetText("kept"+Chars.CR+Chars.LF+"tail");')
+                before=vm.variables['d'].get_text()
+                for raw in ('\ud800','\udfff','x\ud83d\ude00'):
+                    vm.variables['bad']=raw
+                    for operation in ('SetText(Bad)','AddLine(Bad)',
+                                      'InsertLine(1,Bad)','ReplaceLine(2,Bad)'):
+                        with self.subTest(extensions=extensions, raw=raw, operation=operation):
+                            with self.assertRaisesRegex(BSLError,'отдельные суррогаты'):
+                                vm.execute('D.'+operation+';')
+                            self.assertEqual(vm.variables['d'].get_text(),before)
+                            self.assertEqual(vm.execute('D.LineCount()'),D(2))
+
     def test_new_crlf_edit_seams_are_rejected_without_collapsing_empty_lines(self):
         # These shapes are not in native44. Fail closed rather than infer the
         # platform's line-boundary handling from the raw concatenated text.
