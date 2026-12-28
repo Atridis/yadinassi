@@ -98,6 +98,29 @@ class InventoryApplicationTests(unittest.TestCase):
         self.assertEqual(len(self.app.catalog['rows']),2)
         self.event(sid,'close');self.assertNotIn(sid,self.app.sessions)
 
+    def test_document_posting_uses_admitted_form_without_definition_scan(self):
+        class ObservedDefinitions(dict):
+            visits = 0
+            def values(self):
+                for definition in super().values():
+                    self.visits += 1
+                    yield definition
+
+        self.broker.definitions = ObservedDefinitions(self.broker.definitions)
+        sid = self.prepare()
+        sibling = self.open('Document.Issue.Form.Card', request='sibling')
+        before = self.app.sessions[sibling][0]._snapshot()
+        self.event(sid,control='PostButton')
+        self.assertTrue(self.cards()[0].posted)
+        self.assertEqual(self.cards('Issue'), ())
+        self.assertEqual(self.app.sessions[sibling][0]._snapshot(), before)
+        self.event(sid,'close')
+        self.assertNotIn(sid,self.app.sessions)
+        self.assertTrue(self.cards()[0].posted)
+        with self.assertRaisesRegex(ValueError, 'retired session'):
+            self.broker.exchange({'operation':'guardClose','session':sid,'payload':{}})
+        self.assertEqual(self.broker.definitions.visits,0)
+
     def test_document_reference_choose_and_write(self):
         sid=self.prepare();self.event(sid,control='WriteButton')
         self.assertEqual(self.app.posting_states[sid]['state'],'saved',self.app.posting_states[sid])
