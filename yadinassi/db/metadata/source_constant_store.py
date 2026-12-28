@@ -220,12 +220,10 @@ class SourceConstantStore:
         finally:
             connection.close()
 
-    @classmethod
-    def initialize_extra(cls, connection, source, enum_namespace, reference_scope):
+    def initialize_extra(self, connection):
         pass
 
-    @classmethod
-    def attach_extra(cls, result, source, enum_namespace, reference_scope):
+    def attach_extra(self, source, enum_namespace, reference_scope):
         pass
 
     def verify_extra(self):
@@ -309,9 +307,10 @@ class SourceConstantStore:
                        if item.kind == 'string' and not item.write_blockers and not item.type_dependencies
                        and item.qualifiers in tuple((n,) for n in _MEASURED_EMPTY_STRING_LENGTHS)]
             connection.executemany('INSERT INTO constant_value VALUES(?,?)', initial)
-            cls.initialize_extra(connection, source, enum_namespace, reference_scope)
-            connection.execute('COMMIT')
             result = object.__new__(cls)
+            result.attach_extra(source, enum_namespace, reference_scope)
+            result.initialize_extra(connection)
+            connection.execute('COMMIT')
             result.path = absolute
             result.source_sha256 = source_sha
             result.config_uuid = source.config_uuid
@@ -326,7 +325,6 @@ class SourceConstantStore:
             result._schema = _schema(connection)
             result._source = source
             result._verified_epoch = (initial_epoch if connection.execute('PRAGMA data_version').fetchone()[0] == initial_epoch else None)
-            cls.attach_extra(result, source, enum_namespace, reference_scope)
             return result
         except BaseException as error:
             if connection is not None:
@@ -518,7 +516,7 @@ class SourceConstantStore:
             result._rows, result._connection, result._closed = rows, connection, False
             result._identity, result._schema, result._source = identity, expected, source
             result._verified_epoch = None
-            cls.attach_extra(result, source, enum_namespace, reference_scope)
+            result.attach_extra(source, enum_namespace, reference_scope)
             epoch = connection.execute('PRAGMA data_version').fetchone()[0]
             connection.execute('BEGIN')
             try:

@@ -123,9 +123,72 @@ class SourceDefinitionInventoryTests(unittest.TestCase):
                             path_checks+=call.callcount
                         elif call.code is UUID.__hash__.__code__:
                             uuid_hashes+=call.callcount
-                # Source creation invokes the constant parser once and both
-                # record parsers at create/attach; each may read inventory once.
+                # Each parser may read the inventory once during creation.
                 self.assertLessEqual(path_checks,5*len(configuration.files))
                 self.assertLessEqual(uuid_hashes,16*len(configuration.metadata))
             finally:
                 app.close()
+
+    def test_source_creation_prepares_each_record_definition_once(self):
+        for profile in ('source_catalog_records','source_document_records','source_document_sections'):
+            with self.subTest(profile=profile),tempfile.TemporaryDirectory() as tmp:
+                configuration=mixed(4)
+                if profile=='source_catalog_records':
+                    files={f.path:f.content for f in configuration.files}
+                    body=files['Ext/SessionModule.bsl'].split(b'D=Documents.')[0]
+                    files['Ext/SessionModule.bsl']=body+b'EndProcedure'
+                    configuration=import_source(files)
+                out=[]
+                path=Path(tmp)/'db.sqlite'
+                profiler=cProfile.Profile()
+                app=profiler.runcall(SourceApplication,configuration,scratch_database=path,
+                                     output=out.append,**{profile:True})
+                try:
+                    self.assertTrue(app.start())
+                    expected={'source_constant_definitions':1,'source_catalog_definitions':1}
+                    families=['catalog']
+                    if profile!='source_catalog_records':
+                        expected['source_document_definitions']=1
+                        families.append('document')
+                    self.assertEqual(out,['Да']*(len(families)+1))
+                    counts={stat.code.co_name:stat.callcount for stat in profiler.getstats()
+                            if hasattr(stat.code,'co_name') and stat.code.co_name in expected}
+                    self.assertEqual(counts,expected)
+                    for family in families:
+                        store=app.constant_store
+                        self.assertEqual(tuple(store._connection.execute(
+                            'SELECT identity,name,definition FROM source_'+family+'_schema ORDER BY identity')),
+                            getattr(store,'_'+family+'_rows'))
+                finally:
+                    app.close()
+                reopened=SourceApplication(configuration,existing_scratch_database=path,**{profile:True})
+                try:
+                    for family in families:
+                        store=reopened.constant_store
+                        self.assertEqual(tuple(store._connection.execute(
+                            'SELECT identity,name,definition FROM source_'+family+'_schema ORDER BY identity')),
+                            getattr(store,'_'+family+'_rows'))
+                    self.assertTrue(reopened.constant_store.read_records('Items0')[0][2]['flag'])
+                    if profile!='source_catalog_records':
+                        self.assertTrue(reopened.constant_store.read_documents('Invoice0')[0][2]['flag'])
+                finally:
+                    reopened.close()
+
+    def test_record_definition_failure_preserves_uncommitted_destination(self):
+        import sqlite3
+        from contextlib import closing
+        from unittest.mock import patch
+        configuration=mixed(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'db.sqlite'
+            with patch('yadinassi.db.document.source_document_section_store._definitions',
+                       side_effect=ValueError('definition preparation failed')):
+                with self.assertRaisesRegex(ValueError,'definition preparation failed'):
+                    SourceApplication(configuration,scratch_database=path,source_document_sections=True)
+            # Creation never unlinks its destination on error. The uncommitted
+            # DDL/rows must be rolled back and no writer reservation left open.
+            self.assertTrue(path.is_file())
+            with closing(sqlite3.connect(path,isolation_level=None,timeout=0)) as connection:
+                connection.execute('BEGIN IMMEDIATE')
+                self.assertEqual(connection.execute('SELECT name FROM sqlite_master').fetchall(),[])
+                connection.execute('ROLLBACK')
