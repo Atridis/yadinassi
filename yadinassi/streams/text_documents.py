@@ -24,8 +24,13 @@ def _text(value):
         raise TypeError("ТекстовыйДокумент: ожидается Строка без неявного преобразования")
     # Native probes cover scalar Unicode, including an astral character and a
     # combining mark. Lone surrogate code units are outside this bounded slice.
-    if any(0xd800 <= ord(character) <= 0xdfff for character in value):
-        raise ValueError("ТекстовыйДокумент: отдельные суррогаты пока не поддерживаются")
+    if not value.isascii():
+        # Strict native encoding rejects the same surrogate code units.
+        # ASCII needs neither a scan nor a temporary encoded copy.
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("ТекстовыйДокумент: отдельные суррогаты пока не поддерживаются") from None
     return value
 
 
