@@ -61,16 +61,13 @@ class SourceDocumentStore(SourceCatalogStore):
     def ddl(cls):
         return super().ddl() + _DOCUMENT_DDL
 
-    @classmethod
-    def initialize_extra(cls,connection,source,enum_namespace,reference_scope):
-        super().initialize_extra(connection,source,enum_namespace,reference_scope)
-        _,_,rows=_definitions(source,enum_namespace,reference_scope)
-        connection.executemany('INSERT INTO source_document_schema VALUES(?,?,?)',rows)
+    def initialize_extra(self,connection):
+        super().initialize_extra(connection)
+        connection.executemany('INSERT INTO source_document_schema VALUES(?,?,?)',self._document_rows)
 
-    @classmethod
-    def attach_extra(cls,result,source,enum_namespace,reference_scope):
-        super().attach_extra(result,source,enum_namespace,reference_scope)
-        result.document_definitions,result.document_errors,result._document_rows=_definitions(source,enum_namespace,reference_scope)
+    def attach_extra(self,source,enum_namespace,reference_scope):
+        super().attach_extra(source,enum_namespace,reference_scope)
+        self.document_definitions,self.document_errors,self._document_rows=_definitions(source,enum_namespace,reference_scope)
 
     def verify_extra(self):
         super().verify_extra()
