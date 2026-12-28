@@ -125,11 +125,11 @@ class SourceDocumentStore(SourceCatalogStore):
                 if identities is None else self._read_identity_batches(sql,args,identities))
         result=[]
         for rid,rev,raw,number in rows:
-            if type(rid) is not str or str(UUID(rid))!=rid or UUID(rid).int==0 or type(rev) is not int or not 1<=rev<=2**53:
+            if type(rid) is not str or str(record_uuid:=UUID(rid))!=rid or record_uuid.int==0 or type(rev) is not int or not 1<=rev<=2**53:
                 raise ValueError('source document record identity/revision integrity')
             values=decode_record(definition,raw)
             if values['number']!=number:raise ValueError('source document number integrity')
-            result.append((UUID(rid),rev,values))
+            result.append((record_uuid,rev,values))
         if identity is not None and not result and not missing_ok:raise ValueError('source document record not found')
         return result
 
