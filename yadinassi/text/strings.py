@@ -6,6 +6,7 @@ on the host platform's wchar_t width. See features.md for compatibility limits.
 """
 
 from decimal import Decimal, ROUND_DOWN
+from itertools import islice
 import re
 
 from .collation import caseless_string_key
@@ -97,7 +98,7 @@ _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 def _line_count_units(value: object) -> int:
     text = to_string(value)
-    count = sum(1 for _ in _LINE_BREAK.finditer(text))
+    count = str.count(text, "\r") + str.count(text, "\n") - str.count(text, "\r\n")
     return count if text.endswith(("\r", "\n")) else count + 1
 
 
@@ -111,13 +112,19 @@ def get_line(value: object, position: object) -> str:
     index = _index(position, 0, len(text) + 1)
     if index < 1:
         return ""
+    boundaries = _LINE_BREAK.finditer(text)
     start = 0
-    for boundary in _LINE_BREAK.finditer(text):
-        if index == 1:
-            return normalize_utf16_pairs(text[start:boundary.start()])
-        start = boundary.end()
-        index -= 1
-    return normalize_utf16_pairs(text[start:]) if index == 1 else ""
+    if index > 1:
+        # Advance the native iterator without a Python loop or allocating
+        # all line contents. Keep only the two boundaries of this line.
+        if index > 2:
+            boundaries = islice(boundaries, index - 2, None)
+        previous = next(boundaries, None)
+        if previous is None:
+            return ""
+        start = previous.end()
+    boundary = next(boundaries, None)
+    return normalize_utf16_pairs(text[start:boundary.start() if boundary is not None else None])
 
 
 def character(value: object) -> str:

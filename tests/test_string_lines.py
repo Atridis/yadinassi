@@ -74,6 +74,37 @@ class StringLineTests(unittest.TestCase):
         self.assertEqual(get_line(True, True), 'Да')
         self.assertEqual(line_count(False), Decimal(1))
 
+    def test_line_operations_do_not_iterate_delimiters_in_python(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.text import strings
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan=vm.prepare('N=StrLineCount(S); Last=СтрПолучитьСтроку(S,Position);')
+                samples=[]
+                for size in (16,32768):
+                    vm.variables.update(s='A\r\nB\rC\n'*size+'end',position=size*3+1)
+                    lines={'count_generator':0,'get_line':0}
+                    def trace(frame,event,arg):
+                        if frame.f_code is strings.get_line.__code__:
+                            if event=='line':lines['get_line']+=1
+                            return trace
+                        if frame.f_code in strings._line_count_units.__code__.co_consts:
+                            if event=='line':lines['count_generator']+=1
+                            return trace
+                        return None
+                    previous=sys.gettrace()
+                    try:
+                        sys.settrace(trace);vm.execute_prepared(plan)
+                    finally:
+                        sys.settrace(previous)
+                    self.assertEqual(vm.variables['n'],Decimal(size*3+1))
+                    self.assertEqual(vm.variables['last'],'end')
+                    samples.append(lines)
+                with self.subTest(extensions=extensions):
+                    self.assertEqual(samples[0],samples[1])
+                    self.assertEqual(samples[1]['count_generator'],0)
+
     def test_large_text_and_resource_safe_indices(self):
         text = ('A\r\n' * 100000) + 'end'
         self.assertEqual(line_count(text), Decimal(100001))
