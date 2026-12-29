@@ -575,6 +575,55 @@ class StringTests(unittest.TestCase):
             self.assertIs(type(result), Decimal)
             self.assertEqual(result, length)
 
+    def test_prepared_slices_do_not_materialize_the_whole_utf16_string(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+        samples = ('A😀B' * 4096, 'ё漢' * 8192, 'abc' * 4096,
+                   '\ud83d\ude00X😀\ud800\udfff\0\ufeff',
+                   '\ud83dX\ude00', '', 'A', 'Я')
+        def index(value, low, high):
+            return int(max(low, min(high, Decimal(value))))
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare('L=Лев(S,C); R=Right(S,C); M=Сред(S,P,C); Tail=Mid(S,P);')
+                for text in samples:
+                    data = text.encode('utf-16-le', errors='surrogatepass')
+                    n = len(data) // 2
+                    vm.variables['s'] = text
+                    for position, count in (
+                            (1, 2), (2, 1), (3, 2), (4, 0), (n, 1),
+                            (n - 1, 3), (n + 1, n + 1), (0, -1),
+                            (-2, Decimal('-0.9')), (Decimal('2.9'), Decimal('1.9')),
+                            ('2', '3'), (Decimal('1e1000000'), Decimal('1e1000000')),
+                            (Decimal('-1e1000000'), Decimal('-1e1000000'))):
+                        with self.subTest(extensions=extensions, text=text[:8],
+                                          position=position, count=count):
+                            offset = index(position, 1, n + 1) - 1
+                            size = index(count, 0, n)
+                            middle_size = index(count, -1, n)
+                            stop = n if middle_size < 0 else offset + middle_size
+                            expected = [data[:2 * size], data[2 * (n - size):],
+                                        data[2 * offset:2 * stop], data[2 * offset:]]
+                            expected = [piece.decode('utf-16-le', errors='surrogatepass')
+                                        for piece in expected]
+                            vm.variables.update(p=position, c=count)
+                            joins = 0
+                            def capture(frame, event, arg):
+                                nonlocal joins
+                                if (event == 'c_call' and frame.f_code.co_filename == strings.__file__
+                                        and getattr(arg, '__name__', '') == 'join'):
+                                    joins += 1
+                            previous = sys.getprofile()
+                            try:
+                                sys.setprofile(capture)
+                                vm.execute_prepared(plan)
+                            finally:
+                                sys.setprofile(previous)
+                            actual = [vm.variables[key] for key in ('l', 'r', 'm', 'tail')]
+                            self.assertEqual(actual, expected)
+                            self.assertTrue(all(type(item) is str for item in actual))
+                            self.assertEqual(joins, 0)
+
     def test_utf16_length_slices_find_and_reassembly(self):
         self.assert_cases([
             ('StrLen("A🙂B")', Decimal(4)), ('Left("A🙂B", 3)', 'A🙂'),
