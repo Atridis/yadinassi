@@ -239,8 +239,8 @@ class SourceDocumentSectionQueryTests(unittest.TestCase):
     def test_batch_decodes_sections_once_per_owner(self):
         calls=[]
         original=SourceDocumentSectionStore._all_sections
-        def read(store,definition):
-            for identity,bundle in original(store,definition):
+        def read(store,definition,*args,**kwargs):
+            for identity,bundle in original(store,definition,*args,**kwargs):
                 calls.append((str(identity),store._connection.in_transaction))
                 yield identity,bundle
         children=support.SECTION+support.SECTION.replace(support.catalog.attribute('Flag'),support.catalog.attribute('OtherFlag')).replace('000099','000098').replace('Lines','Other')
