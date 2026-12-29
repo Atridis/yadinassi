@@ -81,6 +81,33 @@ class RecorderNavigationTests(unittest.TestCase):
         self.assertEqual(names, {'Receipt','Issue'})
         self.assertEqual(self.saved(),before)
 
+    def test_report_resolves_recorder_forms_in_one_definition_pass(self):
+        class CountedDefinitions(dict):
+            visits = 0
+
+            def items(self):
+                for item in super().items():
+                    self.visits += 1
+                    yield item
+
+        definitions = CountedDefinitions(self.broker.definitions)
+        self.broker.definitions = definitions
+        links = self.links()
+        self.assertEqual(len(links), 2)
+        self.assertEqual(len(set(links)), 2)
+        self.assertEqual(definitions.visits, len(definitions))
+        self.assertEqual({self.broker.definitions[self.broker._recorder_grants[token][0]].document_schema.name
+                          for token in links}, {'Receipt', 'Issue'})
+
+    def test_report_still_rejects_ambiguous_recorder_form(self):
+        definitions = self.broker.definitions
+        document = next(d for d in definitions.values() if d.document_schema is not None)
+        definitions[max(definitions)+1] = document
+        result = self.rpc('report', **REPORT)
+        self.assertEqual(result['error'], 'report_unavailable')
+        self.assertEqual(self.broker._recorder_grants, {})
+        self.assertIsNone(self.app.report)
+
     def test_repeated_intent_reuses_session_without_replaying_create(self):
         link = self.links()[0]
         first = self.rpc('openRecorder',recorder=link,request='same')
