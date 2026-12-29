@@ -159,20 +159,44 @@ def character_code(value: object, position: object = Decimal(1)) -> Decimal:
     return Decimal(_character_code_units(value, position))
 
 
+def _astral_bytes(text: str) -> bytes | None:
+    data = str.encode(text, _NATIVE_UTF16, errors="surrogatepass")
+    return data if len(data) != 2 * len(text) else None
+
+
 def left(value: object, count: object) -> str:
-    text = _units(value)
+    text = value if type(value) is str else to_string(value)
+    if not str.isascii(text):
+        data = _astral_bytes(text)
+        if data is not None:
+            return data[:2 * _index(count, 0, len(data) // 2)].decode(
+                _NATIVE_UTF16, errors="surrogatepass")
     return normalize_utf16_pairs(text[:_index(count, 0, len(text))])
 
 
 def right(value: object, count: object) -> str:
-    text = _units(value)
+    text = value if type(value) is str else to_string(value)
+    if not str.isascii(text):
+        data = _astral_bytes(text)
+        if data is not None:
+            units = len(data) // 2
+            count = _index(count, 0, units)
+            return data[2 * (units - count):].decode(_NATIVE_UTF16, errors="surrogatepass")
     count = _index(count, 0, len(text))
     # A zero count must not become Python's [-0:] (the entire string).
     return normalize_utf16_pairs(text[max(0, len(text) - count):])
 
 
 def mid(value: object, start: object, count: object = _OMITTED) -> str:
-    text = _units(value)
+    text = value if type(value) is str else to_string(value)
+    if not str.isascii(text):
+        data = _astral_bytes(text)
+        if data is not None:
+            units = len(data) // 2
+            offset = _index(start, 1, units + 1) - 1
+            length = -1 if count is _OMITTED else _index(count, -1, units)
+            end = units if length < 0 else offset + length
+            return data[2 * offset:2 * end].decode(_NATIVE_UTF16, errors="surrogatepass")
     offset = _index(start, 1, len(text) + 1) - 1
     length = -1 if count is _OMITTED else _index(count, -1, len(text))
     return normalize_utf16_pairs(text[offset:] if length < 0 else text[offset:offset + length])
