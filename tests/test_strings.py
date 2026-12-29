@@ -70,12 +70,39 @@ class StringTests(unittest.TestCase):
                     try:vm.execute_prepared(plan)
                     finally:sys.setprofile(previous)
                     self.assertEqual({key:vm.variables[key] for key in expected},expected)
-                    expected_calls={'ord':1,'number':0,'decode':0}
-                    if text.isascii():expected_calls.update(encode=0,simple_case=0)
+                    expected_calls={'ord':1,'number':0,'decode':0,'simple_case':0}
+                    if text.isascii():expected_calls.update(encode=0)
                     for name,count in expected_calls.items():
                         with self.subTest(work=name):
                             self.assertEqual(calls[name],count)
 
+
+    def test_bsl_casing_uses_native_strings_outside_expanding_uppercase(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+        for extensions in (False,True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan=vm.prepare('U=ВРег(S); L=Lower(S);')
+                for text,upper,lower in (
+                        ('ёжЯЁ'*4096,'ЁЖЯЁ'*4096,'ёжяё'*4096),
+                        ('aé漢Ω'*4096,'AÉ漢Ω'*4096,'aé漢ω'*4096),
+                        ('𐐨𐐀😀'*4096,'𐐀𐐀😀'*4096,'𐐨𐐨😀'*4096),
+                        ('ΟΣ İ ς İΣ'*1024,'ΟΣ İ Σ İΣ'*1024,'οσ i ς i̇σ'*1024)):
+                    with self.subTest(extensions=extensions,text=text[:8]):
+                        vm.variables['s']=text
+                        calls=0
+                        def profile(frame,event,arg):
+                            nonlocal calls
+                            if (event=='call' and frame.f_code in
+                                    (strings._simple_upper.__code__,strings._simple_lower.__code__)):
+                                calls+=1
+                        previous=sys.getprofile()
+                        try:
+                            sys.setprofile(profile);vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        self.assertEqual((vm.variables['u'],vm.variables['l']),(upper,lower))
+                        self.assertEqual(calls,0)
 
     def test_utf16_surrogate_and_nonexpanding_case_controls(self):
         cases=(
