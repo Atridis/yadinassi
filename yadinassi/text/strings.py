@@ -7,6 +7,7 @@ on the host platform's wchar_t width. See features.md for compatibility limits.
 
 from decimal import Decimal, ROUND_DOWN
 from itertools import islice
+from sys import byteorder
 import re
 
 from .collation import caseless_string_key
@@ -20,6 +21,7 @@ from yadinassi.types.values import BSLArray, BSLFixedArray, NULL, boolean, numbe
 _WHITESPACE = (" \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
                "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000")
 _OMITTED = object()
+_NATIVE_UTF16 = "utf-16-le" if byteorder == "little" else "utf-16-be"
 
 # Complete nonidentity simple-case alternatives where full casing expands,
 # from UnicodeData 15.1 fields 12/13 (also unchanged in Unicode 16.0).
@@ -38,13 +40,14 @@ def _units(value: object) -> str:
     text = value if type(value) is str else to_string(value)
     if str.isascii(text):
         return text
-    data = str.encode(text, "utf-16-le", errors="surrogatepass")
+    data = str.encode(text, _NATIVE_UTF16, errors="surrogatepass")
     # BMP characters (including isolated surrogate units) already occupy one
     # UTF-16 unit. Only astral characters require a temporary unit string.
     if len(data) == 2 * len(text):
         return text
-    return "".join(chr(data[index] | data[index + 1] << 8)
-                   for index in range(0, len(data), 2))
+    # Native-endian unsigned 16-bit view preserves every code unit, including
+    # surrogate halves. No per-unit Python bit arithmetic or generator.
+    return "".join(map(chr, memoryview(data).cast("H")))
 
 
 def normalize_utf16_pairs(text: str) -> str:
