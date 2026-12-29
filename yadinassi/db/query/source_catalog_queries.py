@@ -181,19 +181,27 @@ def read(query, caller, statements, *, batch=False):
                 else:
                     records=store._read_document_rows(definition,**read_options)
                 record_cache[cache_key]=records
+            selected_fields=section.fields if section is not None else definition.fields
+            aliases={} if section is not None else _STANDARD[family]
+            field_keys=[]
+            for field in selected_fields:
+                key=field.name.casefold()
+                field_keys.append(key)
+                if field.name in aliases:field_keys.append(key)
+            reference_family=family.title()
+            section_key=section.name.casefold() if section is not None else None
             for identity,_,values in record_cache[cache_key]:
-                reference=app.references.ref(family.title(),definition.name,identity)
+                reference=app.references.ref(reference_family,definition.name,identity)
                 if section is None:
-                    entries=((None,values),);selected_fields=definition.fields;aliases=_STANDARD[family]
+                    entries=((None,values),)
                 else:
-                    entries=enumerate(section_bundles[definition.identity][identity][section.name.casefold()],1)
-                    selected_fields=section.fields;aliases={}
+                    entries=enumerate(section_bundles[definition.identity][identity][section_key],1)
                 for line,entry in entries:
                     row=[reference,reference]
-                    if section is not None:row.extend((Decimal(line),Decimal(line)))
-                    for field in selected_fields:
-                        row.append(entry[field.name.casefold()])
-                        if field.name in aliases:row.append(entry[field.name.casefold()])
+                    if section is not None:
+                        number=Decimal(line)
+                        row.extend((number,number))
+                    row.extend([entry[key] for key in field_keys])
                     rows.append(tuple(row))
             tables[parameter]=_Table(tables[parameter].columns,tuple(rows))
         if constant_parameter is not None:
