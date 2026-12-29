@@ -125,22 +125,19 @@ def round_number(value: object, precision: object = Decimal(0),
 
 def _extreme(first: object, rest: tuple[object, ...], *, maximum: bool) -> object:
     values = (first, *rest)
-    if all(type(value) is str for value in values):
+    if type(first) is str and all(type(value) is str for value in rest):
         # min/max retain the original first argument on equal collation keys.
         return (max if maximum else min)(values, key=string_key)
-    numeric = all(type(value) in (Decimal, int, bool) for value in values)
-    if not numeric:
-        raise TypeError("Значения несовместимы для сравнения")
-    if any(isinstance(value, Decimal) and not value.is_finite() for value in values):
-        raise ValueError("Ожидается конечное число")
-    result = first
-    for value in rest:
-        # Decimal compares exactly with bool (False=0, True=1). Return the
-        # original winning object and retain the first object on equality.
-        better = value > result if maximum else value < result
-        if better:
-            result = value
-    return result
+    # Keep admission before finiteness, so mixed types are rejected before
+    # examining numeric properties.
+    for value in values:
+        if type(value) not in (Decimal, int, bool):
+            raise TypeError("Значения несовместимы для сравнения")
+    for value in values:
+        if isinstance(value, Decimal) and not value.is_finite():
+            raise ValueError("Ожидается конечное число")
+    # Decimal, int and bool compare exactly; native min/max retain first ties.
+    return (max if maximum else min)(values)
 
 
 def minimum(first: object, *rest: object) -> object:

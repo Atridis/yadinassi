@@ -183,6 +183,50 @@ class NumericHelperTests(unittest.TestCase):
                 self.assertIs(type(actual), Decimal)
                 self.assertEqual(actual, Decimal(expected))
 
+    def test_prepared_numeric_extrema_use_native_selection(self):
+        from contextlib import closing
+        import sys
+        from yadinassi.numeric import numbers
+        cases = (
+            ((19, 23, -1, 7), (Decimal(-1), Decimal(23))),
+            ((True, Decimal('1.00'), 1, True), (True, True)),
+            ((Decimal('-0.00'), False, 0, Decimal('0.000')),
+             (Decimal('-0.00'), Decimal('-0.00'))),
+            ((Decimal('4.25'), 2, True, Decimal('-3.125')),
+             (Decimal('-3.125'), Decimal('4.25'))),
+            ((True, False, True, False), (False, True)),
+        )
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare('L=Мин(A,B,C,D); R=Max(A,B,C,D);')
+                for values, expected in cases:
+                    with self.subTest(extensions=extensions, values=values):
+                        vm.variables.update(zip(('a', 'b', 'c', 'd'), values))
+                        observed = []
+                        def capture(frame, event, arg):
+                            if (event == 'c_call' and frame.f_code.co_filename == numbers.__file__
+                                    and (arg is min or arg is max)):
+                                observed.append(arg.__name__)
+                        previous = sys.getprofile()
+                        try:
+                            sys.setprofile(capture)
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        actual = (vm.variables['l'], vm.variables['r'])
+                        for value, wanted in zip(actual, expected):
+                            self.assertIs(type(value), type(wanted))
+                            self.assertEqual(value, wanted)
+                            if type(value) is Decimal:
+                                self.assertEqual(value.as_tuple(), wanted.as_tuple())
+                        self.assertEqual(observed, ['min', 'max'])
+        for function in (minimum, maximum):
+            for arguments in ((Decimal('NaN'), None), (None, Decimal('Infinity'))):
+                with self.assertRaises(TypeError):
+                    function(*arguments)
+            with self.assertRaises(ValueError):
+                function(Decimal('NaN'), 1)
+
     def test_extrema_keep_winning_type_and_first_tie(self):
         for function in (minimum, maximum):
             for value in (Decimal(0), Decimal(1), False, True):
