@@ -1,6 +1,7 @@
 """Native PR30 character regressions plus explicitly broader robustness tests."""
 
 import ast
+import sys
 from decimal import Decimal, Inexact, Rounded, ROUND_UP, localcontext
 import unittest
 
@@ -51,6 +52,48 @@ class CharacterTests(unittest.TestCase):
                 actual = self.vm.execute(expression)
                 self.assertIs(type(actual), Decimal)
                 self.assertEqual(actual, Decimal(expected))
+
+    def test_prepared_charcode_reads_a_single_utf16_unit(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+        samples = ('A😀B' * 4096, 'ё漢' * 8192, 'abc' * 4096,
+                   '\ud83d\ude00X😀\ud800\udfff\0\ufeff',
+                   '\ud83dX\ude00', '', 'A', 'Я')
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare('R=КодСимвола(S, P);')
+                for text in samples:
+                    data = text.encode('utf-16-le', errors='surrogatepass')
+                    length = len(data) // 2
+                    vm.variables['s'] = text
+                    positions = (0, 1, 2, 3, 4, length - 1, length, length + 1,
+                                 Decimal('1.9'), Decimal('0.9'), Decimal('-1.9'),
+                                 Decimal('1e1000000'), Decimal('-1e1000000'), '2')
+                    for position in positions:
+                        with self.subTest(extensions=extensions, text=text[:8],
+                                          position=position):
+                            index = (int(position) if -1 <= Decimal(position) <= length + 1 else 0)
+                            expected = (int.from_bytes(data[2*index-2:2*index], 'little')
+                                        if 1 <= index <= length else -1)
+                            vm.variables['p'] = position
+                            joins = 0
+                            def capture(frame, event, arg):
+                                nonlocal joins
+                                if (event == 'c_call' and frame.f_code.co_filename == strings.__file__
+                                        and getattr(arg, '__name__', '') == 'join'):
+                                    joins += 1
+                            previous = sys.getprofile()
+                            try:
+                                sys.setprofile(capture)
+                                vm.execute_prepared(plan)
+                            finally:
+                                sys.setprofile(previous)
+                            self.assertIs(type(vm.variables['r']), Decimal)
+                            self.assertEqual(vm.variables['r'], Decimal(expected))
+                            result = character_code(text, position)
+                            self.assertIs(type(result), Decimal)
+                            self.assertEqual(result, Decimal(expected))
+                            self.assertEqual(joins, 0)  # No full code-unit string for one lookup.
 
     def test_native_code_empty_and_bounds(self):
         for expression in ['CharCode("")', 'CharCode("АБ", 0)',

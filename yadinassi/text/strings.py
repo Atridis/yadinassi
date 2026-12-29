@@ -140,7 +140,15 @@ def character(value: object) -> str:
 
 
 def _character_code_units(value: object, position: object = 1) -> int:
-    text = _units(value)
+    text = value if type(value) is str else to_string(value)
+    if not str.isascii(text):
+        data = str.encode(text, _NATIVE_UTF16, errors="surrogatepass")
+        if len(data) != 2 * len(text):
+            # Read only the requested UTF-16 unit instead of materializing
+            # a surrogate string for every character.
+            units = memoryview(data).cast("H")
+            index = _index(position, 0, len(units) + 1)
+            return units[index - 1] if 1 <= index <= len(units) else -1
     index = _index(position, 0, len(text) + 1)
     if index < 1 or index > len(text):
         return -1
