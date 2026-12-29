@@ -200,6 +200,43 @@ class SourceWorkspaceTests(unittest.TestCase):
             mapping['CommonForms/'+name+'/Ext/Form/Module.bsl']=mapping['CommonForms/Main/Ext/Form/Module.bsl']
         return mapping
 
+    def test_search_normalizes_query_once_and_empty_does_not_fold_inventory(self):
+        import sys
+        w = self.workspace(self.many_forms(300))
+
+        def exchange(method='snapshot', **params):
+            calls = []
+            previous = sys.getprofile()
+            def trace(frame, event, arg):
+                if (event == 'c_call' and getattr(arg, '__name__', None) == 'casefold'
+                        and frame.f_globals.get('__name__') == 'yadinassi.ui.source_workspace'):
+                    calls.append(arg.__self__)
+            try:
+                sys.setprofile(trace)
+                state = w.exchange(request(method, **params))['result']['state']
+            finally:
+                sys.setprofile(previous)
+            return state, calls
+
+        state, calls = exchange()
+        self.assertEqual(len(calls), 0)
+        self.assertEqual(state['forms'], list(w.forms))
+        self.assertEqual(state['objects'], sorted(w.objects)[:256])
+        self.assertEqual(state['omitted_objects'], len(w.objects)-256)
+        state, calls = exchange('search', query='oTHER29')
+        self.assertEqual(calls.count('oTHER29'), 1)
+        self.assertEqual(state['forms'], [name for name in w.forms if 'other29' in name.casefold()])
+        state, calls = exchange('objects', query='oTHER29', family='CommonForm')
+        self.assertEqual(calls.count('oTHER29'), 2)  # Independent filters, once each.
+        self.assertEqual(state['objects'], state['forms'])
+        state, calls = exchange('search', query='')
+        self.assertEqual(calls.count('oTHER29'), 1)
+        self.assertEqual(state['forms'], list(w.forms))
+        state, calls = exchange('objects', query='', family='')
+        self.assertEqual(len(calls), 0)
+        self.assertEqual(state['objects'], sorted(w.objects)[:256])
+        self.assertIsNone(w.form)
+
     def test_two_forms_preserve_independent_state_when_switching(self):
         w=self.workspace(self.many_forms());w.exchange(request('open',name='CommonForm.Main'));first=w.form
         first.exchange(form_request());first.exchange(form_request('event',event='command',revision=first.client.session.revision,control='GoButton'))
