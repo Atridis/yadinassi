@@ -161,8 +161,9 @@ class InventoryReportControls:
 
     def _publish(self, dimension, snapshot, query, page):
         _text(query,128)
-        rows = tuple(row for row in snapshot.rows if query.casefold() in row.code.casefold()
-                     or query.casefold() in row.description.casefold())
+        folded = query.casefold() if query else ''
+        rows = (tuple(row for row in snapshot.rows if folded in row.code.casefold()
+                      or folded in row.description.casefold()) if folded else snapshot.rows)
         pages = max(1,(len(rows)+31)//32)
         if type(page) is not int or not 0 <= page < pages:
             raise BackendError('invalid_input')

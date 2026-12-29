@@ -374,15 +374,18 @@ class ConfigurationBroker:
                 start=boundary(payload['start']), end=boundary(payload['end']),
                 periodicity=payload.get('periodicity'), filters=filters)
             labels = dict(result.labels)
+            recorder_forms = {}
+            if self.main_demo_application and result.view == 'Movements' and result.rows:
+                for entry, definition in self.definitions.items():
+                    if definition.document_schema is not None:
+                        recorder_forms.setdefault(definition.document_schema.identity, []).append(entry)
             kinds = {'string':'String', 'number':'Number', 'boolean':'Boolean', 'datetime':'Date',
                 'catalog_ref':'Catalog', 'document_ref':'Document', 'accumulation_direction':'String'}
             def cell(value):
                 if type(value) in (CatalogKey, DocumentKey):
                     projected = {'type':'Catalog' if type(value) is CatalogKey else 'Document', 'text':labels[value]}
                     if self.main_demo_application and result.view == 'Movements' and type(value) is DocumentKey:
-                        matches = [entry for entry, definition in self.definitions.items()
-                                   if definition.document_schema is not None
-                                   and definition.document_schema.identity == value.document_id]
+                        matches = recorder_forms.get(value.document_id, ())
                         if len(matches) != 1: raise ValueError('exact recorder form required')
                         token = 'recorder-' + token_hex(16)
                         self._recorder_grants[token] = (matches[0], value)
