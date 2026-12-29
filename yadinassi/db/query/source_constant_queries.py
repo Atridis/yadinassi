@@ -3,7 +3,7 @@
 No user text is SQL. Only explicitly referenced scalar constants are read; no
 invented catalog/register tables or guessed defaults are supplied.
 """
-from dataclasses import replace, fields, is_dataclass
+from dataclasses import fields, is_dataclass
 from decimal import Decimal
 from .queries import BSLQuery, _Column
 from yadinassi.types.values import HostFunction
@@ -234,14 +234,7 @@ def _local_input_fields(arm):
 
 
 def _translate(node):
-    if type(node) is tuple:
-        return tuple(_translate(item) for item in node)
-    if not is_dataclass(node):
-        return node
-    changes = {item.name:_translate(getattr(node,item.name)) for item in fields(node)}
-    if type(node) in (syntax.Select, syntax.Source) and node.derived is None:
-        changes.update(temporary=False, external=True)
-    return replace(node, **changes)
+    return syntax.rewrite_sources(node, lambda source: {'temporary': False, 'external': True})
 
 
 def _private_name(used, prefix):
@@ -254,12 +247,9 @@ def _private_name(used, prefix):
 
 
 def _translate_package(node, parameter):
-    if type(node) is tuple:
-        return tuple(_translate_package(item, parameter) for item in node)
-    if not is_dataclass(node):
-        return node
-    changes = {item.name:_translate_package(getattr(node,item.name), parameter) for item in fields(node)}
-    if (type(node) in (syntax.Select, syntax.Source) and node.derived is None
-            and node.temporary and node.catalog.casefold() in ('constants', 'константы')):
-        changes.update(catalog=parameter, temporary=False, external=True)
-    return replace(node, **changes)
+    def changes(source):
+        if source.temporary and source.catalog.casefold() in ('constants', 'константы'):
+            return {'catalog': parameter, 'temporary': False, 'external': True}
+        return {}
+
+    return syntax.rewrite_sources(node, changes)

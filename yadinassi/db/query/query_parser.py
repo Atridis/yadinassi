@@ -3,7 +3,7 @@
 Field projections, joins, grouping, aggregates and ordering are admitted.
 Nested membership SELECTs are uncorrelated.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from decimal import Decimal
 from functools import lru_cache
 import re
@@ -582,6 +582,34 @@ def execution_package(text):
     # Only immutable grammar nodes are shared, never bound metadata, parameter
     # values, temp tables, execution budgets, or query results.
     return parse_package(text)
+
+
+# Leaves contain only scalar grammar data. Rewriting a source can change
+# the source itself or its ancestors, never an independent expression.
+_SOURCE_TREE_BRANCHES = (Aggregate, Expression, Source, Join, Comparison,
+                         Membership, VirtualMembership, Hierarchy, Predicate,
+                         Projection, Order, Select, Union)
+
+
+def rewrite_sources(node, source_changes):
+    """Rewrite immutable query sources, sharing untouched syntax with the parser."""
+    if type(node) is tuple:
+        result = tuple(rewrite_sources(item, source_changes) for item in node)
+        for old, new in zip(node, result):
+            if old is not new:
+                return result
+        return node
+    if type(node) not in _SOURCE_TREE_BRANCHES:
+        return node
+    changes = {}
+    for field in fields(node):
+        old = getattr(node, field.name)
+        new = rewrite_sources(old, source_changes)
+        if new is not old:
+            changes[field.name] = new
+    if type(node) in (Select, Source) and node.derived is None:
+        changes.update(source_changes(node))
+    return replace(node, **changes) if changes else node
 
 
 def walk_nodes(value):
