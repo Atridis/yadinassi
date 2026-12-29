@@ -134,6 +134,43 @@ class StatementControllerTests(unittest.TestCase):
         self.assertTrue(all(set(r)=={'choice','code','description'} for r in chosen['rows']))
         self.assertNotEqual(chosen['ticket'],setup['choice']['ticket'])
 
+    def test_choice_empty_and_casefolded_search_do_not_repeat_query_work(self):
+        import sys
+
+        labels = self.seed_report_rows(65)
+        self.setup_report()
+
+        def action_counts(action, **params):
+            calls = []
+            previous = sys.getprofile()
+            def trace(frame, event, arg):
+                if (event == 'c_call' and getattr(arg, '__name__', None) == 'casefold'
+                        and frame.f_globals.get('__name__') == 'yadinassi.ui.inventory_report_controls'):
+                    calls.append(arg.__self__)
+            try:
+                sys.setprofile(trace)
+                state = self.action(action, **params)['choice']
+            finally:
+                sys.setprofile(previous)
+            return state, calls
+
+        choice, calls = action_counts('begin', filter='Product')
+        self.assertEqual(choice['navigation']['total'], 66)
+        self.assertEqual(len(calls), 0)
+        original = [(row['code'], row['description']) for row in choice['rows']]
+        choice, calls = action_counts('page', choice=choice['ticket'], cursor=choice['navigation']['next'])
+        self.assertEqual(len(calls), 0)
+        self.assertEqual(choice['navigation']['page'], 2)
+        self.assertTrue(all(row['description'] in labels for row in choice['rows']))
+        choice, calls = action_counts('search', choice=choice['ticket'], query='тОВАР')
+        self.assertEqual(calls.count('тОВАР'), 1)
+        self.assertEqual(choice['navigation']['total'], 65)
+        self.assertEqual(choice['navigation']['page'], 1)
+        self.assertTrue(all('Товар' in row['description'] for row in choice['rows']))
+        choice, calls = action_counts('search', choice=choice['ticket'], query='')
+        self.assertEqual(len(calls), 0)
+        self.assertEqual([(row['code'], row['description']) for row in choice['rows']], original)
+
     def test_statement_read_while_choice_open_refuses_without_lock(self):
         self.setup_report();self.action('begin',filter='Product');setup=self.app.report_setup
         result=self.raw('report',report='StockStatement',at=None,start='2026-11-01T00:00:00',end='2026-11-30T23:59:59',periodicity='Day',setup=setup['ticket'])
