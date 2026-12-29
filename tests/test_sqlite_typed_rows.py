@@ -1,4 +1,5 @@
 from decimal import Decimal, localcontext
+from operator import eq, ge, gt, le, lt, ne
 import sqlite3
 import unittest
 from uuid import UUID
@@ -28,6 +29,35 @@ class ScaledNumberTests(unittest.TestCase):
         for raw in (True, '1', 10**18, 1.0, None):
             with self.subTest(raw=raw), self.assertRaisesRegex(BackendError,'integrity'):
                 decode_number(raw,field)
+
+    def test_scaled_predicates_match_sqlite_at_integer_blob_boundary(self):
+        from yadinassi.db.sqlite.sqlite_catalog_numbers import comparison
+
+        conn = sqlite3.connect(':memory:')
+        self.addCleanup(conn.close)
+        conn.execute('CREATE TABLE cells(v, i INTEGER)')
+        for precision in (18, 19):
+            for sign in ('Any', 'Nonnegative'):
+                field = self.field(precision, 2, sign)
+                limit = 10**precision - 1
+                coefficients = [-limit, -1, 0, 1, limit] if sign == 'Any' else [0, 1, limit]
+                values = [Decimal(f'{c}e-2') for c in coefficients]
+                conn.execute('DELETE FROM cells')
+                conn.executemany('INSERT INTO cells VALUES(?,?)',
+                                 ((encode_number(v, field), i) for i, v in enumerate(values)))
+                for op, compare in (('eq', eq), ('ne', ne), ('lt', lt), ('le', le), ('gt', gt), ('ge', ge)):
+                    for operand in (*values, Decimal('-0.005'), Decimal('0.005'),
+                                    Decimal('-1E-999999999'), Decimal('1E-999999999'),
+                                    Decimal('-1E+999999999'), Decimal('1E+999999999')):
+                        with self.subTest(precision=precision, sign=sign, op=op, operand=operand):
+                            where, args = comparison('v', field, op, operand)
+                            if args:
+                                self.assertIs(type(args[0]), int if precision == 18 else bytes)
+                            self.assertEqual(list(conn.execute('SELECT i FROM cells WHERE '+where+' ORDER BY i', args)),
+                                             [(i,) for i, v in enumerate(values) if compare(v, operand)])
+                if sign == 'Any':
+                    negative = -1 if precision == 18 else ((1 << 127) - 1).to_bytes(16, 'big')
+                    self.assertEqual(comparison('v', field, 'lt', Decimal('-0.005')), ('(v <= ?)', (negative,)))
 
     def test_wide_is_exact_and_sorts_with_sqlites_native_blob_order(self):
         narrow,wide = self.field(18,0),self.field(38,17)
