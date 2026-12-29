@@ -195,6 +195,12 @@ class BrowserSession:
 
     def idle_shutdown(self, close_if_safe):
         """Ask trusted host policy to close; never infer safety from browser flags."""
+        # Attachment identities are retained. A live writer cannot be idle; skip
+        # this poll without competing with RPC. A concurrent state change is
+        # handled on the next poll, and all expiry/close decisions remain locked.
+        writer = self._writer
+        if writer is not None and self._live(self._attachments[writer], self._clock()):
+            return False
         with self._locked():
             now = self._expire()
             if (self._closed or self._uncertain or self._shutdown_refused

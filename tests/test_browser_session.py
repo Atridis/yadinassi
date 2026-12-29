@@ -1,9 +1,9 @@
 """Deterministic ownership/lifetime checks; no browser, sleep or user database."""
 import http.client
 import json
-from threading import Thread
+from threading import Event, Thread, current_thread
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from yadinassi.ui.browser_session import BrowserSession, AttachmentError, MAX_ATTACHMENTS
 from yadinassi.ui.local_app import LocalUIServer
@@ -90,6 +90,21 @@ class AttachmentTests(unittest.TestCase):
             with self.dispatch(self.writer): pass
         self.assertEqual(self.command(self.writer, 'heartbeat')['role'], 'observer')
 
+    def test_idle_poll_does_not_compete_with_live_writer_and_still_expires_it(self):
+        close = Mock(return_value=True)
+        with self.host._locked():
+            self.assertFalse(self.host.idle_shutdown(close))
+        close.assert_not_called()
+        self.now = 10
+        self.assertFalse(self.host.idle_shutdown(close))
+        with self.assertRaisesRegex(AttachmentError, 'not_writer'):
+            with self.dispatch(self.writer): self.fail('expired writer')
+        self.now = 12
+        self.assertFalse(self.host.idle_shutdown(close))
+        self.now = 13
+        self.assertTrue(self.host.idle_shutdown(close))
+        close.assert_called_once_with()
+
     def test_hidden_tab_heartbeat_is_not_detach(self):
         self.now = 9; self.command(self.writer, 'heartbeat')
         self.now = 18
@@ -157,14 +172,14 @@ class AttachmentHTTPTests(unittest.TestCase):
     def cleanup(self):
         self.server.shutdown(); self.server.server_close(); self.thread.join(2)
 
-    def post(self, path, value, token=None, item=None, **extra):
+    def post(self, path, value, token=None, item=None, timeout=3, **extra):
         headers = {'Host': self.server.authority, 'Origin': self.server.origin,
                    'Content-Type': 'application/x-ndjson', 'X-Yadinassi-Session': token or self.server.token}
         if item:
             headers.update({'X-Yadinassi-Session': item['credential'],
                 'X-Yadinassi-Attachment': item['attachment'], 'X-Yadinassi-Generation': str(item['generation'])})
         headers.update(extra)
-        connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=3)
+        connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=timeout)
         try:
             connection.request('POST', path, json.dumps(value)+'\n', headers)
             r = connection.getresponse(); raw = r.read()
@@ -188,6 +203,124 @@ class AttachmentHTTPTests(unittest.TestCase):
         self.assertEqual(self.rpc(first)[0], 200)
         self.assertEqual(self.rpc(second)[0], 409)
         self.assertEqual(self.bridge.exchange.call_count, 1)
+
+    def test_real_sequential_smoke_does_not_compete_with_live_writer_idle_poll(self):
+        # A request is already accepted when serve_forever calls service_actions.
+        # Hold only that request worker until the idle poll has acquired its gate
+        # (or returned without one). Never change the RPC or exercise a retry.
+        import tempfile
+        from pathlib import Path
+        from browser_ui.fixture import seed
+        from ui_catalog_fixture import CATEGORY
+        from yadinassi.ui.local_app import RuntimeBridge
+        from yadinassi.db.catalog.catalog_backend import CatalogSelection
+        from yadinassi.db.sqlite.sqlite_catalog import SQLiteCatalogBackend
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        seed(Path(directory.name))
+        path = Path(directory.name) / 'owned.sqlite'
+        runtime = RuntimeBridge(str(path))
+        self.addCleanup(runtime.close)
+        self.server.bridge = runtime
+        writer = self.attach(1)
+        counter = revision = 0
+
+        def rpc(method, **params):
+            nonlocal counter, revision
+            counter += 1
+            code, value = self.post('/rpc', {'jsonrpc':'2.0', 'id':counter,
+                'method':method, 'params':params}, item=writer, timeout=35)
+            self.assertEqual(code, 200, value)
+            self.assertEqual(value['id'], counter)
+            result = value['result']
+            revision = result['revision']
+            return result
+
+        def event(name, **params):
+            return rpc('editor.event', event=name, baseRevision=revision, **params)
+
+        rpc('editor.hello', protocol='yadinassi-editor/0')
+        accepted, entered, replied, ran, timed_out = (Event() for _ in range(5))
+        process_request = self.server.process_request
+        process_thread = self.server.process_request_thread
+        service_actions = self.server.service_actions
+        expire = self.server.attachments._expire
+
+        def accept(*args):
+            accepted.set()
+            return process_request(*args)
+
+        def worker(*args):
+            if not entered.wait(5): timed_out.set()
+            try:
+                return process_thread(*args)
+            finally:
+                replied.set()
+
+        def housekeeping():
+            if accepted.is_set() and not ran.is_set():
+                ran.set()
+                try:
+                    return service_actions()
+                finally:
+                    entered.set()
+            return service_actions()
+
+        def locked_expire():
+            now = expire()
+            if current_thread() is self.thread and ran.is_set() and not entered.is_set():
+                entered.set()
+                if not replied.wait(5): timed_out.set()
+            return now
+
+        with (patch.object(self.server, 'process_request', side_effect=accept),
+              patch.object(self.server, 'process_request_thread', side_effect=worker),
+              patch.object(self.server, 'service_actions', side_effect=housekeeping),
+              patch.object(self.server.attachments, '_expire', side_effect=locked_expire)):
+            event('selectCatalog', catalog=str(CATEGORY))
+        self.assertTrue(ran.is_set() and replied.wait(5))
+        self.assertFalse(timed_out.is_set())
+
+        event('create')
+        event('change', control='InputData0', value={'type':'String','value':'40'})
+        event('change', control='InputData1', value={'type':'String','value':'Frozen persisted'})
+        saved = event('command', control='SaveButton')
+        self.assertEqual(saved['state']['editor']['saveState'], 'saved')
+        event('closeCard')
+        self.assertEqual(event('close')['state']['kind'], 'closed')
+        runtime.close()
+        backend = SQLiteCatalogBackend(path, read_only=True)
+        view = backend.begin_read()
+        try:
+            self.assertIn(('40', 'Frozen persisted'), [(r.code,r.description) for r in
+                view.select_catalog(CATEGORY, CatalogSelection(limit=10))])
+        finally:
+            view.close()
+            backend.close()
+
+    def test_two_concurrent_writer_rpcs_still_refuse_second_before_effect(self):
+        writer = self.attach(1)
+        entered, release = Event(), Event()
+        def exchange(request):
+            entered.set()
+            if not release.wait(5): raise RuntimeError('test timeout')
+            return {'jsonrpc':'2.0','id':request['id'],'result':{'state':{'kind':'catalogs'}}}
+        self.bridge.exchange.side_effect = exchange
+        results = []
+        first = Thread(target=lambda: results.append(self.rpc(writer)))
+        first.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            self.assertEqual(self.rpc(writer), (409, {
+                'protocol':'yadinassi-browser-attachment/1','error':'busy'}))
+            self.assertEqual(self.bridge.exchange.call_count, 1)
+        finally:
+            release.set()
+            first.join(5)
+        self.assertFalse(first.is_alive())
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0][0], 200)
 
     def test_origin_still_required_for_attachment(self):
         code, _ = self.post('/attachment', {'action':'attach','instance':'1'*32}, Origin='https://other.invalid')
