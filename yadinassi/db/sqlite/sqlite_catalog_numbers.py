@@ -2,7 +2,7 @@
 from decimal import Context, Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_EVEN
 
 from yadinassi.db.catalog.catalog_backend import BackendError
-from .sqlite_typed_rows import encode_number, raw_number_coefficient
+from .sqlite_typed_rows import _encode_coefficient, _number_domain, raw_number_coefficient
 
 
 def _decimal(coefficient, scale):
@@ -47,7 +47,10 @@ def comparison(column, field, operator, operand):
             if pivot <= minimum: return '1', ()
             if pivot > maximum: return '0', ()
             symbol = '>='
-    return f'({column} {symbol} ?)', (encode_number(_decimal(pivot, scale), field),)
+    # Keep the field validation previously performed by encode_number.
+    # Every remaining pivot is already an in-range scaled integer.
+    _number_domain(field)
+    return f'({column} {symbol} ?)', (_encode_coefficient(pivot, precision),)
 
 
 class _SumCoefficients:

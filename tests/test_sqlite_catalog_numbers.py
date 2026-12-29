@@ -96,28 +96,49 @@ class CatalogNumbersTests(unittest.TestCase):
                       if getattr(call.code, 'co_name', None) == '<genexpr>')
         self.assertEqual(resumes, 0, 'scaled integer decoding must not convert each digit in Python')
 
-    def test_sql_comparison_and_aggregate_construct_exact_scaled_decimal(self):
+    def test_sql_comparison_stores_integer_pivots_and_aggregate_constructs_decimal(self):
         from yadinassi.db.sqlite import sqlite_catalog_numbers as numbers
 
         self.seed((self.high, self.low, Decimal(0), Decimal('0.00000000001')))
-        operands = []
+        operands, bindings, trace = [], [], []
+        compare = numbers.comparison
 
         def construct(value):
             operands.append(value)
             return Decimal(value)
 
-        with localcontext() as context, patch.object(
-                _Plan, 'load', side_effect=AssertionError('not the SQLite numeric operation')), \
-                patch.object(numbers, 'Decimal', side_effect=construct):
-            context.prec = 2
-            # One physical BLOB pivot, one exact aggregate from integer coefficients.
-            selected = self.vm.execute('Q=New Query("SELECT TOP 4 Code FROM Catalog.Products '
-                                       'WHERE Wide >= 0.00000000001 ORDER BY Code"); Q.Execute()')
-            total = self.vm.execute('Q=New Query("SELECT SUM(Wide) AS N FROM Catalog.Products"); Q.Execute()')
+        def capture(column, field, operator, value):
+            result = compare(column, field, operator, value)
+            bindings.append(result)
+            return result
+
+        self.vm.execute('Q=New Query("SELECT TOP 4 Code FROM Catalog.Products '
+                        'WHERE Wide >= 0.00000000001 AND Narrow >= 999999999999999999 ORDER BY Code");')
+        prepared = self.vm.prepare('Q.Execute()')
+        self.vm.execute_prepared(prepared)  # Open the normal reusable read handle.
+        connection = self.backend._read_handle.connection
+        connection.set_trace_callback(trace.append)
+        try:
+            with localcontext() as context, patch.object(
+                    _Plan, 'load', side_effect=AssertionError('not the SQLite numeric operation')), \
+                    patch.object(numbers, 'Decimal', side_effect=construct), \
+                    patch.object(numbers, 'comparison', side_effect=capture):
+                context.prec = 2
+                selected = self.vm.execute_prepared(prepared)
+                total = self.vm.execute('Q=New Query("SELECT SUM(Wide) AS N FROM Catalog.Products"); Q.Execute()')
+        finally:
+            connection.set_trace_callback(None)
         self.assertEqual(selected._rows, (('0',), ('3',)))
         self.assertEqual(total._rows[0][0].as_tuple(), Decimal('0.00000000002').as_tuple())
-        self.assertIn('1e-11', operands)
-        self.assertIn('2e-11', operands)
+        blob = ((1 << 127) + 1).to_bytes(16, 'big')
+        self.assertEqual(bindings, [(f'({self.column("Wide")} >= ?)', (blob,)),
+                                   (f'({self.column("Narrow")} >= ?)', (999999999999999999,))])
+        self.assertIs(type(bindings[0][1][0]), bytes)
+        self.assertIs(type(bindings[1][1][0]), int)
+        self.assertIn(f"{self.column('Wide')} >= x'{blob.hex()}'", trace[0])
+        self.assertIn(f"{self.column('Narrow')} >= 999999999999999999", trace[0])
+        # Only the aggregate needs to reconstruct a Decimal from its coefficient.
+        self.assertEqual([value for value in operands if type(value) is str], ['2e-11'])
 
     def test_extreme_query_operands_use_sql_without_coercing_values(self):
         self.seed((Decimal('-0.00000000001'), Decimal(0), Decimal('0.00000000001')))
