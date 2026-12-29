@@ -131,7 +131,7 @@ def decode_number(raw, field):
     integer = raw_number_coefficient(raw)
     if abs(integer) >= 10**precision or (integer<0 and sign=='Nonnegative'):
         raise BackendError('integrity')
-    return Decimal((int(integer<0),tuple(int(digit) for digit in str(abs(integer))),-scale))
+    return Decimal(f'{integer}e-{scale}')
 
 
 def encode_typed_columns(tagged_values, schema, *, enum_domain=None):
