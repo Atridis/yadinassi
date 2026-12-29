@@ -6,7 +6,7 @@ from .sqlite_typed_rows import encode_number, raw_number_coefficient
 
 
 def _decimal(coefficient, scale):
-    return Decimal((int(coefficient < 0), tuple(map(int, str(abs(coefficient)))), -scale))
+    return Decimal(f'{coefficient}e-{scale}')
 
 
 def comparison(column, field, operator, operand):
