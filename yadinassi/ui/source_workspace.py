@@ -195,7 +195,8 @@ class SourceWorkspace:
                 session.dispatch_choice(result_value(choice), name)
 
     def visible_forms(self):
-        matches = [name for name in self.forms if self.query.casefold() in name.casefold()]
+        query = self.query.casefold() if self.query else ''
+        matches = [name for name in self.forms if query in name.casefold()] if query else self.forms
         visible, size = [], 0
         for name in matches:
             cost = len(json.dumps(name, ensure_ascii=False).encode('utf-8')) + 1
@@ -215,9 +216,10 @@ class SourceWorkspace:
         return visible, len(names)-len(visible)
 
     def object_inventory(self):
+        query = self.object_query.casefold() if self.object_query else ''
         names = sorted(name for name, entry in self.objects.items()
                        if (not self.object_family or entry.family == self.object_family)
-                       and self.object_query.casefold() in name.casefold())
+                       and (not query or query in name.casefold()))
         visible, omitted = self._bounded_names(names)
         return visible, omitted
 
