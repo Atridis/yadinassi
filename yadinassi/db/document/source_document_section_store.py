@@ -25,28 +25,34 @@ def encode_section(section,rows):
         result.append([_encode_value(row[field.name.casefold()],field) for field in section.fields])
     return _json(result)
 
-def decode_section(section,raw):
+def decode_section(section,raw,*,materialize=True):
     if type(raw) is not str:raise ValueError('section payload integrity')
     try:
         rows=json.loads(raw)
         if type(rows) is not list:raise ValueError('invalid section rows')
-        result=[]
+        result=[] if materialize else None
         for row in rows:
             if type(row) is not list or len(row)!=len(section.fields):raise ValueError('section field inventory')
-            values={}
-            for i,field in enumerate(section.fields):
-                values[field.name.casefold()],row[i]=_decode_value(row[i],field)
-            result.append(values)
-        result=tuple(result)
-        # Compare canonical wire cells as one complete payload.
+            if materialize:
+                values={}
+                for i,field in enumerate(section.fields):
+                    values[field.name.casefold()],row[i]=_decode_value(row[i],field)
+                result.append(values)
+            else:
+                for i,field in enumerate(section.fields):
+                    _,row[i]=_decode_value(row[i],field)
+        # Both callers validate every typed cell and the complete canonical wire.
         if _json(rows)!=raw:raise ValueError('section canonical integrity')
-        return result
+        return tuple(result) if materialize else None
     except (TypeError,KeyError,RecursionError) as error:raise ValueError('section payload integrity') from error
 
 
-def _decode_sections(known,rows):
+def _decode_sections(known,rows,*,materialize=True):
     if len(rows)!=len(known) or {r[0] for r in rows}!=known.keys():raise ValueError('section inventory integrity')
-    return {known[sid].name.casefold():decode_section(known[sid],raw) for sid,raw in rows}
+    if materialize:
+        return {known[sid].name.casefold():decode_section(known[sid],raw) for sid,raw in rows}
+    for sid,raw in rows:
+        decode_section(known[sid],raw,materialize=False)
 
 
 class SourceDocumentSectionStore(SourceDocumentStore):
@@ -59,11 +65,11 @@ class SourceDocumentSectionStore(SourceDocumentStore):
     def verify_extra(self):
         super().verify_extra()
         if self._connection.execute("SELECT 1 FROM source_document_section WHERE typeof(document_identity)!='text' OR length(CAST(document_identity AS BLOB))!=36 OR typeof(record_identity)!='text' OR length(CAST(record_identity AS BLOB))!=36 OR typeof(section_identity)!='text' OR length(CAST(section_identity AS BLOB))!=36 OR typeof(payload)!='text' LIMIT 1").fetchone():raise ValueError('section storage integrity')
-    def _sections(self,definition,identity):
+    def _sections(self,definition,identity,*,materialize=True):
         rows=self._connection.execute('SELECT section_identity,payload FROM source_document_section WHERE document_identity=? AND record_identity=? ORDER BY section_identity',(str(definition.identity),str(identity))).fetchall()
-        return _decode_sections({str(s.identity):s for s in definition.sections},rows)
+        return _decode_sections({str(s.identity):s for s in definition.sections},rows,materialize=materialize)
 
-    def _all_sections(self,definition,identities=None):
+    def _all_sections(self,definition,identities=None,*,materialize=True):
         # Ordered reads of this document type; LEFT JOIN keeps owners with
         # missing/empty section inventories visible to the existing validator.
         sql=('SELECT R.record_identity,S.section_identity,S.payload FROM source_document_record AS R '
@@ -76,7 +82,7 @@ class SourceDocumentSectionStore(SourceDocumentStore):
         known={str(s.identity):s for s in definition.sections}
         for rid,group in groupby(rows,key=lambda row:row[0]):
             sections=[(sid,raw) for _,sid,raw in group if sid is not None]
-            yield UUID(rid),_decode_sections(known,sections)
+            yield UUID(rid),_decode_sections(known,sections,materialize=materialize)
 
     def validate_records(self):
         super().validate_records()
@@ -100,12 +106,13 @@ class SourceDocumentSectionStore(SourceDocumentStore):
     def _read_document_rows(self,definition,identity=None,*,_section_bundles=None,missing_ok=False,identities=None):
         result=super()._read_document_rows(definition,identity,missing_ok=missing_ok,identities=identities)
         if result:
+            materialize=_section_bundles is not None
             if identities is not None:
-                sections=self._all_sections(definition,tuple(rid for rid,_,_ in result))
+                sections=self._all_sections(definition,tuple(rid for rid,_,_ in result),materialize=materialize)
             elif identity is None:
-                sections=self._all_sections(definition)
+                sections=self._all_sections(definition,materialize=materialize)
             else:
-                sections=((rid,self._sections(definition,rid)) for rid,_,_ in result)
+                sections=((rid,self._sections(definition,rid,materialize=materialize)) for rid,_,_ in result)
             for rid,bundle in sections:
                 if _section_bundles is not None:_section_bundles[rid]=bundle
         return result
