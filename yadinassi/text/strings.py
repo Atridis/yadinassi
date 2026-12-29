@@ -291,11 +291,14 @@ def _simple_lower(character: str) -> str:
 
 
 def upper(value: object) -> str:
-    # Native samples are consistent with simple, nonexpanding casing. Map each
-    # character independently, without full or contextual string casing rules.
     text = value if type(value) is str else to_string(value)
     if str.isascii(text):
         return str.upper(text)
+    mapped = str.upper(text)
+    if len(mapped) == len(text):
+        return mapped
+    # Full uppercase only differs from the existing simple mapping when it
+    # expands. Apply that exact mapping for this operation, preserving length.
     return "".join(_simple_upper(character) for character in text)
 
 
@@ -303,7 +306,9 @@ def lower(value: object) -> str:
     text = value if type(value) is str else to_string(value)
     if str.isascii(text):
         return str.lower(text)
-    return "".join(_simple_lower(character) for character in text)
+    # Simple lowercase neither expands dotted I nor chooses a contextual final
+    # sigma. Preserve an existing lowercase final sigma and combining marks.
+    return str.lower(str.replace(str.replace(text, "İ", "i"), "Σ", "σ"))
 
 
 def split(value: object, separators: object, include_empty: object = True) -> BSLArray:
