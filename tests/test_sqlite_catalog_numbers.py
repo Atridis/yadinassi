@@ -1,7 +1,8 @@
 """Fresh catalog fixtures prove exact physical storage and query arithmetic."""
+import cProfile
 from contextlib import closing
 from dataclasses import replace
-from decimal import Decimal, localcontext
+from decimal import Decimal, Inexact, Rounded, localcontext
 from operator import eq, ge, gt, le, lt, ne
 from pathlib import Path
 import sqlite3
@@ -70,6 +71,53 @@ class CatalogNumbersTests(unittest.TestCase):
         self.assertEqual(self.vm.execute('Catalogs.Products.FindByCode("0").Wide'),self.low)
         self.vm.execute('P=Catalogs.Products.FindByCode("0").GetObject();P.Wide=0.00000000001;P.Write();')
         self.assertEqual(self.vm.execute('Catalogs.Products.FindByCode("0").Wide'),Decimal('0.00000000001'))
+
+    def test_public_numeric_projection_decodes_scaled_integers_without_digit_loop(self):
+        from yadinassi.db.sqlite.sqlite_typed_rows import decode_number
+
+        values = (self.high, self.low, Decimal(0), Decimal('0.00000000001'))
+        self.seed(values)
+        self.vm.execute('Q=New Query("SELECT TOP 4 Wide, Narrow FROM Catalog.Products ORDER BY Code");')
+        profile = cProfile.Profile()
+        with localcontext() as context, patch.object(
+                _Plan, 'load', side_effect=AssertionError('not the SQLite projection')):
+            context.prec = 2
+            context.traps[Inexact] = context.traps[Rounded] = True
+            result = profile.runcall(self.vm.execute, 'Q.Execute()')
+        expected = ((self.high, Decimal('999999999999999999')),
+                    (self.low, Decimal('999999999999999999')),
+                    (Decimal('0.00000000000'), Decimal('999999999999999999')),
+                    (Decimal('0.00000000001'), Decimal('999999999999999999')))
+        self.assertEqual([[item.as_tuple() for item in row] for row in result._rows],
+                         [[item.as_tuple() for item in row] for row in expected])
+        decoder, = [stat for stat in profile.getstats() if stat.code is decode_number.__code__]
+        self.assertEqual(decoder.callcount, 8)
+        resumes = sum(call.callcount for call in decoder.calls or ()
+                      if getattr(call.code, 'co_name', None) == '<genexpr>')
+        self.assertEqual(resumes, 0, 'scaled integer decoding must not convert each digit in Python')
+
+    def test_sql_comparison_and_aggregate_construct_exact_scaled_decimal(self):
+        from yadinassi.db.sqlite import sqlite_catalog_numbers as numbers
+
+        self.seed((self.high, self.low, Decimal(0), Decimal('0.00000000001')))
+        operands = []
+
+        def construct(value):
+            operands.append(value)
+            return Decimal(value)
+
+        with localcontext() as context, patch.object(
+                _Plan, 'load', side_effect=AssertionError('not the SQLite numeric operation')), \
+                patch.object(numbers, 'Decimal', side_effect=construct):
+            context.prec = 2
+            # One physical BLOB pivot, one exact aggregate from integer coefficients.
+            selected = self.vm.execute('Q=New Query("SELECT TOP 4 Code FROM Catalog.Products '
+                                       'WHERE Wide >= 0.00000000001 ORDER BY Code"); Q.Execute()')
+            total = self.vm.execute('Q=New Query("SELECT SUM(Wide) AS N FROM Catalog.Products"); Q.Execute()')
+        self.assertEqual(selected._rows, (('0',), ('3',)))
+        self.assertEqual(total._rows[0][0].as_tuple(), Decimal('0.00000000002').as_tuple())
+        self.assertIn('1e-11', operands)
+        self.assertIn('2e-11', operands)
 
     def test_extreme_query_operands_use_sql_without_coercing_values(self):
         self.seed((Decimal('-0.00000000001'), Decimal(0), Decimal('0.00000000001')))
