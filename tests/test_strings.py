@@ -104,6 +104,39 @@ class StringTests(unittest.TestCase):
                         self.assertEqual((vm.variables['u'],vm.variables['l']),(upper,lower))
                         self.assertEqual(calls,0)
 
+    def test_bsl_astral_unit_operations_do_not_loop_over_units_in_python(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+        source="""
+        L=Left(S,2); R=Right(S,2); M=Mid(S,2,2);
+        Position=Find(S,"B"); Second=StrFind(S,"😀",,,2);
+        Count=StrOccurrenceCount(S,"😀"); Replaced=StrReplace(S,"😀","!");
+        Prefix=StrStartsWith(S,"A😀"); Suffix=StrEndsWith(S,"😀B");
+        Code=CharCode(S,3); Parts=StrSplit("A😀B","😀");
+        """
+        text='A😀B'*4096
+        expected={'l':'A\ud83d','r':'\ude00B','m':'😀','position':Decimal(4),
+                  'second':Decimal(6),'count':Decimal(4096),'replaced':'A!B'*4096,
+                  'prefix':True,'suffix':True,'code':Decimal(56832)}
+        for extensions in (False,True):
+            with self.subTest(extensions=extensions),closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables['s']=text
+                plan=vm.prepare(source)
+                calls=0
+                def profile(frame,event,arg):
+                    nonlocal calls
+                    if (event=='call'
+                            and frame.f_code in strings._units.__code__.co_consts):
+                        calls+=1
+                previous=sys.getprofile()
+                try:
+                    sys.setprofile(profile);vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                self.assertEqual({key:vm.variables[key] for key in expected},expected)
+                self.assertEqual(vm.variables['parts'].items,['A','','B'])
+                self.assertEqual(calls,0)
+
     def test_utf16_surrogate_and_nonexpanding_case_controls(self):
         cases=(
             ('Left("A😀B",2)','A\ud83d'),
@@ -124,7 +157,9 @@ class StringTests(unittest.TestCase):
         from contextlib import closing
         samples=('', 'ascii\0', 'кириллица', 'é漢Ω', 'A😀B',
                  '\ud83d\ude00', '\ud83dX\ude00', '\ude00\ud83d',
-                 '\ud83d😀', '\ud83d\ude00\ud83d')
+                 '\ud83d😀', '\ud83d\ude00\ud83d',
+                 '\U0010ffff\ud800\udfff\0\ufeff\ud83d\ude00',
+                 '😀\udc00\ud800Z')
         source='Whole=Left(S,StrLen(S)); Copy=StrReplace(S,"","ignored"); First=CharCode(S,1); Last=CharCode(S,StrLen(S));'
         for extensions in (False,True):
             with closing(Interpreter(allow_extensions=extensions)) as vm:
