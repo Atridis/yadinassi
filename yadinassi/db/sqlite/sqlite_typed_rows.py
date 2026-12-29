@@ -96,6 +96,12 @@ def number_check(column, field):
     return (f"typeof({column})='blob' AND length({column})=16 AND {column} BETWEEN x'{lo}' AND x'{hi}'")
 
 
+def _encode_coefficient(integer, precision):
+    """Physical storage of an already range-checked scaled integer."""
+    if precision <= 18: return integer
+    return (integer+_WIDE_BIAS).to_bytes(16,'big')
+
+
 def encode_number(value, field):
     """Represent the exact scaled integer; no ambient Decimal arithmetic."""
     precision,scale,sign = _number_domain(field)
@@ -115,8 +121,7 @@ def encode_number(value, field):
         for digit in digits: integer = integer*10+digit
         integer *= 10**power
         if negative: integer = -integer
-    if precision <= 18: return integer
-    return (integer+_WIDE_BIAS).to_bytes(16,'big')
+    return _encode_coefficient(integer, precision)
 
 
 def raw_number_coefficient(raw):
