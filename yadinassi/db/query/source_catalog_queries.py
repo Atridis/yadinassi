@@ -1,5 +1,4 @@
 """Read-only source record queries over one bounded v4/v5/v6 snapshot, never user SQL."""
-from dataclasses import fields, is_dataclass, replace
 from decimal import Decimal
 from . import query_parser as syntax
 from .queries import _Column
@@ -223,19 +222,18 @@ def read(query, caller, statements, *, batch=False):
 
 
 def _translate(node,mappings):
-    if type(node) is tuple:return tuple(_translate(n,mappings) for n in node)
-    if not is_dataclass(node):return node
-    changes={field.name:_translate(getattr(node,field.name),mappings) for field in fields(node)}
-    if type(node) in (syntax.Select,syntax.Source) and node.derived is None:
-        kind='constant' if node.temporary else node.family
-        key=(kind,node.catalog.casefold(),node.section.casefold() if node.section is not None else None)
-        if not node.external and key in mappings:
+    def changes(source):
+        kind='constant' if source.temporary else source.family
+        key=(kind,source.catalog.casefold(),source.section.casefold() if source.section is not None else None)
+        if not source.external and key in mappings:
             # The rewritten node is a private external carrier, not a persistent
             # Document source. Reference kind/identity live in its typed columns.
             # Normalize the lexical family so legacy package metadata discovery
             # cannot open a separate document backend for this frozen snapshot.
-            changes.update(catalog=mappings[key],temporary=False,external=True,family='catalog',section=None)
-    return replace(node,**changes)
+            return dict(catalog=mappings[key],temporary=False,external=True,family='catalog',section=None)
+        return {}
+
+    return syntax.rewrite_sources(node, changes)
 
 
 def has_source_inputs(query):
