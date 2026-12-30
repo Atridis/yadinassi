@@ -1,4 +1,5 @@
 """Native bounded read for owned SQLite tabular parts, not raw scans."""
+import cProfile
 from contextlib import closing
 from decimal import Decimal
 import sqlite3
@@ -10,9 +11,32 @@ import test_catalog_section_queries as catalog
 import test_document_queries as document
 import test_query_ordered_top_pushdown as trace_fixture
 from yadinassi.db.catalog.catalog_backend import BackendError
-from yadinassi.db.sqlite.sqlite_catalog import _View
+from yadinassi.db.sqlite.sqlite_catalog import _View, _encode
 from yadinassi.db.sqlite.sqlite_catalog_layout import quote_identifier
 from yadinassi.db.sqlite.sqlite_documents import DocumentView
+
+
+def assert_exact_number_codec(case, source, floor, expected):
+    case.seed()
+    case.vm.variables['floor'] = floor
+    case.vm.execute(f'Q=New Query("SELECT TOP 3 Amount FROM {source} '
+                    'WHERE Amount>=&Floor ORDER BY Amount");Q.SetParameter("Floor",Floor);')
+    prepared = case.vm.prepare('Q.Execute()')
+    case.vm.execute_prepared(prepared)
+    trace, traced = case.actual_trace()
+    profile = cProfile.Profile()
+    with traced:
+        result = profile.runcall(case.vm.execute_prepared, prepared)
+    case.assertEqual(tuple(row[0].as_tuple() for row in result._rows),
+                     tuple(Decimal(value).as_tuple() for value in expected))
+    case.assertEqual(len(trace), 1, trace)
+    case.assertIn(f'>= {int(floor*100)}', trace[0])
+    case.assertTrue(trace[0].endswith('LIMIT 3'), trace)
+    quantizations = sum(call.callcount for entry in profile.getstats()
+                        if entry.code is _encode.__code__
+                        for call in entry.calls or ()
+                        if type(call.code) is str and "'quantize'" in call.code)
+    case.assertEqual(quantizations, 0, 'exact numeric storage needs no rounding context')
 
 
 class OrderedCatalogPartTests(unittest.TestCase):
@@ -20,6 +44,10 @@ class OrderedCatalogPartTests(unittest.TestCase):
     seed = catalog.CatalogSectionQueryTests.seed
     query = catalog.CatalogSectionQueryTests.query
     actual_trace = trace_fixture.OrderedTopMainDemoTests.actual_trace
+
+    def test_prepared_catalog_part_numeric_codec(self):
+        assert_exact_number_codec(self, 'Catalog.Products.Lines', Decimal('2.25'),
+                                  ('2.25', '20.10', '99.00'))
 
     def test_bounded_catalog_part_with_literal_projection(self):
         self.seed()
@@ -98,6 +126,10 @@ class OrderedDocumentPartTests(unittest.TestCase):
     seed = document.DocumentQueryTests.seed
     query = document.DocumentQueryTests.query
     actual_trace = trace_fixture.OrderedTopMainDemoTests.actual_trace
+
+    def test_prepared_document_part_numeric_codec(self):
+        assert_exact_number_codec(self, 'Document.Orders.Lines', Decimal('3'),
+                                  ('3.00', '4.00', '6.00'))
 
     def test_document_native_projection_and_stable_line_order(self):
         self.seed()
