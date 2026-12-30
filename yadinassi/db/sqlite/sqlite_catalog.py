@@ -433,19 +433,18 @@ def _encode(value, field, database_id, *, enum_domain=None):
         digits, scale, sign = q
         if type(digits) is not int or type(scale) is not int or not 1 <= digits <= 38 or not 0 <= scale <= digits:
             raise BackendError('invalid_input')
-        # An independent context avoids the caller's precision, rounding, traps,
-        # exponent limits and flags. This remains strict: no value can change.
-        context = decimal.Context(prec=80, rounding=decimal.ROUND_HALF_EVEN,
-            Emin=-999999, Emax=999999, capitals=1, clamp=0,
-            flags=[], traps=[decimal.InvalidOperation])
-        quantum = decimal.Decimal((0, (1,), -scale))
-        try: quantized = context.quantize(value, quantum)
-        except decimal.InvalidOperation: raise BackendError('invalid_input') from None
-        if quantized != value or value.copy_abs() >= decimal.Decimal((0, (1,), digits-scale)):
+        # Exact fixed-point storage does not round. Reject excess coefficient
+        # digits/nonzero fractional tail before formatting, independently of
+        # the ambient context. Handle zero without expanding its exponent.
+        if value.is_zero():
+            return ['n', ('-' if value.is_signed() else '') + '0' + ('.' + '0'*scale if scale else '')]
+        negative, coefficient, exponent = value.as_tuple()
+        power = exponent + scale
+        if (len(coefficient)+power > digits
+                or (power < 0 and (-power >= len(coefficient) or any(coefficient[power:])))
+                or (negative and sign == 'Nonnegative')):
             raise BackendError('invalid_input')
-        if sign == 'Nonnegative' and value < 0:
-            raise BackendError('invalid_input')
-        return ['n', format(quantized, 'f')]
+        return ['n', format(value, f'.{scale}f')]
     if kind == 'datetime':
         if type(value) is not datetime.datetime or value.tzinfo is not None or value.microsecond != 0:
             raise BackendError('invalid_input')
