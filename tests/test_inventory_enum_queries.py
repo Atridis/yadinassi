@@ -104,6 +104,40 @@ class InventoryEnumQueryTests(unittest.TestCase):
                                      if call.code is EnumValueDomain.require_key.__code__),
                                  decode.callcount)
 
+    def test_prepared_queries_decode_canonical_dates_without_reencoding(self):
+        from yadinassi.db.sqlite import sqlite_catalog as storage
+
+        self.seed_document()
+        date = self.vm.execute('Date(2024,2,10)')
+        cases = (
+            ('SELECT TOP 1 Date FROM Document.Receipt ORDER BY Number', ((date,),),0),
+            ('SELECT TOP 2 LineNumber FROM Document.Receipt.Lines ORDER BY LineNumber',
+             ((Decimal(1),),(Decimal(2),)),0),
+            ('SELECT Period FROM AccumulationRegister.Stock', ((date,),(date,)),2),
+        )
+        for text, expected, retained_encodes in cases:
+            with self.subTest(text=text):
+                self.vm.variables['sql'] = text
+                self.vm.execute('Q=New Query(Sql);')
+                prepared = self.vm.prepare('Q.Execute()')
+                self.vm.execute_prepared(prepared)
+                trace = []
+                connection = self.context.backend._read_handle.connection
+                connection.set_trace_callback(trace.append)
+                try:
+                    with mock.patch.object(storage,'_encode',wraps=storage._encode) as encode:
+                        actual = self.vm.execute_prepared(prepared)._rows
+                finally:
+                    connection.set_trace_callback(None)
+                self.assertEqual(actual, expected)
+                self.assertTrue(trace)
+                if text.startswith('SELECT TOP'):
+                    self.assertEqual(len(trace),1,trace)
+                    self.assertTrue(trace[0].endswith('LIMIT '+str(len(expected))),trace)
+                date_encodes = sum(call.args[1].kind == 'datetime' for call in encode.call_args_list)
+                # Movement validation still encodes the two actual periods.
+                self.assertEqual(date_encodes,retained_encodes)
+
     def test_catalog_projection_uses_owned_canonical_objects(self):
         rows=self.query('SELECT Unit FROM Catalog.Products ORDER BY Code')._rows
         self.assertIs(rows[0][0],self.empty);self.assertIs(rows[2][0],self.piece)
