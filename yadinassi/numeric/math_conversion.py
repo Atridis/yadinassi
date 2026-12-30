@@ -32,13 +32,14 @@ def decimal_to_binary64(value: Decimal) -> float:
     if value.is_zero():
         return 0.0
 
-    sign, digits, exponent = value.as_tuple()
-    end = len(digits)
-    while end > 1 and digits[end - 1] == 0:
-        end -= 1
-        exponent += 1
+    # The native Decimal formatter preserves every coefficient digit in
+    # scientific notation, independent of the context. Remove insignificant
+    # zeroes in Python's native string operations, not a per-digit loop.
+    coefficient = format(value, 'e').partition('e')[0]
+    text = coefficient.lstrip('-').replace('.', '').rstrip('0')
+    exponent = value.adjusted() - len(text) + 1
     block_exponent, padding = divmod(exponent, 9)
-    coefficient_length = end + padding
+    coefficient_length = len(text) + padding
     if (coefficient_length > _MAX_COEFFICIENT_DIGITS
             or abs(block_exponent) > _MAX_SCALE_BLOCKS):
         raise UnsupportedConversionRange(
@@ -48,7 +49,7 @@ def decimal_to_binary64(value: Decimal) -> float:
 
     # The input's exponent cannot cause unbounded zero-padding or integer
     # construction. Each parsed chunk has at most nine decimal digits.
-    text = ''.join(str(digit) for digit in digits[:end]) + '0' * padding
+    text += '0' * padding
     first = len(text) % 9 or 9
     result = float(int(text[:first]))
     for offset in range(first, len(text), 9):
@@ -62,4 +63,4 @@ def decimal_to_binary64(value: Decimal) -> float:
         raise UnsupportedConversionRange(
             "Математика: переполнение преобразования в двоичное число; "
             "нативное поведение для такого входа пока не установлено")
-    return -result if sign else result
+    return -result if value.is_signed() else result
