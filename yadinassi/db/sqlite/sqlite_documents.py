@@ -24,6 +24,8 @@ DOCUMENT_DDL = (
     'CREATE TABLE document_sequence(document_id TEXT PRIMARY KEY REFERENCES document_schema(identity), next_value INTEGER NOT NULL CHECK(next_value>0))',
 )
 _DATE_FIELD = FieldSchema(UUID(int=1), 'Date', 'datetime', ('DateTime',))
+_HEADER_PROJECTION = ('ref','number','date','deletion_mark','posted')
+_PART_PROJECTION = ('ref','line_number')
 _RESERVED = {'number','номер','date','дата','posted','проведен','проведён','ref','ссылка',
              'deletionmark','пометкаудаления','write','записать','isnew','этоновый',
              'metadata','метаданные','getobject','получитьобъект','setnewobjectref','установитьссылкунового'}
@@ -403,9 +405,9 @@ class DocumentView:
             result.append(record)
         return tuple(result)
 
-    def _projected_rows(self, schema, rows, fields, section=None):
+    def _projected_rows(self, schema, rows, attributes, section=None):
         parts = self._part_rows(schema,rows,(section,)) if section is not None else None
-        attributes = PhysicalFields(self._projected_attributes(schema,fields) if section is None else ())
+        attributes = PhysicalFields(attributes)
         return tuple((row[0],*row[2:5],
                       self._physical_parts(parts[row[0]]) if parts is not None else
                       self._physical_attributes(attributes,row) if attributes.fields else None,
@@ -469,19 +471,25 @@ class DocumentView:
 
     def _projection_fields(self, schema, fields, section=None):
         definitions = schema.fields if section is None else section.fields
-        standard = ('ref','number','date','deletion_mark','posted') if section is None else ('ref','line_number')
+        standard = _HEADER_PROJECTION if section is None else _PART_PROJECTION
         if (type(fields) is not tuple or not 1 <= len(fields) <= 128 or
                 any((type(f) is not str and type(f) is not UUID) or
                     (f not in standard and not any(f == d.identity for d in definitions)) for f in fields)):
             raise BackendError('invalid_input')
         return definitions
 
-    def _projection_sql(self, schema, fields, *, where, order=False, section=False):
-        return self._record_sql(schema,where=where,order=order,
-                                attributes=self._projected_attributes(schema,fields) if not section else (),
-                                posted='posted' in fields)
+    @staticmethod
+    def _projection_positions(fields, definitions, standard):
+        # Physical values stay in schema order; bind the requested order once.
+        positions = {field.identity:i for i,field in enumerate(definitions)}
+        positions.update((field,len(definitions)+i) for i,field in enumerate(standard))
+        return tuple(positions[field] for field in fields)
 
-    def _project_header(self, schema, fields, row, *, presence=None):
+    def _projection_sql(self, schema, fields, attributes, *, where, order=False):
+        return self._record_sql(schema,where=where,order=order,
+                                attributes=attributes,posted='posted' in fields)
+
+    def _project_header(self, schema, attributes, positions, row, *, include_posted, presence=None):
         from yadinassi.db.document.document_backend import DocumentValueRow
         record, number, date, mark, payload, revision, state_revision, posted = row
         identity = UUID(record); _storage()._uuid(identity)
@@ -491,16 +499,13 @@ class DocumentView:
         validate_string(number,schema.number_length)
         if not number: raise BackendError('integrity')
         key = DocumentKey(self.database_id,schema.identity,identity)
-        definitions = self._projected_attributes(schema,fields) if payload is not None else ()
-        values = (dict(zip((field.identity for field in definitions),self._values(definitions,payload,presence=presence)))
-                  if definitions else {})
-        if self._view._backend.format_version in (13,14,15,16) and 'posted' in fields:
+        values = self._values(attributes,payload,presence=presence) if attributes else ()
+        if self._view._backend.format_version in (13,14,15,16) and include_posted:
             from .sqlite_document_posting_state import decode_posted
             posted = decode_posted(revision,state_revision,posted)
         else: posted = False
-        values.update(ref=key,number=number,date=_storage()._decode(['d',date],_DATE_FIELD,self.database_id),
-                      deletion_mark=bool(mark),posted=posted)
-        return DocumentValueRow(key,tuple(values[f] for f in fields))
+        values += (key,number,_storage()._decode(['d',date],_DATE_FIELD,self.database_id),bool(mark),posted)
+        return DocumentValueRow(key,tuple(values[i] for i in positions))
 
     def read_document_values(self, key, fields):
         schema = self._key(key)
@@ -508,10 +513,14 @@ class DocumentView:
         # This read-only optimization never borrows a writer's stale proof.
         if self._view._operation_id is not None: raise BackendError('unsupported')
         self._validate_record(schema,key)
-        row = self._connection.execute(self._projection_sql(schema,fields,
+        attributes = self._projected_attributes(schema,fields)
+        row = self._connection.execute(self._projection_sql(schema,fields,attributes,
             where='r.document_id=? AND r.record_id=?'),
             (str(schema.identity),str(key.record_id))).fetchone()
-        return None if row is None else self._project_header(schema,fields,self._projected_rows(schema,(row,),fields)[0])
+        if row is None: return None
+        positions = self._projection_positions(fields,attributes,_HEADER_PROJECTION)
+        projected = self._projected_rows(schema,(row,),attributes)[0]
+        return self._project_header(schema,attributes,positions,projected,include_posted='posted' in fields)
 
     def _selection_filter(self, schema, request):
         if type(request) is not DocumentSelection or type(request.limit) is not int or not 1 <= request.limit <= 1000: raise BackendError('invalid_input')
@@ -704,13 +713,16 @@ class DocumentView:
             where,args = self._document_where(schema,terms)
         _storage()._close_document_scan(view)
         view._scan_cursor = None
-        sql = self._projection_sql(schema,fields,where=' AND '.join(('r.document_id=?',*where)))
+        positions = self._projection_positions(fields,attributes,_HEADER_PROJECTION)
+        include_posted = 'posted' in fields
+        sql = self._projection_sql(schema,fields,attributes,where=' AND '.join(('r.document_id=?',*where)))
         cursor = self._connection.execute(sql+' ORDER BY '+','.join(order)+' LIMIT ?',
                                           (str(identity),*args,request.page_size))
         try:
-            projected = self._projected_rows(schema,tuple(cursor),fields)
+            projected = self._projected_rows(schema,tuple(cursor),attributes)
             presence = self._projection_presence(schema,projected,attributes=attributes) if attributes else None
-            rows = tuple(self._project_header(schema,fields,row,presence=presence) for row in projected)
+            rows = tuple(self._project_header(schema,attributes,positions,row,include_posted=include_posted,
+                                              presence=presence) for row in projected)
         finally:
             cursor.close()
         view._require()
@@ -731,15 +743,15 @@ class DocumentView:
         physical = tuple(quote_identifier(attribute_column(field)) for field in section.fields)
         rows = ordered_part_rows(self._view,request,section,table,physical,'document_record',identity,document=True)
         if rows is None: return None
+        positions = self._projection_positions(fields,section.fields,_PART_PROJECTION)
         results = []
         for owner,_,line,values,(number,date) in rows:
             validate_string(number,schema.number_length)
             if not number: raise BackendError('integrity')
             _storage()._decode(['d',date],_DATE_FIELD,self.database_id)
             key = DocumentKey(self.database_id,identity,owner)
-            mapped = {field.identity:value for field,value in zip(section.fields,values)}
-            mapped.update(ref=key,line_number=Decimal(line))
-            results.append(DocumentValueRow(key,tuple(mapped[field] for field in fields),line))
+            values += (key,Decimal(line))
+            results.append(DocumentValueRow(key,tuple(values[i] for i in positions),line))
         return DocumentValuePage(tuple(results),None)
 
     def scan_document_values(self, identity, request, fields, section_id=None, predicate=()):
@@ -771,10 +783,13 @@ class DocumentView:
             self._view._scan_cursor = None
             self._validate_query_source(schema)
         try:
+            attributes = self._projected_attributes(schema,fields) if section is None else ()
+            positions = self._projection_positions(fields,attributes,_HEADER_PROJECTION) if section is None else None
+            include_posted = 'posted' in fields
             if request.continuation is None:
                 self._view._document_scan_stream = self._connection.execute(
-                    self._projection_sql(schema,fields,where='r.document_id=?'+
-                        ((' AND '+' AND '.join(where)) if where else ''),order=True,section=section is not None),
+                    self._projection_sql(schema,fields,attributes,where='r.document_id=?'+
+                        ((' AND '+' AND '.join(where)) if where else ''),order=True),
                     (str(identity),*args))
             stream = self._view._document_scan_stream
             pending = self._view._document_scan_lookahead
@@ -782,20 +797,22 @@ class DocumentView:
             rows.extend(stream.fetchmany(request.page_size + 1 - len(rows)))
             more = len(rows) > request.page_size
             output = []
-            projected = self._projected_rows(schema,rows[:request.page_size],fields,section)
+            projected = self._projected_rows(schema,rows[:request.page_size],attributes,section)
             presence = self._projection_presence(schema,projected,section=section is not None,
-                attributes=self._projected_attributes(schema,fields) if section is None else ())
+                attributes=attributes)
             for row in projected:
                 if section is None:
-                    output.append(self._project_header(schema,fields,row,presence=presence))
+                    output.append(self._project_header(schema,attributes,positions,row,include_posted=include_posted,
+                                                       presence=presence))
                 else:
                     record, number, date, mark, payload, revision, state_revision, posted = row
                     key = DocumentKey(self.database_id,identity,UUID(record))
                     contents = next(item[1] for item in payload if item[0] == str(section_id))
+                    if contents and positions is None:
+                        positions = self._projection_positions(fields,definitions,_PART_PROJECTION)
                     for n, (_, line) in enumerate(contents, 1):
-                        values = dict(zip((d.identity for d in definitions), self._values(definitions, line,presence=presence)))
-                        values.update(ref=key, line_number=Decimal(n))
-                        output.append(DocumentValueRow(key, tuple(values[f] for f in fields), n))
+                        values = self._values(definitions,line,presence=presence) + (key,Decimal(n))
+                        output.append(DocumentValueRow(key,tuple(values[i] for i in positions),n))
             token = uuid4().hex if more else None
             if more:
                 self._view._document_scan_lookahead = rows[-1]

@@ -58,7 +58,8 @@ def read(view, schema, request, fields):
         raise BackendError('integrity')
     if n != valid:
         return None
-    records = tuple(view._projection_row(schema.identity, schema, fields, row[2:])
+    definitions = view._projection_definitions(schema, fields)
+    records = tuple(view._projection_row(schema.identity, definitions, row[2:])
                     for row in raw if row[2] is not None)
     if len(records) != min(n, request.page_size):
         raise BackendError('integrity')
