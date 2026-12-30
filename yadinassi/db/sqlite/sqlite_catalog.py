@@ -2620,16 +2620,21 @@ class _View:
                 columns.append(quote_identifier(self._backend._layout.field_name(schema.identity,field)))
         return ','.join(columns)
 
-    def _projection_row(self, catalog_id, schema, fields, row):
+    @staticmethod
+    def _projection_definitions(schema, fields):
+        if all(type(field) is str for field in fields):
+            return fields
+        definitions = {field.identity: field for field in schema.fields}
+        return tuple(field if type(field) is str else definitions[field] for field in fields)
+
+    def _projection_row(self, catalog_id, definitions, row):
         key = CatalogKey(self.database_id,catalog_id,UUID(row[0])); _uuid(key.record_id)
         values = []
-        definitions = {field.identity: field for field in schema.fields}
         tags = {'string':'s', 'datetime':'d'}
-        for field, value in zip(fields,row[1:]):
-            if type(field) is str:
-                values.append(key if field == 'ref' else bool(value) if field == 'deletion_mark' else value)
+        for definition, value in zip(definitions,row[1:]):
+            if type(definition) is str:
+                values.append(key if definition == 'ref' else bool(value) if definition == 'deletion_mark' else value)
                 continue
-            definition = definitions[field]
             if definition.kind == 'enum_ref':
                 encoded = ['enum_ref_v1', str(definition.target_enum_id), value]
             elif definition.kind == 'catalog_ref':
@@ -2813,6 +2818,7 @@ class _View:
         where = ' AND '.join(term for term in (source, plan[0]) if term != '1')
         if where: where = ' WHERE ' + where
         columns = self._projection_columns(schema,fields)
+        definitions = self._projection_definitions(schema,fields)
         lengths = {'code':schema.code_length, 'description':schema.description_length}
         texts = tuple((i,lengths[field]) for i,field in enumerate(fields,1) if field in lengths)
         marked = fields.index('deletion_mark')+1 if 'deletion_mark' in fields else None
@@ -2827,7 +2833,7 @@ class _View:
                     validate_string(row[i], length)
                 if marked is not None and (type(row[marked]) is not int or row[marked] not in (0,1)):
                     raise BackendError('integrity')
-                rows.append(self._projection_row(catalog_id,schema,fields,row))
+                rows.append(self._projection_row(catalog_id,definitions,row))
         finally: cursor.close()
         self._require()
         if self._backend._active is not self: raise BackendError('closed')
@@ -2900,14 +2906,15 @@ class _View:
             parts = self._section_scan(schema, (str(UUID(row[0])) for row in rows), materialize=True, verified=True)
             items = tuple(self._card(catalog_id,row,schema=schema,sections=parts[str(UUID(row[0]))]) for row in rows)
         else:
-            items = []
-            for row in rows:
-                if projection_columns is not None:
-                    items.append(self._projection_row(catalog_id,schema,fields,row))
-                else:
+            if projection_columns is not None:
+                definitions = self._projection_definitions(schema,fields)
+                items = tuple(self._projection_row(catalog_id,definitions,row) for row in rows)
+            else:
+                items = []
+                for row in rows:
                     scalar = self._scalar(catalog_id,row,schema=schema)
                     items.append(CatalogValueRow(scalar.key,tuple(self._scan_value(schema,scalar,field) for field in fields)))
-            items = tuple(items)
+                items = tuple(items)
         token = uuid4().hex if more else None
         self._scan_cursor = None if token is None else (token,binding,(offset+len(rows) if plan is None else next_key),fallback)
         return CatalogPage(items,token) if fields is None else CatalogValuePage(items,token)
@@ -3124,7 +3131,7 @@ class _View:
             self._validated_sources[proof] = ()
         row = self._connection.execute('SELECT %s FROM %s WHERE %s AND record_id=?' %
             (self._projection_columns(schema,fields),table,where),args).fetchone()
-        return None if row is None else self._projection_row(key.catalog_id,schema,fields,row)
+        return None if row is None else self._projection_row(key.catalog_id,self._projection_definitions(schema,fields),row)
 
     def _key(self,key):
         if type(key) is not CatalogKey or key.database_id != self.database_id: raise BackendError('invalid_input')
