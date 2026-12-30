@@ -1,4 +1,5 @@
 """Bounded enum relational/stock queries on one owned source snapshot."""
+import cProfile
 from contextlib import closing
 from dataclasses import replace
 from decimal import Decimal
@@ -56,6 +57,42 @@ class InventoryEnumQueryTests(unittest.TestCase):
                 self.assertEqual(rows._rows, ((Decimal(4),), (Decimal(5),)))
             self.assertIsNotNone(other._documents._metadata._items)
             self.assertIsNotNone(other._catalogs._metadata._items)
+
+    def test_prepared_projection_validates_each_codec_domain_once(self):
+        from yadinassi.db.sqlite import sqlite_catalog as storage
+
+        self.seed_document()
+        pack = self.vm.execute('Enums.Units.Pack')
+        cases = (
+            ('SELECT TOP 3 Unit,Code FROM Catalog.Products ORDER BY Code',
+             ((self.empty,'E'),(pack,'K'),(self.piece,'P')), 3),
+            ('SELECT TOP 2 Unit,Quantity,Amount FROM Document.Receipt.Lines ORDER BY LineNumber',
+             ((self.piece,Decimal('5.000'),Decimal('10.00')),
+              (pack,Decimal('4.000'),Decimal('8.00'))), 10),
+        )
+        for text, expected, maximum_checks in cases:
+            with self.subTest(text=text):
+                self.vm.variables['sql'] = text
+                self.vm.execute('Q=New Query(Sql);')
+                prepared = self.vm.prepare('Q.Execute()')
+                self.vm.execute_prepared(prepared)
+                connection = self.context.backend._read_handle.connection
+                trace = []
+                connection.set_trace_callback(trace.append)
+                profile = cProfile.Profile()
+                try:
+                    actual = profile.runcall(self.vm.execute_prepared,prepared)
+                finally:
+                    connection.set_trace_callback(None)
+                self.assertEqual(actual._rows, expected)
+                self.assertTrue(all(row[0] is reference[0] for row,reference in zip(actual._rows,expected)))
+                self.assertEqual(len(trace), 1, trace)
+                self.assertTrue(trace[0].endswith('LIMIT '+str(len(expected))), trace)
+                checks = sum(stat.callcount for stat in profile.getstats()
+                             if stat.code is storage._enum_domain.__code__)
+                # The enum field and the codec boundary share one domain check.
+                # Non-enum canonical re-encoding does not re-check the domain.
+                self.assertLessEqual(checks, maximum_checks)
 
     def test_catalog_projection_uses_owned_canonical_objects(self):
         rows=self.query('SELECT Unit FROM Catalog.Products ORDER BY Code')._rows
