@@ -187,20 +187,18 @@ def _delta_ticks(value: Decimal) -> int:
     max_seconds = MAX_TICKS // TICKS_PER_SECOND + 1
     if not -max_seconds <= value <= max_seconds:
         raise UnsupportedDateRange("Дата: выход более чем на одну секунду за границу пока не поддерживается")
-    sign, digits, exponent = value.as_tuple()
-    shift = exponent + 4
-    # Slice decimal digits before integer conversion. No context-dependent
-    # Decimal arithmetic, huge negative powers or unbounded int strings.
-    if shift >= 0:
-        result = Decimal((0, digits, 0)).as_integer_ratio()[0] * 10 ** shift
-    else:
-        cut = len(digits) + shift
-        kept = digits[:cut] if cut > 0 else (0,)
-        result = Decimal((0, kept, 0)).as_integer_ratio()[0]
-        first = digits[cut] if cut >= 0 else 0
-        if first >= 5:
-            result += 1
-    return -result if sign else result
+    # The number of significant coefficient digits before the tick boundary
+    # follows directly from the adjusted exponent, regardless of scale.
+    retained = value.adjusted() + 5
+    if retained < 0:
+        return 0
+    coefficient = format(value, 'e').partition('e')[0].lstrip('-').replace('.', '')
+    # The supported Date range already bounds retained to at most 16 digits.
+    # Round the magnitude at the first discarded digit, then apply the sign.
+    result = int(coefficient[:retained].ljust(retained, '0') or '0')
+    if retained < len(coefficient) and coefficient[retained] >= '5':
+        result += 1
+    return -result if value.is_signed() else result
 
 
 def _shift_date(value: BSLDate, seconds: int | Decimal) -> BSLDate:
@@ -236,7 +234,7 @@ def shift_date(value: BSLDate, seconds: Decimal) -> BSLDate:
 
 def date_difference(left: BSLDate, right: BSLDate) -> Decimal:
     difference = _require_date(left).ticks - _require_date(right).ticks
-    return Decimal((int(difference < 0), Decimal(abs(difference)).as_tuple().digits, -4))
+    return Decimal(f"{difference}e-4")
 
 
 def _component_int(value: BSLDate, name: str) -> int:
