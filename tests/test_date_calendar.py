@@ -556,6 +556,89 @@ class CalendarRuntimeTests(unittest.TestCase):
         self.vm = Interpreter(allow_extensions=True)
         self.vm.execute('source = Date(2024, 2, 29, 12, 34, 56) + 0.1234;')
 
+    def test_prepared_fixed_calendar_operations_use_stored_ticks_directly(self):
+        from contextlib import closing
+        from yadinassi.temporal import dates
+
+        source = """
+        M=BegOfMinute(D); E=КонецМинуты(D);
+        H=НачалоЧаса(D); HE=EndOfHour(D);
+        A=BegOfDay(D); AE=КонецДня(D);
+        W=НачалоНедели(D); WE=EndOfWeek(D);
+        HourValue=Час(D); MinuteValue=Minute(D); SecondValue=Секунда(D);
+        WeekDayValue=WeekDay(D);
+        """
+
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare(source)
+                for part, fraction in ((datetime(1, 1, 1), 0),
+                                       (datetime(2024, 2, 29, 12, 34, 56), 1234),
+                                       (datetime(2024, 3, 3, 23, 59, 59), 9999),
+                                       (datetime(9999, 12, 31, 23, 59, 59), 0)):
+                    with self.subTest(extensions=extensions, part=part, fraction=fraction):
+                        value = date(canonical(part))
+                        vm.variables['d'] = BSLDate(value.ticks + fraction)
+                        start = part.replace(hour=0, minute=0, second=0)
+                        week = start - timedelta(days=start.weekday())
+                        expected_periods = [
+                            part.replace(second=0), part.replace(second=59),
+                            part.replace(minute=0, second=0), part.replace(minute=59, second=59),
+                            start, start.replace(hour=23, minute=59, second=59), week,
+                        ]
+                        if part != datetime.max.replace(microsecond=0):
+                            expected_periods.append(week + timedelta(days=7, seconds=-1))
+                        expected = [(date(canonical(item)).ticks, False) for item in expected_periods]
+                        if len(expected) == 7:
+                            expected.append((MAX_TICKS, True))
+                        calls = 0
+
+                        def profile(frame, event, arg):
+                            nonlocal calls
+                            if (event == 'call' and frame.f_code in
+                                    (dates._parts.__code__, dates._from_parts.__code__)):
+                                calls += 1
+
+                        previous = sys.getprofile()
+                        try:
+                            sys.setprofile(profile)
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        self.assertEqual([(vm.variables[k].ticks, vm.variables[k].boundary)
+                                          for k in ('m', 'e', 'h', 'he', 'a', 'ae', 'w', 'we')],
+                                         expected)
+                        self.assertEqual([vm.variables[k] for k in
+                                          ('hourvalue', 'minutevalue', 'secondvalue', 'weekdayvalue')],
+                                         [part.hour, part.minute, part.second, part.weekday() + 1])
+                        self.assertEqual(calls, 0)
+
+    def test_prepared_variable_period_start_replaces_datetime_fields_together(self):
+        from contextlib import closing
+        from yadinassi.temporal import dates
+
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables['d'] = date(BASE)
+                plan = vm.prepare('M=BegOfMonth(D); Q=НачалоКвартала(D); Y=BegOfYear(D);')
+                replacements = 0
+
+                def profile(frame, event, arg):
+                    nonlocal replacements
+                    if (event == 'c_call' and frame.f_code is dates._period_start.__code__
+                            and getattr(arg, '__name__', '') == 'replace'):
+                        replacements += 1
+
+                previous = sys.getprofile()
+                try:
+                    sys.setprofile(profile)
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                self.assertEqual([vm.variables[key] for key in ('m', 'q', 'y')],
+                                 [date('20240201'), date('20240101'), date('20240101')])
+                self.assertEqual(replacements, 3)
+
     def test_all_18_bilingual_functions_and_case_variants(self):
         source = self.vm.variables['source']
         self.assertEqual(len(ALIASES) + len(NUMBERS) + 1, 18)
