@@ -2,6 +2,7 @@
 from decimal import Decimal, Inexact, Rounded, ROUND_UP, localcontext
 from pathlib import Path
 import unittest
+import sys
 
 from scripts.native_historical_replay import historical_numbers_source
 from yadinassi import BSLError, Interpreter
@@ -27,6 +28,39 @@ class ElementaryTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(vm.execute(f'{name}({argument})'),
                                  vm.execute(f'{name.swapcase()}({argument})'))
+
+    def test_prepared_math_uses_native_decimal_coefficient_rendering(self):
+        from contextlib import closing
+        from yadinassi.numeric import math_conversion
+
+        names = ('Sqrt', 'Log', 'Log10', 'Exp', 'Sin', 'Cos', 'Tan', 'ASin', 'ACos', 'ATan')
+        source = ';'.join(f'R{i}={name}(V)' for i, name in enumerate(names)) + '; P=Pow(V,0.5);'
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare(source)
+                for value in (Decimal('0.5'), Decimal('0.123456789012345678900000000'),
+                              Decimal('0.5' + '0' * 1000), 1):
+                    with self.subTest(extensions=extensions, value=str(value)[:30]):
+                        expected = [getattr(elementary, name.lower())(value) for name in names]
+                        expected.append(elementary.power(value, Decimal('0.5')))
+                        vm.variables['v'] = value
+                        digit_calls = 0
+
+                        def profile(frame, event, arg):
+                            nonlocal digit_calls
+                            if (event == 'call' and frame.f_code in
+                                    math_conversion.decimal_to_binary64.__code__.co_consts):
+                                digit_calls += 1
+
+                        previous = sys.getprofile()
+                        try:
+                            sys.setprofile(profile)
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        self.assertEqual([vm.variables[f'r{i}'] for i in range(len(names))]
+                                         + [vm.variables['p']], expected)
+                        self.assertEqual(digit_calls, 0)
 
     def test_exact_decimal_domain_before_conversion(self):
         vm = Interpreter()
