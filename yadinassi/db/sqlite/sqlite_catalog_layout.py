@@ -39,20 +39,22 @@ def reference_presence(connection, keys, source):
     from .sqlite_section_delta import _limit
     groups = {}
     for key in keys:
-        groups.setdefault(key.catalog_id, set()).add(str(key.record_id))
+        groups.setdefault(key.catalog_id, set()).add(key.record_id)
     result = {}
     for catalog_id, identities in groups.items():
         table, where, args = source(catalog_id)
         limit = _limit(connection) - len(args)
         if limit < 1:
             raise BackendError('unsupported')
-        ids = sorted(identities)
+        # Bind each distinct identity once; retain the original UUID for the result.
+        by_text = {str(identity): identity for identity in identities}
+        ids = sorted(by_text)
         for offset in range(0, len(ids), limit):
             chunk = ids[offset:offset + limit]
             found = {row[0] for row in connection.execute(
                 'SELECT record_id FROM %s WHERE (%s) AND record_id IN (%s)' %
                 (table, where, ','.join('?' for _ in chunk)), (*args, *chunk))}
-            result.update(((catalog_id, UUID(identity)), identity in found) for identity in chunk)
+            result.update(((catalog_id, by_text[identity]), identity in found) for identity in chunk)
     return result
 
 
