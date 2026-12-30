@@ -4,6 +4,7 @@ This launcher is for trusted local applications. It is neither a network BSL
 server nor a sandbox. It never retries a request after its outcome is unknown.
 """
 import argparse
+from functools import partial
 import os
 from pathlib import Path
 from queue import Empty, Full
@@ -12,6 +13,7 @@ from threading import Lock
 import webbrowser
 
 from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
+from yadinassi.forms.form_references import encode as encode_form_value, is_reference
 from yadinassi.db.database_context import SQLiteDBContext
 from yadinassi.forms.form_replication import ReplicatedFormServer, ReplicatedFormSession
 from yadinassi.execution.invocation import InvocationError
@@ -122,11 +124,6 @@ class FormController:
         self._dirty_attribute = package.dirty_attribute
 
     @staticmethod
-    def _encode_view_value(descriptor, value):
-        from yadinassi.forms.form_references import encode
-        return encode(descriptor, value, encode_value)
-
-    @staticmethod
     def _editor_description(descriptor):
         """Trusted presentation metadata, never a new value/admission codec.
 
@@ -183,15 +180,22 @@ class FormController:
                     'layoutKind': layout_kind, 'orientation': orientation, 'showTitle': show_title, **parent})
                 continue
             if kind == 'table':
-                table = tables[path.casefold()]
+                key = path.casefold()
+                table = tables[key]
+                columns = session.form._tables[key].schema.columns
+                kinds = (column.value_type for column in columns)
+                # A registered column's codec depends only on its descriptor.
+                # Reference cells still call the owning scope for every value.
+                encoders = tuple(partial(kind.scope.encode, kind.target) if is_reference(kind)
+                                 else encode_value for kind in kinds)
                 control_id = session.form.items._values[name.casefold()]._replica_id
                 items.append({'name': name, 'kind': 'table', 'title': title or table.title,
                     'visible': visible, 'enabled': enabled, 'readOnly': read_only,
                     'controlId': control_id, 'tableId': table.identity,
                     'columns': [self._view_column(column, entry) for column, entry in
-                                zip(session.form._tables[path.casefold()].schema.columns, table.columns)],
-                    'rows': [{'id': identity, 'values': [self._encode_view_value(column.value_type, value)
-                             for column, value in zip(session.form._tables[path.casefold()].schema.columns, values)]}
+                                zip(columns, table.columns)],
+                    'rows': [{'id': identity, 'values': [encode(value)
+                             for encode, value in zip(encoders, values)]}
                              for identity, values in table.rows],
                     'currentRow': selections.get(name), **parent})
                 continue
@@ -204,8 +208,8 @@ class FormController:
             view = {'InputField': 'input', 'CheckBoxField': 'checkbox', 'LabelField': 'label'}.get(view, view)
             if view not in ('input', 'checkbox', 'label'):
                 raise ValueError('unsupported form field view')
-            value = None if kind == 'button' else self._encode_view_value(
-                session.form._attributes[path.casefold()].value_type, values.get(path.casefold()))
+            value = None if kind == 'button' else encode_form_value(
+                session.form._attributes[path.casefold()].value_type, values.get(path.casefold()), encode_value)
             item = {'name': name, 'kind': kind, 'title': title, 'visible': visible,
                 'enabled': enabled, 'readOnly': read_only, 'view': view, 'value': value, **parent}
             if kind == 'field':
