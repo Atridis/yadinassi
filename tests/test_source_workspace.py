@@ -176,9 +176,15 @@ class SourceWorkspaceTests(unittest.TestCase):
         self.assertFalse(worker.is_alive());self.assertEqual(errors,[]);self.assertEqual(w.generation,1)
 
     def test_large_unicode_inventory_is_byte_bounded_and_searchable(self):
+        import json
+        from itertools import accumulate
         from yadinassi.ui.protocol import encode_line, MAX_LINE_BYTES
-        w=self.workspace();w.forms=tuple('Catalog.'+'Я'*128+'.Form.'+'Ю'*120+str(i) for i in range(512))
+        w=self.workspace();w.forms=tuple('Catalog.'+'Я'*128+'.Form.'+'𐐀'*40+'Ю'*80+str(i) for i in range(512))
         state=w.exchange(request())['result']['state']
+        size = accumulate(len(json.dumps(name, ensure_ascii=False).encode('utf-8'))+1 for name in w.forms)
+        count = sum(total <= 32768 for total in size)
+        self.assertEqual(state['forms'], list(w.forms[:count]))
+        self.assertEqual(state['omitted_forms'], len(w.forms)-count)
         self.assertGreater(state['omitted_forms'],0)
         self.assertLess(len(encode_line(w.exchange(request()))),MAX_LINE_BYTES)
         state=w.exchange(request('search',query='511'))['result']['state']
@@ -236,6 +242,27 @@ class SourceWorkspaceTests(unittest.TestCase):
         self.assertEqual(len(calls), 0)
         self.assertEqual(state['objects'], sorted(w.objects)[:256])
         self.assertIsNone(w.form)
+
+    def test_name_byte_accounting_does_not_build_a_json_encoder_per_name(self):
+        import json
+        from yadinassi.ui.protocol import encode_line
+        w = self.workspace(self.many_forms(300))
+
+        with patch('json.dumps', wraps=json.dumps) as dumps:
+            replies = [w.exchange(request()), w.exchange(request('search', query='other2')),
+                       w.exchange(request('objects', query='other2', family='CommonForm')),
+                       w.exchange(request('inspect', name='CommonForm.Other2'))]
+        states = [reply['result']['state'] for reply in replies]
+        self.assertEqual(states[0]['forms'], list(w.forms))
+        self.assertEqual(states[0]['objects'], sorted(w.objects)[:256])
+        self.assertEqual(states[0]['omitted_objects'], len(w.objects)-256)
+        expected = [name for name in w.forms if 'other2' in name.casefold()]
+        self.assertEqual(states[1]['forms'], expected)
+        self.assertEqual(states[2]['objects'], expected)
+        self.assertEqual(states[3]['object_detail']['forms'], ['CommonForm.Other2'])
+        for reply in replies:
+            encode_line(reply)
+        self.assertEqual(sum(type(call.args[0]) is str for call in dumps.call_args_list), 0)
 
     def test_two_forms_preserve_independent_state_when_switching(self):
         w=self.workspace(self.many_forms());w.exchange(request('open',name='CommonForm.Main'));first=w.form
@@ -331,10 +358,17 @@ class SourceWorkspaceTests(unittest.TestCase):
         w.exchange(request('search',query='none'));self.assertTrue(w.exchange(request('open',name=detail['forms'][0]))['result']['state']['active'])
 
     def test_object_inventory_utf8_budget_and_search_all_names(self):
+        import json
+        from itertools import accumulate
         from types import SimpleNamespace
         from yadinassi.ui.protocol import encode_line,MAX_LINE_BYTES
         w=self.workspace();w.objects={'Catalog.'+'Я'*120+str(i):SimpleNamespace(family='Catalog',path='Catalogs/Item.xml') for i in range(500)};w.object_families=['Catalog']
         state=w.snapshot()['state'];self.assertGreater(state['omitted_objects'],0)
+        names = sorted(w.objects)
+        size = accumulate(len(json.dumps(name, ensure_ascii=False).encode('utf-8'))+1 for name in names)
+        count = min(256, sum(total <= 16384 for total in size))
+        self.assertEqual(state['objects'], names[:count])
+        self.assertEqual(state['omitted_objects'], len(names)-count)
         self.assertLess(len(encode_line(w.exchange(request()))),MAX_LINE_BYTES)
         state=w.exchange(request('objects',query='499',family='Catalog'))['result']['state']
         self.assertEqual(len(state['objects']),1);self.assertEqual(state['omitted_objects'],0)

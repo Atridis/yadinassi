@@ -1,5 +1,5 @@
 """Explicit memory-only source workspace. Inventory is not a CRUD grant."""
-import json
+from json.encoder import encode_basestring
 from threading import Lock
 
 from yadinassi.types.errors import BSLError
@@ -197,20 +197,16 @@ class SourceWorkspace:
     def visible_forms(self):
         query = self.query.casefold() if self.query else ''
         matches = [name for name in self.forms if query in name.casefold()] if query else self.forms
-        visible, size = [], 0
-        for name in matches:
-            cost = len(json.dumps(name, ensure_ascii=False).encode('utf-8')) + 1
-            if len(visible) >= 512 or size + cost > 32768:
-                break
-            visible.append(name); size += cost
-        return visible, len(matches)-len(visible)
+        return self._bounded_names(matches, 32768, limit=512)
 
     @staticmethod
-    def _bounded_names(names, budget=16384):
+    def _bounded_names(names, budget=16384, *, limit=256):
         visible, size = [], 0
         for name in names:
-            cost = len(json.dumps(name, ensure_ascii=False).encode('utf-8')) + 1
-            if len(visible) >= 256 or size + cost > budget:
+            # A name is already a string. Use the same string escaping as the
+            # NDJSON encoder without constructing a JSONEncoder just for its size.
+            cost = len(encode_basestring(name).encode('utf-8')) + 1
+            if len(visible) >= limit or size + cost > budget:
                 break
             visible.append(name); size += cost
         return visible, len(names)-len(visible)
