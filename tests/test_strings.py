@@ -137,6 +137,52 @@ class StringTests(unittest.TestCase):
                 self.assertEqual(vm.variables['parts'].items,['A','','B'])
                 self.assertEqual(calls,0)
 
+    def test_prepared_plain_needles_search_without_materializing_utf16_units(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+
+        cases = (
+            ('A😀B' * 4096, 'B', 'Ж'),
+            ('A😀Б' * 4096, 'Б', '😀'),
+            ('A😀Б' * 4096, 'x', 'Ж'),
+            ('A😀Б' * 4096, 'Ж', '😀'),
+            ('A😀Б' * 4096, '', 'ignored'),
+            ('\ud83dX\ude00😀', 'X', ''),
+            ('A😀B' * 4096, 'B', '\ud83d\ude00'),
+            ('é\0😀Я', 'é\0', 'a'),
+        )
+
+        def units(text):
+            data = text.encode('utf-16-le', errors='surrogatepass')
+            return ''.join(chr(int.from_bytes(data[i:i+2], 'little'))
+                           for i in range(0, len(data), 2))
+
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare('P=Find(S,N); C=СтрЧислоВхождений(S,N); R=StrReplace(S,N,V);')
+                for text, needle, replacement in cases:
+                    with self.subTest(extensions=extensions, text=text[:8], needle=needle):
+                        raw, n, v = map(units, (text, needle, replacement))
+                        expected = (raw.find(n) + 1, raw.count(n) if n else 0,
+                                    strings.normalize_utf16_pairs(raw.replace(n, v) if n else raw))
+                        vm.variables.update(s=text, n=needle, v=replacement)
+                        joins = 0
+
+                        def profile(frame, event, arg):
+                            nonlocal joins
+                            if (event == 'c_call' and frame.f_code is strings._units.__code__
+                                    and getattr(arg, '__name__', '') == 'join'):
+                                joins += 1
+
+                        previous = sys.getprofile()
+                        try:
+                            sys.setprofile(profile)
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        self.assertEqual(tuple(vm.variables[k] for k in ('p', 'c', 'r')), expected)
+                        self.assertEqual(joins, 0)
+
     def test_utf16_surrogate_and_nonexpanding_case_controls(self):
         cases=(
             ('Left("A😀B",2)','A\ud83d'),

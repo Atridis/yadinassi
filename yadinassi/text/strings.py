@@ -202,7 +202,23 @@ def mid(value: object, start: object, count: object = _OMITTED) -> str:
     return normalize_utf16_pairs(text[offset:] if length < 0 else text[offset:offset + length])
 
 
+def _ordinary_bmp_needle(needle: str) -> bool:
+    # Strict encoding rules out isolated surrogate units; the length
+    # check rules out astral characters. Both can match differently in UTF-16.
+    try:
+        return len(needle.encode(_NATIVE_UTF16)) == 2 * len(needle)
+    except UnicodeEncodeError:
+        return False
+
+
 def _find_units(value: object, needle: object) -> int:
+    if type(value) is str and type(needle) is str and (
+            needle.isascii() or _ordinary_bmp_needle(needle)):
+        position = value.find(needle)
+        if position <= 0 or value.isascii():
+            return position + 1
+        # Translate only the prefix before the match to its UTF-16 length.
+        return _string_length_units(value[:position]) + 1
     return _units(value).find(_units(needle)) + 1
 
 
@@ -316,6 +332,9 @@ def ends_with(value: object, needle: object) -> bool:
 
 
 def replace(value: object, needle: object, replacement: object) -> str:
+    if type(value) is str and type(needle) is str and type(replacement) is str and (
+            needle.isascii() or _ordinary_bmp_needle(needle)):
+        return normalize_utf16_pairs(value.replace(needle, replacement) if needle else value)
     text, old, new = _units(value), _units(needle), _units(replacement)
     # An empty needle is a no-op, not Python's insertion at every boundary.
     return normalize_utf16_pairs(text.replace(old, new) if old else text)
@@ -418,6 +437,9 @@ def join(values: object, separator: object = "") -> str:
 
 def _occurrence_count_units(value: object, substring: object) -> int:
     """Count non-overlapping UTF-16 matches; an empty needle has no matches."""
+    if type(value) is str and type(substring) is str and (
+            substring.isascii() or _ordinary_bmp_needle(substring)):
+        return value.count(substring) if substring else 0
     text, needle = _units(value), _units(substring)
     return text.count(needle) if needle else 0
 
