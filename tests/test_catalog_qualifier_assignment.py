@@ -133,6 +133,45 @@ class ScalarQualifierTests(unittest.TestCase):
         finally:
             for attribute in attributes: setattr(default, attribute, getattr(saved, attribute))
 
+    def test_storage_number_codec_exact_coefficient_and_signed_zero(self):
+        database = uuid4()
+        with decimal.localcontext() as context:
+            context.prec = 1
+            context.rounding = decimal.ROUND_UP
+            context.Emin = context.Emax = 0
+            for signal in context.traps: context.traps[signal] = True
+            context.clear_flags()
+            for precision, scale in ((18, 0), (19, 2), (38, 38)):
+                maximum = Decimal((0, (9,) * precision, -scale))
+                smallest = Decimal((0, (1,), -scale))
+                for sign in ('Any', 'Nonnegative'):
+                    field = FieldSchema(uuid4(), 'Amount', 'number', (precision, scale, sign))
+                    max_text = ('9'*(precision-scale) or '0') + ('.'+'9'*scale if scale else '')
+                    min_text = '0.'+'0'*(scale-1)+'1' if scale else '1'
+                    zero_text = '0'+('.'+'0'*scale if scale else '')
+                    values = [(maximum, max_text), (smallest, min_text),
+                              (Decimal('-0E+999999999'), '-'+zero_text),
+                              (Decimal('0E-999999999'), zero_text),
+                              (Decimal(min_text+'0' if scale else min_text+'.0'), min_text)]
+                    if sign == 'Any':
+                        values.extend([(maximum.copy_negate(), '-'+max_text),
+                                       (smallest.copy_negate(), '-'+min_text)])
+                    for value, expected in values:
+                        with self.subTest(field=field.qualifiers, value=value):
+                            self.assertEqual(_encode(value, field, database), ['n', expected])
+                            self.assertEqual(_decode(['n', expected], field, database).as_tuple(),
+                                             Decimal(expected).as_tuple())
+                    invalid = [Decimal('1E+999999999'), Decimal('1E-999999999'),
+                               Decimal((0, (1,), precision-scale)),
+                               Decimal((0, (1,), -scale-1))]
+                    if sign == 'Nonnegative':
+                        invalid.append(smallest.copy_negate())
+                    for value in invalid:
+                        with self.subTest(field=field.qualifiers, value=value), self.assertRaisesRegex(
+                                BackendError, 'invalid_input'):
+                            _encode(value, field, database)
+            self.assertFalse(any(context.flags.values()))
+
     def test_storage_codecs_remain_strict_not_normalizing(self):
         number = FieldSchema(uuid4(), 'Amount', 'number', (5, 2, 'Nonnegative'))
         text = FieldSchema(uuid4(), 'Text', 'string', (3,))
