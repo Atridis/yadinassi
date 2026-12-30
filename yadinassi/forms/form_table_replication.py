@@ -77,9 +77,10 @@ def pack_tables(form):
     with reference_batch(scope):
         packet = validate_table_data(form)
         result = []
-        if active_reference_read(scope) is None:
-            # A custom presentation callback is a real effect. Keep the
-            # original snapshot/allocator and evaluate the header first.
+        if (scope is not None and scope.server and active_reference_read(scope) is None
+                and any(table._variable_wire for table in form._tables.values())):
+            # Only a custom server presentation callback is a real effect.
+            # Keep its original snapshot/allocator and header-first order.
             for table in form._tables.values():
                 snapshot = table._snapshot()
                 result.append({'id': table._identity, 'name': table.schema.name,
@@ -224,12 +225,13 @@ def admit_table_delta(form, cells, selections, scalar_data, *, table_text=None):
             raise ValueError('table delta outside schema')
         key = table.schema.name.casefold()
         if key not in replacements:
-            replacements[key] = [[r, list(v)] for r, v in table._snapshot().rows]
-        for row in replacements[key]:
-            if row[0] == row_id:
-                row[1][column_index] = value
-                break
-    replacements = {key: tuple((identity, tuple(values)) for identity, values in rows)
+            rows = table._snapshot().rows
+            by_id = {r: list(v) for r, v in rows}
+            if len(by_id) != len(rows):
+                raise ValueError('ТаблицаФормы: повторная строка')
+            replacements[key] = by_id
+        replacements[key][row_id][column_index] = value
+    replacements = {key: tuple((identity, tuple(values)) for identity, values in rows.items())
                     for key, rows in replacements.items()}
     if table_text is None or replacements:
         validate_table_data(form, replacements=replacements, scalar_data=scalar_data)
