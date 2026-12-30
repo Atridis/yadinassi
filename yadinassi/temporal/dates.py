@@ -9,6 +9,10 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 TICKS_PER_SECOND = 10000
+_TICKS_PER_MINUTE = 60 * TICKS_PER_SECOND
+_TICKS_PER_HOUR = 60 * _TICKS_PER_MINUTE
+_TICKS_PER_DAY = 24 * _TICKS_PER_HOUR
+_TICKS_PER_WEEK = 7 * _TICKS_PER_DAY
 _EPOCH = datetime(1, 1, 1)
 MAX_TICKS = ((datetime(9999, 12, 31, 23, 59, 59) - _EPOCH).days * 86400
              + 86399) * TICKS_PER_SECOND
@@ -236,6 +240,12 @@ def date_difference(left: BSLDate, right: BSLDate) -> Decimal:
 
 
 def _component_int(value: BSLDate, name: str) -> int:
+    if name == "hour":
+        return _require_date(value).ticks // _TICKS_PER_HOUR % 24
+    if name == "minute":
+        return _require_date(value).ticks // _TICKS_PER_MINUTE % 60
+    if name == "second":
+        return _require_date(value).ticks // TICKS_PER_SECOND % 60
     return getattr(_parts(value), name)
 
 
@@ -285,23 +295,30 @@ def add_month(value: BSLDate, months: Decimal | int) -> BSLDate:
     return _from_parts((year, month, day, part.hour, part.minute, part.second))
 
 
-def _period_start(part, unit):
+def _fixed_period_width(unit):
+    # The Gregorian epoch 0001-01-01 is a Monday, so all four of these
+    # periods are exact multiples of a fixed number of ticks from the epoch.
     if unit == "minute":
-        return part.replace(second=0)
+        return _TICKS_PER_MINUTE
     if unit == "hour":
-        return part.replace(minute=0, second=0)
-    day = part.replace(hour=0, minute=0, second=0)
+        return _TICKS_PER_HOUR
     if unit == "day":
-        return day
+        return _TICKS_PER_DAY
     if unit == "week":
-        return day - timedelta(days=part.weekday())
+        return _TICKS_PER_WEEK
+    return None
+
+
+def _period_start(part, unit):
     if unit == "month":
-        return day.replace(day=1)
-    if unit == "quarter":
-        return day.replace(month=(part.month - 1) // 3 * 3 + 1, day=1)
-    if unit == "year":
-        return day.replace(month=1, day=1)
-    raise ValueError("Неизвестный календарный период")
+        month = part.month
+    elif unit == "quarter":
+        month = (part.month - 1) // 3 * 3 + 1
+    elif unit == "year":
+        month = 1
+    else:
+        raise ValueError("Неизвестный календарный период")
+    return part.replace(month=month, day=1, hour=0, minute=0, second=0)
 
 
 def _date_from_datetime(part):
@@ -310,25 +327,26 @@ def _date_from_datetime(part):
 
 
 def begin_period(value: BSLDate, unit: str) -> BSLDate:
+    width = _fixed_period_width(unit)
+    if width is not None:
+        ticks = _require_date(value).ticks
+        return BSLDate(ticks - ticks % width)
     return _date_from_datetime(_period_start(_parts(value), unit))
 
 
 def end_period(value: BSLDate, unit: str) -> BSLDate:
-    part = _parts(value)
-    if unit == "minute":
-        end = part.replace(second=59)
-    elif unit == "hour":
-        end = part.replace(minute=59, second=59)
-    elif unit == "day":
-        end = part.replace(hour=23, minute=59, second=59)
-    elif unit == "week":
-        remaining = 6 - part.weekday()
-        if part.toordinal() + remaining > datetime.max.toordinal():
-            if value.ticks == MAX_TICKS:
+    width = _fixed_period_width(unit)
+    if width is not None:
+        ticks = _require_date(value).ticks
+        end = ticks - ticks % width + width - TICKS_PER_SECOND
+        # Only the last partial week can cross the supported Date range.
+        if end > MAX_TICKS:
+            if ticks == MAX_TICKS:
                 return BSLDate(MAX_TICKS, boundary=True)
             raise UnsupportedDateRange("КонецНедели: непроверенный выход за диапазон даты")
-        end = (part + timedelta(days=remaining)).replace(hour=23, minute=59, second=59)
-    elif unit in ("month", "quarter", "year"):
+        return BSLDate(end)
+    part = _parts(value)
+    if unit in ("month", "quarter", "year"):
         month = (part.month if unit == "month" else
                  (part.month - 1) // 3 * 3 + 3 if unit == "quarter" else 12)
         end = part.replace(month=month, day=monthrange(part.year, month)[1],
@@ -348,7 +366,7 @@ def day_of_year(value: BSLDate) -> Decimal:
 
 
 def _week_day_int(value: BSLDate) -> int:
-    return _parts(value).weekday() + 1
+    return _require_date(value).ticks // _TICKS_PER_DAY % 7 + 1
 
 
 def week_day(value: BSLDate) -> Decimal:
