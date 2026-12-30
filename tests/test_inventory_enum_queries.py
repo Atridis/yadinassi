@@ -60,6 +60,7 @@ class InventoryEnumQueryTests(unittest.TestCase):
 
     def test_prepared_projection_validates_each_codec_domain_once(self):
         from yadinassi.db.sqlite import sqlite_catalog as storage
+        from yadinassi.db.metadata.enum_storage_values import EnumValueDomain
 
         self.seed_document()
         pack = self.vm.execute('Enums.Units.Pack')
@@ -93,6 +94,15 @@ class InventoryEnumQueryTests(unittest.TestCase):
                 # The enum field and the codec boundary share one domain check.
                 # Non-enum canonical re-encoding does not re-check the domain.
                 self.assertLessEqual(checks, maximum_checks)
+                decode = next(stat for stat in profile.getstats()
+                              if stat.code is EnumValueDomain.decode.__code__)
+                # Decoding verifies membership once and compares canonical UUID
+                # spellings without calling the public encoder again.
+                self.assertEqual(sum(call.callcount for call in decode.calls
+                                     if call.code is EnumValueDomain.encode.__code__), 0)
+                self.assertEqual(sum(call.callcount for call in decode.calls
+                                     if call.code is EnumValueDomain.require_key.__code__),
+                                 decode.callcount)
 
     def test_catalog_projection_uses_owned_canonical_objects(self):
         rows=self.query('SELECT Unit FROM Catalog.Products ORDER BY Code')._rows
