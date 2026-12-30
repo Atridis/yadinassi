@@ -219,8 +219,9 @@ class BSLFormDataCollection(_Owned):
     def _snapshot(self):
         columns = tuple((c.name, c.title, c.value_type.scope.wire_type(c.value_type.target) if is_reference(c.value_type) else _TYPE_NAMES[c.value_type.types[0]], c.read_only)
                         for c in self.schema.columns)
-        rows = tuple((r._row_id, tuple(r._data[c.name.casefold()] for c in self.schema.columns))
-                     for r in self._rows)
+        keys = tuple(c.name.casefold() for c in self.schema.columns)
+        rows = tuple((row._row_id, tuple(map(row._data.__getitem__, keys)))
+                     for row in self._rows)
         return FormTableSnapshot(self._identity, self.schema.name, self.schema.title,
                                  columns, rows, self._allocated)
 

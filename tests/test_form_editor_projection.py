@@ -1,6 +1,8 @@
 """Trusted scalar editor metadata does not widen value/storage admission."""
 from decimal import Decimal
 import unittest
+import sys
+from collections import Counter
 
 from yadinassi.temporal.dates import BSLDate, date, MAX_TICKS
 from yadinassi.forms.form_model import BSLFormAttribute
@@ -12,7 +14,7 @@ from yadinassi.types.type_qualifiers import (BSLNumberQualifiers, BSLStringQuali
     BSLDateQualifiers, BSLAllowedSign, BSLAllowedLength, BSLDateFractions)
 from yadinassi.ui.form_app import FormController, PROTOCOL
 from yadinassi.ui.form_package import ClientPackage
-from yadinassi.ui.protocol import encode_value
+from yadinassi.ui.protocol import encode_line, encode_value
 
 
 def description(kind, *, number=None, string=None, parts=None):
@@ -194,3 +196,89 @@ EndProcedure
         self.assertNotEqual(before['controlId'],after['controlId'])
         self.assertEqual(before['editor'],after['editor'])
         self.assertEqual(before['value'],after['value'])
+
+
+class TableProjectionWorkTests(unittest.TestCase):
+    def test_snapshot_binds_column_keys_and_scalar_encoders_once_per_table(self):
+        row_count = 128
+        server_source = SERVER.replace(
+            'R = Lines.Add(); R.When = Date(2024, 2, 29, 12, 30, 45);',
+            'For I=1 To 128 Do R = Lines.Add(); '
+            'R.When = Date(2024, 2, 29, 12, 30, 45); R.Amount=I; EndDo;')
+        controller, _ = pair(server_source=server_source)
+        request = {'jsonrpc': '2.0', 'id': 2, 'method': 'form.snapshot', 'params': {}}
+        count = Counter()
+
+        def profile(frame, event, arg):
+            module = frame.f_globals.get('__name__')
+            if module == 'yadinassi.forms.form_tables':
+                if event == 'c_call' and getattr(arg, '__name__', '') == 'casefold':
+                    count['column_keys'] += 1
+                elif event == 'call' and frame.f_code.co_name == '_data':
+                    count['row_data'] += 1
+            elif (module == 'yadinassi.forms.form_references' and event == 'call'
+                    and frame.f_code.co_name == 'is_reference'):
+                count['descriptor_checks'] += 1
+
+        previous = sys.getprofile()
+        try:
+            sys.setprofile(profile)
+            reply = controller.exchange(request)
+        finally:
+            sys.setprofile(previous)
+        result = reply['result']
+        self.assertIsNone(result['error'])
+        table = next(item for item in result['state']['items'] if item['name'] == 'Grid')
+        self.assertEqual(len(table['rows']), row_count)
+        when = encode_value(date(Decimal(2024), Decimal(2), Decimal(29),
+                                 Decimal(12), Decimal(30), Decimal(45)))
+        self.assertEqual([(r['id'], r['values'][0], Decimal(r['values'][4]['value']))
+                          for r in table['rows']],
+                         [(i, when, Decimal(i)) for i in range(1, row_count + 1)])
+        self.assertEqual(encode_line(reply), encode_line(controller.exchange(request)))
+        # No per-cell column-name normalization, row-property lookup, or
+        # classification of the already registered scalar descriptor.
+        for name, maximum in (('column_keys', len(table['columns'])),
+                              ('row_data', row_count),
+                              ('descriptor_checks', 3 * len(table['columns']))):
+            with self.subTest(name=name):
+                self.assertLessEqual(count[name], maximum)
+
+    def test_mixed_reference_columns_keep_the_exact_scoped_packets(self):
+        from test_form_references import scopes as catalog_scopes
+        from test_form_enumerations import scopes as enum_scopes
+        from yadinassi.forms.form_references import FormReferenceScope, FormEnumTarget
+
+        catalog, _, empty_catalog, product = catalog_scopes()
+        enums, _, manager, _ = enum_scopes()
+        server_scope = FormReferenceScope(bindings={
+            1: catalog.targets[1], 2: enums.targets[1]})
+        client_scope = FormReferenceScope(targets={1: 'Products', 2: FormEnumTarget('Unit')})
+        schema = FormTableSchema('Lines', (
+            FormTableColumn('Product', server_scope.descriptor(1)),
+            FormTableColumn('Unit', server_scope.descriptor(2)),
+            FormTableColumn('Amount', description('Number'))))
+        server = ReplicatedFormServer("""&AtServer
+Procedure Create(Cancel, StandardProcessing)
+    T = Items.Add("Grid", Type("FormTable")); T.DataPath = "Lines";
+EndProcedure
+""", {}, handlers=(), tables=(schema,),
+            bindings={'OnCreateAtServer': 'Create'}, reference_scope=server_scope)
+        data = ((1, (product, manager._values[0], Decimal('1.25'))),
+                (2, (empty_catalog, manager._empty, Decimal('0'))))
+        server.session.form._tables['lines']._replace_rows(data, 2)
+        expected = [{'id': identity, 'values': [
+            server_scope.encode(1, value[0]), server_scope.encode(2, value[1]),
+            encode_value(value[2])]} for identity, value in data]
+        client = FormController(ClientPackage('', (), ()), server.exchange, reference_scope=client_scope)
+        hello = {'jsonrpc': '2.0', 'id': 1, 'method': 'form.hello',
+                 'params': {'protocol': PROTOCOL}}
+        opened = client.exchange(hello)['result']
+        self.assertIsNone(opened['error'])
+        grid = next(item for item in opened['state']['items'] if item['name'] == 'Grid')
+        self.assertEqual(grid['rows'], expected)
+        self.assertEqual([col['type'] for col in grid['columns']],
+                         ['FormCatalogRef', 'FormEnumRef', 'Number'])
+        snapshot = client.exchange({'jsonrpc': '2.0', 'id': 2, 'method': 'form.snapshot',
+                                    'params': {}})['result']
+        self.assertEqual(snapshot, opened)
