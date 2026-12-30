@@ -108,6 +108,26 @@ class EnumStorageCodecTests(unittest.TestCase):
         self.denied(codec._encode, self.key, self.field, DB, enum_domain=domain)
         self.assertEqual(Hostile.touched, [])
 
+    def test_codec_boundaries_still_validate_domain_for_ordinary_and_enum_values(self):
+        forged = EnumValueDomain(DB, ())
+        object.__setattr__(forged, 'declarations', ((Hostile(), ()),))
+        Hostile.touched.clear()
+        raw = self.domain.encode(self.key, UNITS)
+        for domain, code in ((object(), 'unsupported'),
+                             (EnumValueDomain(OTHER_DB, definitions()), 'invalid_input'),
+                             (forged, 'invalid_input')):
+            for codec_fn, value, field in (
+                    (codec._encode, self.key, self.field), (codec._decode, raw, self.field),
+                    (codec._encode, Decimal('1.00'), self.number),
+                    (codec._decode, ['n', '1.00'], self.number)):
+                with self.subTest(codec=codec_fn.__name__, field=field.name, code=code):
+                    with self.assertRaises(BackendError) as caught:
+                        codec_fn(value, field, DB, enum_domain=domain)
+                    self.assertEqual(caught.exception.code, code)
+        self.assertEqual(Hostile.touched, [])
+        self.assertEqual(codec._encode(Decimal('1.00'), self.number, DB, enum_domain=self.domain), ['n', '1.00'])
+        self.assertEqual(codec._decode(['n', '1.00'], self.number, DB, enum_domain=self.domain), Decimal('1.00'))
+
     def test_uninitialized_domain_rejected(self):
         self.denied(codec._fields_data, (self.field,), enum_domain=object.__new__(EnumValueDomain))
 

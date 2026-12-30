@@ -411,10 +411,10 @@ def _intent(draft, revision, values, sections, *, hierarchy=False):
 def _encode(value, field, database_id, *, enum_domain=None):
     if type(field) is not FieldSchema or type(field.kind) is not str:
         raise BackendError('invalid_input')
-    if enum_domain is not None:
-        _enum_domain(enum_domain, database_id)
     if field.kind == 'enum_ref':
         return _enum_field(field, enum_domain, database_id).encode(value, field.target_enum_id)
+    if enum_domain is not None:
+        _enum_domain(enum_domain, database_id)
     if field.target_enum_id is not None:
         raise BackendError('unsupported')
     kind, q = field.kind, field.qualifiers
@@ -460,10 +460,10 @@ def _encode(value, field, database_id, *, enum_domain=None):
 def _decode(value, field, database_id, *, enum_domain=None):
     if type(field) is not FieldSchema or type(field.kind) is not str:
         raise BackendError('invalid_input')
-    if enum_domain is not None:
-        _enum_domain(enum_domain, database_id)
     if field.kind == 'enum_ref':
         return _enum_field(field, enum_domain, database_id).decode(value, field.target_enum_id)
+    if enum_domain is not None:
+        _enum_domain(enum_domain, database_id)
     if field.target_enum_id is not None:
         raise BackendError('unsupported')
     if type(value) is not list or not value: raise BackendError('integrity')
@@ -476,7 +476,9 @@ def _decode(value, field, database_id, *, enum_domain=None):
             s = value[1]; result = datetime.datetime(int(s[:4]),int(s[4:6]),int(s[6:8]),int(s[8:10]),int(s[10:12]),int(s[12:]))
         elif tag == 'r' and len(value) == 3: result = CatalogKey(database_id, UUID(value[1]), UUID(value[2]))
         else: raise BackendError('integrity')
-        if _encode(result, field, database_id, enum_domain=enum_domain) != value: raise BackendError('integrity')
+        # This is a non-enum scalar and its domain was validated above.
+        # The canonical re-encoding needs only the field and value.
+        if _encode(result, field, database_id) != value: raise BackendError('integrity')
         return result
     except (ValueError, TypeError, decimal.InvalidOperation):
         raise BackendError('integrity') from None
