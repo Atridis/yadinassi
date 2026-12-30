@@ -280,6 +280,17 @@ def str_find(value: object, needle: object, direction: object = _OMITTED,
 
 
 def starts_with(value: object, needle: object) -> bool:
+    if type(value) is str and type(needle) is str and needle:
+        if value.startswith(needle):
+            return True
+        if str.isascii(needle) or str.isascii(value) or len(needle) > 2 * len(value):
+            return False
+        # Surrogate halves and astral characters can have different Python
+        # representations of the same UTF-16 units. Only inspect the requested
+        # boundary: each source character occupies at least one code unit.
+        search = str.encode(needle, _NATIVE_UTF16, errors="surrogatepass")
+        boundary = value[:len(search) // 2]
+        return str.encode(boundary, _NATIVE_UTF16, errors="surrogatepass").startswith(search)
     text, search = _units(value), _units(needle)
     if not search:
         raise ValueError("СтрНачинаетсяС: строка поиска не должна быть пустой")
@@ -287,6 +298,17 @@ def starts_with(value: object, needle: object) -> bool:
 
 
 def ends_with(value: object, needle: object) -> bool:
+    if type(value) is str and type(needle) is str and needle:
+        if value.endswith(needle):
+            return True
+        if str.isascii(needle) or str.isascii(value) or len(needle) > 2 * len(value):
+            return False
+        # Surrogate halves and astral characters can have different Python
+        # representations of the same UTF-16 units. Only inspect the requested
+        # boundary: each source character occupies at least one code unit.
+        search = str.encode(needle, _NATIVE_UTF16, errors="surrogatepass")
+        boundary = value[-(len(search) // 2):]
+        return str.encode(boundary, _NATIVE_UTF16, errors="surrogatepass").endswith(search)
     text, search = _units(value), _units(needle)
     if not search:
         raise ValueError("СтрЗаканчиваетсяНа: строка поиска не должна быть пустой")
