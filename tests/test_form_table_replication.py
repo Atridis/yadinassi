@@ -298,6 +298,17 @@ EndFunction
         cell = [1, 1, 0, encode_value('changed')]; delta['cells'] = [cell, cell]
         self.reject_delta(server, delta)
 
+    def test_duplicate_owned_snapshot_rows_do_not_apply_a_cell_delta(self):
+        # The ordinary BSL row allocator never duplicates IDs. A malformed
+        # host-owned snapshot must still be rejected at the delta boundary.
+        client, server, _, _ = self.pair(); client.open()
+        table = server.session.form._tables['lines']
+        table._rows.append(table._rows[0])
+        delta = scalar_delta()
+        delta['attributes'] = [['status', encode_value('must not apply')]]
+        delta['cells'] = [[1, 1, 0, encode_value('must not apply')]]
+        self.reject_delta(server, delta)
+
     def test_unknown_removed_and_out_of_range_delta_cells_are_atomic(self):
         client, server, requests, replies = self.pair(); client.open()
         for cell in ([2, 1, 0, encode_value('x')], [1, 99, 0, encode_value('x')],
@@ -454,3 +465,97 @@ EndFunction
                       decode_line(requests[-1])['delta']['cells'])
         for value in (BSLDate(0), fractional):
             with self.assertRaises((TypeError, ValueError)): _encode_scalar(value)
+
+
+class BatchedTableProjectionTests(unittest.TestCase):
+    def test_rpc_cell_batch_projects_each_table_once_and_addresses_rows_by_id(self):
+        from test_form_references import scopes
+        server_scope, client_scope, _, _ = scopes()
+        for scopes in ((None, None), (server_scope, client_scope)):
+            with self.subTest(reference_scope=scopes[0] is not None):
+                self._check_rpc_cell_batch(*scopes)
+
+    def _check_rpc_cell_batch(self, server_scope, client_scope):
+        import sys
+        from collections import Counter
+        from yadinassi.forms.form_table_replication import admit_table_delta, pack_tables
+        from yadinassi.ui.form_app import FormController, PROTOCOL as UI_PROTOCOL
+        from yadinassi.ui.form_package import ClientPackage
+
+        count = 128
+        server_source = SERVER.replace(
+            'R = Lines.Add(); R.Label = "first"; R.Qty = 2; R.Amount = 4;\n'
+            '    R = Lines.Add(); R.Label = "second"; R.Qty = 3; R.Amount = 6;',
+            f'For I=1 To {count + 1} Do R=Lines.Add(); R.Label="start"; '
+            'R.Qty=I; R.Amount=I*2; EndDo; Lines.Delete(Lines.Get(5));')
+        client_source = CLIENT.replace(COMMAND,
+            'For Each R In Lines Do R.Qty=R.Qty+1; R.Label="edited"; EndDo; ' + COMMAND)
+        server = ReplicatedFormServer(server_source, {1: 'Work'}, handlers=HANDLERS,
+            attributes=attributes(), tables=(SCHEMA,), bindings={'OnCreateAtServer': 'Create'},
+            reference_scope=server_scope)
+        requests = []
+        def transport(raw):
+            requests.append(decode_line(raw))
+            return server.exchange(raw)
+
+        controller = FormController(ClientPackage(client_source, HANDLERS, (REMOTE,)),
+                                    transport, reuse_tables=True, reference_scope=client_scope)
+        self.addCleanup(server.session.interpreter.close)
+        self.addCleanup(controller.session.interpreter.close)
+        opened = controller.exchange({'jsonrpc': '2.0', 'id': 1, 'method': 'form.hello',
+                                     'params': {'protocol': UI_PROTOCOL}})['result']
+        self.assertIsNone(opened['error'])
+        counts = Counter()
+        inside = 0
+
+        def profile(frame, event, _):
+            nonlocal inside
+            if frame.f_code is pack_tables.__code__:
+                if event == 'call':
+                    inside += 1
+                    counts['packs'] += 1
+                elif event == 'return':
+                    inside -= 1
+            if inside and event == 'call':
+                module = frame.f_globals.get('__name__')
+                if module == 'yadinassi.forms.form_tables' and frame.f_code.co_name == '_snapshot':
+                    counts['snapshots'] += 1
+                elif module == 'yadinassi.forms.form_references' and frame.f_code.co_name == 'encode':
+                    counts['encodes'] += 1
+
+        def trace(frame, event, _):
+            if frame.f_code is admit_table_delta.__code__:
+                if event == 'line':
+                    counts['admission_lines'] += 1
+                return trace
+
+        previous_profile, previous_trace = sys.getprofile(), sys.gettrace()
+        try:
+            sys.setprofile(profile)
+            sys.settrace(trace)
+            result = controller.exchange({'jsonrpc': '2.0', 'id': 2, 'method': 'form.event',
+                'params': {'event': 'command', 'control': 'RunButton',
+                           'revision': controller.session.revision}})['result']
+        finally:
+            sys.settrace(previous_trace)
+            sys.setprofile(previous_profile)
+        self.assertIsNone(result['error'])
+        ids = [i for i in range(1, count + 2) if i != 6]
+        expected = [(i, ('edited', Decimal(i + 1), Decimal(2 * (i + 1)))) for i in ids]
+        self.assertEqual(server.session.snapshot().tables[0].rows, tuple(expected))
+        self.assertEqual(controller.session.snapshot().tables[0].rows, tuple(expected))
+        grid = next(item for item in result['state']['items'] if item['name'] == 'Grid')
+        self.assertEqual(grid['rows'], [{'id': i, 'values': [encode_value(v) for v in values]}
+                                        for i, values in expected])
+        cells = requests[-1]['delta']['cells']
+        self.assertEqual(len(cells), count * 2)
+        self.assertEqual([(cell[1], cell[2]) for cell in cells], [(i, j) for i in ids for j in (0, 1)])
+        self.assertGreater(counts['packs'], 0)
+        # The validated tagged table is already complete; no second snapshot
+        # and scalar encoder pass. Batch admission must not scan IDs per cell.
+        for name, maximum in (
+                ('snapshots', counts['packs']),
+                ('encodes', counts['packs'] * count * len(SCHEMA.columns) * 2),
+                ('admission_lines', len(cells) * 48)):
+            with self.subTest(name=name):
+                self.assertLessEqual(counts[name], maximum)
