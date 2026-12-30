@@ -90,6 +90,42 @@ class InventoryReferenceBatchTests(unittest.TestCase):
             self.assertEqual(len(page.rows),64)
             self.assertEqual(len(self.lookups(trace)),1)
 
+    def test_prepared_query_presence_converts_only_distinct_reference_identities(self):
+        import cProfile
+        from types import CodeType
+        from uuid import UUID
+
+        self.document(256)
+        self.vm.execute('Q=New Query("SELECT Product,Quantity FROM Document.Receipt.Lines");')
+        prepared = self.vm.prepare('Q.Execute()')
+        expected = self.vm.execute_prepared(prepared)._rows
+        self.assertEqual(expected, ((self.vm.execute('P.Ref'), Decimal(1)),)*256)
+        trace = []
+        connection = self.backend._read_handle.connection
+        connection.set_trace_callback(trace.append)
+        profile = cProfile.Profile()
+        try:
+            actual = profile.runcall(self.vm.execute_prepared, prepared)._rows
+        finally:
+            connection.set_trace_callback(None)
+        self.assertEqual(actual, expected)
+        lookups = self.lookups(trace)
+        self.assertEqual(len(lookups), 3, trace)
+        self.assertIn(str(self.vm.execute('P.Ref').reference_uuid), lookups[-1])
+
+        def lexical_codes(code):
+            yield code
+            for value in code.co_consts:
+                if isinstance(value, CodeType):
+                    yield from lexical_codes(value)
+        codes = set(lexical_codes(reference_presence.__code__))
+        uuid_calls = {code: sum(call.callcount
+                      for entry in profile.getstats() if entry.code in codes
+                      for call in entry.calls or () if call.code is code)
+                      for code in (UUID.__str__.__code__, UUID.__init__.__code__)}
+        self.assertEqual(uuid_calls[UUID.__str__.__code__], len(lookups))
+        self.assertEqual(uuid_calls[UUID.__init__.__code__], 0)
+
     def test_document_write_batches_section_values(self):
         key = self.document(128)
         with closing(self.backend.begin_document_read()) as view:
