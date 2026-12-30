@@ -65,6 +65,49 @@ class DirectDateArithmeticTests(unittest.TestCase):
                 self.assertEqual(values['wholedifference'].as_tuple(),Decimal('86400.0000').as_tuple())
                 self.assertEqual(converted,[Decimal('0.00005')])
 
+    def test_prepared_fractional_date_arithmetic_has_no_decimal_tuple_round_trip(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.temporal import dates
+
+        source = 'A=D+S; B=A-S; Forward=A-D; Backward=D-A; Same=B-D;'
+        cases = (
+            ('0.00005', 1), ('-0.00005', -1), ('0.000049999', 0),
+            ('0.12345', 1235), ('-123.45678', -1234568),
+            ('1234567.89001', 12345678900), ('1.0000', 10000),
+            ('1e-1000000', 0), ('0.5' + '0' * 1000, 5000),
+        )
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables['d'] = dates.date('20240229123456')
+                plan = vm.prepare(source)
+                for text, delta in cases:
+                    with self.subTest(extensions=extensions, text=text[:24]):
+                        vm.variables['s'] = Decimal(text)
+                        round_trips = []
+
+                        def profile(frame, event, arg):
+                            if (event == 'c_call' and frame.f_code in
+                                    (dates._delta_ticks.__code__, dates.date_difference.__code__)
+                                    and getattr(arg, '__name__', '') in ('as_integer_ratio', 'as_tuple')):
+                                round_trips.append(arg.__name__)
+
+                        previous = sys.getprofile()
+                        try:
+                            sys.setprofile(profile)
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        start = vm.variables['d'].ticks
+                        self.assertEqual(vm.variables['a'].ticks, start + delta)
+                        self.assertEqual(vm.variables['b'].ticks, start)
+                        self.assertEqual(vm.variables['forward'].as_tuple(),
+                                         Decimal(f'{delta}e-4').as_tuple())
+                        self.assertEqual(vm.variables['backward'].as_tuple(),
+                                         Decimal(f'{-delta}e-4').as_tuple())
+                        self.assertEqual(vm.variables['same'].as_tuple(), Decimal('0.0000').as_tuple())
+                        self.assertEqual(round_trips, [])
+
     def test_integer_and_decimal_deltas_preserve_range_and_tick_contracts(self):
         for start in (BSLDate(0),BSLDate(1),BSLDate(123456789),
                       BSLDate(MAX_TICKS-1),BSLDate(MAX_TICKS)):
