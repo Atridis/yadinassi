@@ -134,7 +134,7 @@ class EnumValueDomain:
                 raise BackendError('invalid_input')
             key = EnumKey(self.database_id, UUID(payload[1]), UUID(payload[2]))
             self.require_key(key, enum_id)
-            if self.encode(key, enum_id) != payload:
+            if str(key.enum_id) != payload[1] or str(key.value_id) != payload[2]:
                 raise BackendError('invalid_input')
             return key
         except (BackendError, ValueError, TypeError, AttributeError):
