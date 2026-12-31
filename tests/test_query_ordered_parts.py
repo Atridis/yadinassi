@@ -37,6 +37,11 @@ def assert_exact_number_codec(case, source, floor, expected):
                         for call in entry.calls or ()
                         if type(call.code) is str and "'quantize'" in call.code)
     case.assertEqual(quantizations, 0, 'exact numeric storage needs no rounding context')
+    from yadinassi.db.sqlite.sqlite_typed_rows import decode_number
+    # Canonical storage tags are fixed-point text. Do not construct a Decimal
+    # merely to convert it back to text before constructing the result Decimal.
+    case.assertEqual(sum(entry.callcount for entry in profile.getstats()
+                         if entry.code is decode_number.__code__), 0)
 
 
 class OrderedCatalogPartTests(unittest.TestCase):
