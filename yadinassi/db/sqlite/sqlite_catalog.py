@@ -473,7 +473,14 @@ def _decode(value, field, database_id, *, enum_domain=None):
         elif tag == 'b' and len(value) == 2: result = value[1]
         elif tag == 'n' and len(value) == 2: result = decimal.Decimal(value[1])
         elif tag == 'd' and len(value) == 2 and type(value[1]) is str and len(value[1]) == 14:
-            s = value[1]; result = datetime.datetime(int(s[:4]),int(s[4:6]),int(s[6:8]),int(s[8:10]),int(s[10:12]),int(s[12:]))
+            s = value[1]
+            # Fixed-width ASCII digits have a unique canonical spelling.
+            # The datetime parser validates the calendar and clock directly.
+            if not s.isascii() or not s.isdecimal(): raise BackendError('integrity')
+            result = datetime.datetime.fromisoformat(
+                f'{s[:4]}-{s[4:6]}-{s[6:8]}T{s[8:10]}:{s[10:12]}:{s[12:]}')
+            if field.kind == 'datetime' and type(tag) is str:
+                return result
         elif tag == 'r' and len(value) == 3: result = CatalogKey(database_id, UUID(value[1]), UUID(value[2]))
         else: raise BackendError('integrity')
         # This is a non-enum scalar and its domain was validated above.

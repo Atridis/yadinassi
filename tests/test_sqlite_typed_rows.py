@@ -76,3 +76,26 @@ class ScaledNumberTests(unittest.TestCase):
         conn.execute('CREATE TABLE narrow('+attribute_definitions((narrow,),None)[0]+')')
         conn.execute('INSERT INTO narrow VALUES(?)',(encode_number(Decimal(2),narrow),))
         self.assertEqual(conn.execute('SELECT typeof('+names[0].split()[0]+'),* FROM narrow').fetchone(),('integer',2))
+
+
+class PhysicalDateTests(unittest.TestCase):
+    def test_canonical_dates_keep_calendar_and_lexical_boundaries(self):
+        from datetime import datetime
+        from yadinassi.db.sqlite.sqlite_catalog import _decode, _encode
+
+        field = FieldSchema(UUID(int=1),'Date','datetime',('DateTime',))
+        database = UUID(int=2)
+        for value in (datetime.min, datetime(1,2,3,4,5,6), datetime(2000,2,29,23,59,59),
+                      datetime(9999,12,31,23,59,59)):
+            raw = _encode(value,field,database)
+            self.assertEqual(_decode(raw,field,database),value)
+        for text in ('00000101000000','19000229000000','20240230000000',
+                     '20240101240000','20240101006000','20240101000060',
+                     '2024010100000','202401010000000','2024010100000 ',
+                     '202401010000+1','202401010000 1','202401010000٠١',
+                     '２０２４０１０１００００００'):
+            with self.subTest(text=text), self.assertRaisesRegex(BackendError,'integrity'):
+                _decode(['d',text],field,database)
+        wrong = FieldSchema(UUID(int=3),'Amount','number',(12,2,'Any'))
+        with self.assertRaisesRegex(BackendError,'integrity'):
+            _decode(['d','20240101000000'],wrong,database)
