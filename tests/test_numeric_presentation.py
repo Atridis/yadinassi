@@ -35,6 +35,101 @@ class NumericPresentationTests(unittest.TestCase):
                 self.assertEqual(value.as_tuple(), before)
                 self.assertIs(type(value), Decimal)
 
+    def test_prepared_numeric_presentation_groups_without_python_digit_chunks(self):
+        import sys
+        from contextlib import closing
+
+        cases = (
+            (Decimal('1234567.8900'), '1\u00a0234\u00a0567,89'),
+            (Decimal('-123456789.0000'), '-123\u00a0456\u00a0789'),
+            (Decimal('1e35'), '100' + '\u00a0000' * 11),
+            (Decimal('0.5' + '0' * 1000), '0,5'),
+            (Decimal('123456789' * 100 + '.2500'),
+             '\u00a0'.join(('123', '456', '789') * 100) + ',25'),
+            (10**5000, '100' + '\u00a0000' * 1666),
+        )
+        for extensions in (False, True):
+            output = []
+            with closing(Interpreter(allow_extensions=extensions, output=output.append)) as vm:
+                plan = vm.prepare('A=String(V); B="v="+V; C=StrTemplate("[%1]",V); Message(V);')
+                for value, expected in cases:
+                    with self.subTest(extensions=extensions, value=type(value), length=len(expected)):
+                        vm.variables['v'] = value
+                        chunk_calls = 0
+
+                        def profile(frame, event, arg):
+                            nonlocal chunk_calls
+                            if (event == 'c_call'
+                                    and (frame.f_code is to_string.__code__
+                                         or frame.f_code in to_string.__code__.co_consts)
+                                    and getattr(arg, '__name__', '') == 'max'):
+                                chunk_calls += 1
+
+                        previous = sys.getprofile()
+                        try:
+                            sys.setprofile(profile)
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        self.assertEqual([vm.variables[key] for key in ('a', 'b', 'c')],
+                                         [expected, 'v=' + expected, '[' + expected + ']'])
+                        self.assertEqual(output.pop(), expected)
+                        self.assertEqual(chunk_calls, 0)
+
+    def test_prepared_integer_presentation_does_not_normalize_decimal(self):
+        import sys
+        from contextlib import closing
+        from yadinassi.types.values import _presented_number
+
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare('V=340282366920938463463374607431768211455; A=String(V); B=String(Huge);')
+                vm.variables['huge'] = 10**5000
+                calls = 0
+
+                def profile(frame, event, arg):
+                    nonlocal calls
+                    if event == 'call' and frame.f_code is _presented_number.__code__:
+                        calls += 1
+
+                previous = sys.getprofile()
+                try:
+                    sys.setprofile(profile)
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                self.assertEqual(vm.variables['a'],
+                                 '340\u00a0282\u00a0366\u00a0920\u00a0938\u00a0463\u00a0463'
+                                 '\u00a0374\u00a0607\u00a0431\u00a0768\u00a0211\u00a0455')
+                self.assertEqual(vm.variables['b'], '100' + '\u00a0000' * 1666)
+                self.assertEqual(calls, 0)
+
+    def test_integer_presentation_is_independent_of_host_digit_ceiling(self):
+        import sys
+
+        huge = -(10**5000)
+        get_limit = getattr(sys, 'get_int_max_str_digits', None)
+        set_limit = getattr(sys, 'set_int_max_str_digits', None)
+        previous = get_limit() if get_limit is not None else None
+        try:
+            if set_limit is not None:
+                set_limit(640)
+                with self.assertRaises(ValueError):
+                    format(huge, ',d')
+            with localcontext() as context:
+                context.prec = 2
+                context.traps[Inexact] = True
+                context.traps[Rounded] = True
+                context.clear_flags()
+                self.assertEqual(to_string(huge), '-100' + '\u00a0000' * 1666)
+                self.assertEqual(to_string(-123456789), '-123\u00a0456\u00a0789')
+                self.assertEqual(to_string(True), 'Да')
+                self.assertEqual(to_string(False), 'Нет')
+                self.assertFalse(any(context.flags.values()))
+        finally:
+            if set_limit is not None:
+                set_limit(previous)
+
     def test_presentation_does_not_round_or_depend_on_host_decimal_context(self):
         source = '1234567890123456789012345678901234567890.12345678901234567890123456789'
         value = Decimal(source)
