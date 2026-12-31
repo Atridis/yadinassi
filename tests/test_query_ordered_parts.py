@@ -44,11 +44,33 @@ def assert_exact_number_codec(case, source, floor, expected):
                          if entry.code is decode_number.__code__), 0)
 
 
+def assert_exact_reference_codec(case, source, expected):
+    from yadinassi.db.sqlite import sqlite_catalog as storage
+
+    case.seed()
+    case.vm.execute(f'Q=New Query("SELECT TOP 3 Category FROM {source} ORDER BY Amount");')
+    prepared = case.vm.prepare('Q.Execute()')
+    case.vm.execute_prepared(prepared)
+    trace, traced = case.actual_trace()
+    with traced, patch.object(storage, '_encode', wraps=storage._encode) as encode:
+        result = case.vm.execute_prepared(prepared)
+    reference = case.vm.execute('C.Ref')
+    case.assertEqual(tuple(row[0] for row in result._rows),
+                     tuple(reference if present else case.vm.execute('Catalogs.Categories.EmptyRef()')
+                           for present in expected))
+    case.assertEqual(len(trace),1,trace)
+    case.assertTrue(trace[0].endswith('LIMIT 3'),trace)
+    case.assertEqual(sum(call.args[1].kind == 'catalog_ref' for call in encode.call_args_list),0)
+
+
 class OrderedCatalogPartTests(unittest.TestCase):
     setUp = catalog.CatalogSectionQueryTests.setUp
     seed = catalog.CatalogSectionQueryTests.seed
     query = catalog.CatalogSectionQueryTests.query
     actual_trace = trace_fixture.OrderedTopMainDemoTests.actual_trace
+
+    def test_prepared_catalog_part_reference_codec(self):
+        assert_exact_reference_codec(self, 'Catalog.Products.Lines', (False, True, False))
 
     def test_prepared_catalog_part_numeric_codec(self):
         assert_exact_number_codec(self, 'Catalog.Products.Lines', Decimal('2.25'),
@@ -131,6 +153,9 @@ class OrderedDocumentPartTests(unittest.TestCase):
     seed = document.DocumentQueryTests.seed
     query = document.DocumentQueryTests.query
     actual_trace = trace_fixture.OrderedTopMainDemoTests.actual_trace
+
+    def test_prepared_document_part_reference_codec(self):
+        assert_exact_reference_codec(self, 'Document.Orders.Lines', (True, True, True))
 
     def test_prepared_document_part_numeric_codec(self):
         assert_exact_number_codec(self, 'Document.Orders.Lines', Decimal('3'),
