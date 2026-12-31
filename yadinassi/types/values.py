@@ -258,22 +258,22 @@ def _presented_number(value: Decimal) -> Decimal:
     if not value.is_finite():
         raise ValueError("Представление числа: ожидается конечное число")
     sign, digits, exponent = value.as_tuple()
-    end = len(digits)
-    while end > 1 and digits[end - 1] == 0:
-        end -= 1
-        exponent += 1
-    digits = digits[:end]
     if exponent >= -324:
-        return Decimal((sign, digits, exponent))
+        # Rendering removes insignificant fractional zeros itself. There is
+        # no need to normalize or reconstruct an ordinary exact Decimal.
+        return value if type(value) is Decimal else Decimal((sign, digits, exponent))
+    cut = len(digits) + exponent + 324
+    # Zero-only excess scale is exact, not a rounding case. Do not walk
+    # trailing zeroes individually or render their entire padded extent.
+    if cut > 0 and not any(digits[cut:]):
+        return Decimal((sign, digits[:cut], -324))
     # The owner's corrected twenty-step experiment only establishes this
     # display boundary for magnitudes below one, not a universal String cap.
     if value.adjusted() >= 0:
         raise ValueError("Представление числа: более 324 дробных позиций при модуле не меньше 1 пока не поддерживается в Yadinassi")
-    cut = len(digits) + exponent + 324
     kept = digits[:cut] if cut > 0 else (0,)
-    discarded = digits[cut:] if cut >= 0 else (0,) + digits
-    first = discarded[0]
-    tail_nonzero = any(discarded[1:])
+    first = digits[cut] if cut >= 0 else 0
+    tail_nonzero = first == 5 and any(digits[cut + 1:])
     if first == 5 and not tail_nonzero:
         raise ValueError("Представление числа: точная половина на границе 324 позиций пока не поддерживается в Yadinassi")
     coefficient = Decimal((0, kept, 0)).as_integer_ratio()[0]
@@ -291,29 +291,24 @@ def to_string(value: object) -> str:
     if isinstance(value, bool):
         return "Да" if value else "Нет"
     if kind is int:
-        # A machine-sized whole number needs grouping, not Decimal
-        # normalization. Format large integers through exact Decimal, which
-        # does not have Python’s int-to-string digit limit.
-        if value.bit_length() <= 64:
-            return format(value, ",d").replace(",", "\u00a0")
-        value = Decimal(value)
+        try:
+            text = format(value, ",d")
+        except ValueError:
+            # Python's int text digit ceiling does not bound BSL Number.
+            # Native Decimal can group the exact integer without that limit.
+            text = format(Decimal(value), ",f")
+        return text.replace(",", "\u00a0")
     if isinstance(value, Decimal):
         if value.is_zero():
             return "0"
         value = _presented_number(value)
         if value.is_zero():
             return "0"
-        text = format(value, "f")
+        text = format(value, ",f")
         text = text.rstrip("0").rstrip(".") if "." in text else text
-        # The owner's native numbers.out confirms a decimal comma and groups
-        # of three integer digits separated by U+00A0 (not an ASCII space).
-        # Literal syntax and canonical Number("1.5") input remain dot-based.
-        integer, separator, fraction = text.partition(".")
-        sign = "-" if integer.startswith("-") else ""
-        digits = integer[len(sign):]
-        groups = [digits[max(0, end - 3):end] for end in range(len(digits), 0, -3)]
-        result = sign + "\u00a0".join(reversed(groups))
-        return result + ("," + fraction if separator else "")
+        # Native Decimal groups integer digits without int conversion. Only
+        # the owner-confirmed two separators differ from the Python format.
+        return text.replace(",", "\u00a0").replace(".", ",")
     if isinstance(value, BSLArray):
         return "Массив"
     # Python presentation can call host code. Do not publish its result, or
