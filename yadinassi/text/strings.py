@@ -569,10 +569,10 @@ def nstr(value: object, language: object = _OMITTED) -> str:
             position += 1
             start = position
             parts = [] if capture else None
-            while position < length:
-                if text[position] != "'":
-                    position += 1
-                    continue
+            while True:
+                position = text.find("'", position)
+                if position < 0:
+                    return ""  # No closing quote, including a final doubled quote.
                 if position + 1 < length and text[position + 1] == "'":
                     if parts is not None:
                         parts.extend((text[start:position], "'"))
@@ -583,8 +583,6 @@ def nstr(value: object, language: object = _OMITTED) -> str:
                     parts.append(text[start:position])
                 position += 1
                 break
-            else:
-                return ""  # No closing quote, including a final doubled quote.
             while position < length and text[position] in _NSTR_SPACE:
                 position += 1
             if position < length and text[position] != ";":
@@ -593,10 +591,11 @@ def nstr(value: object, language: object = _OMITTED) -> str:
                 selected = "".join(parts)
         else:
             start = position
-            while position < length and text[position] != ";":
-                if text[position] == "'":
-                    return ""
-                position += 1
+            position = text.find(";", start)
+            if position < 0:
+                position = length
+            if text.find("'", start, position) >= 0:
+                return ""
             if capture:
                 selected = text[start:position].strip(_NSTR_SPACE)
         if position < length:
