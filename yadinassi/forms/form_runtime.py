@@ -452,14 +452,23 @@ class FormSession:
         if self._busy: raise ValueError("Форма: снимок во время обработчика недоступен")
         form = self.form
         # Detached immutable scalar records, not Python/BSL object handles.
-        from .form_layout import effective_state
-        items = tuple((x.name, 'button' if type(x) is BSLFormButton else 'table' if type(x) is BSLFormTable else 'decoration' if type(x) is BSLFormLabelDecoration else 'group' if type(x) is BSLFormGroup else 'field',x.title,
-                       *effective_state(x),
-                       x.command_name if type(x) is BSLFormButton else x.data_path)
-                      for x in form.items._values.values())
+        parents = form._layout_parents
+        states = {'': (True, True, False)} if parents else None
+        items = []
+        # Admitted layouts have the same order as Items, parent before child.
+        # Derive current appearance in one traversal, without modifying BSL state.
+        for key, x in form.items._values.items():
+            visible, enabled, readonly = x.visible, x.enabled, x.read_only
+            if parents:
+                pv, pe, pr = states[parents[key]]
+                visible, enabled, readonly = visible and pv, enabled and pe, readonly or pr
+                states[key] = visible, enabled, readonly
+            items.append((x.name, 'button' if type(x) is BSLFormButton else 'table' if type(x) is BSLFormTable else 'decoration' if type(x) is BSLFormLabelDecoration else 'group' if type(x) is BSLFormGroup else 'field',x.title,
+                          visible, enabled, readonly,
+                          x.command_name if type(x) is BSLFormButton else x.data_path))
         commands = tuple((x.name,x.title) for x in form.commands._values.values())
         return FormSnapshot(self.revision,self.state,form.title,
-                            tuple((a.name,form._data[k]) for k,a in form._attributes.items()),items,commands,
+                            tuple((a.name,form._data[k]) for k,a in form._attributes.items()),tuple(items),commands,
                             tuple((x.name,x.view.value[0]) for x in form.items._values.values()
                                   if type(x) is BSLFormField),
                             tuple(table._snapshot() for table in form._tables.values()),
