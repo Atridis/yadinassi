@@ -9,18 +9,21 @@ from decimal import Decimal
 from yadinassi.numeric.numbers import round_number
 
 
-def _string_bytes(value, length):
+def _check_string(value, length):
     if type(value) is not str:
         raise TypeError('catalog String required')
     if type(length) is not int or not 0 <= length <= 65536:
         raise ValueError('unsupported catalog String qualifier')
-    # Strict encoding rejects even a surrogate in the discarded suffix. Never
-    # repair, substitute, or silently discard malformed incoming Unicode.
-    return value.encode('utf-16-le')
 
 
 def normalize_string(value, length):
-    encoded = _string_bytes(value, length)
+    _check_string(value, length)
+    if value.isascii():
+        return value[:length]
+    # Strict encoding rejects even a surrogate in the discarded suffix.
+    encoded = value.encode('utf-16-le')
+    if len(encoded) <= length * 2:
+        return value
     # Strict decode deliberately refuses an otherwise native split surrogate:
     # the result cannot be represented in our strict UTF-8 SQLite storage.
     return encoded[:length * 2].decode('utf-16-le')
@@ -28,7 +31,9 @@ def normalize_string(value, length):
 
 def validate_string(value, length):
     """Strict read/codec boundary: no truncation of persisted data."""
-    if len(_string_bytes(value, length)) > length * 2:
+    _check_string(value, length)
+    units = len(value) if value.isascii() else len(value.encode('utf-16-le')) // 2
+    if units > length:
         raise ValueError('catalog String length')
 
 
