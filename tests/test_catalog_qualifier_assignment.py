@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from yadinassi import Interpreter
 from yadinassi.db.catalog.catalog_backend import (BackendError, CatalogDraft, CatalogKey,
@@ -189,6 +189,28 @@ class ScalarQualifierTests(unittest.TestCase):
         field = FieldSchema(uuid4(),'Amount','number',(3,3,'Any'))
         with self.assertRaisesRegex(BackendError,'integrity'):
             _decode(['n','1.000'],field,database)
+
+    def test_catalog_reference_decode_keeps_canonical_identity(self):
+        database = uuid4()
+        target = UUID('12345678-9abc-def0-1111-222233334444')
+        record = UUID('abcd1234-5678-9abc-def0-123456789abc')
+        field = FieldSchema(uuid4(),'Owner','catalog_ref',target_catalog_id=target)
+        for identity in (record,UUID(int=0)):
+            key = CatalogKey(database,target,identity)
+            self.assertEqual(_decode(_encode(key,field,database),field,database),key)
+
+        valid = ['r',str(target),str(record)]
+        wrong_field = FieldSchema(uuid4(),'Owner','number',(12,2,'Any'))
+        with self.assertRaisesRegex(BackendError,'integrity'):
+            _decode(valid,wrong_field,database)
+        for wrong in (str(uuid4()),target.hex,str(target).upper(),'{'+str(target)+'}',
+                      'urn:uuid:'+str(target),'broken',None):
+            with self.subTest(target=wrong),self.assertRaisesRegex(BackendError,'integrity'):
+                _decode(['r',wrong,str(record)],field,database)
+        for wrong in (record.hex,str(record).upper(),'{'+str(record)+'}',
+                      'urn:uuid:'+str(record),'broken',None):
+            with self.subTest(record=wrong),self.assertRaisesRegex(BackendError,'integrity'):
+                _decode(['r',str(target),wrong],field,database)
 
     def test_storage_codecs_remain_strict_not_normalizing(self):
         number = FieldSchema(uuid4(), 'Amount', 'number', (5, 2, 'Nonnegative'))
