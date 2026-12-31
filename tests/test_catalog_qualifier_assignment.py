@@ -172,6 +172,24 @@ class ScalarQualifierTests(unittest.TestCase):
                             _encode(value, field, database)
             self.assertFalse(any(context.flags.values()))
 
+    def test_numeric_decode_keeps_exact_canonical_text_and_sign(self):
+        database = uuid4()
+        for precision, scale in ((2,0),(3,2),(3,3),(38,38)):
+            for sign in ('Any','Nonnegative'):
+                field = FieldSchema(uuid4(),'Amount','number',(precision,scale,sign))
+                for value in (Decimal('-0'),Decimal(0),Decimal((0,(9,)*precision,-scale))):
+                    encoded = _encode(value,field,database)
+                    self.assertEqual(_decode(encoded,field,database).as_tuple(),
+                                     Decimal(encoded[1]).as_tuple())
+        field = FieldSchema(uuid4(),'Amount','number',(3,2,'Nonnegative'))
+        for text in ('+1.00','01.00','1.0','1.000','1.','1','1e0','1_0.00',' 1.00',
+                     '1.00 ','١.00','１.00','10.00','-1.00','NaN','Infinity','0E-2'):
+            with self.subTest(text=text), self.assertRaisesRegex(BackendError,'integrity'):
+                _decode(['n',text],field,database)
+        field = FieldSchema(uuid4(),'Amount','number',(3,3,'Any'))
+        with self.assertRaisesRegex(BackendError,'integrity'):
+            _decode(['n','1.000'],field,database)
+
     def test_storage_codecs_remain_strict_not_normalizing(self):
         number = FieldSchema(uuid4(), 'Amount', 'number', (5, 2, 'Nonnegative'))
         text = FieldSchema(uuid4(), 'Text', 'string', (3,))
