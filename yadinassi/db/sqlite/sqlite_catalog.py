@@ -469,8 +469,18 @@ def _decode(value, field, database_id, *, enum_domain=None):
     if type(value) is not list or not value: raise BackendError('integrity')
     tag = value[0]
     try:
-        if tag == 's' and len(value) == 2: result = value[1]
-        elif tag == 'b' and len(value) == 2: result = value[1]
+        if tag == 's' and len(value) == 2:
+            result = value[1]
+            if field.kind == 'string' and type(tag) is str:
+                q = field.qualifiers
+                if len(q) != 1: raise BackendError('integrity')
+                validate_string(result, q[0])
+                return result
+        elif tag == 'b' and len(value) == 2:
+            result = value[1]
+            if field.kind == 'boolean' and type(tag) is str:
+                if type(result) is not bool: raise BackendError('integrity')
+                return result
         elif tag == 'n' and len(value) == 2:
             result = decimal.Decimal(value[1])
             if field.kind == 'number' and type(tag) is str and type(value[1]) is str:

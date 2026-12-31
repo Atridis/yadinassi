@@ -212,6 +212,34 @@ class ScalarQualifierTests(unittest.TestCase):
             with self.subTest(record=wrong),self.assertRaisesRegex(BackendError,'integrity'):
                 _decode(['r',str(target),wrong],field,database)
 
+    def test_text_boolean_decode_keeps_strict_tags_types_and_qualifiers(self):
+        database = uuid4()
+        text = FieldSchema(uuid4(),'Text','string',(3,))
+        boolean = FieldSchema(uuid4(),'Active','boolean')
+
+        class Text(str):
+            pass
+
+        for encoded,field,expected in ((['s',''],text,''),
+                (['s','Я😀'],text,'Я😀'),(['s','a\x00b'],text,'a\x00b'),
+                (['b',True],boolean,True),(['b',False],boolean,False),
+                ([Text('s'),'abc'],text,'abc'),([Text('b'),True],boolean,True)):
+            with self.subTest(encoded=encoded):
+                actual = _decode(encoded,field,database)
+                self.assertIs(type(actual),type(expected))
+                self.assertEqual(actual,expected)
+        for encoded,field in ((['s','😀😀'],text),(['s','\ud800'],text),
+                (['s',Text('abc')],text),(['s',True],text),(['s',b'abc'],text),
+                (['b',1],boolean),(['b',0],boolean),(['b','False'],boolean),
+                (['b',None],boolean),(['s',False],boolean),(['b','abc'],text),
+                (['s','abc'],replace(text,qualifiers=())),
+                (['s','abc'],replace(text,qualifiers=(True,))),
+                (['s','abc'],replace(text,qualifiers=(3,3))),
+                (['s','abc'],replace(text,qualifiers=(-1,)))):
+            with self.subTest(encoded=repr(encoded),field=field),self.assertRaisesRegex(
+                    BackendError,'integrity'):
+                _decode(encoded,field,database)
+
     def test_storage_codecs_remain_strict_not_normalizing(self):
         number = FieldSchema(uuid4(), 'Amount', 'number', (5, 2, 'Nonnegative'))
         text = FieldSchema(uuid4(), 'Text', 'string', (3,))
