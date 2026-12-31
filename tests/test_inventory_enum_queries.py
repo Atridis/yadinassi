@@ -169,6 +169,41 @@ class InventoryEnumQueryTests(unittest.TestCase):
                               if call.code == "<method 'encode' of 'str' objects>")
                 self.assertEqual(encodes,0)
 
+    def test_prepared_numeric_queries_do_not_reencode_canonical_scalars(self):
+        from yadinassi.db.sqlite import sqlite_catalog as storage
+
+        self.seed_document()
+        cases = (
+            ('SELECT TOP 2 Quantity,Amount FROM Document.Receipt.Lines ORDER BY LineNumber',
+             ((Decimal('5.000'),Decimal('10.00')),(Decimal('4.000'),Decimal('8.00'))),0),
+            ('SELECT TOP 2 R.Product.Code AS Code,R.Quantity FROM Document.Receipt.Lines AS R ORDER BY R.LineNumber',
+             (('P',Decimal('5.000')),('P',Decimal('4.000'))),0),
+            ('SELECT Quantity,Amount FROM AccumulationRegister.Stock ORDER BY Quantity',
+             ((Decimal('4.000'),Decimal('8.00')),(Decimal('5.000'),Decimal('10.00'))),4),
+        )
+        for text, expected, retained_encodes in cases:
+            with self.subTest(text=text):
+                self.vm.variables['sql'] = text
+                self.vm.execute('Q=New Query(Sql);')
+                prepared = self.vm.prepare('Q.Execute()')
+                self.vm.execute_prepared(prepared)
+                trace = []
+                connection = self.context.backend._read_handle.connection
+                connection.set_trace_callback(trace.append)
+                try:
+                    with mock.patch.object(storage,'_encode',wraps=storage._encode) as encode:
+                        actual = self.vm.execute_prepared(prepared)._rows
+                finally:
+                    connection.set_trace_callback(None)
+                self.assertEqual(actual, expected)
+                self.assertTrue(trace)
+                if text.startswith('SELECT TOP'):
+                    self.assertEqual(len(trace),1,trace)
+                    self.assertTrue(trace[0].endswith('LIMIT 2'),trace)
+                numeric_encodes = sum(call.args[1].kind == 'number' for call in encode.call_args_list)
+                # Actual movement validation still encodes its resources.
+                self.assertEqual(numeric_encodes,retained_encodes)
+
     def test_catalog_projection_uses_owned_canonical_objects(self):
         rows=self.query('SELECT Unit FROM Catalog.Products ORDER BY Code')._rows
         self.assertIs(rows[0][0],self.empty);self.assertIs(rows[2][0],self.piece)

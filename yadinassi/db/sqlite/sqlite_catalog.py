@@ -471,7 +471,25 @@ def _decode(value, field, database_id, *, enum_domain=None):
     try:
         if tag == 's' and len(value) == 2: result = value[1]
         elif tag == 'b' and len(value) == 2: result = value[1]
-        elif tag == 'n' and len(value) == 2: result = decimal.Decimal(value[1])
+        elif tag == 'n' and len(value) == 2:
+            result = decimal.Decimal(value[1])
+            if field.kind == 'number' and type(tag) is str and type(value[1]) is str:
+                q = field.qualifiers
+                if not result.is_finite() or len(q) != 3: raise BackendError('integrity')
+                digits, scale, sign = q
+                if type(digits) is not int or type(scale) is not int or not 1 <= digits <= 38 or not 0 <= scale <= digits:
+                    raise BackendError('integrity')
+                # Canonical fixed-point text has exactly the declared scale,
+                # no redundant leading zeros, exponent or positive sign.
+                text = value[1]
+                integer, dot, fraction = text.removeprefix('-').partition('.')
+                if (not text.isascii() or not integer.isdecimal()
+                        or (integer != '0' and (integer.startswith('0') or len(integer) > digits-scale))
+                        or len(fraction) != scale or bool(dot) != bool(scale)
+                        or (scale and not fraction.isdecimal())
+                        or (result.is_signed() and not result.is_zero() and sign == 'Nonnegative')):
+                    raise BackendError('integrity')
+                return result
         elif tag == 'd' and len(value) == 2 and type(value[1]) is str and len(value[1]) == 14:
             s = value[1]
             # Fixed-width ASCII digits have a unique canonical spelling.
