@@ -478,7 +478,8 @@ class BatchedTableProjectionTests(unittest.TestCase):
     def _check_rpc_cell_batch(self, server_scope, client_scope):
         import sys
         from collections import Counter
-        from yadinassi.forms.form_table_replication import admit_table_delta, pack_tables
+        from yadinassi.forms.form_table_replication import admit_table_delta, pack_tables, unpack_tables
+        from yadinassi.forms.form_tables import _validate_rows, BSLFormDataCollection
         from yadinassi.ui.form_app import FormController, PROTOCOL as UI_PROTOCOL
         from yadinassi.ui.form_package import ClientPackage
 
@@ -506,22 +507,39 @@ class BatchedTableProjectionTests(unittest.TestCase):
                                      'params': {'protocol': UI_PROTOCOL}})['result']
         self.assertIsNone(opened['error'])
         counts = Counter()
-        inside = 0
+        active = Counter()
+        watched = {pack_tables.__code__: 'packs', _validate_rows.__code__: 'validations',
+                   unpack_tables.__code__: 'unpacks', BSLFormDataCollection._replace_rows.__code__: 'installs'}
 
-        def profile(frame, event, _):
-            nonlocal inside
-            if frame.f_code is pack_tables.__code__:
+        def profile(frame, event, arg):
+            kind = watched.get(frame.f_code)
+            if kind is not None:
                 if event == 'call':
-                    inside += 1
-                    counts['packs'] += 1
+                    active[kind] += 1
+                    counts[kind] += 1
                 elif event == 'return':
-                    inside -= 1
-            if inside and event == 'call':
-                module = frame.f_globals.get('__name__')
-                if module == 'yadinassi.forms.form_tables' and frame.f_code.co_name == '_snapshot':
-                    counts['snapshots'] += 1
-                elif module == 'yadinassi.forms.form_references' and frame.f_code.co_name == 'encode':
-                    counts['encodes'] += 1
+                    active[kind] -= 1
+            module = frame.f_globals.get('__name__')
+            name = frame.f_code.co_name
+            if event == 'call':
+                if active['packs']:
+                    if module == 'yadinassi.forms.form_tables' and name == '_snapshot':
+                        counts['snapshots'] += 1
+                    elif module == 'yadinassi.ui.protocol' and name == 'encode_value':
+                        counts['encodes'] += 1
+                if active['validations']:
+                    if module == 'yadinassi.forms.form_references' and name in ('encode', 'adjust', 'is_reference'):
+                        counts['validation_' + name] += 1
+                    elif module == 'yadinassi.ui.protocol' and name == 'encode_value':
+                        counts['validation_packets'] += 1
+                    elif module == 'yadinassi.forms.form_model' and name == 'scalar':
+                        counts['validation_scalar'] += 1
+                if active['unpacks'] and module == 'yadinassi.forms.form_references' and name == 'decode':
+                    counts['unpack_decode'] += 1
+            elif (event == 'c_call' and getattr(arg, '__name__', '') == 'casefold'
+                  and (frame.f_code is BSLFormDataCollection._replace_rows.__code__
+                       or name in ('<dictcomp>', '<genexpr>') and frame.f_back.f_code is BSLFormDataCollection._replace_rows.__code__)):
+                counts['install_keys'] += 1
 
         def trace(frame, event, _):
             if frame.f_code is admit_table_delta.__code__:
@@ -556,6 +574,15 @@ class BatchedTableProjectionTests(unittest.TestCase):
         for name, maximum in (
                 ('snapshots', counts['packs']),
                 ('encodes', counts['packs'] * count * len(SCHEMA.columns) * 2),
-                ('admission_lines', len(cells) * 48)):
+                ('admission_lines', len(cells) * 48),
+                ('validation_encode', 0), ('validation_adjust', 0),
+                ('validation_is_reference', counts['validations'] * len(SCHEMA.columns)),
+                ('unpack_decode', 0),
+                ('install_keys', counts['installs'] * len(SCHEMA.columns))):
             with self.subTest(name=name):
                 self.assertLessEqual(counts[name], maximum)
+        # The wrapper removal must retain the actual two packets and scalar
+        # normalization checks for every admitted scalar cell.
+        checked = counts['validations'] * count * len(SCHEMA.columns) * 2
+        self.assertEqual(counts['validation_packets'], checked)
+        self.assertEqual(counts['validation_scalar'], checked)

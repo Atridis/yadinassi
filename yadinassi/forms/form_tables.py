@@ -128,6 +128,7 @@ def _validate_rows(table, rows):
     from yadinassi.ui.protocol import encode_value
     if type(rows) is not tuple:
         raise ValueError('ТаблицаФормы: неверные строки')
+    columns = tuple((c.value_type, is_reference(c.value_type)) for c in table.schema.columns)
     identities = set(); encoded_rows = []; total_text = 0
     for record in rows:
         if type(record) is not tuple or len(record) != 2:
@@ -137,17 +138,21 @@ def _validate_rows(table, rows):
         if identity in identities:
             raise ValueError('ТаблицаФормы: повторная строка')
         identities.add(identity)
-        if type(values) is not tuple or len(values) != len(table.schema.columns):
+        if type(values) is not tuple or len(values) != len(columns):
             raise ValueError('ТаблицаФормы: неверные ячейки')
         encoded = []
-        for column, value in zip(table.schema.columns, values):
-            kind = column.value_type
-            tagged = encode(kind, value, encode_value)
-            # encode already normalizes reference values. On an owned,
-            # callback-free scope its canonical label cannot change between
-            # two encodings on this same snapshot.
-            owned_reference = is_reference(kind) and active_reference_read(kind.scope) is not None
-            if not owned_reference and encode(kind, adjust(kind, value), encode_value) != tagged:
+        for (kind, reference), value in zip(columns, values):
+            if reference:
+                scope = kind.scope
+                tagged = scope.encode(kind.target, value)
+                # An owned, callback-free batch has already normalized the
+                # exact reference; other scopes still prove the second packet.
+                valid = (active_reference_read(scope) is not None or
+                         scope.encode(kind.target, kind.adjust_value(value)) == tagged)
+            else:
+                tagged = encode_value(value)
+                valid = encode_value(scalar(kind.adjust_value(scalar(value)))) == tagged
+            if not valid:
                 raise ValueError('ТаблицаФормы: значение вне схемы')
             encoded.append(tagged)
             if type(value) is str: total_text += len(value)
@@ -242,11 +247,12 @@ class BSLFormDataCollection(_Owned):
         for identity, values in rows:
             if identity > allocated or identity not in self._by_id and identity <= self._allocated:
                 raise ValueError('ТаблицаФормы: повторное использование строки')
+        keys = tuple(column.name.casefold() for column in self.schema.columns)
         result = []
         for identity, values in rows:
             row = self._by_id.get(identity)
             if row is None: row = BSLFormDataCollectionItem(self, identity)
-            data = {column.name.casefold(): value for column, value in zip(self.schema.columns, values)}
+            data = dict(zip(keys, values))
             result.append((row, data))
         retained = {row._row_id for row, _ in result}
         for row, data in result:
