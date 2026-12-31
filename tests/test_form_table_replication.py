@@ -468,6 +468,45 @@ EndFunction
 
 
 class BatchedTableProjectionTests(unittest.TestCase):
+    def test_rpc_projects_completed_session_snapshot_without_recapturing_tables(self):
+        from yadinassi.ui.form_app import FormController, PROTOCOL as UI_PROTOCOL
+        from yadinassi.ui.form_package import ClientPackage
+
+        server = ReplicatedFormServer(SERVER.replace('// extra-create',
+            'For I=3 To 128 Do R=Lines.Add(); R.Label="extra"; R.Qty=I; R.Amount=2*I; EndDo;'),
+            {1: 'Work'}, handlers=HANDLERS, attributes=attributes(), tables=(SCHEMA,),
+            bindings={'OnCreateAtServer': 'Create'})
+        controller = FormController(ClientPackage(CLIENT, HANDLERS, (REMOTE,)), server.exchange,
+                                    reuse_tables=True)
+        self.addCleanup(server.session.interpreter.close)
+        self.addCleanup(controller.session.interpreter.close)
+        session = controller.session
+        def request(method, **params):
+            return controller.exchange({'jsonrpc': '2.0', 'id': 1, 'method': 'form.' + method,
+                                        'params': params})['result']
+        cases = [('hello', {'protocol': UI_PROTOCOL}),
+                 ('event', {'event': 'change', 'control': 'StatusField', 'value': encode_value('local')}),
+                 ('event', {'event': 'cell', 'control': 'Grid', 'row': 128, 'column': 'Qty',
+                            'value': encode_value(Decimal(129))}),
+                 ('event', {'event': 'select', 'control': 'Grid', 'row': 128}),
+                 ('event', {'event': 'command', 'control': 'RunButton'}),
+                 ('hello', {'protocol': UI_PROTOCOL}), ('snapshot', {})]
+        for method, params in cases:
+            if method == 'event':
+                params['revision'] = session.revision
+            with self.subTest(method=method, event=params.get('event')):
+                with patch.object(session, 'snapshot', wraps=session.snapshot) as snapshot:
+                    result = request(method, **params)
+                self.assertIsNone(result['error'])
+                state = result['state']
+                grid = next(item for item in state['items'] if item['name'] == 'Grid')
+                self.assertEqual(len(grid['rows']), 128)
+                self.assertEqual(state, request('snapshot')['state'])
+                self.assertEqual(snapshot.call_count, 1)
+        self.assertEqual(grid['currentRow'], 128)
+        self.assertEqual(grid['rows'][-1]['values'][1:],
+                         [encode_value(Decimal(129)), encode_value(Decimal(258))])
+
     def test_rpc_cell_batch_projects_each_table_once_and_addresses_rows_by_id(self):
         from test_form_references import scopes
         server_scope, client_scope, _, _ = scopes()
