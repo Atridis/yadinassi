@@ -45,6 +45,45 @@ class JSONFamilyTests(unittest.TestCase):
             with self.subTest(text=invalid), self.assertRaises(ValueError):
                 self.read(invalid)
 
+    def test_prepared_streaming_scalar_types_and_cursor(self):
+        from contextlib import closing
+
+        source = '{"a":["я", -12.50, true, false, null, "\\uD83D\\uDE00",], "a": -0.00}'
+        expected_types = [T.START_OBJECT, T.PROPERTY_NAME, T.START_ARRAY, T.STRING,
+                          T.NUMBER, T.BOOLEAN, T.BOOLEAN, T.NULL, T.STRING,
+                          T.END_ARRAY, T.PROPERTY_NAME, T.NUMBER, T.END_OBJECT]
+        expected_values = ['a', 'я', D('-12.50'), True, False, None, '😀', 'a', D('-0.00')]
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables['source'] = source
+                for reader, setstring, read, kind, value in (
+                    ('JSONReader', 'SetString', 'Read', 'CurrentValueType', 'CurrentValue'),
+                    ('ЧтениеJSON', 'УстановитьСтроку', 'Прочитать', 'ТипТекущегоЗначения', 'ТекущееЗначение'),
+                ):
+                    with self.subTest(extensions=extensions, reader=reader):
+                        plan = vm.prepare(f"""
+                            R=New {reader}; R.{setstring}(Source);
+                            Types=New Array; Values=New Array;
+                            While R.{read}() Do
+                                K=R.{kind}; Types.Add(K);
+                                If K=JSONValueType.String Or K=JSONValueType.Number
+                                  Or K=JSONValueType.Boolean Or K=JSONValueType.Null
+                                  Or K=JSONValueType.PropertyName Then
+                                    Values.Add(R.{value});
+                                EndIf;
+                            EndDo;
+                            Last=R.{kind}; More=R.{read}();
+                        """)
+                        vm.execute_prepared(plan)
+                        self.assertEqual(list(vm.variables['types']), expected_types)
+                        values = list(vm.variables['values'])
+                        self.assertEqual(values, expected_values)
+                        self.assertEqual([type(v) for v in values], [type(v) for v in expected_values])
+                        self.assertEqual(values[2].as_tuple(), expected_values[2].as_tuple())
+                        self.assertEqual(values[-1].as_tuple(), expected_values[-1].as_tuple())
+                        self.assertIs(vm.variables['last'], T.NONE)
+                        self.assertIs(vm.variables['more'], False)
+
     def test_bilingual_end_to_end(self):
         for reader, writer, read, write, setstring, close in (
             ('JSONReader', 'JSONWriter', 'ReadJSON', 'WriteJSON', 'SetString', 'Close'),

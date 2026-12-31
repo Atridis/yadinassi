@@ -148,20 +148,28 @@ def _load(text):
 
 
 def _tokens(value):
-    if type(value) is _Pairs:
+    kind = type(value)
+    if kind is _Pairs:
         yield T.START_OBJECT, None
         for name, item in value:
             yield T.PROPERTY_NAME, name
             yield from _tokens(item)
         yield T.END_OBJECT, None
-    elif type(value) is list:
+    elif kind is list:
         yield T.START_ARRAY, None
         for item in value:
             yield from _tokens(item)
         yield T.END_ARRAY, None
+    elif kind is str:
+        yield T.STRING, value
+    elif kind is Decimal:
+        yield T.NUMBER, value
+    elif kind is bool:
+        yield T.BOOLEAN, value
+    elif value is None:
+        yield T.NULL, value
     else:
-        kind = {str: T.STRING, Decimal: T.NUMBER, bool: T.BOOLEAN, type(None): T.NULL}[type(value)]
-        yield kind, value
+        raise KeyError(kind)
 
 
 class BSLJSONReader(BSLObject, DirectMethodNames):
