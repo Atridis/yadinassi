@@ -11,7 +11,7 @@ from .form_tables import (FormTableColumn, FormTableSchema, BSLFormDataCollectio
     validate_table_data, table_text_size)
 from .form_model import BSLFormTable, MAX_TOTAL_TEXT, MAX_WIRE_ROW_ID, name, text, scalar
 from yadinassi.ui.protocol import encode_value, decode_value
-from .form_references import is_reference, adjust, encode, decode, reference_batch, active_reference_read
+from .form_references import is_reference, encode, reference_batch, active_reference_read
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.type_qualifiers import (BSLNumberQualifiers, BSLStringQualifiers,
     BSLDateQualifiers, BSLAllowedSign, BSLAllowedLength, BSLDateFractions)
@@ -114,6 +114,7 @@ def unpack_tables(packet, candidate, session):
             raise ValueError('duplicate or reserved table name')
         columns = tuple(_decode_column(column, session) for column in _list(record['columns']))
         schema = FormTableSchema(record['name'], columns, text(record['title'], 1024))
+        kinds = tuple((c.value_type, is_reference(c.value_type)) for c in columns)
         allocated = _integer(record['allocated'], 0)
         previous = existing.get(key)
         if previous is not None and (_schema(previous) != _schema(record) or allocated < previous['allocated']):
@@ -129,9 +130,14 @@ def unpack_tables(packet, candidate, session):
                 raise ValueError('removed row identity reused')
             seen.add(identity)
             _row(encoded, len(columns))
-            decoded = tuple(decode(c.value_type, value, decode_value) for c,value in zip(columns,encoded))
-            for column, value, raw in zip(columns, decoded, encoded):
-                if encode(column.value_type, adjust(column.value_type,value), encode_value) != raw:
+            decoded = tuple(kind.scope.decode(kind.target, raw) if reference else decode_value(raw)
+                            for (kind, reference), raw in zip(kinds, encoded))
+            for (kind, reference), value, raw in zip(kinds, decoded, encoded):
+                if reference:
+                    tagged = kind.scope.encode(kind.target, kind.adjust_value(value))
+                else:
+                    tagged = encode_value(scalar(kind.adjust_value(scalar(value))))
+                if tagged != raw:
                     raise ValueError('table value outside schema')
             rows.append((identity, decoded))
         table = BSLFormDataCollection(candidate, schema, record['id'])
