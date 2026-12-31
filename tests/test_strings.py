@@ -554,6 +554,56 @@ class StringTests(unittest.TestCase):
         self.assertEqual(self.evaluate('StrConcat(a, ":")'), 'changed:y:z')
         self.assertEqual(self.evaluate('StrConcat(b, ":")'), 'x:y')
 
+    def test_join_does_not_convert_existing_string_elements(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables['source'] = 'аб🙂,' * 4096 + 'last'
+                vm.execute('A=StrSplit(Source,","); B=New FixedArray(A); C=New Array; '
+                           'For Each Entry In A Do C.Add(Entry); EndDo;')
+                plan = vm.prepare('X=StrConcat(A,"|"); Y=СтрСоединить(B,"|"); Z=StrConcat(C,"|");')
+                calls = 0
+                def profile(frame, event, arg):
+                    nonlocal calls
+                    if event == 'call' and frame.f_code is strings.to_string.__code__:
+                        calls += 1
+
+                previous = sys.getprofile()
+                try:
+                    sys.setprofile(profile)
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                expected = 'аб🙂|' * 4096 + 'last'
+                self.assertEqual(vm.variables['x'], expected)
+                self.assertEqual(vm.variables['y'], expected)
+                self.assertEqual(vm.variables['z'], expected)
+                # Delimiter conversion is constant work, not per element.
+                self.assertLessEqual(calls, 3)
+
+    def test_join_preserves_host_presentation_order_and_iteration(self):
+        from yadinassi.text.strings import join
+
+        events = []
+        class Presented(str):
+            def __str__(self):
+                events.append(str.__str__(self))
+                return str.__str__(self).upper()
+
+        class ObservedArray(BSLArray):
+            def __iter__(self):
+                for entry in super().__iter__():
+                    events.append('next')
+                    yield entry
+
+        values = ObservedArray()
+        values.items = [Presented('a'), 'plain', Presented('b')]
+        self.assertEqual(join(values, Presented('sep')), 'ASEPplainSEPB')
+        self.assertEqual(events, ['sep', 'next', 'a', 'next', 'next', 'b'])
+        self.assertEqual(values.items, ['a', 'plain', 'b'])
+
     def test_join_default_literal_separator_and_empty_elements(self):
         self.assert_cases([
             ('StrConcat(New Array)', ''), ('StrConcat(New Array, "x")', ''),
