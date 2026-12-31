@@ -499,7 +499,17 @@ def _decode(value, field, database_id, *, enum_domain=None):
                 f'{s[:4]}-{s[4:6]}-{s[6:8]}T{s[8:10]}:{s[10:12]}:{s[12:]}')
             if field.kind == 'datetime' and type(tag) is str:
                 return result
-        elif tag == 'r' and len(value) == 3: result = CatalogKey(database_id, UUID(value[1]), UUID(value[2]))
+        elif tag == 'r' and len(value) == 3:
+            target = field.target_catalog_id
+            if (field.kind == 'catalog_ref' and type(target) is UUID and type(tag) is str
+                    and type(value[1]) is str and type(value[2]) is str):
+                # The declared catalog is already a UUID. Verify both canonical
+                # spellings without parsing or re-encoding the target identity.
+                if value[1] != str(target): raise BackendError('integrity')
+                record = UUID(value[2])
+                if value[2] != str(record): raise BackendError('integrity')
+                return CatalogKey(database_id, target, record)
+            result = CatalogKey(database_id, UUID(value[1]), UUID(value[2]))
         else: raise BackendError('integrity')
         # This is a non-enum scalar and its domain was validated above.
         # The canonical re-encoding needs only the field and value.
