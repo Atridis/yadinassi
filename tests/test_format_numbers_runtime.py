@@ -112,6 +112,45 @@ class FormatNumbersRuntimeTests(unittest.TestCase):
                     self.assertEqual((calls.count("_check_decimal"), calls.count("_grouping")),
                                      (normalizations, int("NG=" in expression)))
 
+    def test_prepared_decimal_format_uses_native_coefficient_and_carry_operations(self):
+        from contextlib import closing
+        from yadinassi.text import formatting
+
+        cases = (
+            (Decimal('1234.56789'), 'NFD=2;NG=0', '1234,57'),
+            (Decimal('-99999.99999'), 'NFD=2;NG=0', '-100000,00'),
+            (Decimal('0.' + '9' * 5000), 'NFD=0;NG=0', '1'),
+            (Decimal('9' * 5000 + '.5'), 'NFD=0;NG=0', '1' + '0' * 5000),
+            (Decimal('123456.789'), 'NS=2;NFD=2;NG=0', '1234,57'),
+            (Decimal('1000.000'), 'NG=0', '1000'),
+            (Decimal('1e-999999999'), 'NFD=2;NG=0', '0,00'),
+            (Decimal('-0e-999999999'), 'NZ=;NFD=2;NG=0', '0,00'),
+        )
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare('R=Format(V,S); Q=Формат(V,S);')
+                for value, specification, expected in cases:
+                    with self.subTest(extensions=extensions, specification=specification,
+                                      value=str(value)[:20]):
+                        vm.variables.update(v=value, s=specification)
+                        joins = []
+
+                        def profile(frame, event, arg):
+                            if (event == 'c_call' and frame.f_code in
+                                    (formatting._bsl_format.__code__, formatting._decimal_parts.__code__)
+                                    and getattr(arg, '__name__', '') == 'join'):
+                                joins.append(frame.f_code.co_name)
+
+                        previous = sys.getprofile()
+                        try:
+                            sys.setprofile(profile)
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.setprofile(previous)
+                        self.assertEqual(vm.variables['r'], expected)
+                        self.assertEqual(vm.variables['q'], expected)
+                        self.assertEqual(joins, [])
+
     def test_bsl_integer_formats_keep_wide_values_and_numeric_masks(self):
         vm = Interpreter()
         # Local Python integer domain, not a native 1C precision claim.

@@ -210,7 +210,6 @@ def _grouping(value):
 def _check_decimal(value):
     if not value.is_finite():
         _unsupported()
-    return value.as_tuple()
 
 
 def _decimal_parts(sign, text, exponent, places, zero):
@@ -233,16 +232,9 @@ def _decimal_parts(sign, text, exponent, places, zero):
         if len(fraction) > places and fraction[places] >= "5":
             # Round magnitude half away from zero, without a context-sensitive
             # Decimal operation or a host integer-to-string digit limit.
-            chars = list(kept)
-            i = len(chars) - 1
-            while i >= 0 and chars[i] == "9":
-                chars[i] = "0"
-                i -= 1
-            if i >= 0:
-                chars[i] = chr(ord(chars[i]) + 1)
-            else:
-                chars.insert(0, "1")
-            kept = "".join(chars)
+            prefix = kept.rstrip("9")
+            zeros = "0" * (len(kept) - len(prefix))
+            kept = (prefix[:-1] + chr(ord(prefix[-1]) + 1) if prefix else "1") + zeros
         integer = kept[:-places] if places else kept
         fraction = kept[-places:] if places else ""
     integer = integer.lstrip("0") or "0"
@@ -303,16 +295,20 @@ def _bsl_format(value, specification=""):
             # Explicit NS shifts the Decimal exponent; retain the exact
             # existing Decimal range/diagnostic at that operation.
             value = Decimal(value)
-        sign, digits, exponent = _check_decimal(value)
+        _check_decimal(value)
         zero = value.is_zero()
         if width > 0 and not zero and value.adjusted() - shift + 1 > width - places:
             _unsupported()
         if shift:
-            scaled = Decimal((sign, digits, exponent - shift))
-            if not scaled.is_finite():
+            sign, digits, exponent = value.as_tuple()
+            value = Decimal((sign, digits, exponent - shift))
+            if not value.is_finite():
                 _unsupported()
-            sign, digits, exponent = scaled.as_tuple()
-        text = "".join(map(str, digits))
+        # Native scientific formatting preserves the exact coefficient and
+        # does not expand compact exponents or consult the Decimal context.
+        sign = value.is_signed()
+        text = format(value, "e").partition("e")[0].lstrip("-").replace(".", "")
+        exponent = value.adjusted() - len(text) + 1
     negative, integer, fraction = _decimal_parts(sign, text, exponent, places, zero)
     if width > 0 and len(integer) > width - places:
         # Native overflow does not merely truncate (extended48 cases 07, 08).
