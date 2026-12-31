@@ -1,4 +1,4 @@
-from decimal import Decimal, localcontext
+from decimal import Decimal, Inexact, Rounded, getcontext, localcontext
 from operator import eq, ge, gt, le, lt, ne
 import sqlite3
 import unittest
@@ -33,8 +33,13 @@ class ScaledNumberTests(unittest.TestCase):
     def test_physical_number_tags_keep_exact_fixed_point_text(self):
         from yadinassi.db.sqlite.sqlite_typed_rows import PhysicalFields, decode_typed_columns
 
+        ambient_flags = dict(getcontext().flags)
         with localcontext() as context:
             context.prec = 2
+            # Decimal flags are sticky and localcontext copies them. Test only
+            # flags raised by the codec, not by earlier tests in the same process.
+            context.clear_flags()
+            context.traps[Inexact] = context.traps[Rounded] = True
             for precision in range(1,39):
                 high = 10**precision-1
                 for scale in range(precision+1):
@@ -62,6 +67,7 @@ class ScaledNumberTests(unittest.TestCase):
                 with self.subTest(precision=precision,raw=raw),self.assertRaisesRegex(
                         BackendError,'integrity'):
                     decode_typed_columns((raw,),schema)
+        self.assertEqual(dict(getcontext().flags),ambient_flags)
 
     def test_scaled_predicates_match_sqlite_at_integer_blob_boundary(self):
         from yadinassi.db.sqlite.sqlite_catalog_numbers import comparison
