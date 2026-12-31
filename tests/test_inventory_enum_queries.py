@@ -138,6 +138,37 @@ class InventoryEnumQueryTests(unittest.TestCase):
                 # Movement validation still encodes the two actual periods.
                 self.assertEqual(date_encodes,retained_encodes)
 
+    def test_prepared_ascii_string_queries_do_not_allocate_utf16_bytes(self):
+        from yadinassi.db.catalog import catalog_qualifiers
+
+        self.seed_document()
+        cases = (
+            ('SELECT TOP 3 Code FROM Catalog.Products ORDER BY Code', (('E',),('K',),('P',))),
+            ('SELECT TOP 1 Number FROM Document.Receipt ORDER BY Number', (('R',),)),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.vm.variables['sql'] = text
+                self.vm.execute('Q=New Query(Sql);')
+                prepared = self.vm.prepare('Q.Execute()')
+                self.vm.execute_prepared(prepared)
+                trace = []
+                connection = self.context.backend._read_handle.connection
+                connection.set_trace_callback(trace.append)
+                profile = cProfile.Profile()
+                try:
+                    actual = profile.runcall(self.vm.execute_prepared,prepared)._rows
+                finally:
+                    connection.set_trace_callback(None)
+                self.assertEqual(actual,expected)
+                self.assertEqual(len(trace),1,trace)
+                self.assertTrue(trace[0].endswith('LIMIT '+str(len(expected))),trace)
+                encodes = sum(call.callcount for stat in profile.getstats()
+                              if getattr(stat.code,'co_filename','') == catalog_qualifiers.__file__
+                              for call in stat.calls or ()
+                              if call.code == "<method 'encode' of 'str' objects>")
+                self.assertEqual(encodes,0)
+
     def test_catalog_projection_uses_owned_canonical_objects(self):
         rows=self.query('SELECT Unit FROM Catalog.Products ORDER BY Code')._rows
         self.assertIs(rows[0][0],self.empty);self.assertIs(rows[2][0],self.piece)

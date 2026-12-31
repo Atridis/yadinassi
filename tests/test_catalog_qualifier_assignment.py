@@ -202,6 +202,23 @@ class RuntimeQualifierTests(unittest.TestCase):
         self.obj = self.vm.execute('O'); self.section = self.vm.execute('O.Lines'); self.row = self.vm.execute('R')
 
     def test_assignments_change_detached_values_before_write_and_survive_reopen(self):
+        import cProfile
+        from yadinassi.db.catalog import catalog_qualifiers
+
+        prepared = self.vm.prepare('O.Code="123456"; O.Text="abcdef"; R.Text="Я😀";')
+        profile = cProfile.Profile()
+        profile.runcall(self.vm.execute_prepared,prepared)
+        self.assertEqual(self.obj.get_member('Code'), '123')
+        self.assertEqual(self.obj.get_member('Text'), 'abc')
+        self.assertEqual(self.row.get_member('Text'), 'Я😀')
+        counts = {name: sum(call.callcount for stat in profile.getstats()
+                            if getattr(stat.code,'co_filename','') == catalog_qualifiers.__file__
+                            for call in stat.calls or () if call.code == name)
+                  for name in ("<method 'encode' of 'str' objects>",
+                               "<method 'decode' of 'bytes' objects>")}
+        # ASCII slicing needs no UTF-16 buffer; fitting Unicode still needs
+        # strict surrogate validation, not a second decoding allocation.
+        self.assertEqual(tuple(counts.values()),(1,0))
         self.vm.execute('O.Code="123456"; O.Description="Я😀AB"; O.Text="abcdef";'
                         'O.Amount=1.245; R.Text="Я😀AB"; R.Amount=-1.245;')
         self.assertEqual(self.obj.get_member('Code'), '123')
