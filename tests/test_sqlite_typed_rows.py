@@ -1,4 +1,4 @@
-from decimal import Decimal, localcontext
+from decimal import Decimal, Inexact, Rounded, getcontext, localcontext
 from operator import eq, ge, gt, le, lt, ne
 import sqlite3
 import unittest
@@ -29,6 +29,45 @@ class ScaledNumberTests(unittest.TestCase):
         for raw in (True, '1', 10**18, 1.0, None):
             with self.subTest(raw=raw), self.assertRaisesRegex(BackendError,'integrity'):
                 decode_number(raw,field)
+
+    def test_physical_number_tags_keep_exact_fixed_point_text(self):
+        from yadinassi.db.sqlite.sqlite_typed_rows import PhysicalFields, decode_typed_columns
+
+        ambient_flags = dict(getcontext().flags)
+        with localcontext() as context:
+            context.prec = 2
+            # Decimal flags are sticky and localcontext copies them. Test only
+            # flags raised by the codec, not by earlier tests in the same process.
+            context.clear_flags()
+            context.traps[Inexact] = context.traps[Rounded] = True
+            for precision in range(1,39):
+                high = 10**precision-1
+                for scale in range(precision+1):
+                    for sign in ('Any','Nonnegative'):
+                        field = self.field(precision,scale,sign)
+                        schema = PhysicalFields((field,))
+                        coefficients = (0,1,high,-1,-high) if sign=='Any' else (0,1,high)
+                        for coefficient in coefficients:
+                            raw = (coefficient if precision<=18 else
+                                   (coefficient+(1<<127)).to_bytes(16,'big'))
+                            expected = Decimal(f'{coefficient}e-{scale}')
+                            self.assertEqual(decode_typed_columns((raw,),schema),
+                                             [['n',format(expected,'f')]])
+                            self.assertEqual(decode_number(raw,field).as_tuple(),
+                                             expected.as_tuple())
+            self.assertFalse(any(context.flags.values()))
+
+        for precision in (18,19):
+            schema = PhysicalFields((self.field(precision,2,'Nonnegative'),))
+            invalid = (True,None,'1',1.0,b'123',b'\xff'*16,
+                       -1,10**18) if precision==18 else (
+                           True,None,'1',1.0,0,b'123',b'\xff'*16,
+                           ((1<<127)-1).to_bytes(16,'big'))
+            for raw in invalid:
+                with self.subTest(precision=precision,raw=raw),self.assertRaisesRegex(
+                        BackendError,'integrity'):
+                    decode_typed_columns((raw,),schema)
+        self.assertEqual(dict(getcontext().flags),ambient_flags)
 
     def test_scaled_predicates_match_sqlite_at_integer_blob_boundary(self):
         from yadinassi.db.sqlite.sqlite_catalog_numbers import comparison
