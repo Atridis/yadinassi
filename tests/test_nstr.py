@@ -30,6 +30,43 @@ class NStrLocalPolicyTests(unittest.TestCase):
             self.assertEqual(strings.nstr(source, 'en'), 'other')
             self.assertEqual(strings.nstr(source, 'de'), '')
 
+    def test_prepared_long_payloads_scan_delimiters_not_each_character(self):
+        from contextlib import closing
+
+        payload = 'A😀Ж=;' * 2048
+        bare = 'A😀Ж=' * 2048
+        cases = (
+            ("en='" + payload + "';ru='" + payload + "''tail'", payload + "'tail"),
+            ("ru=" + bare + ";en=" + bare, bare),
+            ("ru='selected';en=" + bare + "'", ""),
+            ("ru='selected';en='" + payload, ""),
+        )
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                plan = vm.prepare('A=NStr(S,"ru"); B=НСтр(S,"RU");')
+                for source, expected in cases:
+                    with self.subTest(extensions=extensions, expected_length=len(expected)):
+                        vm.variables['s'] = source
+                        lines = 0
+
+                        def trace(frame, event, arg):
+                            nonlocal lines
+                            if frame.f_code is strings.nstr.__code__:
+                                if event == 'line':
+                                    lines += 1
+                                return trace
+                            return None
+
+                        previous = sys.gettrace()
+                        try:
+                            sys.settrace(trace)
+                            vm.execute_prepared(plan)
+                        finally:
+                            sys.settrace(previous)
+                        self.assertEqual((vm.variables['a'], vm.variables['b']),
+                                         (expected, expected))
+                        self.assertLess(lines, 300)
+
     def test_fixed_ru_profile_applies_only_to_empty_or_omitted_language(self):
         source = "en='English';ru='Русский'"
         self.assertEqual(strings.nstr(source), 'Русский')
@@ -197,7 +234,7 @@ class NStrLocalPolicyTests(unittest.TestCase):
             self.assertEqual(actual.encode('utf-16-le', 'surrogatepass'),
                              value.encode('utf-16-le', 'surrogatepass'))
 
-    def test_scan_work_grows_linearly_without_timing_assertions(self):
+    def test_scan_work_grows_at_most_linearly_without_timing_assertions(self):
         def work(source):
             events = 0
             def trace(frame, event, arg):
@@ -217,7 +254,7 @@ class NStrLocalPolicyTests(unittest.TestCase):
                        lambda n: "ru='" + "''" * n + "'",
                        lambda n: "ru='first';en='" + 'x' * n):
             small, large = work(source(128)), work(source(256))
-            self.assertGreater(large, small)
+            # Native delimiter scans need not add Python trace events.
             self.assertLessEqual(large, small * 2 + 100)
 
     def test_imported_modules_repeated_calls_and_eval_keep_fixed_profile(self):
