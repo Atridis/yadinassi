@@ -130,13 +130,27 @@ def raw_number_coefficient(raw):
     raise BackendError('integrity')
 
 
-def decode_number(raw, field):
+def _decode_coefficient(raw, field):
     precision,scale,sign = _number_domain(field)
     if type(raw) is not (int if precision<=18 else bytes): raise BackendError('integrity')
-    integer = raw_number_coefficient(raw)
+    integer = raw if precision <= 18 else raw_number_coefficient(raw)
     if abs(integer) >= 10**precision or (integer<0 and sign=='Nonnegative'):
         raise BackendError('integrity')
+    return integer, scale
+
+
+def decode_number(raw, field):
+    integer, scale = _decode_coefficient(raw, field)
     return Decimal(f'{integer}e-{scale}')
+
+
+def _decode_number_text(raw, field):
+    integer, scale = _decode_coefficient(raw, field)
+    text = str(integer)
+    if scale:
+        text = text.zfill(scale + 1 + (integer < 0))
+        return text[:-scale] + '.' + text[-scale:]
+    return text
 
 
 def encode_typed_columns(tagged_values, schema, *, enum_domain=None):
@@ -147,6 +161,6 @@ def encode_typed_columns(tagged_values, schema, *, enum_domain=None):
 
 def decode_typed_columns(raw, schema, *, enum_domain=None):
     if len(raw)!=len(schema.fields): raise BackendError('integrity')
-    values = tuple(format(decode_number(value,field),'f') if field.kind=='number' else value
+    values = tuple(_decode_number_text(value,field) if field.kind=='number' else value
                    for field,value in zip(schema.fields,raw))
     return decode_columns(values,schema,enum_domain=enum_domain)
