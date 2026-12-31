@@ -41,6 +41,15 @@ def wrap_controls(raw, before='<UsualGroup name="Container" id="100"><ChildItems
     return (head + '<ChildItems>' + before + children + after + '</ChildItems>' + tail).encode()
 
 
+def wide_layout_sources(count=96):
+    files = layout_sources()
+    extra = ''.join(f'<InputField name="Extra{i}" id="{100+i}"><Title>Extra {i}</Title>'
+                    '<DataPath>FirstName</DataPath></InputField>' for i in range(count))
+    files[PATH] = files[PATH].replace(b'</ChildItems></UsualGroup>',
+        extra.encode() + b'</ChildItems></UsualGroup>', 1)
+    return files
+
+
 class ConfigurationFormLayoutTests(unittest.TestCase):
     def definition(self, files=None):
         return load_configuration_forms(layout_sources() if files is None else files).resolve('CommonForm.Layout')
@@ -300,6 +309,60 @@ class ConfigurationFormLayoutTests(unittest.TestCase):
         self.assertEqual(page['layoutKind'], 'page'); self.assertEqual(field['parent'], 'Names')
         self.assertFalse(field['enabled']); self.assertTrue(controller.session.form.items._values['firstnameinput'].enabled)
         self.assertNotIn('currentPage', pages); self.assertNotIn('action', pages)
+
+    def test_rpc_snapshot_derives_layout_flags_once_per_item(self):
+        files = wide_layout_sources()
+        files[MODULE] = files[MODULE].replace(
+            b'Items.NotesPage.Visible = Not Items.NotesPage.Visible;',
+            b'Items.NotesPage.Visible = Not Items.NotesPage.Visible;'
+            b'Items.Sections.Enabled = Items.NotesPage.Visible;')
+        definition = self.definition(files)
+        server = definition.create_server()
+        controller = FormController(definition.client_package(), server.exchange)
+        self.addCleanup(server.session.interpreter.close)
+        self.addCleanup(controller.session.interpreter.close)
+        from yadinassi.ui.form_app import PROTOCOL
+
+        def request(method, **params):
+            result = controller.exchange({'jsonrpc': '2.0', 'id': 1,
+                'method': 'form.' + method, 'params': params})['result']
+            self.assertIsNone(result['error'])
+            return result['state']
+
+        class ParentReads(dict):
+            reads = 0
+
+            def get(self, key, default=None):
+                self.reads += 1
+                return super().get(key, default)
+
+            def __getitem__(self, key):
+                self.reads += 1
+                return super().__getitem__(key)
+
+        request('hello', protocol=PROTOCOL)
+        session = controller.session
+        form = session.form
+        for button, locked, notes_visible in (
+                ('ToggleNamesButton', True, True), ('ToggleNotesButton', True, False),
+                ('ToggleNamesButton', False, False), ('ToggleNotesButton', False, True)):
+            request('event', event='command', revision=session.revision, control=button)
+            expected = {item.name: effective_state(item) for item in form.items._values.values()}
+            parents = ParentReads(form._layout_parents)
+            original = form._layout_parents
+            form._layout_parents = parents
+            try:
+                state = request('snapshot')
+            finally:
+                form._layout_parents = original
+            flags = {item['name']: (item['visible'], item['enabled'], item['readOnly'])
+                     for item in state['items']}
+            self.assertEqual(flags, expected)
+            self.assertEqual(flags['Extra95'], (True, notes_visible, locked))
+            self.assertEqual(flags['NotesInput'][0], notes_visible)
+            self.assertFalse(form.items._values['extra95'].read_only)
+            self.assertTrue(form.items._values['extra95'].enabled)
+            self.assertLessEqual(parents.reads, len(flags))
 
     def test_nested_document_table_and_command_admission(self):
         files = document_sources(); key = 'Documents/Orders/Forms/Card/Ext/Form.xml'; files[key] = wrap_controls(files[key])
