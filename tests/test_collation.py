@@ -77,12 +77,17 @@ class CollationTests(unittest.TestCase):
         from unicodedata import normalize
         random = Random(1906)
         alphabet = (' aAAéáыйёİß\x00😀\u0345\u0315\u0300\u0301'
-                    '\u3099\u0e40\u0e01\u0eb0\u0ec4\u0e9a')
+                    '\u3099\u0e40\u0e01\u0eb0\u0ec4\u0e9a'
+                    '\u0378\ud800\udc00\ue000\u4e00\U00020000\U0010ffff')
         for collator in (_collator(), table_collator()):
             for _ in range(1000):
                 text = ''.join(random.choices(alphabet, k=random.randrange(40)))
-                self.assertEqual(normalized_sort_key(collator, normalize('NFD', text)),
-                                 collator.sort_key(text))
+                normalized = normalize('NFD', text)
+                expected = collator.sort_key(text)
+                self.assertEqual(normalized_sort_key(collator, normalized), expected)
+                second_separator = expected.index(0, expected.index(0) + 1)
+                self.assertEqual(normalized_sort_key(collator, normalized, caseless=True),
+                                 expected[:second_separator])
 
     def test_rejects_modified_table(self):
         _collator.cache_clear()
