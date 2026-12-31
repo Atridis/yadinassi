@@ -432,7 +432,8 @@ def join(values: object, separator: object = "") -> str:
         return to_string(value)
     delimiter = convert(separator)
     items = list.__iter__(values) if native_list else values
-    return normalize_utf16_pairs(delimiter.join(convert(value) for value in items))
+    return normalize_utf16_pairs(delimiter.join(
+        [value if type(value) is str else convert(value) for value in items]))
 
 
 def _occurrence_count_units(value: object, substring: object) -> int:
