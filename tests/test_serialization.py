@@ -32,6 +32,37 @@ class InternalSerializationTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(vm.execute(f'{name}(1000.25)'), '{"N",1000.25}')
 
+    def test_prepared_string_codec_uses_native_literal_chunks(self):
+        from contextlib import closing
+
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                value = ('Яé漢a' * 8192) + '"Ё\"' + ('Привет' * 4096)
+                vm.variables['s'] = value
+                plan = vm.prepare('W=ValueToStringInternal(S); Q=ЗначениеВСтрокуВнутр(S); '
+                                  'R=ValueFromStringInternal(W); T=ЗначениеИзСтрокиВнутр(Q);')
+                calls = {'write_ord': 0, 'read_len': 0}
+                writer, reader = serialization._Writer.string.__code__, serialization._Reader.string.__code__
+                def profile(frame, event, arg):
+                    if event == 'c_call':
+                        if frame.f_code is writer and arg is ord:
+                            calls['write_ord'] += 1
+                        elif frame.f_code is reader and arg is len:
+                            calls['read_len'] += 1
+                previous = sys.getprofile()
+                try:
+                    sys.setprofile(profile)
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                wire = '{"S","' + value.replace('"', '""') + '"}'
+                self.assertEqual((vm.variables['w'], vm.variables['q']), (wire, wire))
+                self.assertEqual((vm.variables['r'], vm.variables['t']), (value, value))
+                self.assertEqual(calls['write_ord'], 0, calls)
+                # Delimiter handling may inspect length; the payload must not
+                # contribute one Python len call for each ordinary character.
+                self.assertLess(calls['read_len'], 100)
+
     def test_direct_bsl_pair_roundtrip_uses_language_codec(self):
         # Canonical host pair codecs have separate positive native coverage in
         # test_serialization_native; direct values use the BSL service adapter.
