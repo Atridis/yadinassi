@@ -275,6 +275,39 @@ EndFunction
         for params in ({'Value': BSLStructure()}, {'A': 1, 'a': 2}, {'Bad-Key': None}):
             with self.assertRaises((TypeError, ValueError)): _parameters(params)
 
+    def test_owned_parameter_packets_preserve_scalar_roundtrip_and_wire_budget(self):
+        from yadinassi.execution.invocation import _encode_scalar, _decode_scalar
+        from yadinassi.temporal.dates import BSLDate, MAX_TICKS, TICKS_PER_SECOND, date
+        from yadinassi.types.values import NULL
+        from yadinassi.ui.protocol import MAX_LINE_BYTES, UIError
+
+        values = {'Text':'Ю🙂"\\\n', 'Whole':42, 'Fraction':Decimal('1.2500'),
+                  'Zero':Decimal('-0.00'), 'Exponent':Decimal('1E+4096'), 'Flag':False,
+                  'When':date(2026,12,13), 'Missing':None, 'Empty':NULL}
+        expected = {key:_decode_scalar(_encode_scalar(value)) for key,value in values.items()}
+        expected_wire = encode_line({key:_encode_scalar(value) for key,value in expected.items()})
+        with mock.patch('yadinassi.ui.configuration_app.encode_line', wraps=encode_line) as encode:
+            result = _parameters(values)
+        self.assertEqual(result, expected)
+        self.assertEqual(result['Zero'].as_tuple(), expected['Zero'].as_tuple())
+        self.assertIs(type(result['Whole']), Decimal)
+        self.assertEqual(encode.call_count, 1)
+        self.assertEqual(encode_line(encode.call_args.args[0]), expected_wire)
+
+        # The existing aggregate NDJSON limit includes the keys, tags and
+        # actual escaped string bytes, not just the number of characters.
+        overhead = len(encode_line({'A':_encode_scalar(''), 'B':_encode_scalar('')}))
+        remaining = MAX_LINE_BYTES - overhead
+        valid = {'A':'"'*(remaining//4), 'B':'x'*(remaining-2*(remaining//4))}
+        self.assertEqual(len(encode_line({key:_encode_scalar(value) for key,value in valid.items()})), MAX_LINE_BYTES)
+        self.assertEqual(_parameters(valid), valid)
+        with self.assertRaisesRegex(UIError, 'message_limit'):
+            _parameters({**valid, 'B':valid['B']+'x'})
+        for value in (BSLDate(0), BSLDate(TICKS_PER_SECOND+1), BSLDate(MAX_TICKS),
+                      BSLDate(0,True), Decimal('NaN'), Decimal('1E+4097'), '\ud800'):
+            with self.subTest(value=repr(value)), self.assertRaises((TypeError, ValueError)):
+                _parameters({'Value':value})
+
     def test_directory_loader_matches_exact_digest(self):
         self.assertEqual(load_application(ROOT/'welcome').source_sha256, load_configuration_forms(sources()).source_sha256)
 
