@@ -132,7 +132,8 @@ class EnumValueDomain:
                     or payload[0] != _TAG
                     or len(payload[1]) != 36 or len(payload[2]) != 36):
                 raise BackendError('invalid_input')
-            key = EnumKey(self.database_id, UUID(payload[1]), UUID(payload[2]))
+            # Reuse the supplied target; the canonical text must still match.
+            key = EnumKey(self.database_id, enum_id, UUID(payload[2]))
             self.require_key(key, enum_id)
             if str(key.enum_id) != payload[1] or str(key.value_id) != payload[2]:
                 raise BackendError('invalid_input')
