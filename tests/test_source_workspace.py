@@ -421,6 +421,47 @@ class SourceWorkspaceTests(unittest.TestCase):
         w.exchange(request('form',generation=w.generation,request=form_request()))
         self.assertEqual(dict(w.form.client.session.snapshot().attributes)['Greeting'],'before')
 
+    def test_openform_snapshots_each_scalar_parameter_with_one_owned_encoding(self):
+        import sys
+        from decimal import Decimal
+        from yadinassi.temporal.dates import date
+        from yadinassi.types.values import NULL
+        from yadinassi.ui.configuration_app import _parameters, _encode_scalar
+
+        command = ('P=New Structure("Greeting,Whole,Fraction,Flag,When,Missing,Empty", '
+                   '"before",42,1.25,True,Date(2026,12,13),Undefined,Null); '
+                   'For I=1 To 57 Do P.Insert("Extra"+String(I),I); EndDo; '
+                   'OpenForm("CommonForm.Other1",P); P.Greeting="after";')
+        w = self.navigation_workspace(command)
+        active = False
+        encoded = 0
+        def profile(frame, event, arg):
+            nonlocal active, encoded
+            if frame.f_code is _parameters.__code__:
+                if event == 'call': active = True
+                elif event == 'return': active = False
+            elif active and event == 'call' and frame.f_code is _encode_scalar.__code__:
+                encoded += 1
+        previous = sys.getprofile()
+        try:
+            sys.setprofile(profile)
+            reply = self.invoke_navigation(w)
+        finally:
+            sys.setprofile(previous)
+        self.assertIsNone(reply['result']['result']['error'])
+        self.assertEqual(w.selected, 'CommonForm.Other1')
+        opened = w.exchange(request('form', generation=w.generation, request=form_request()))
+        self.assertIsNone(opened['result']['result']['error'])
+        self.assertEqual(dict(w.form.client.session.snapshot().attributes)['Greeting'], 'before')
+        expected = {'Greeting':'before','Whole':Decimal(42),'Fraction':Decimal('1.25'),
+                    'Flag':True,'When':date(2026,12,13),'Missing':None,'Empty':NULL}
+        expected.update((f'Extra{i}', Decimal(i)) for i in range(1,58))
+        for session in (w.form.client.session, w.form.server.session):
+            values = {item.key: item.value for item in session._parameters}
+            self.assertEqual(values, expected)
+            self.assertIs(type(values['Whole']), Decimal)
+        self.assertEqual(encoded, len(expected))
+
     def test_failed_handler_discards_deferred_navigation(self):
         w=self.navigation_workspace('OpenForm("CommonForm.Other1"); Raise "stop";');reply=self.invoke_navigation(w)
         self.assertIsNotNone(reply['result']['result']['error']);self.assertEqual(len(w.open_forms),1);self.assertEqual(w.pending_navigation,[])
