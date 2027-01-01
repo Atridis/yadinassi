@@ -243,6 +243,36 @@ class SourceWorkspaceTests(unittest.TestCase):
         self.assertEqual(state['objects'], sorted(w.objects)[:256])
         self.assertIsNone(w.form)
 
+    def test_inspect_reuses_admitted_object_inventory(self):
+        from yadinassi.ui.protocol import encode_line
+        w = self.workspace(self.many_forms(300))
+        for query, family, target in (
+            ('', '', 'CommonForm.Main'),
+            ('oTHER2', 'CommonForm', 'CommonForm.Other2'),
+        ):
+            with self.subTest(query=query, family=family):
+                before = w.exchange(request('objects', query=query, family=family))
+                expected = before['result']['state']
+                self.assertIn(target, expected['objects'])
+                with patch.object(w, 'object_inventory', wraps=w.object_inventory) as inventory:
+                    reply = w.exchange(request('inspect', name=target))
+                self.assertEqual(inventory.call_count, 1)
+                state = reply['result']['state']
+                self.assertEqual(state['objects'], expected['objects'])
+                self.assertEqual(state['omitted_objects'], expected['omitted_objects'])
+                self.assertEqual(state['object_detail']['name'], target)
+                self.assertEqual(state['object_detail']['forms'], [target])
+                self.assertEqual(encode_line(reply['result']), encode_line(w.snapshot()))
+        # Membership admission still uses the visible byte-bounded projection,
+        # not the complete metadata map; an omitted existing object is not open.
+        w.exchange(request('objects', query='', family=''))
+        visible = w.object_inventory()[0]
+        hidden = next(name for name in sorted(w.objects) if name not in visible)
+        with self.assertRaisesRegex(ValueError, 'visible'):
+            w.exchange(request('inspect', name=hidden))
+        self.assertEqual(w.object_selected, 'CommonForm.Other2')
+        self.assertIsNone(w.form)
+
     def test_name_byte_accounting_does_not_build_a_json_encoder_per_name(self):
         import json
         from yadinassi.ui.protocol import encode_line
