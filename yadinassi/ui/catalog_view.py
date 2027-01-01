@@ -98,11 +98,16 @@ class CatalogSummaryView(CatalogView):
         if type(order) is not str or order not in ('code', 'description'):
             raise UIError('invalid_value')
         needle = query.casefold()
-        rows = (row for row in self.cards if needle in row.values[0].casefold()
-                or needle in row.values[1].casefold())
-        column = 0 if order == 'code' else 1
-        return CatalogView(self.catalog, tuple(sorted(rows, key=lambda row: (
-            row.values[column].casefold(), row.values[0].casefold(), row.reference.record))))
+        rows = self.cards
+        if needle:
+            rows = (row for row in self.cards if needle in row.values[0].casefold()
+                    or needle in row.values[1].casefold())
+        if order == 'code':
+            rows = sorted(rows, key=lambda row: (row.values[0].casefold(), row.reference.record))
+        else:
+            rows = sorted(rows, key=lambda row: (row.values[1].casefold(),
+                                                  row.values[0].casefold(), row.reference.record))
+        return CatalogView(self.catalog, tuple(rows))
 
 
 class CatalogRepository:

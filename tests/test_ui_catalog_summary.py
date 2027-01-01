@@ -49,6 +49,26 @@ class SummaryTests(TestCase):
         with self.assertRaises(FrozenInstanceError): result.cards = ()
         view.select_catalog.assert_not_called()
 
+    def test_sort_keeps_casefold_ties_and_reference_tiebreak(self):
+        from yadinassi.ui.catalog_view import CatalogSummaryView
+        repo, _, _, identity, _ = self.fixture(4)
+        summary = repo.load_summary(identity)
+        rows = tuple(replace(row, values=values) for row, values in zip(summary.cards, (
+            ('SS', 'Ёж', False), ('ß', 'ёж', True),
+            ('b', 'ЁЖ', False), ('B', 'ёж', False),
+        )))
+        # Sort by normalized keys, then reference, not original case or input order.
+        summary = replace(summary, cards=tuple(reversed(rows)))
+        self.assertIs(type(summary), CatalogSummaryView)
+        for query in ('', 'ЁЖ'):
+            self.assertEqual(summary.select(query=query, order='code').cards,
+                             (rows[2], rows[3], rows[0], rows[1]))
+            self.assertEqual(summary.select(query=query, order='description').cards,
+                             (rows[2], rows[3], rows[0], rows[1]))
+        self.assertEqual(summary.select(query='SS', order='description').cards,
+                         (rows[0], rows[1]))
+        self.assertEqual(summary.select(query='absent').cards, ())
+
     def test_full_snapshot_past_old_row_and_byte_totals(self):
         repo, view, _, identity, rows = self.fixture(8193, description_size=600)
         self.assertGreater(sum(len(row.values[1]) for row in rows), 4*1024*1024)
