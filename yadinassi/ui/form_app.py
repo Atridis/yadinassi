@@ -161,9 +161,10 @@ class FormController:
             result['editor'] = editor
         return result
 
-    def _snapshot(self):
+    def _snapshot(self, snapshot=None):
         session = self.session
-        snapshot = session.snapshot()
+        if snapshot is None:
+            snapshot = session.snapshot()
         values = {key.casefold(): value for key, value in snapshot.attributes}
         views = {key.casefold(): value for key, value in snapshot.item_views}
         tables = {table.name.casefold(): table for table in snapshot.tables}
@@ -248,13 +249,14 @@ class FormController:
                 raise ValueError('invalid renderer request')
             method, params = request['method'], request['params']
             error = None
+            snapshot = None
             if method == 'form.hello':
                 if params != {'protocol': PROTOCOL}:
                     raise ValueError('invalid form handshake')
                 if not self._opened:
                     self._opened = True  # A failed open is never tried again.
                     try:
-                        self.session.open()
+                        snapshot = self.session.open()
                     except Exception:
                         error = 'outcome_unknown' if self.session.uncertain else 'event_failed'
             elif not self._opened:
@@ -292,16 +294,20 @@ class FormController:
                     error = 'closed'
                 else:
                     try:
-                        self.session.dispatch(event, revision=params['revision'],
+                        completed = self.session.dispatch(event, revision=params['revision'],
                             control=params.get('control', ''), value=value,
                             row=params.get('row'), column=params.get('column', ''))
+                        # Accepted close installs the server's response after
+                        # the dispatch snapshot; render that final state instead.
+                        if completed.state != 'closed':
+                            snapshot = completed
                     except Exception:
                         error = 'outcome_unknown' if self.session.uncertain else 'event_failed'
             else:
                 raise ValueError('invalid form method')
             try:
                 response = {'jsonrpc': '2.0', 'id': request['id'], 'result': {
-                    'protocol': PROTOCOL, 'state': self._snapshot(), 'error': error}}
+                    'protocol': PROTOCOL, 'state': self._snapshot(snapshot), 'error': error}}
                 encode_line(response)  # Admit the entire response before giving it to HTTP.
             except Exception:
                 # An event may already have effects. Never send partial display data.
