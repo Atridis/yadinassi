@@ -32,6 +32,65 @@ class CatalogEditorProtocolTests(unittest.TestCase):
     def open_new(self):
         self.hello(); self.event('selectCatalog', catalog=self.ids['category']); self.event('create')
 
+    def test_record_filter_folds_only_needed_sort_columns(self):
+        import sys
+        from uuid import UUID
+        from yadinassi.db.catalog.catalog_backend import CatalogDraft, CatalogKey
+        from yadinassi.ui.catalog_view import CatalogSummaryView
+
+        backend = self.app.backend
+        catalog = UUID(self.ids['category'])
+        added = (
+            ('B', 'Straße'),
+            ('a2', 'STRASSE'),
+            ('A1', 'Ёж'),
+            ('Ж1', 'ёж'),
+        )
+        tx = backend.begin_write(UUID(int=987))
+        for i, (code, description) in enumerate(added, 1):
+            key = CatalogKey(backend.database_id, catalog, UUID(int=i))
+            tx.create(CatalogDraft(key, code, description, False, ()))
+        tx.commit()
+        self.hello()
+        self.event('selectCatalog', catalog=str(catalog))
+        rows = [('10', 'Owned category'), *added]
+        implementation = CatalogSummaryView.select.__code__
+        previous = sys.getprofile()
+        calls = 0
+
+        def profile(frame, event, arg):
+            nonlocal calls
+            if event != 'c_call' or getattr(arg, '__name__', None) != 'casefold':
+                return
+            while frame is not None:
+                if frame.f_code is implementation:
+                    calls += 1
+                    return
+                frame = frame.f_back
+
+        for query, order, expected_calls in (
+            ('', 'code', 6), ('', 'description', 11),
+            ('STRASSE', 'code', 13), ('STRASSE', 'description', 15),
+            ('A', 'code', 13), ('A', 'description', 17),
+        ):
+            with self.subTest(query=query, order=order):
+                needle = query.casefold()
+                expected = [row for row in rows if needle in row[0].casefold()
+                            or needle in row[1].casefold()]
+                expected.sort(key=lambda row: (row[0].casefold(),) if order == 'code'
+                              else (row[1].casefold(), row[0].casefold()))
+                calls = 0
+                sys.setprofile(profile)
+                try:
+                    reply = self.event('filterRecords', query=query, order=order)
+                finally:
+                    sys.setprofile(previous)
+                page = reply['result']['state']['list']
+                self.assertEqual(page['total'], len(expected))
+                self.assertEqual([(row['code']['value'], row['description']['value'])
+                                  for row in page['rows']], expected)
+                self.assertEqual(calls, expected_calls)
+
     def test_separate_version_and_exact_authority(self):
         self.assertIn('error', self.request('editor.hello', protocol='yadinassi-ui/0'))
         self.assertIn('result', self.hello())
