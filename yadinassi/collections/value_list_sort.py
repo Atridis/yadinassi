@@ -46,11 +46,7 @@ def _string_key(value, *, by_presentation):
     if not by_presentation:
         value = value.rstrip(" ")
     normalized = unicodedata.normalize("NFD", value)
-    key = normalized_sort_key(collation._collator(), normalized)
-    if not by_presentation:
-        second_separator = key.index(0, key.index(0) + 1)
-        key = key[:second_separator]
-    return key
+    return normalized_sort_key(collation._collator(), normalized, caseless=not by_presentation)
 
 
 def _value_key(value):
