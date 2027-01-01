@@ -27,10 +27,6 @@ def recorder_movement_ddls(schemas):
     return movement.data_ddls('recorder', schemas)
 
 
-def _canonical_rows(rows):
-    return [list(row[:-1]) for row in rows]
-
-
 def _storage():
     from . import sqlite_catalog
     return sqlite_catalog
@@ -69,18 +65,23 @@ def schema_data(schema,database_id):
             _storage()._fields_data(schema.fields),schema.name,schema.dimension_count]
 
 
-def decode_movement_row(schema, database_id, raw):
+def decode_movement_row(schema, database_id, raw, *, canonical_rows=None):
     line, active, byte_count, *physical = raw
     if (type(line) is not int or line < 1 or type(active) is not int
             or active not in (0,1) or type(byte_count) is not int or byte_count < 0):
         raise BackendError('integrity')
     try:
         data = decode_typed_columns(physical, schema)
-        if len(_json(data).encode()) != byte_count:
+        payload = _json(data)
+        if len(payload.encode()) != byte_count:
             raise BackendError('integrity')
         values = tuple(_storage()._decode(value, field, database_id)
                        for value, field in zip(data, schema.fields))
-        return RecorderMovementRow(line, bool(active), values)
+        row = RecorderMovementRow(line, bool(active), values)
+        if canonical_rows is not None:
+            # Reuse the canonical JSON already checked by the byte witness.
+            canonical_rows.append([line,row.active,payload])
+        return row
     except (ValueError,TypeError):
         raise BackendError('integrity') from None
 
@@ -127,21 +128,21 @@ class RecorderMovementPort:
 
     def _snapshot(self,schema,recorder,revision,rows):
         return _hash(['recorder_partition_v1',str(self.database_id),self.generation,
-            self.definitions[schema.identity],str(recorder.document_id),str(recorder.record_id),revision,_canonical_rows(rows)])
+            self.definitions[schema.identity],str(recorder.document_id),str(recorder.record_id),revision,rows])
 
     def _decoded_partition(self, schema, recorder, revision, source):
         """Shared logical decoder; no declaration lookups or transaction changes."""
         if type(revision) is not int or not 0 <= revision < 2**63:
             raise BackendError('integrity')
         rows=[]
+        canonical=[]
         for raw in source:
             if raw[0] != len(rows)+1: raise BackendError('integrity')
-            rows.append(decode_movement_row(schema,self.database_id,raw))
+            rows.append(decode_movement_row(schema,self.database_id,raw,canonical_rows=canonical))
         if revision == 0 and rows: raise BackendError('integrity')
         rows=tuple(rows)
         validate_replacement(schema,RecorderReplacement(schema.identity,recorder,rows,'0'*64),self.database_id)
-        encoded=self._encoded(schema,rows)
-        return RecorderPartition(schema.identity,recorder,revision,rows,self._snapshot(schema,recorder,revision,encoded))
+        return RecorderPartition(schema.identity,recorder,revision,rows,self._snapshot(schema,recorder,revision,canonical))
 
     def scan(self, register_id, *, _query_view=None):
         """One declaration check and two bounded streams, never partition N+1."""
@@ -202,7 +203,7 @@ class RecorderMovementPort:
         if current.snapshot!=request.expected_snapshot:raise BackendError('conflict')
         if current.revision>=2**63-1:raise BackendError('unsupported')
         revision=current.revision+1
-        snapshot=self._snapshot(schema,request.recorder,revision,rows)
+        snapshot=self._snapshot(schema,request.recorder,revision,[row[:-1] for row in rows])
         result=RecorderOutcome(request.register_id,request.recorder,revision,snapshot,len(rows))
         key=(str(request.register_id),str(request.recorder.document_id),str(request.recorder.record_id))
         table, columns = movement.references('recorder', schema)
