@@ -276,7 +276,7 @@ def _enum_field(field, domain, database_id=None):
     if (field.target_catalog_id is not None or type(field.qualifiers) is not tuple
             or field.qualifiers):
         raise BackendError('invalid_input')
-    domain.empty(field.target_enum_id)
+    domain._values(field.target_enum_id)
     return domain
 
 
@@ -299,7 +299,7 @@ def _fields_data(fields_schema, *, enum_domain=None):
             raise BackendError('unsupported')
         if field.kind == 'enum_ref':
             domain = _enum_domain(enum_domain)
-            domain.empty(field.target_enum_id)
+            domain._values(field.target_enum_id)
             if field.target_catalog_id is not None:
                 raise BackendError('invalid_input')
         elif field.target_enum_id is not None:

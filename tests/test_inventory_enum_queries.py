@@ -61,6 +61,7 @@ class InventoryEnumQueryTests(unittest.TestCase):
     def test_prepared_projection_validates_each_codec_domain_once(self):
         from yadinassi.db.sqlite import sqlite_catalog as storage
         from yadinassi.db.metadata.enum_storage_values import EnumValueDomain
+        from uuid import UUID
 
         self.seed_document()
         pack = self.vm.execute('Enums.Units.Pack')
@@ -103,6 +104,15 @@ class InventoryEnumQueryTests(unittest.TestCase):
                 self.assertEqual(sum(call.callcount for call in decode.calls
                                      if call.code is EnumValueDomain.require_key.__code__),
                                  decode.callcount)
+                # The target UUID is supplied by admitted metadata; only the
+                # persisted value UUID needs to be parsed.
+                self.assertEqual(sum(call.callcount for call in decode.calls
+                                     if call.code is UUID.__init__.__code__),
+                                 decode.callcount)
+                enum_field = next(stat for stat in profile.getstats()
+                                  if stat.code is storage._enum_field.__code__)
+                self.assertEqual(sum(call.callcount for call in enum_field.calls
+                                     if call.code is EnumValueDomain.empty.__code__), 0)
 
     def test_prepared_queries_decode_canonical_dates_without_reencoding(self):
         from yadinassi.db.sqlite import sqlite_catalog as storage
