@@ -59,6 +59,74 @@ class UIBrowserTests(unittest.TestCase):
         self.error(self.request(8, 'ui.snapshot'), 'closed')
         self.assertEqual(self.path.read_bytes(), self.before)
 
+    def test_catalog_selection_admits_each_typed_value_once(self):
+        from yadinassi.ui.catalog_view import CatalogRepository
+        self.client.hello()
+        encoded = 0
+        previous = sys.getprofile()
+
+        def profile(frame, event, arg):
+            nonlocal encoded
+            if event != 'call' or frame.f_code is not encode_value.__code__:
+                return
+            while frame is not None:
+                if frame.f_code is CatalogRepository.load.__code__:
+                    encoded += 1
+                    return
+                frame = frame.f_back
+
+        try:
+            sys.setprofile(profile)
+            state = self.client.event('selectCatalog', catalog=self.source['product'])
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(state['state']['list']['total'], 3)
+        # 3 rows of code, description, deletion mark and 5 typed fields;
+        # the renderer's later page/card serialization is counted separately.
+        self.assertEqual(encoded, 3 * 8)
+        reference = state['state']['list']['rows'][0]['reference']
+        card = self.client.event('openCard', reference=reference)['state']['card']
+        values = {field['name']:field['value'] for field in card['fields']}
+        self.assertEqual(values['Text'], {'type':'String','value':'typed text'})
+        self.assertEqual(values['Amount'], {'type':'Number','value':'12.50'})
+        self.assertEqual(values['Active'], {'type':'Boolean','value':True})
+        self.assertEqual(values['Category']['catalog'], self.source['category'])
+        self.assertEqual(values['Moment']['type'], 'Date')
+        target = self.client.event('followReference', field='Category')
+        self.assertEqual(target['state']['card']['reference'], values['Category'])
+        self.assertEqual(self.path.read_bytes(), self.before)
+
+    def test_catalog_selection_rejects_invalid_typed_values_and_headers(self):
+        from dataclasses import replace
+        from datetime import datetime
+        from decimal import Decimal
+        from yadinassi.db.catalog.catalog_backend import CatalogSelection
+        self.client.hello()
+        rows = self.repo._view.select_catalog(UUID(self.source['product']), CatalogSelection())
+        row = rows[0]
+        variants = (
+            (replace(row, values=('\ud800', *row.values[1:])), 'invalid_value'),
+            (replace(row, values=(row.values[0], Decimal('NaN'), *row.values[2:])), 'unsupported_value'),
+            (replace(row, values=(row.values[0], Decimal('1E+4097'), *row.values[2:])), 'unsupported_value'),
+            (replace(row, values=(*row.values[:2], 1, *row.values[3:])), 'unsupported_value'),
+            (replace(row, values=(*row.values[:3], datetime(2026,1,1, microsecond=1), row.values[4])), 'unsupported_value'),
+            (replace(row, values=(*row.values[:4], replace(row.values[4], database_id=UUID(int=42)))), 'catalog_identity'),
+            (replace(row, code='\ud800'), 'invalid_value'),
+            (replace(row, description='x'*(MAX_LINE_BYTES+1)), 'message_limit'),
+            (replace(row, deletion_mark=1), 'unsupported_value'),
+        )
+        for request_id, (invalid, code) in enumerate(variants, 2):
+            with self.subTest(request_id=request_id), mock.patch.object(
+                    self.repo._view, 'select_catalog', return_value=(rows[1], invalid)):
+                self.error(self.event(request_id, event='selectCatalog',
+                                      catalog=self.source['product']), code)
+        state = self.request(len(variants)+2, 'ui.snapshot')[0]['result']['snapshot']
+        self.assertEqual(state['revision'], 0)
+        self.assertEqual(state['state']['kind'], 'catalogs')
+        success = self.event(len(variants)+3, event='selectCatalog', catalog=self.source['product'])
+        self.assertEqual(len(success), 2)
+        self.assertEqual(self.path.read_bytes(), self.before)
+
     def test_version_handshake_sequence_and_consumed_failure_id(self):
         self.error(self.event(1), 'handshake')
         self.error(self.request(2, 'ui.hello', protocol='yadinassi-ui/1'), 'version')
