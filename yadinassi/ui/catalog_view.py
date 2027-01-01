@@ -275,9 +275,11 @@ class CatalogRepository:
                     raise UIError('catalog_identity')
                 if type(row.code) is not str or type(row.description) is not str or type(row.deletion_mark) is not bool:
                     raise UIError('unsupported_value')
-                values = (row.code, row.description, row.deletion_mark) + (() if summary_only else tuple(
+                header = (row.code, row.description, row.deletion_mark)
+                values = header + (() if summary_only else tuple(
                     self._value(value, field) for field, value in zip(schema.fields, row.values)))
-                for value in values:
+                # _value already admits each normalized typed attribute.
+                for value in header:
                     encode_value(value)
                 cards.append(CatalogCardSnapshot(CatalogRef(identity, record), info.name, fields, values))
             self.check_source()
