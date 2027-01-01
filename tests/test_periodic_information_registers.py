@@ -185,6 +185,16 @@ class PeriodicRegisterTests(unittest.TestCase):
             vm.execute('Message(InformationRegisters.Prices.SliceLast(Date(2024,1,2)).Count());')
             with self.assertRaises(BSLRuntimeError):vm.execute('R=InformationRegisters.Prices.CreateRecordManager();R.Write();')
         finally:ctx.close()
+    def test_register_reader_rejects_noncanonical_stored_period(self):
+        self.seed()
+        table = register_table(self.schema)
+        period_column = attribute_column(self.schema.period_field)
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(f'UPDATE {table} SET "{period_column}"=? '
+                               f'WHERE rowid=(SELECT MIN(rowid) FROM {table})',('20240101123456',))
+        with self.assertRaisesRegex(BackendError,'invalid_input'):
+            self.query('SELECT TOP 1 Price FROM InformationRegister.Prices ORDER BY Period').execute()
+
     def test_query_projection_does_not_hide_corrupt_history(self):
         self.seed()
         with closing(sqlite3.connect(self.path)) as c:

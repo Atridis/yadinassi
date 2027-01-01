@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from yadinassi import Interpreter
+from yadinassi import BSLRuntimeError, Interpreter
 from yadinassi.db.catalog.catalog_backend import BackendError
 from yadinassi.configuration.configuration_xml import import_configuration
 from yadinassi.db.database_context import SQLiteDBContext
@@ -68,6 +68,73 @@ For I=1 To 3 Do
  R.Amount=I*10;R.Enabled=I<>2;R.Stamp=Date(2026,11,I);R.Write();
 EndDo;
 D=Documents.Orders.CreateDocument();D.Category=C.Ref;D.Amount=100;D.Write();''')
+
+    def test_prepared_register_read_reuses_canonical_physical_tags(self):
+        from yadinassi.db.sqlite import sqlite_registers as storage
+
+        self.seed()
+        self.vm.execute('Q=New Query("SELECT TOP 3 Key,Amount,Enabled '
+                        'FROM InformationRegister.Rates ORDER BY Amount");')
+        prepared = self.vm.prepare('Q.Execute()')
+        self.vm.execute_prepared(prepared)
+        connection = self.context.backend._read_handle.connection
+        trace = []
+        connection.set_trace_callback(trace.append)
+        try:
+            with patch.object(storage,'encode_typed_columns',
+                              wraps=storage.encode_typed_columns) as encode:
+                result = self.vm.execute_prepared(prepared)
+        finally:
+            connection.set_trace_callback(None)
+        self.assertEqual(result._rows,(('1',Decimal('10.00'),True),
+                                       ('2',Decimal('20.00'),False),
+                                       ('3',Decimal('30.00'),True)))
+        self.assertEqual(len(trace),1,trace)
+        self.assertTrue(trace[0].endswith('LIMIT 3'),trace)
+        self.assertEqual(encode.call_count,0)
+
+    def test_register_reader_keeps_reference_null_storage_and_revision_digest(self):
+        from hashlib import sha256
+
+        files = register_files()
+        name = 'InformationRegisters/Rates.xml'
+        source = files[name].decode()
+        category = next(item for item in re.findall(r'<Dimension uuid="[^"]+">.*?</Dimension>',source)
+                        if '<Name>Category</Name>' in item)
+        owner = re.sub(r'uuid="[^"]+"',f'uuid="{uuid4()}"',category,count=1)
+        owner = owner.replace('<Dimension ','<Attribute ').replace('</Dimension>','</Attribute>')
+        owner = owner.replace('<Name>Category</Name>','<Name>Owner</Name>')
+        files[name] = source.replace('</ChildObjects>',owner+'</ChildObjects>').encode()
+        path = Path(self.temp.name)/'reference-register.sqlite'
+        with closing(SQLiteDBContext.create(path,import_configuration(files))) as context:
+            with closing(Interpreter(database_context=context)) as vm:
+                vm.execute('C=Catalogs.Categories.CreateItem();C.Code="C";C.Write();'
+                           'R=InformationRegisters.Rates.CreateRecordManager();'
+                           'R.Key="A";R.Category=C.Ref;R.Owner=C.Ref;R.Amount=10;R.Write();'
+                           'R=InformationRegisters.Rates.CreateRecordManager();R.Key="B";R.Amount=20;R.Write();'
+                           'Q=New Query("SELECT TOP 2 Key,Amount FROM InformationRegister.Rates ORDER BY Key");')
+                expected = (('A',Decimal('10.00')),('B',Decimal('20.00')))
+                self.assertEqual(vm.execute('Q.Execute()')._rows,expected)
+                with closing(context.backend.begin_register_read()) as view:
+                    schema, = view.registers()
+                    rows = view.select_records(schema.identity)
+                    for record in rows:
+                        _,raw,_ = view._key_columns(record.key)
+                        self.assertEqual(record.revision.key_digest,sha256(raw.encode()).hexdigest())
+                table = register_table(schema)
+                key = attribute_column(schema.dimensions[0])
+                empty_text = '00000000-0000-0000-0000-000000000000'
+                for field in (schema.dimensions[1],schema.attributes[-1]):
+                    column = attribute_column(field)
+                    with self.subTest(field=field.name):
+                        with closing(sqlite3.connect(path)) as connection, connection:
+                            connection.execute(f'UPDATE {table} SET "{column}"=? WHERE "{key}"=?',
+                                               (empty_text,'B'))
+                        with self.assertRaises(BSLRuntimeError):
+                            vm.execute('Q.Execute()')
+                        with closing(sqlite3.connect(path)) as connection, connection:
+                            connection.execute(f'UPDATE {table} SET "{column}"=NULL WHERE "{key}"=?',('B',))
+                        self.assertEqual(vm.execute('Q.Execute()')._rows,expected)
 
     def test_ordered_top_register_with_literal_matches_residual(self):
         from yadinassi.db.query.relational_queries import _Plan
