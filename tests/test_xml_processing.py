@@ -137,6 +137,31 @@ class XMLStringProcessingManagerTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 XML_STRING_PROCESSING.get_member(name)
 
+    def test_prepared_cleanup_filters_native_chunks_without_character_callbacks(self):
+        import sys
+        from contextlib import closing
+
+        chunk = 'aЯ😀\ud83d\ude00\ud800\x00\udc00\ud800A\udc00\u0085\u0086\uffff'
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables['s'] = chunk * 4096
+                plan = vm.prepare('R=XMLStringProcessing.DeleteDisallowedXMLCharacters(S); '
+                                  'Q=ОбработкаСтрокиXML.УдалитьНедопустимыеСимволыXML(S,"1.1");')
+                calls = 0
+                def profile(frame, event, arg):
+                    nonlocal calls
+                    if event == 'c_call' and frame.f_code is clean.__code__ and arg is ord:
+                        calls += 1
+                previous = sys.getprofile()
+                try:
+                    sys.setprofile(profile)
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                self.assertEqual(vm.variables['r'], 'aЯ😀😀A\u0085\u0086' * 4096)
+                self.assertEqual(vm.variables['q'], 'aЯ😀😀A\u0085' * 4096)
+                self.assertEqual(calls, 0)
+
     def test_bilingual_global_method_and_type_aliases(self):
         vm = Interpreter()
         vm.variables['text'] = CONTROLS
