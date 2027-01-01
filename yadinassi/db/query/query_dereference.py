@@ -61,8 +61,7 @@ def bind(plan, field):
         family = 'document'
     else:
         raise TypeError('Query dereference requires a declared reference field')
-    from .relational_queries import _BoundField
-    metadata, identity = plan.reference_identity(_BoundField(0, base))
+    metadata, identity = plan.column_reference_identity(0, base)
     manager = _target(plan, family, identity)
     context = manager._catalogs._metadata if family == 'catalog' else manager._documents._metadata
     if metadata is not context:
