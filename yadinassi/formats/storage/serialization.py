@@ -10,6 +10,7 @@ from types import MemberDescriptorType
 from weakref import ReferenceType
 
 from yadinassi.types.unique_identifiers import BSLUUID, canonical_codec_uuid
+from yadinassi.text.strings import normalize_utf16_pairs
 from yadinassi.temporal.dates import BSLDate, codec_text, read_codec
 from decimal import Decimal
 import re
@@ -176,7 +177,8 @@ _NUMBER = re.compile(r'[+-]?[0-9]+(?:\.[0-9]+)?')
 _COUNT = re.compile(r'0|[1-9][0-9]*')
 _LIST_ENTRY_ID = "1e512aab-1b41-4ef6-9375-f0137be9dd91"
 _LIST_PICTURE = '{4,0,\n{0},"",-1,-1,0,0,""}'
-_HEX = frozenset('0123456789abcdef')
+_HEX = '0123456789abcdef'
+_UTF16_ESCAPE = re.compile(r'[\ud800-\udfff\U00010000-\U0010ffff]')
 
 
 def _resource(operation: str) -> ValueError:
@@ -287,6 +289,14 @@ def _native_structure_entries(value):
         yield entry
 
 
+def _escape_utf16(match):
+    code = ord(match[0])
+    if code <= 0xFFFF:
+        return f'"\\{code:04x}'
+    code -= 0x10000
+    return f'"\\{0xD800 + (code >> 10):04x}"\\{0xDC00 + (code & 0x3FF):04x}'
+
+
 class _Writer:
     def __init__(self, *, direct=False):
         self.direct = direct
@@ -297,23 +307,10 @@ class _Writer:
         self.parts.append(text)
 
     def string(self, value):
-        if value.isascii():
-            self.emit('"'+value.replace('"','""')+'"')
-            return
-        self.emit('"')
-        for char in value:
-            code = ord(char)
-            if char == '"':
-                self.emit('""')
-            elif 0xD800 <= code <= 0xDFFF:
-                self.emit('"\\' + format(code, '04x'))
-            elif code > 0xFFFF:
-                code -= 0x10000
-                self.emit('"\\' + format(0xD800 + (code >> 10), '04x'))
-                self.emit('"\\' + format(0xDC00 + (code & 0x3FF), '04x'))
-            else:
-                self.emit(char)
-        self.emit('"')
+        payload = value.replace('"', '""')
+        if not value.isascii():
+            payload = _UTF16_ESCAPE.sub(_escape_utf16, payload)
+        self.emit('"' + payload + '"')
 
     def value(self, value, depth=0, *, native_numbers=False):
         if type(value) is BSLEnumReference or type(value) is BSLEnumType:
@@ -708,20 +705,26 @@ class _Reader:
             self.position += 1
 
     def string(self):
+        text = self.text
+        size = len(text)
         self.position += 1
         parts = []
-        while self.position < len(self.text):
-            char = self.text[self.position]
-            self.position += 1
-            if char != '"':
-                parts.append(char)
-                continue
-            if self.position < len(self.text) and self.text[self.position] == '"':
+        while True:
+            start = self.position
+            marker = text.find('"', start)
+            if marker < 0:
+                self.position = size
+                self.fail()
+            if marker > start:
+                parts.append(text[start:marker])
+            self.position = marker + 1
+            following = text[self.position] if self.position < size else None
+            if following == '"':
                 parts.append('"')
                 self.position += 1
-            elif self.position < len(self.text) and self.text[self.position] == '\\':
-                digits = self.text[self.position + 1:self.position + 5]
-                if len(digits) != 4 or any(digit not in _HEX for digit in digits):
+            elif following == '\\':
+                digits = text[self.position + 1:self.position + 5]
+                if len(digits) != 4 or digits.strip(_HEX):
                     self.fail()
                 code = int(digits, 16)
                 # Native evidence establishes UTF-16 surrogate escapes, not
@@ -731,8 +734,7 @@ class _Reader:
                 parts.append(chr(code))
                 self.position += 5
             else:
-                return ''.join(parts).encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'surrogatepass')
-        self.fail()
+                return normalize_utf16_pairs(''.join(parts))
 
     def token(self, depth=0):
         self.whitespace()
