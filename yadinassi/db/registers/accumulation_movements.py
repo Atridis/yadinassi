@@ -142,7 +142,7 @@ def validate_schema(schema, *, enum_domain=None):
             if field.kind == 'enum_ref':
                 if not enum_profile:
                     raise BackendError('unsupported')
-                enum_domain.empty(field.target_enum_id)
+                enum_domain._values(field.target_enum_id)
                 if field.target_catalog_id is not None or type(field.qualifiers) is not tuple or field.qualifiers:
                     raise BackendError('invalid_input')
                 continue
