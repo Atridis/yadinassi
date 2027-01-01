@@ -55,6 +55,51 @@ class ConfigurationApplicationTests(unittest.TestCase):
         self.assertEqual(len(broker.sessions), 2)
         self.assertIsNot(child.form, broker.sessions[result['state']['active']][0].session.form)
 
+    def test_openform_broker_admits_each_wire_parameter_once(self):
+        from yadinassi.execution.invocation import _encode_scalar
+        from yadinassi.temporal.dates import date
+        from yadinassi.types.values import NULL
+
+        files = sources('welcome')
+        module = 'CommonForms/Welcome/Ext/Form/Module.bsl'
+        files[module] = files[module].replace(
+            b'OpenForm("CommonForm.Details", New Structure("Message", Greeting));',
+            b'P=New Structure("Message,Whole,Fraction,Flag,When,Missing,Empty",'
+            b' Greeting,42,1.25,True,Date(2026,12,13),Undefined,Null); '
+            b'For I=1 To 57 Do P.Insert("Extra"+String(I),I); EndDo; '
+            b'OpenForm("CommonForm.Details",P); P.Message="after";')
+        broker, app = self.setup_app(files=files)
+        parent = self.open(app)['session']
+        encoded = 0
+        previous = sys.getprofile()
+
+        def profile(frame, event, arg):
+            nonlocal encoded
+            if event != 'call' or frame.f_code is not _encode_scalar.__code__:
+                return
+            while frame is not None:
+                if (frame.f_code is ConfigurationBroker.exchange.__code__
+                        and frame.f_locals['request']['operation'] == 'create'):
+                    encoded += 1
+                    return
+                frame = frame.f_back
+
+        try:
+            sys.setprofile(profile)
+            result = self.event(app, parent)
+        finally:
+            sys.setprofile(previous)
+        self.assertIsNone(result['error'])
+        child = result['state']['active']
+        values = {'Message':'Hello from a configuration form', 'Whole':Decimal(42),
+                  'Fraction':Decimal('1.25'), 'Flag':True, 'When':date(2026,12,13),
+                  'Missing':None, 'Empty':NULL}
+        values.update((f'Extra{i}', Decimal(i)) for i in range(1,58))
+        for session in (app.sessions[child][0].session, broker.sessions[child][0].session):
+            self.assertEqual({item.key:item.value for item in session._parameters}, values)
+            self.assertEqual(session.form._data['messagetext'], values['Message'])
+        self.assertEqual(encoded, len(values))
+
     def test_reattach_does_not_reexecute_open_or_allocate(self):
         broker, app = self.setup_app(initial_form='CommonForm.Welcome')
         first = self.rpc(app, 'hello', protocol=PROTOCOL)
@@ -307,6 +352,44 @@ EndFunction
                       BSLDate(0,True), Decimal('NaN'), Decimal('1E+4097'), '\ud800'):
             with self.subTest(value=repr(value)), self.assertRaises((TypeError, ValueError)):
                 _parameters({'Value':value})
+
+    def test_create_rejects_disallowed_wire_parameters_before_allocating(self):
+        from yadinassi.temporal.dates import TICKS_PER_SECOND, MAX_TICKS
+        from yadinassi.execution.invocation import _encode_scalar
+        from yadinassi.ui.protocol import CatalogRef, encode_value
+        from uuid import UUID
+
+        good = _encode_scalar('message')
+        disallowed = (
+            {'A':encode_value(CatalogRef(str(UUID(int=1)), str(UUID(int=2))))},
+            {'A':{'type':'Date','ticks':'0'}},
+            {'A':{'type':'Date','ticks':str(TICKS_PER_SECOND+1)}},
+            {'A':{'type':'Date','ticks':str(MAX_TICKS)}},
+            {'A':{'type':'Number','value':'001'}},
+            {'A':{'type':'Object','value':'unknown'}},
+            {'A':good, 'a':good},
+            {'bad-key':good},
+            {'bad-key':good, 'Another':{'type':'Date','ticks':'0'}},
+        )
+        configuration = load_application(ROOT/'welcome')
+        hello = {'id':1, 'operation':'hello', 'session':'',
+                 'payload':{'source':configuration.source_sha256}}
+        def create(i, parameters):
+            return {'id':i, 'operation':'create', 'session':'',
+                    'payload':{'entry':1, 'record':None, 'parameters':parameters}}
+        requests = [hello, *(create(i, value) for i, value in enumerate(disallowed, 2)),
+                    create(len(disallowed)+2, {'Message':good})]
+        out = BytesIO()
+        self.assertEqual(serve_runtime(ROOT/'welcome',
+            input_stream=BytesIO(b''.join(encode_line(req) for req in requests)),
+            output_stream=out), 0)
+        replies = [decode_line(line+b'\n') for line in out.getvalue().splitlines()]
+        self.assertEqual(replies[0]['error'], None)
+        for request, reply in zip(requests[1:-1], replies[1:-1]):
+            self.assertEqual(reply, {'id':request['id'], 'session':'',
+                                    'result':None, 'error':'operation_failed'})
+        self.assertEqual(replies[-1]['result'], {'session':'form-1','entry':1})
+        self.assertIsNone(replies[-1]['error'])
 
     def test_directory_loader_matches_exact_digest(self):
         self.assertEqual(load_application(ROOT/'welcome').source_sha256, load_configuration_forms(sources()).source_sha256)
