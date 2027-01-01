@@ -63,11 +63,35 @@ def assert_exact_reference_codec(case, source, expected):
     case.assertEqual(sum(call.args[1].kind == 'catalog_ref' for call in encode.call_args_list),0)
 
 
+def assert_exact_text_boolean_codec(case, text, expected):
+    from yadinassi.db.sqlite import sqlite_catalog as storage
+
+    case.vm.variables['sql'] = text
+    case.vm.execute('Q=New Query(Sql);')
+    prepared = case.vm.prepare('Q.Execute()')
+    case.vm.execute_prepared(prepared)
+    trace, traced = case.actual_trace()
+    with traced, patch.object(storage,'_encode',wraps=storage._encode) as encode:
+        result = case.vm.execute_prepared(prepared)
+    case.assertEqual(result._rows,expected)
+    case.assertEqual(len(trace),1,trace)
+    case.assertTrue(trace[0].endswith('LIMIT 3'),trace)
+    case.assertEqual(sum(call.args[1].kind in ('string','boolean')
+                          for call in encode.call_args_list),0)
+
+
 class OrderedCatalogPartTests(unittest.TestCase):
     setUp = catalog.CatalogSectionQueryTests.setUp
     seed = catalog.CatalogSectionQueryTests.seed
     query = catalog.CatalogSectionQueryTests.query
     actual_trace = trace_fixture.OrderedTopMainDemoTests.actual_trace
+
+    def test_prepared_catalog_part_text_boolean_codec(self):
+        self.seed()
+        self.vm.execute('O=O.Ref.GetObject(); O.Lines[0].Active=True; O.Lines[0].Text="Я😀"; O.Write();')
+        assert_exact_text_boolean_codec(self,
+            'SELECT TOP 3 Text,Active FROM Catalog.Products.Lines ORDER BY Amount',
+            (('low',False),('Я😀',True),('other owner',False)))
 
     def test_prepared_catalog_part_reference_codec(self):
         assert_exact_reference_codec(self, 'Catalog.Products.Lines', (False, True, False))
@@ -153,6 +177,13 @@ class OrderedDocumentPartTests(unittest.TestCase):
     seed = document.DocumentQueryTests.seed
     query = document.DocumentQueryTests.query
     actual_trace = trace_fixture.OrderedTopMainDemoTests.actual_trace
+
+    def test_prepared_document_part_text_boolean_codec(self):
+        self.seed()
+        assert_exact_text_boolean_codec(self,
+            'SELECT TOP 3 L.Ref.Text AS HeaderText,L.Flag AS Flag '
+            'FROM Document.Orders.Lines AS L ORDER BY L.Amount',
+            (('order',True),('order',False),('order',True)))
 
     def test_prepared_document_part_reference_codec(self):
         assert_exact_reference_codec(self, 'Document.Orders.Lines', (True, True, True))
