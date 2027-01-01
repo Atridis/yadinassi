@@ -29,6 +29,7 @@ from . import query_dereference as deref
 class _BoundField:
     source: int
     column: object
+    position: int
 
 
 @dataclass(frozen=True)
@@ -406,13 +407,21 @@ class _Plan:
             try: column = self.resolve_field(i, expression)
             except BackendError: raise
             except ValueError: continue
-            matches.append(_BoundField(i, column))
+            matches.append((i, column))
         if qualifier is not None and not known_qualifier:
             return self._bind_path(expression)
         if len(matches) != 1: raise ValueError('Unknown or ambiguous query field')
-        result = matches[0]
-        if result.column not in self.fields[result.source]: self.fields[result.source].append(result.column)
-        return result
+        source, column = matches[0]
+        fields = self.fields[source]
+        # Source rows follow this append-only field order. Resolve equal
+        # columns once, when binding, not for each value of each result row.
+        for position, existing in enumerate(fields):
+            if existing is column or existing == column:
+                break
+        else:
+            position = len(fields)
+            fields.append(column)
+        return _BoundField(source, column, position)
 
     def _bind_path(self, expression):
         if not self._has_paths:
@@ -666,16 +675,19 @@ class _Plan:
             raise ValueError('Nonaggregate query field must appear in GROUP BY')
         for child in self.children(expression): self.check_grouped(child)
 
+    def column_reference_identity(self, source, column):
+        if column.reference_identity is not None:
+            return column.reference_identity
+        manager = self.managers[source]
+        target = (manager._schema.identity if column.field in ('ref','parent')
+                  else column.custom.target_catalog_id)
+        return manager._catalogs._metadata, target
+
     def reference_identity(self, expression):
         if type(expression) is deref.BoundPath:
             return expression.column.reference_identity
         if type(expression) is _BoundField:
-            if expression.column.reference_identity is not None:
-                return expression.column.reference_identity
-            manager = self.managers[expression.source]
-            target = (manager._schema.identity if expression.column.field in ('ref','parent')
-                      else expression.column.custom.target_catalog_id)
-            return manager._catalogs._metadata, target
+            return self.column_reference_identity(expression.source, expression.column)
         if type(expression) is syntax.Expression:
             if expression.operator == 'case':
                 branches, otherwise = expression.arguments
@@ -768,7 +780,7 @@ class _Plan:
     def value(self, expression, row, group=None):
         if type(expression) is _BoundField:
             source = row[expression.source]
-            return NULL if source is None else source[self.fields[expression.source].index(expression.column)]
+            return NULL if source is None else source[expression.position]
         if type(expression) is syntax.Expression:
             op, args = expression.operator, expression.arguments
             if op in ('case', 'coalesce'):
