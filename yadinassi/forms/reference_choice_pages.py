@@ -54,8 +54,9 @@ class ChoicePages:
         try:query.encode('utf-8')
         except UnicodeError:raise ValueError('bounded query required') from None
         self.query=query;self.page=1
-        folded=query.casefold()
-        self.filtered=tuple(r for r in self.rows if any(folded in v.casefold() for v in r.values))
+        folded=query.casefold() if query else ''
+        self.filtered=(tuple(r for r in self.rows if any(folded in v.casefold() for v in r.values))
+                       if folded else self.rows)
 
     def turn(self, cursor):
         if type(cursor) is not str or cursor not in self.cursors:raise ValueError('retired choice page')
