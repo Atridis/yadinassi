@@ -231,9 +231,9 @@ class SourceWorkspace:
                 'execution': 'explicit_form_selection' if related else 'metadata_only',
                 'storage_granted': False}
 
-    def snapshot(self):
+    def snapshot(self, *, inventory=None):
         visible, omitted = self.visible_forms()
-        objects, object_omitted = self.object_inventory()
+        objects, object_omitted = self.object_inventory() if inventory is None else inventory
         return {'protocol': PROTOCOL, 'state': {'kind': 'closed' if self.closed else 'workspace',
                 'name': self.application.source.name, 'forms': visible,
                 'omitted_forms': omitted, 'query': self.query, 'selected': self.selected,
@@ -261,6 +261,7 @@ class SourceWorkspace:
                 or type(request['params']) is not dict):
             raise ValueError('invalid workspace request')
         method, params = request['method'], request['params']
+        inventory = None
         if self.closed and method != 'workspace.snapshot':
             raise ValueError('source workspace closed')
         if method != 'workspace.snapshot':
@@ -289,8 +290,10 @@ class SourceWorkspace:
                 raise ValueError('invalid object search')
             self.object_query, self.object_family = params['query'], params['family']
         elif method == 'workspace.inspect':
-            if (set(params) != {'name'} or type(params['name']) is not str
-                    or params['name'] not in self.object_inventory()[0]):
+            if set(params) != {'name'} or type(params['name']) is not str:
+                raise ValueError('declared visible object required')
+            inventory = self.object_inventory()
+            if params['name'] not in inventory[0]:
                 raise ValueError('declared visible object required')
             self.object_selected = params['name']
         elif method == 'workspace.search':
@@ -343,7 +346,7 @@ class SourceWorkspace:
                     self._close()
         else:
             raise ValueError('invalid workspace method')
-        return {'jsonrpc':'2.0','id':request['id'],'result':self.snapshot()}
+        return {'jsonrpc':'2.0','id':request['id'],'result':self.snapshot(inventory=inventory)}
 
     def close(self):
         with self.gate:
