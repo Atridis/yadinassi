@@ -42,6 +42,4 @@ def _collator():
 
 def caseless_string_key(value):
     """Build collation weights with no user-string cache."""
-    key = normalized_sort_key(_collator(), unicodedata.normalize('NFD', value))
-    second_separator = key.index(0, key.index(0) + 1)
-    return key[:second_separator]
+    return normalized_sort_key(_collator(), unicodedata.normalize('NFD', value), caseless=True)

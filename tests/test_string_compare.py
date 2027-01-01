@@ -30,6 +30,31 @@ class StringCompareTests(unittest.TestCase):
                 self.assertEqual(value, Decimal(expected))
                 self.assertEqual(vm.execute(f'{name}(second, first)'), -value)
 
+    def test_prepared_caseless_comparison_skips_full_strength_key(self):
+        import sys
+        from contextlib import closing
+        from pyuca.collator import BaseCollator
+
+        full_key = BaseCollator.sort_key_from_collation_elements.__code__
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                vm.variables.update(a='áЁ😀' * 4096, b='a\u0301ё😀' * 4096)
+                plan = vm.prepare('X=StrCompare(A,B); Y=СтрСравнить(A,B);')
+                vm.execute_prepared(plan)  # load pinned table outside profiling
+                calls = 0
+                def profile(frame, event, arg):
+                    nonlocal calls
+                    if event == 'call' and frame.f_code is full_key:
+                        calls += 1
+                previous = sys.getprofile()
+                try:
+                    sys.setprofile(profile)
+                    vm.execute_prepared(plan)
+                finally:
+                    sys.setprofile(previous)
+                self.assertEqual((vm.variables['x'], vm.variables['y']), (Decimal(0), Decimal(0)))
+                self.assertEqual(calls, 0)
+
     def test_internal_serialization_both_directions(self):
         vm = Interpreter()
         for _, first, second, expected in PAIRS:

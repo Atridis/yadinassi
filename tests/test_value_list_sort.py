@@ -126,6 +126,24 @@ class NativeValueListSortTests(unittest.TestCase):
         self.assert_orders(values, [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 8, 11],
                            [11, 8, 10, 9, 7, 6, 5, 4, 3, 2, 1, 0], presentation=True)
 
+    def test_prepared_canonical_value_sort_preserves_ties_and_strength(self):
+        from contextlib import closing
+
+        values = tuple("a|A|á|a |a-1|a1|a10|a2|ё|е|Е|Ё".split("|"))
+        for method, direction, expected in (
+                ('SortByValue', 'Asc', [0, 1, 3, 2, 4, 5, 6, 7, 9, 10, 8, 11]),
+                ('СортироватьПоЗначению', 'Desc', [8, 11, 9, 10, 7, 6, 5, 4, 2, 0, 1, 3]),
+                ('SortByPresentation', 'Asc', [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 8, 11]),
+                ('СортироватьПоПредставлению', 'Desc', [11, 8, 10, 9, 7, 6, 5, 4, 3, 2, 1, 0])):
+            with self.subTest(method=method, direction=direction), closing(Interpreter()) as vm:
+                owner = list_for(*values, presentations=values)
+                original = list(owner.items)
+                vm.variables['l'] = owner
+                plan = vm.prepare(f'L.{method}(SortDirection.{direction});')
+                vm.execute_prepared(plan)
+                self.assertEqual(order(owner, original), expected)
+                self.assertEqual([item.value for item in owner.items], [values[i] for i in expected])
+
     def test_native_unicode_and_canonical_ties_in_both_modes(self):
         values = "я|😀|😁|𐀀|\ue000|é|é|ß|SS|İ|i".split("|")
         for presentation in (False, True):
