@@ -5,8 +5,19 @@ escape text, normalize line endings, or read referenced documents.
 """
 
 from dataclasses import dataclass
+import re
 
 from yadinassi.types.values import BSLObject, HostFunction
+from yadinassi.text.strings import normalize_utf16_pairs
+
+
+_INVALID_XML10 = dict.fromkeys([*range(9), 11, 12, *range(14, 32), 0xfffe, 0xffff])
+# XML 1.1 additionally excludes these restricted literal C1 controls; NEL
+# (#x85) is retained by both versions.
+_INVALID_XML11 = _INVALID_XML10 | dict.fromkeys([*range(0x7f, 0x85), *range(0x86, 0xa0)])
+_RAW_SURROGATES = re.compile(r"[\ud800-\udfff]")
+# Lookarounds inspect original neighbors before deleting any separators.
+_LONE_SURROGATES = re.compile(r"[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]")
 
 
 def delete_disallowed_xml_characters(text: object, version: object = "1.0") -> str:
@@ -17,30 +28,11 @@ def delete_disallowed_xml_characters(text: object, version: object = "1.0") -> s
         raise TypeError("УдалитьНедопустимыеСимволыXML: версия должна иметь тип Строка")
     if version not in ("1.0", "1.1"):
         raise ValueError("УдалитьНедопустимыеСимволыXML: ожидается версия 1.0 или 1.1")
-    result = []
-    position = 0
-    while position < len(text):
-        char = text[position]
-        code = ord(char)
-        position += 1
-        if 0xD800 <= code <= 0xDBFF:
-            # Pair only neighbors in the original input. Filtering a separator
-            # must never turn two formerly lone surrogates into a valid pair.
-            if position < len(text) and 0xDC00 <= ord(text[position]) <= 0xDFFF:
-                low = ord(text[position])
-                position += 1
-                result.append(chr(0x10000 + ((code - 0xD800) << 10) + low - 0xDC00))
-            continue
-        if 0xDC00 <= code <= 0xDFFF or code in (0xFFFE, 0xFFFF):
-            continue
-        if code < 0x20 and code not in (9, 10, 13):
-            continue
-        # XML 1.1's restricted characters cannot appear as literal characters.
-        # Native controls.1.1 retains NEL (#x85) but strips these C1 ranges.
-        if version == "1.1" and (0x7F <= code <= 0x84 or 0x86 <= code <= 0x9F):
-            continue
-        result.append(char)
-    return "".join(result)
+    if not text.isascii() and _RAW_SURROGATES.search(text):
+        # Remove lone halves before combining valid original pairs; deleting
+        # forbidden separators must never create a pair of formerly lone halves.
+        text = normalize_utf16_pairs(_LONE_SURROGATES.sub("", text))
+    return text.translate(_INVALID_XML11 if version == "1.1" else _INVALID_XML10)
 
 
 @dataclass(frozen=True, eq=False)
