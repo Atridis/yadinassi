@@ -156,10 +156,28 @@ class FormControllerTests(unittest.TestCase):
     def test_close_cancellation_then_success(self):
         state(self.controller)
         event(self.controller, 'change', 'FieldPrice', value={'type':'Number','value':'3'})
-        self.assertEqual(event(self.controller, 'close')['state']['kind'], 'form')
+        with mock.patch.object(self.controller.session, 'snapshot', wraps=self.controller.session.snapshot) as snapshot:
+            self.assertEqual(event(self.controller, 'close')['state']['kind'], 'form')
+        self.assertEqual(snapshot.call_count, 1)
         event(self.controller)
         self.assertEqual(event(self.controller, 'close')['state']['kind'], 'closed')
         self.assertTrue(self.server.session.closed)
+
+    def test_close_projects_acknowledged_server_state_not_preclose_snapshot(self):
+        state(self.controller)
+        transport = self.controller.session._exchange
+        def exchange(raw):
+            response = decode_line(transport(raw))
+            if decode_line(raw)['operation'] == 'close':
+                # A valid accepted response can install different form state.
+                response['state']['title'] = 'Acknowledged close'
+            return encode_line(response)
+        self.controller.session._exchange = exchange
+        closed = event(self.controller, 'close')
+        self.assertIsNone(closed['error'])
+        self.assertEqual(closed['state']['kind'], 'closed')
+        self.assertEqual(closed['state']['title'], 'Acknowledged close')
+        self.assertEqual(closed['state'], state(self.controller, 'snapshot')['state'])
 
     def test_renderer_cannot_select_routine_or_package(self):
         state(self.controller)
