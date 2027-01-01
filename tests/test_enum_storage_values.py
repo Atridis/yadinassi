@@ -237,6 +237,19 @@ class EnumStorageValuesTests(unittest.TestCase):
         for text in (str(special).upper(), special.hex, '{'+str(special)+'}', ' '+str(special), 'not-a-uuid'):
             self.invalid(domain.decode, ['enum_ref_v1', str(UNITS), text], UNITS, code='integrity')
 
+    def test_decode_rejects_noncanonical_declared_target_spelling(self):
+        target = UUID('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+        domain = EnumValueDomain(DB, (EnumDefinition(target, 'Unit',
+            (EnumValueDefinition(PIECE, 'Piece'),)),))
+        payload = ['enum_ref_v1', str(target), str(PIECE)]
+        self.assertEqual(domain.decode(payload, target), EnumKey(DB, target, PIECE))
+        for text in (str(target).upper(), target.hex, '{'+str(target)+'}',
+                     str(STATES), ' '+str(target)):
+            self.invalid(domain.decode, [payload[0], text, payload[2]], target,
+                         code='integrity')
+        self.invalid(domain.decode, payload, Hostile(), code='integrity')
+        self.assertEqual(Hostile.touched, [])
+
     def test_decode_rejects_wrong_enum_unknown_value_and_zero_target(self):
         for target, value in ((STATES, DRAFT), (UNITS, DRAFT), (UNITS, UUID(int=999)), (ZERO, ZERO)):
             self.invalid(self.domain.decode, ['enum_ref_v1', str(target), str(value)], UNITS, code='integrity')
