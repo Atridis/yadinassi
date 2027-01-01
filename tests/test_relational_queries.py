@@ -24,6 +24,41 @@ class RelationalQueryTests(unittest.TestCase):
     def rows(self, text):
         return self.query(text).execute()._rows
 
+    def test_prepared_relational_fields_use_bound_row_positions(self):
+        import cProfile
+        from yadinassi.db.query.relational_queries import _Plan
+
+        self.vm.execute('C2=Catalogs.Categories.CreateItem();C2.Code="02";C2.Write();')
+        cases = (
+            ('SELECT P.Code AS Product,Q.Amount AS OtherAmount,P.Amount AS Amount,'
+             'P.Amount AS Repeated FROM Catalog.Products AS P INNER JOIN Catalog.Products AS Q '
+             'ON P.Ref=Q.Ref WHERE P.Active=TRUE ORDER BY Q.Code DESC',
+             (('3',Decimal(30),Decimal(30),Decimal(30)),('1',Decimal(10),Decimal(10),Decimal(10)))),
+            ('SELECT C.Code AS Category,P.Code AS Product,P.Amount AS Amount,P.Amount AS Again '
+             'FROM Catalog.Categories AS C LEFT JOIN Catalog.Products AS P '
+             'ON C.Ref=P.Category ORDER BY C.Code,P.Code',
+             (('01','1',Decimal(10),Decimal(10)),('01','2',Decimal(20),Decimal(20)),
+              ('01','3',Decimal(30),Decimal(30)),('02',NULL,NULL,NULL))),
+            ('SELECT P.Active AS Enabled,SUM(P.Amount) AS Total,SUM(P.Amount) AS Again '
+             'FROM Catalog.Products AS P GROUP BY P.Active '
+             'HAVING SUM(P.Amount)>0 ORDER BY Total DESC',
+             ((True,Decimal(40),Decimal(40)),(False,Decimal(20),Decimal(20)))),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.vm.variables['sql'] = text
+                self.vm.execute('Q=New Query(Sql);')
+                prepared = self.vm.prepare('Q.Execute()')
+                self.vm.execute_prepared(prepared)
+                profile = cProfile.Profile()
+                actual = profile.runcall(self.vm.execute_prepared, prepared)
+                self.assertEqual(actual._rows, expected)
+                value = next(stat for stat in profile.getstats()
+                             if stat.code is _Plan.value.__code__)
+                self.assertGreater(value.callcount, 0)
+                self.assertEqual(sum(call.callcount for call in value.calls or ()
+                                     if call.code == "<method 'index' of 'list' objects>"), 0)
+
     def test_inner_reference_join_and_bsl_cursor(self):
         self.vm.execute('''Q=New Query("SELECT P.Code AS Product, C.Description AS Category FROM Catalog.Products AS P INNER JOIN Catalog.Categories AS C ON P.Category=C.Ref ORDER BY P.Amount DESC");
 S=Q.Execute().Select();While S.Next() Do Message(S.Product);Message(S.Category);EndDo;''')
