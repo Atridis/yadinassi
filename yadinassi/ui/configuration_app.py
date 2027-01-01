@@ -19,7 +19,7 @@ from yadinassi.forms.form_model import MAX_WIRE_ROW_ID
 from yadinassi.configuration.configuration_forms import load_configuration_forms
 from yadinassi.configuration.configuration_import import read_configuration_directory
 from yadinassi.db.database_context import SQLiteDBContext
-from yadinassi.execution.invocation import InvocationPort, InvocationServer, _decode_scalar, _encode_scalar
+from yadinassi.execution.invocation import InvocationPort, InvocationServer, _encode_scalar
 from yadinassi.collections.structures import BSLStructure, BSLFixedStructure
 from yadinassi.types.values import HostFunction
 from yadinassi.forms.form_dialogs import (DIALOG_CAPABILITY,
@@ -509,7 +509,9 @@ class ConfigurationBroker:
                 raise ValueError('unknown form entry')
             if type(payload['parameters']) is not dict:
                 raise ValueError('invalid form parameters')
-            values = _parameters({key: _decode_scalar(value) for key, value in payload['parameters'].items()})
+            # _parameters admits every decoded scalar, then checks the whole
+            # canonical packet. Do not repeat that admission inside the decoder.
+            values = _parameters({key: decode_value(value) for key, value in payload['parameters'].items()})
             record = payload['record']
             definition = self.definitions[entry]
             reference = None
