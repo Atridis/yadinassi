@@ -22,12 +22,14 @@ def _key_expression(field, col):
 
 class RegisterLayout:
     __slots__ = ('table', 'keys', 'values', 'columns', 'where', 'key_order',
-                 'set_values', 'insert_params', 'dimensions', 'payload')
+                 'set_values', 'insert_params', 'dimensions', 'payload', 'reference_positions')
 
     def __init__(self, schema):
         self.table = quote_identifier(register_table(schema))
         self.dimensions = PhysicalFields(schema.key_fields)
         self.payload = PhysicalFields((*schema.resources,*schema.attributes))
+        self.reference_positions = tuple(i for i,field in enumerate(
+            (*self.dimensions.fields,*self.payload.fields),1) if field.kind == 'catalog_ref')
         self.keys, self.values = (tuple(quote_identifier(attribute_column(f)) for f in block.fields)
                                   for block in (self.dimensions,self.payload))
         self.columns = ','.join(('revision', *self.keys, *self.values))

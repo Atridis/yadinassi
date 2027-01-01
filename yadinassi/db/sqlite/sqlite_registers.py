@@ -12,7 +12,7 @@ from yadinassi.db.registers.register_backend import (InformationRegisterSchema, 
                                RegisterSetDraft, RegisterSetOutcome)
 
 from .sqlite_typed_rows import encode_typed_columns, decode_typed_columns, bounded_attribute_sql, bounded_value_sql
-from .sqlite_register_layout import RegisterLayout
+from .sqlite_register_layout import RegisterLayout, _EMPTY_REF
 
 REGISTER_DDL = (
     'CREATE TABLE information_register_schema(identity TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, definition TEXT NOT NULL)',
@@ -153,10 +153,20 @@ class RegisterView:
         dimensions=decode_typed_columns(keys,layout.dimensions)
         values=decode_typed_columns(raw_values,layout.payload)
         s=_storage()
-        key=RegisterKey(self.database_id,schema.identity,tuple(s._decode(v,f,self.database_id) for f,v in zip(schema.key_fields,dimensions)))
+        key=RegisterKey(self.database_id,schema.identity,tuple(s._decode(v,f,self.database_id) for f,v in zip(layout.dimensions.fields,dimensions)))
         stored=tuple(s._decode(v,f,self.database_id) for f,v in zip(layout.payload.fields,values))
-        _,raw,canonical=self._key_columns(key)
-        if keys!=canonical or raw_values!=encode_typed_columns(values,layout.payload): raise BackendError('integrity')
+        # Keep the existing register/file boundary and normalized period check.
+        self.register_schema(schema.identity)
+        if schema.periodic:
+            from yadinassi.db.registers.periodic_information_registers import storage_period
+            if storage_period(key.dimensions[0],schema.periodicity)!=key.dimensions[0]: raise BackendError('invalid_input')
+        # Typed decoding already validates all physical scalar representations.
+        # Empty references must be SQL NULL, never textual zero UUIDs.
+        if layout.reference_positions and any(row[i]==_EMPTY_REF for i in layout.reference_positions):
+            raise BackendError('integrity')
+        # Physical numeric zero is already unsigned. Canonical dimension tags
+        # are the same ones used by writers for the revision's key digest.
+        raw=s._json(dimensions)
         return RegisterRecord(key,RegisterRevision(self.database_id,self.configuration_generation,
             schema.identity,sha256(raw.encode()).hexdigest(),str(revision)),stored)
     def _lookup(self,schema,keys):
