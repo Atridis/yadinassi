@@ -172,16 +172,20 @@ class AttachmentHTTPTests(unittest.TestCase):
     def cleanup(self):
         self.server.shutdown(); self.server.server_close(); self.thread.join(2)
 
-    def post(self, path, value, token=None, item=None, timeout=3, **extra):
+    def post(self, path, value, token=None, item=None, timeout=3, *, send_body=True, **extra):
         headers = {'Host': self.server.authority, 'Origin': self.server.origin,
                    'Content-Type': 'application/x-ndjson', 'X-Yadinassi-Session': token or self.server.token}
         if item:
             headers.update({'X-Yadinassi-Session': item['credential'],
                 'X-Yadinassi-Attachment': item['attachment'], 'X-Yadinassi-Generation': str(item['generation'])})
         headers.update(extra)
+        body = json.dumps(value)+'\n'
+        if not send_body:
+            headers.setdefault('Content-Length', str(len(body)))
+            body = b''
         connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=timeout)
         try:
-            connection.request('POST', path, json.dumps(value)+'\n', headers)
+            connection.request('POST', path, body, headers)
             r = connection.getresponse(); raw = r.read()
             try: value = json.loads(raw)
             except ValueError: value = raw
@@ -323,8 +327,20 @@ class AttachmentHTTPTests(unittest.TestCase):
         self.assertEqual(results[0][0], 200)
 
     def test_origin_still_required_for_attachment(self):
-        code, _ = self.post('/attachment', {'action':'attach','instance':'1'*32}, Origin='https://other.invalid')
-        self.assertEqual(code, 403); self.assertEqual(len(self.server.attachments._attachments), 0)
+        payload = {'action':'attach','instance':'1'*32}
+        # Origin is rejected before reading the declared body. Leave the
+        # original positive Content-Length but do not race an unused upload
+        # with the server's deliberate connection close on Windows.
+        self.assertEqual(self.post('/attachment', payload, send_body=False,
+            Origin='https://other.invalid'), (403, b'Request rejected\n'))
+        self.assertEqual(self.post('/attachment', payload, send_body=False,
+            **{'Content-Length':'0'}), (413, b'Request rejected\n'))
+        self.assertEqual(len(self.server.attachments._attachments), 0)
+        self.bridge.exchange.assert_not_called()
+        status, value = self.post('/attachment', payload)
+        self.assertEqual(status, 200); self.assertEqual(value['role'], 'writer')
+        self.assertEqual(len(self.server.attachments._attachments), 1)
+        self.bridge.exchange.assert_not_called()
 
     def test_detach_does_not_dispatch_close(self):
         first = self.attach(1)
