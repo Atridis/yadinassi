@@ -39,6 +39,35 @@ class RawMovementOrderTests(unittest.TestCase):
             query.set_parameter(name, value)
         return query.execute()._rows
 
+    def test_prepared_full_movements_reuse_validated_snapshot_payload(self):
+        from yadinassi.db.sqlite import sqlite_accumulation_movements, sqlite_recorder_movements
+
+        for module,case,storage,source,expected in (
+                (accumulation,accumulation.AccumulationQueryRuntimeTests,
+                 sqlite_accumulation_movements,'AccumulationRegister.OwnedAccumulationRows',
+                 ((Decimal(5),),(Decimal(5),),(Decimal(9),))),
+                (recorder,recorder.PostingRuntimeTests,sqlite_recorder_movements,
+                 'InformationRegister.OwnedPostingRows',((Decimal(5),),(Decimal(5),)))):
+            with self.subTest(source=source):
+                fixture = self.fixture(module,case)
+                fixture.vm.variables['sql'] = 'SELECT Amount FROM '+source+' ORDER BY Amount'
+                fixture.vm.execute('Q=New Query(Sql);')
+                prepared = fixture.vm.prepare('Q.Execute()')
+                fixture.vm.execute_prepared(prepared)
+                connection = fixture.context.backend._read_handle.connection
+                trace = []
+                connection.set_trace_callback(trace.append)
+                try:
+                    with patch.object(storage,'encode_typed_columns',
+                                      wraps=storage.encode_typed_columns) as encode:
+                        result = fixture.vm.execute_prepared(prepared)
+                finally:
+                    connection.set_trace_callback(None)
+                self.assertEqual(result._rows,expected)
+                marker = 'amove_' if module is accumulation else 'rmove_'
+                self.assertEqual(sum(sql.startswith('SELECT ') and marker in sql for sql in trace),1,trace)
+                self.assertEqual(encode.call_count,0)
+
     def test_bounded_literal_projection_over_movements(self):
         for module,case,source,field in (
                 (accumulation,accumulation.AccumulationQueryRuntimeTests,'AccumulationRegister.OwnedAccumulationRows','Item'),

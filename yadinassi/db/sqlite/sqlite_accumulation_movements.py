@@ -75,11 +75,7 @@ def _grouped(schema, flat):
     return [flat[:left], flat[left:right], flat[right:]]
 
 
-def _canonical_rows(rows):
-    return [list(row[:-1]) for row in rows]
-
-
-def decode_movement_row(schema, database_id, raw, *, enum_domain=None):
+def decode_movement_row(schema, database_id, raw, *, enum_domain=None, canonical_rows=None):
     line, period, active, direction, byte_count, *physical = raw
     if (type(line) is not int or line < 1 or type(period) is not str
             or len(period) != 14 or type(active) is not int or active not in (0, 1)
@@ -89,14 +85,19 @@ def decode_movement_row(schema, database_id, raw, *, enum_domain=None):
     try:
         flat = decode_typed_columns(physical, schema, enum_domain=enum_domain)
         data = _grouped(schema, flat)
-        if len(_json(data).encode('utf-8')) + len(period) + len(direction) + 64 != byte_count:
+        payload = _json(data)
+        if len(payload.encode('utf-8')) + len(period) + len(direction) + 64 != byte_count:
             raise BackendError('integrity')
         groups = [tuple(_storage()._decode(value, field, database_id, enum_domain=enum_domain)
                         for value, field in zip(values, fields))
                   for values, fields in zip(data, (schema.dimensions, schema.resources, schema.attributes))]
         date = _storage()._decode(['d', period], _PERIOD_FIELD, database_id,enum_domain=enum_domain)
-        return AccumulationMovementRow(line, date, bool(active),
-                                       AccumulationDirection(direction), *groups)
+        row = AccumulationMovementRow(line, date, bool(active),
+                                      AccumulationDirection(direction), *groups)
+        if canonical_rows is not None:
+            # Reuse the canonical JSON already checked by the byte witness.
+            canonical_rows.append([line, period, row.active, row.direction.value, payload])
+        return row
     except (ValueError, TypeError, RecursionError):
         raise BackendError('integrity') from None
 
@@ -212,7 +213,7 @@ class AccumulationMovementPort:
     def _snapshot(self, schema, recorder, revision, rows):
         return _hash(['accumulation_partition_v1', str(self.database_id), self.generation,
                       self.definitions[schema.identity], str(recorder.document_id),
-                      str(recorder.record_id), revision, _canonical_rows(rows)])
+                      str(recorder.record_id), revision, rows])
 
     def read(self, register_id, recorder):
         schema = self._require(register_id, recorder)
@@ -239,9 +240,11 @@ class AccumulationMovementPort:
         if type(revision) is not int or not 0 <= revision < 2**63:
             raise BackendError('integrity')
         rows = []
+        canonical = []
         for raw in source:
             if raw[0] != len(rows) + 1: raise BackendError('integrity')
-            rows.append(decode_movement_row(schema, self.database_id, raw, enum_domain=self._enum_domain))
+            rows.append(decode_movement_row(schema, self.database_id, raw,
+                enum_domain=self._enum_domain, canonical_rows=canonical))
         if revision == 0 and rows: raise BackendError('integrity')
         rows = tuple(rows)
         try:
@@ -252,9 +255,8 @@ class AccumulationMovementPort:
         if self.active_only and any(row.active is not True for row in rows):
             raise BackendError('unsupported')
         self._references(rows, writing=False)
-        encoded = self._encoded(schema, rows)
         return AccumulationPartition(schema.identity, recorder, revision, rows,
-                                     self._snapshot(schema, recorder, revision, encoded))
+                                     self._snapshot(schema, recorder, revision, canonical))
 
     def scan(self, register_id, *, _query_view=None):
         """Bounded raw occurrences from two streams on the borrowed connection."""
@@ -308,7 +310,7 @@ class AccumulationMovementPort:
         if current.revision >= 2**63 - 1:
             raise BackendError('unsupported')
         revision = current.revision + 1
-        snapshot = self._snapshot(schema, request.recorder, revision, rows)
+        snapshot = self._snapshot(schema, request.recorder, revision, [row[:-1] for row in rows])
         outcome = AccumulationOutcome(request.register_id, request.recorder, revision, snapshot, len(rows))
         key = (str(request.register_id), str(request.recorder.document_id), str(request.recorder.record_id))
         table, columns = movement.references('accumulation', schema)

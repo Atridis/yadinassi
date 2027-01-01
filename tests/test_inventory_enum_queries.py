@@ -113,7 +113,7 @@ class InventoryEnumQueryTests(unittest.TestCase):
             ('SELECT TOP 1 Date FROM Document.Receipt ORDER BY Number', ((date,),),0),
             ('SELECT TOP 2 LineNumber FROM Document.Receipt.Lines ORDER BY LineNumber',
              ((Decimal(1),),(Decimal(2),)),0),
-            ('SELECT Period FROM AccumulationRegister.Stock', ((date,),(date,)),2),
+            ('SELECT Period FROM AccumulationRegister.Stock', ((date,),(date,)),0),
         )
         for text, expected, retained_encodes in cases:
             with self.subTest(text=text):
@@ -135,7 +135,7 @@ class InventoryEnumQueryTests(unittest.TestCase):
                     self.assertEqual(len(trace),1,trace)
                     self.assertTrue(trace[0].endswith('LIMIT '+str(len(expected))),trace)
                 date_encodes = sum(call.args[1].kind == 'datetime' for call in encode.call_args_list)
-                # Movement validation still encodes the two actual periods.
+                # Snapshot uses the already validated canonical movement payload.
                 self.assertEqual(date_encodes,retained_encodes)
 
     def test_prepared_ascii_string_queries_do_not_allocate_utf16_bytes(self):
@@ -179,7 +179,7 @@ class InventoryEnumQueryTests(unittest.TestCase):
             ('SELECT TOP 2 R.Product.Code AS Code,R.Quantity FROM Document.Receipt.Lines AS R ORDER BY R.LineNumber',
              (('P',Decimal('5.000')),('P',Decimal('4.000'))),0),
             ('SELECT Quantity,Amount FROM AccumulationRegister.Stock ORDER BY Quantity',
-             ((Decimal('4.000'),Decimal('8.00')),(Decimal('5.000'),Decimal('10.00'))),4),
+             ((Decimal('4.000'),Decimal('8.00')),(Decimal('5.000'),Decimal('10.00'))),0),
         )
         for text, expected, retained_encodes in cases:
             with self.subTest(text=text):
@@ -201,7 +201,7 @@ class InventoryEnumQueryTests(unittest.TestCase):
                     self.assertEqual(len(trace),1,trace)
                     self.assertTrue(trace[0].endswith('LIMIT 2'),trace)
                 numeric_encodes = sum(call.args[1].kind == 'number' for call in encode.call_args_list)
-                # Actual movement validation still encodes its resources.
+                # Snapshot uses the already validated canonical movement payload.
                 self.assertEqual(numeric_encodes,retained_encodes)
 
     def test_catalog_projection_uses_owned_canonical_objects(self):
