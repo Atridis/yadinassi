@@ -29,7 +29,7 @@ from yadinassi.forms.form_value_input import (INPUT_CAPABILITY, ScalarInputSpec,
 from yadinassi.forms.form_replication import PROTOCOL as FULL_REPLICA_PROTOCOL
 from .form_app import FormController, FormProcess, PROTOCOL as FORM_PROTOCOL
 from .local_app import LocalTransportError, LocalUIServer, _Handler
-from .protocol import decode_line, encode_line, MAX_LINE_BYTES, MAX_COUNTER, UIError
+from .protocol import decode_line, decode_value, encode_line, MAX_LINE_BYTES, MAX_COUNTER, UIError
 
 PROTOCOL = 'yadinassi-configuration-app/3'
 
@@ -49,13 +49,20 @@ def _parameters(values):
         values = dict(pairs)
     if type(values) is not dict:
         raise ValueError('scalar form parameters required')
-    seen = set(); result = {}
+    seen = set(); result = {}; encoded = {}
     for key, value in values.items():
-        if type(key) is not str or not key.isidentifier() or len(key) > 128 or key.casefold() in seen:
+        if type(key) is not str or not key.isidentifier() or len(key) > 128:
             raise ValueError('invalid form parameter')
-        seen.add(key.casefold())
-        result[key] = _decode_scalar(_encode_scalar(value))
-    encode_line({key: _encode_scalar(value) for key, value in result.items()})
+        folded = key.casefold()
+        if folded in seen:
+            raise ValueError('invalid form parameter')
+        seen.add(folded)
+        packet = _encode_scalar(value)
+        # The host scalar already passed invocation admission. Decode our own
+        # freshly encoded packet and use the same tags for aggregate wire size.
+        result[key] = decode_value(packet)
+        encoded[key] = packet
+    encode_line(encoded)
     return result
 
 
