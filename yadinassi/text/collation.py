@@ -8,6 +8,7 @@ retained; the single lazily loaded, read-only table is shared by all callers.
 from collections import deque
 from functools import lru_cache
 from hashlib import sha256
+from operator import itemgetter
 from pathlib import Path
 import unicodedata
 
@@ -30,7 +31,7 @@ def _collator() -> Collator_10_0_0:
         raise ValueError("Недоступна таблица сравнения строк UCA 10.0.0") from error
 
 
-def normalized_sort_key(collator, normalized: str) -> tuple[int, ...]:
+def normalized_sort_key(collator, normalized: str, *, caseless=False) -> tuple[int, ...]:
     """Read the pinned trie by cursor without copying each remaining suffix."""
     pending = deque(map(ord, normalized))
     root = collator.table.root
@@ -63,6 +64,13 @@ def normalized_sort_key(collator, normalized: str) -> tuple[int, ...]:
         if selected is None:
             selected = collator.implicit_weight(pending.popleft())
         elements.extend(selected)
+    if caseless:
+        # The pinned tables and implicit weights have three components.
+        # Only primary/secondary weights participate in caseless comparisons.
+        key = list(filter(None, map(itemgetter(0), elements)))
+        key.append(0)
+        key.extend(filter(None, map(itemgetter(1), elements)))
+        return tuple(key)
     return collator.sort_key_from_collation_elements(elements)
 
 
@@ -81,6 +89,4 @@ def caseless_string_key(value: str) -> tuple[int, ...]:
     weights: sharp-s/SS and dotted-I/i are unequal in the owner's native probes.
     Reuse the pinned table and NFD without case expansion.
     """
-    key = string_key(value)
-    second_separator = key.index(0, key.index(0) + 1)
-    return key[:second_separator]
+    return normalized_sort_key(_collator(), unicodedata.normalize("NFD", value), caseless=True)
