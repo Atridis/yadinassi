@@ -8,7 +8,7 @@ from uuid import UUID
 from datetime import datetime
 from decimal import Decimal
 from yadinassi.db.catalog.catalog_backend import BackendError, FieldSchema
-from yadinassi.db.catalog.catalog_qualifiers import normalize_field
+from yadinassi.db.catalog.catalog_qualifiers import validate_exact_number, validate_string
 from .document_backend import DocumentKey
 
 
@@ -87,12 +87,27 @@ def validate_replacement(schema, request, database_id):
                 raise BackendError('invalid_input')
             if field.kind == 'datetime' and (value.tzinfo is not None or value.microsecond):
                 raise BackendError('invalid_input')
+        # The host recorder intent has historically checked String/Number
+        # qualifiers only when a row exists. Admit those declarations once
+        # for a nonempty partition, preserving the empty-partition contract.
+        if index == 1:
+            for field in schema.fields:
+                q = field.qualifiers
+                if field.kind == 'string' and (type(q) is not tuple or len(q) != 1):
+                    raise BackendError('invalid_input')
+                if field.kind == 'number' and (type(q) is not tuple or len(q) != 3
+                        or type(q[0]) is not int or not 1 <= q[0] <= 38
+                        or type(q[1]) is not int or not 0 <= q[1] <= q[0]
+                        or type(q[2]) is not str or q[2] not in ('Any', 'Nonnegative')):
+                    raise BackendError('invalid_input')
         try:
-            normalized = tuple(normalize_field(v, f) for v, f in zip(row.values, schema.fields))
+            for value, field in zip(row.values, schema.fields):
+                if field.kind == 'number':
+                    validate_exact_number(value, field.qualifiers)
+                elif field.kind == 'string':
+                    validate_string(value, field.qualifiers[0])
         except (TypeError, ValueError):
             raise BackendError('invalid_input') from None
-        if any(type(a) is not type(b) or a != b for a, b in zip(normalized, row.values)):
-            raise BackendError('invalid_input')
     return request
 
 
