@@ -1461,7 +1461,7 @@ function paint(){
   const blocked=busy||failed||inFlight>0||!state||state.kind==='closed';
   open.disabled=blocked||!select.value;
   search.disabled=find.disabled=select.disabled=Boolean(blocked);
-  close.disabled=blocked||[...mounts.values()].some(entry=>entry.view.client?.snapshot?.kind!=='closed');
+  close.disabled=blocked||state.any_active||[...mounts.values()].some(entry=>entry.view.client?.snapshot?.kind!=='closed');
   for(const button of tabs.children)button.disabled=Boolean(blocked);
   for(const control of [objectSearch,families,objects,objectFind,inspect,...detail.querySelectorAll('button')])control.disabled=Boolean(blocked);
   inspect.disabled=Boolean(blocked)||!objects.value;
