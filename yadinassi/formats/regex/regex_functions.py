@@ -4,13 +4,18 @@
 Matching currently uses Unicode scalar characters with UTF-16 public offsets;
 the closed native acquisition must settle astral, flags and replacement details.
 """
+from bisect import bisect_left
 from decimal import Decimal, ROUND_DOWN
+import re
 from . import regex_parser as limits
 from .regex_parser import Budget, Parser, checked_text
 from .regex_vm import Program, run
 from yadinassi.collections.search_directions import BSLSearchDirection
 from yadinassi.types.values import BSLObject, BSLArray, HostFunction
 from yadinassi.text.strings import _OMITTED
+
+
+_ASTRAL = re.compile(r"[\U00010000-\U0010ffff]")
 
 
 def _flag(value):
@@ -73,8 +78,11 @@ class Operation:
         self.ignore, self.multiline = _flag(ignore), _flag(multiline)
         # Bounded map avoids slicing/encoding prefixes repeatedly for each result.
         self.budget.tick(len(text) + 1)
-        self.offsets = [0]
-        for c in text: self.offsets.append(self.offsets[-1] + (2 if ord(c) > 0xffff else 1))
+        if text.isascii() or _ASTRAL.search(text) is None:
+            self.offsets = range(len(text) + 1)
+        else:
+            self.offsets = [0]
+            for c in text: self.offsets.append(self.offsets[-1] + (2 if ord(c) > 0xffff else 1))
 
     def match(self, start, full=False):
         return run(self.program, self.text, start, self.budget, self.ignore, self.multiline, full)
@@ -124,9 +132,20 @@ class Operation:
         target = position if backward else position - 1
         # !todo A start within a surrogate pair needs native calibration; reject
         # instead of silently moving the caller's requested UTF-16 position.
-        for index, offset in enumerate(self.offsets):
-            self.budget.tick()
-            if offset == target: return index
+        if type(self.offsets) is range:
+            index = target
+            found = index < len(self.offsets)
+        else:
+            index = bisect_left(self.offsets, target)
+            found = index < len(self.offsets) and self.offsets[index] == target
+        # Retain the established work charge, including a rejected position:
+        # the previous scan consumed one tick per visited offset.
+        cost = index + 1 if found else len(self.offsets)
+        if cost > self.budget.remaining:
+            self.budget.tick(self.budget.remaining)
+            self.budget.tick()  # Fails after consuming the same remaining work.
+        self.budget.tick(cost)
+        if found: return index
         raise ValueError('Регулярное выражение: позиция внутри символа Unicode')
 
 
