@@ -482,6 +482,48 @@ class StringTests(unittest.TestCase):
                 self.assertEqual(vm.variables['r'].items, ['a', 'b'] * 4096)
                 self.assertEqual(calls, 0)
 
+    def test_prepared_split_ordinary_delimiters_do_not_expand_utf16_source(self):
+        from contextlib import closing
+        from yadinassi.text import strings
+        samples = (
+            ('a' * 16384, ',', 'b' * 16384),
+            ('Ж' * 16384, 'ж', 'é' * 16384),
+            ('A😀Ж' * 8192, ',;', '😀B' * 8192),
+            ('\ud83d\ude00' * 8192, ',;', '\ud800X\udc00'),
+        )
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                for source in ('R=StrSplit(S,D,KeepEmpty);',
+                               'R=СтрРазделить(S,D,KeepEmpty);'):
+                    plan = vm.prepare(source)
+                    for left, delimiters, right in samples:
+                        for keep_empty in (False, True):
+                            with self.subTest(extensions=extensions, delimiters=delimiters,
+                                              keep_empty=keep_empty, source=source):
+                                separator = delimiters[0]
+                                text = separator + left + separator + right + separator
+                                vm.variables.update(s=text, d=delimiters, keepempty=keep_empty)
+                                calls = 0
+
+                                def profile(frame, event, arg):
+                                    nonlocal calls
+                                    if event == 'call' and frame.f_code is strings._units.__code__:
+                                        calls += 1
+
+                                previous = sys.getprofile()
+                                try:
+                                    sys.setprofile(profile)
+                                    vm.execute_prepared(plan)
+                                finally:
+                                    sys.setprofile(previous)
+                                expected = [left, right]
+                                expected = [part.encode('utf-16-le', 'surrogatepass').decode(
+                                    'utf-16-le', 'surrogatepass') for part in expected]
+                                if keep_empty:
+                                    expected = ['', *expected, '']
+                                self.assertEqual(vm.variables['r'].items, expected)
+                                self.assertEqual(calls, 0)
+
     def test_split_keeps_utf16_unit_delimiters_and_raw_surrogates(self):
         from contextlib import closing
         samples = (
