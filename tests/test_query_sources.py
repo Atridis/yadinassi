@@ -390,6 +390,58 @@ Message(A[2].IsEmpty());M.Close();''')
             with self.subTest(source=source), self.assertRaises(ValueError):
                 self.rows('SELECT COUNT(*) AS N FROM &T', [('T',source)])
 
+    def test_prepared_exact_numeric_queries_validate_without_quantizing_cells(self):
+        import cProfile
+
+        self.vm.execute('Q=New Query("SELECT Amount AS N,Amount AS M '
+                        'FROM Catalog.Products WHERE Amount=Amount ORDER BY N");'
+                        'Data=Q.Execute().Unload();'
+                        'External=New Query("SELECT N,M FROM &Input ORDER BY N");'
+                        'External.SetParameter("Input",Data);')
+        expected = tuple((Decimal(n),Decimal(n)) for n in ('10.00','20.00','30.00'))
+        for source in ('Q.Execute()', 'External.Execute()'):
+            prepared = self.vm.prepare(source)
+            self.vm.execute_prepared(prepared)
+            with self.subTest(source=source), localcontext() as context:
+                context.prec = 2
+                context.traps[Inexact] = context.traps[Rounded] = True
+                context.clear_flags()
+                context.flags[Rounded] = True
+                before = dict(context.flags)
+                profile = cProfile.Profile()
+                result = profile.runcall(self.vm.execute_prepared,prepared)
+                self.assertEqual(result._rows,expected)
+                self.assertEqual(tuple(tuple(cell.as_tuple() for cell in row)
+                                       for row in result._rows),
+                                 tuple(tuple(cell.as_tuple() for cell in row)
+                                       for row in expected))
+                self.assertEqual(dict(context.flags),before)
+                self.assertEqual(sum(stat.callcount for stat in profile.getstats()
+                                     if stat.code == "<method 'quantize' of 'decimal.Context' objects>"),0)
+
+    def test_prepared_external_exact_number_keeps_scale_and_signed_zero(self):
+        from yadinassi import BSLRuntimeError
+
+        source = table([('N',number(12,2,BSLAllowedSign.NONNEGATIVE))], [(Decimal(1),)])
+        self.vm.variables['inputtable'] = source
+        self.vm.execute('Q=New Query("SELECT N FROM &Input");Q.SetParameter("Input",InputTable);')
+        prepared = self.vm.prepare('Q.Execute()')
+        for text in ('-0E+999999999','0E-999999999','1.23000','9999999999.99'):
+            number_value = Decimal(text)
+            list.__setitem__(source.rows[0],0,number_value)
+            with self.subTest(text=text):
+                result = self.vm.execute_prepared(prepared)._rows[0][0]
+                self.assertIs(type(result),Decimal)
+                self.assertEqual(result.as_tuple(),number_value.as_tuple())
+        for text in ('1E+999999999','1E-999999999','1.23001','10000000000','-0.01'):
+            list.__setitem__(source.rows[0],0,Decimal(text))
+            with self.subTest(text=text), self.assertRaisesRegex(BSLRuntimeError,'outside output qualifiers'):
+                self.vm.execute_prepared(prepared)
+        for text in ('NaN','sNaN','Infinity','-Infinity'):
+            list.__setitem__(source.rows[0],0,Decimal(text))
+            with self.subTest(text=text), self.assertRaisesRegex(BSLRuntimeError,'finite catalog Number required'):
+                self.vm.execute_prepared(prepared)
+
     def test_number_validation_ignores_hostile_decimal_context(self):
         source = table([('N',number(12,3))], [(Decimal('12345.125'),)])
         with localcontext() as context:
