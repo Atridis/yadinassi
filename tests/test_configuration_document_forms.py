@@ -59,6 +59,21 @@ class DocumentFormCompilerTests(unittest.TestCase):
         table=session.form._tables['objectfield4']
         self.assertEqual(table._snapshot().rows,((1,(True,)),))
         self.assertEqual(session._document_row_ids,{('objectfield4',1):uid})
+        from test_form_tables import active
+        with active(session):
+            self.assertEqual(d._document_image(session),image)
+        self.assertEqual(replace(d,posting_application=True)._document_image(session),image)
+        row=table._rows[0]
+        for invalid_values, message in (
+            ((('flag',True),),'complete document row required'),
+            ((('Flag',1),),'ОписаниеТипов'),
+        ):
+            invalid=replace(image,sections=(('Lines',(DocumentRowImage(uid,invalid_values),)),))
+            with self.assertRaisesRegex(ValueError,message):
+                d._install_document_image(session,invalid)
+            self.assertIs(table._rows[0],row)
+            self.assertEqual(table._snapshot().rows,((1,(True,)),))
+            self.assertEqual(session._document_row_ids,{('objectfield4',1):uid})
 
     def test_wire_overflow_rejected_not_truncated(self):
         from yadinassi.forms.form_tables import FormTableCapacityError

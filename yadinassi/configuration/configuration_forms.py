@@ -293,17 +293,25 @@ class FormDefinition:
         form=session.form
         # Posting consumes a detached image only after the form dispatch exits.
         # Read immutable scalar storage without manufacturing a BSL activation.
-        if self.posting_application and not session._busy:
-            return DocumentImage(tuple((field,form._data[slot.casefold()]) for field,slot in self.object_fields),
-                tuple((section,tuple(DocumentRowImage(session._document_row_ids.get((slot.casefold(),row._row_id)),
-                    tuple((column.name,row._data[column.name.casefold()]) for column in table.schema.columns))
-                    for row in table._rows))
-                    for section,slot in self.object_sections for table in (form._tables[slot.casefold()],)))
-        return DocumentImage(tuple((field,form.get_member(slot)) for field,slot in self.object_fields),
-            tuple((section,tuple(DocumentRowImage(session._document_row_ids.get((slot.casefold(),row._row_id)),
-                tuple((column.name,row.get_member(column.name)) for column in table.schema.columns))
-                for row in table._rows))
-                for section,slot in self.object_sections for table in (form._tables[slot.casefold()],)))
+        direct = self.posting_application and not session._busy
+        if direct:
+            header = tuple((field,form._data[slot.casefold()]) for field,slot in self.object_fields)
+        else:
+            header = tuple((field,form.get_member(slot)) for field,slot in self.object_fields)
+        sections = []
+        for section, slot in self.object_sections:
+            key = slot.casefold()
+            table = form._tables[key]
+            if direct:
+                columns = tuple((c.name,c.name.casefold()) for c in table.schema.columns)
+                rows = tuple(DocumentRowImage(session._document_row_ids.get((key,row._row_id)),
+                    tuple((name,row._data[column]) for name,column in columns)) for row in table._rows)
+            else:
+                rows = tuple(DocumentRowImage(session._document_row_ids.get((key,row._row_id)),
+                    tuple((column.name,row.get_member(column.name)) for column in table.schema.columns))
+                    for row in table._rows)
+            sections.append((section,rows))
+        return DocumentImage(header,tuple(sections))
 
     def _install_document_image(self, session, image):
         from .configuration_document import DocumentImage
@@ -323,22 +331,25 @@ class FormDefinition:
                 data[key]=adjusted
             identities={};replacements={};allocations={}
             for (_,slot),(_,rows) in zip(self.object_sections,image.sections):
-                table=session.form._tables[slot.casefold()]
+                key=slot.casefold()
+                table=session.form._tables[key]
+                columns=table.schema.columns
+                names=tuple(c.name for c in columns)
                 old_ids=[r._row_id for r in table._rows]
                 allocated=table._allocated
                 records=[]
                 for index,row in enumerate(rows):
-                    if tuple(k for k,v in row.values)!=tuple(c.name for c in table.schema.columns):
+                    if tuple(k for k,v in row.values)!=names:
                         raise ValueError('complete document row required')
                     if index<len(old_ids): identity=old_ids[index]
                     else: allocated+=1;identity=allocated
                     values=tuple(v for k,v in row.values)
-                    for column,value in zip(table.schema.columns,values):
+                    for column,value in zip(columns,values):
                         adjusted=column.value_type.adjust_value(value)
                         if type(adjusted) is not type(value) or adjusted!=value: raise ValueError('document row does not fit form type')
                     records.append((identity,values))
-                    if row.identity is not None: identities[slot.casefold(),identity]=row.identity
-                replacements[slot.casefold()]=tuple(records);allocations[slot.casefold()]=allocated
+                    if row.identity is not None: identities[key,identity]=row.identity
+                replacements[key]=tuple(records);allocations[key]=allocated
             validate_table_data(session.form,replacements,data)
         for key,records in replacements.items(): session.form._tables[key]._replace_rows(records,allocations[key])
         session.form._data=data
