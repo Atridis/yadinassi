@@ -254,6 +254,48 @@ class InventoryApplicationTests(unittest.TestCase):
         self.assertEqual(len(table['rows']),52)
         self.event(sid,'close');self.assertFalse(self.app.uncertain)
 
+    def test_document_form_projection_normalizes_schema_keys_once(self):
+        import sys
+        from yadinassi.configuration.configuration_forms import FormDefinition
+
+        entry, record = self.seed_saved_lines(64)
+        definition = self.broker.definitions[entry]
+        methods = {FormDefinition._install_document_image.__code__: 'install',
+                   FormDefinition._document_image.__code__: 'image'}
+        counts = {name: [0, 0] for name in methods.values()}
+        previous = sys.getprofile()
+
+        def profile(frame, event, arg):
+            if event == 'call' and frame.f_code in methods:
+                counts[methods[frame.f_code]][0] += 1
+            elif event == 'c_call' and getattr(arg, '__name__', None) == 'casefold':
+                if frame.f_globals.get('__name__') != FormDefinition.__module__:
+                    return
+                while frame is not None:
+                    method = methods.get(frame.f_code)
+                    if method is not None:
+                        counts[method][1] += 1
+                        return
+                    frame = frame.f_back
+
+        try:
+            sys.setprofile(profile)
+            result = self.open_saved_result(entry, record)
+            self.assertIsNone(result['error'])
+            sid = result['session']
+            self.event(sid, 'close')
+        finally:
+            sys.setprofile(previous)
+        self.assertFalse(self.app.uncertain)
+        self.assertNotIn(sid, self.app.sessions)
+        self.assertEqual(len(self.cards()[0].tabular_sections[0].rows), 64)
+        install = len(definition.object_fields) + len(definition.object_sections)
+        direct = install + sum(len(table.columns) for table in definition.tables)
+        for method, expected in (('install', install), ('image', direct)):
+            calls, folded = counts[method]
+            self.assertGreater(calls, 0)
+            self.assertEqual(folded, calls * expected, (method, counts))
+
     def test_open_preflight_preserves_unknown_failure_as_uncertain(self):
         from yadinassi.ui.local_app import LocalTransportError
         entry,record=self.seed_saved_lines(1)
