@@ -1,5 +1,7 @@
 """Bounded regex subset: ordinary workflows, not invented native goldens."""
+from contextlib import closing
 from decimal import Decimal
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -91,6 +93,67 @@ Try New ResultOfSearchByRegularExpression; Except Message("not-constructible"); 
         self.assertEqual(api.str_find('a1b2c3', '[0-9]', Direction.FROM_END)._value, '3')
         self.assertEqual(api.str_find('a1b2c3', '[0-9]', Direction.FROM_END, Decimal(4))._value, '2')
         self.assertEqual(api.str_find('a1b2c3', '[0-9]', Direction.FROM_END, occurrence=Decimal(2))._value, '2')
+
+    def test_prepared_regex_unit_offsets_and_position_do_not_walk_plain_text(self):
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                for source in (
+                    'L=StrLikeByRegularExpression(S,"z"); A=StrFindAllByRegularExpression(S,""); '
+                    'R=StrFindByRegularExpression(S,"(z)",,P);',
+                    'L=СтрПодобнаПоРегулярномуВыражению(S,"z"); A=СтрНайтиВсеПоРегулярномуВыражению(S,""); '
+                    'R=СтрНайтиПоРегулярномуВыражению(S,"(z)",,P);',
+                ):
+                    plan = vm.prepare(source)
+                    for prefix in ('a', 'Ж', '\ud800'):
+                        text = prefix * 16384 + 'z'
+                        with self.subTest(extensions=extensions, prefix=prefix, source=source):
+                            vm.variables.update(s=text, p=len(text))
+                            calls = {'ord': 0, 'position_ticks': 0}
+
+                            def profile(frame, event, arg):
+                                if (event == 'c_call' and arg is ord and
+                                        frame.f_globals is api.__dict__):
+                                    calls['ord'] += 1
+                                elif (event == 'call' and frame.f_code is Budget.tick.__code__ and
+                                      frame.f_back.f_code is api.Operation.source_position.__code__):
+                                    calls['position_ticks'] += 1
+
+                            previous = sys.getprofile()
+                            try:
+                                sys.setprofile(profile)
+                                vm.execute_prepared(plan)
+                            finally:
+                                sys.setprofile(previous)
+                            self.assertIs(vm.variables['l'], False)
+                            self.assertEqual(vm.variables['a'].items, [])
+                            result = vm.variables['r']
+                            self.assertEqual((result._value, result._position, result._length),
+                                             ('z', len(text), 1))
+                            self.assertEqual(calls, {'ord': 0, 'position_ticks': 1})
+
+    def test_position_lookup_preserves_utf16_boundary_and_work_charge(self):
+        for text, start, backward, expected in (
+                ('aЖz', 3, False, 2), ('aЖz', 2, True, 2),
+                ('😀z', 3, False, 1), ('😀z', 2, True, 1),
+                ('😀z', 2, False, None), ('😀z', 1, True, None)):
+            # The old linear scan charges one tick to admit the number, then
+            # one per visited offset; a miss consumes every offset.
+            cost = 1 + (expected + 1 if expected is not None else len(text) + 1)
+            for remaining in (cost - 1, cost, cost + 1):
+                with self.subTest(text=text, start=start, backward=backward, remaining=remaining):
+                    op = api.Operation(text, 'z', False, False)
+                    op.budget.remaining = remaining
+                    if remaining < cost:
+                        with self.assertRaises(RegexLimitError):
+                            op.source_position(start, 0, backward)
+                        self.assertEqual(op.budget.remaining, 0)
+                    elif expected is None:
+                        with self.assertRaisesRegex(ValueError, 'позиция внутри символа Unicode'):
+                            op.source_position(start, 0, backward)
+                        self.assertEqual(op.budget.remaining, remaining - cost)
+                    else:
+                        self.assertEqual(op.source_position(start, 0, backward), expected)
+                        self.assertEqual(op.budget.remaining, remaining - cost)
 
     def test_optional_holes_do_not_change_other_host_calls(self):
         self.assertEqual(self.output('Message(StrFindByRegularExpression("a1b2", "[0-9]", , , 2).Value);'), ['2'])
