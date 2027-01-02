@@ -516,6 +516,15 @@ class BSLQueryResultSelection(BSLObject):
         self._result = result
         self._position = -1
         self._exhausted = False
+        # Result columns are fixed for this detached cursor. Preserve the
+        # first matching name, including the implicit Code/Код alias.
+        positions = {}
+        for index, column in enumerate(result._columns):
+            positions.setdefault(column.name.casefold(), index)
+            if not column.explicit_alias and column.field == 'code':
+                positions.setdefault('code', index)
+                positions.setdefault('код', index)
+        self._column_positions = positions
 
     def __str__(self):
         return 'Выборка из результата запроса'
@@ -532,17 +541,14 @@ class BSLQueryResultSelection(BSLObject):
     _bsl_value_next = _bsl_proc_next = next
 
     def __getitem__(self, name):
-        key = name.casefold()
-        for index, column in enumerate(self._result._columns):
-            if (column.name.casefold() == key or
-                    (not column.explicit_alias and column.field == 'code'
-                     and key in ('code', 'код'))):
-                # Native Query24: Undefined before positioning, retained last
-                # row after exhaustion (including another false Next call).
-                if self._position < 0:
-                    return None
-                return self._result._rows[self._position][index]
-        raise ValueError('Query result column not found: '+name)
+        index = self._column_positions.get(name.casefold())
+        if index is None:
+            raise ValueError('Query result column not found: '+name)
+        # Native Query24: Undefined before positioning, retained last
+        # row after exhaustion (including another false Next call).
+        if self._position < 0:
+            return None
+        return self._result._rows[self._position][index]
 
     def get_member(self, name):
         if name.casefold() not in ('next', 'следующий'):
