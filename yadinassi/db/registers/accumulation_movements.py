@@ -13,7 +13,7 @@ from enum import Enum
 from uuid import UUID
 
 from yadinassi.db.catalog.catalog_backend import BackendError, CatalogKey, FieldSchema
-from yadinassi.db.catalog.catalog_qualifiers import normalize_field
+from yadinassi.db.catalog.catalog_qualifiers import normalize_field, validate_exact_number, validate_string
 from yadinassi.db.document.document_backend import DocumentKey
 
 
@@ -279,11 +279,12 @@ def validate_replacement(schema, request, database_id, *, enum_domain=None):
                 if field.kind == 'datetime':
                     _date(value)
                 try:
-                    normalized = normalize_field(value, field)
+                    if field.kind == 'number':
+                        validate_exact_number(value, field.qualifiers)
+                    elif field.kind == 'string':
+                        validate_string(value, field.qualifiers[0])
                 except (TypeError, ValueError):
                     raise BackendError('invalid_input') from None
-                if type(normalized) is not type(value) or normalized != value:
-                    raise BackendError('invalid_input')
     return request
 
 
