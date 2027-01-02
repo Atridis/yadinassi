@@ -7,6 +7,7 @@ ICU-only encodings, malformed byte substitution and exotic stream implementation
 from contextlib import nullcontext
 from decimal import Decimal
 
+from yadinassi.text.strings import _string_length_units
 from yadinassi.types.values import BSLArray, BSLFixedArray
 from .file_io import (BSLBinaryData, BSLTextEncoding, _FileMethods, _methods,
                       _encoding, _BOMS, _bool, MAX_BYTES)
@@ -298,17 +299,31 @@ class BSLDataReader(_DataIO):
     @staticmethod
     def _prefix_size(data, codec, count):
         if count is None: return len(data)
-        if codec not in ('utf-8', 'utf-16-le', 'utf-16-be'): return min(count, len(data))
-        position = 0; characters = 0
-        while position < len(data) and characters < count:
-            if codec == 'utf-8':
+        size = len(data)
+        if codec == 'utf-8':
+            if data.isascii(): return min(count, size)
+            position = 0; characters = 0
+            while position < size and characters < count:
                 lead = data[position]
                 width = 1 if lead < 128 else 2 if 0xc2 <= lead <= 0xdf else 3 if 0xe0 <= lead <= 0xef else 4 if 0xf0 <= lead <= 0xf4 else 1
-            else:
-                unit = int.from_bytes(data[position:position+2], 'little' if codec.endswith('le') else 'big')
-                width = 4 if 0xd800 <= unit <= 0xdbff else 2
-            position = min(position + width, len(data)); characters += 2 if width == 4 else 1
-        return position
+                position += width
+                characters += 2 if width == 4 else 1
+            return min(position, size)
+        if codec in ('utf-16-le', 'utf-16-be'):
+            if data.isascii(): return min(2 * count, size)
+            # Only the high byte distinguishes a leading surrogate. Retain an
+            # incomplete final unit in the prefix so strict decoding rejects it.
+            high = 1 if codec == 'utf-16-le' else 0
+            position = 0; characters = 0
+            while position + 1 < size and characters < count:
+                if 0xd8 <= data[position + high] <= 0xdb:
+                    position += 4; characters += 2
+                else:
+                    position += 2; characters += 1
+            if position < size and characters < count:
+                return size
+            return min(position, size)
+        return min(count, size)
     def read_chars(self, count=None, encoding=None):
         count = None if count is None else _number(count)
         self._open()
@@ -320,14 +335,17 @@ class BSLDataReader(_DataIO):
         # Decode only the selected prefix: later fields may use another encoding
         # or contain binary data. Strict errors leave the cursor unchanged.
         chosen = data[:size].decode(codec)
-        units = sum(1 + (ord(char) > 65535) for char in chosen)
         # Native DF18: a one-unit boundary consumes the whole encoded scalar
         # but returns only its high surrogate; no pending low unit is retained.
-        if count is not None and units > count:
-            chosen = chosen[:-1] + chr(0xd800 + ((ord(chosen[-1]) - 0x10000) >> 10))
+        completed = False
+        if count is not None:
+            units = _string_length_units(chosen)
+            if units > count:
+                chosen = chosen[:-1] + chr(0xd800 + ((ord(chosen[-1]) - 0x10000) >> 10))
+            completed = units < count
         result = _converted(chosen, self._convert, '\n')
         self._consume(size + prefix)
-        self._completed = count is not None and units < count
+        self._completed = completed
         return result
     def read_line(self, encoding=None, splitter=None):
         self._open()
