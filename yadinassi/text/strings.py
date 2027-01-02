@@ -388,7 +388,13 @@ def lower(value: object) -> str:
 
 
 def split(value: object, separators: object, include_empty: object = True) -> BSLArray:
-    text, delimiters = _units(value), _units(separators)
+    if type(value) is str and type(separators) is str and (
+            separators.isascii() or _ordinary_bmp_needle(separators)):
+        # Ordinary delimiters cannot match half of an astral character.
+        # Split the native source directly; normalize raw pairs in each result.
+        text, delimiters = value, separators
+    else:
+        text, delimiters = _units(value), _units(separators)
     # Explicit Undefined is false in the native StrSplit result; omission still
     # uses the True default. Do not broaden global Boolean conversion here.
     include_empty = False if include_empty is None else boolean(include_empty)
