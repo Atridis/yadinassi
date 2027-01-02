@@ -258,6 +258,19 @@ class DataIOTests(unittest.TestCase):
         writer.write_buffer(Buffer.from_bytes(b'abcd'),1,2)
         self.assertEqual(bytes(target._state.data),b'bc')
 
+    def test_text_byte_budget_preserves_error_precedence_and_exact_boundary(self):
+        for codec in ('utf-8', 'utf-16-le', 'utf-16-be'):
+            with self.subTest(codec=codec), mock.patch.object(api, 'MAX_BYTES', 4):
+                stream = Memory(); writer = Writer(stream, codec)
+                with self.assertRaisesRegex(ValueError, 'превышен предел ресурсов'):
+                    writer.write_chars('\ud800😀')
+                self.assertEqual(stream.current_position(), 0)
+                with self.assertRaises(UnicodeEncodeError):
+                    writer.write_chars('\ud800')
+                self.assertEqual(stream.current_position(), 0)
+                writer.write_chars('😀')
+                self.assertEqual(bytes(stream._state.data), '😀'.encode(codec))
+
     def test_optional_holes_do_not_evaluate_unknown_factory_receivers(self):
         out=[]; Interpreter(out.append).execute('''S=New MemoryStream; W=New DataWriter(S);
 Function Make() Message("factory-called"); Return W; EndFunction
@@ -337,6 +350,46 @@ class DataIOLookaheadTests(unittest.TestCase):
                                 sys.setprofile(previous)
                             self.assertEqual(vm.variables['x'], text if count is None else text[:count])
                             self.assertEqual(calls, {'ord': 0, 'from_bytes': 0})
+
+    def test_prepared_text_encoding_has_no_redundant_width_scan(self):
+        from yadinassi.http import http_client
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                for source in (
+                    'S=New MemoryStream; W=New DataWriter(S,Encoding); W.WriteChars(T); W.Close();',
+                    'S=Новый ПотокВПамяти; W=Новый ЗаписьДанных(S,Encoding); W.ЗаписатьСтроку(T); W.Закрыть();',
+                    'R=New HTTPRequest("/"); R.SetBodyFromString(T,Encoding,ByteOrderMarkUse.DontUse);',
+                    'R=Новый HTTPЗапрос("/"); R.УстановитьТелоИзСтроки(T,Encoding,ИспользованиеByteOrderMark.НеИспользовать);',
+                ):
+                    plan = vm.prepare(source)
+                    for codec in ('utf-8', 'utf-16-le', 'utf-16-be', 'cp1251'):
+                        text = 'abЖ' * 8192
+                        with self.subTest(extensions=extensions, source=source, codec=codec):
+                            vm.variables.update(t=text, encoding=codec)
+                            calls = {"ord": 0, "encode": 0}
+
+                            def profile(frame, event, arg):
+                                if (event == 'c_call' and
+                                        (frame.f_globals is api.__dict__ or frame.f_globals is http_client.__dict__)):
+                                    if arg is ord:
+                                        calls["ord"] += 1
+                                    elif getattr(arg, '__name__', '') == 'encode':
+                                        calls["encode"] += 1
+
+                            previous = sys.getprofile()
+                            try:
+                                sys.setprofile(profile)
+                                vm.execute_prepared(plan)
+                            finally:
+                                sys.setprofile(previous)
+                            if 'DataWriter' in source or 'ЗаписьДанных' in source:
+                                actual = bytes(vm.variables['s']._state.data)
+                                expected = (text + ('\n' if 'ЗаписатьСтроку' in source else '')).encode(codec)
+                            else:
+                                actual = vm.variables['r'].get_body_as_binary_data()._data
+                                expected = text.encode(codec)
+                            self.assertEqual(actual, expected)
+                            self.assertEqual(calls, {"ord": 0, "encode": 1})
 
     def test_read_chars_requested_bytes_scale_with_consumed_prefix(self):
         for size in (8000, 16000):

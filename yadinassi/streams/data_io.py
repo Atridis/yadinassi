@@ -26,15 +26,20 @@ def _string(value, maximum=MAX_BYTES):
     return value
 
 
-def _encoded(value, codec):
+def _encoded(value, codec, maximum=None, limit_error='Данные: превышен предел ресурсов'):
     value = _string(value)
-    # All admitted codecs use at most four bytes per Unicode scalar. Preflight
-    # the precise UTF widths without allocating the encoded output first.
-    if codec == 'utf-8':
-        size = sum(1 if ord(c) < 128 else 2 if ord(c) < 2048 else 3 if ord(c) < 65536 else 4 for c in value)
-    elif codec.startswith('utf-16'): size = 2 * sum(1 + (ord(c) > 65535) for c in value)
-    else: size = len(value)
-    if size > MAX_BYTES: raise ValueError('Данные: превышен предел ресурсов')
+    if maximum is None: maximum = MAX_BYTES
+    size = len(value)
+    if size > maximum: raise ValueError(limit_error)
+    # UTF-8 and UTF-16 occupy at most four bytes per character. Only
+    # preflight the exact width when the existing byte budget could be
+    # exceeded, before encoding (including malformed input) or allocating.
+    if size * 4 > maximum:
+        if codec == 'utf-8':
+            size = sum(1 if ord(c) < 128 else 2 if ord(c) < 2048 else 3 if ord(c) < 65536 else 4 for c in value)
+        elif codec.startswith('utf-16'):
+            size = 2 * sum(1 + (ord(c) > 65535) for c in value)
+        if size > maximum: raise ValueError(limit_error)
     return value.encode(codec)
 
 
