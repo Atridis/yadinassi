@@ -44,6 +44,22 @@ def bound_number(value):
         raise ValueError('finite catalog Number required')
 
 
+def validate_exact_number(value, qualifiers):
+    """Validate an admitted fixed-precision Number without rounding it."""
+    bound_number(value)
+    digits, scale, sign = qualifiers
+    if value.is_zero():
+        return
+    if value.adjusted() >= digits - scale or (sign == 'Nonnegative' and value.is_signed()):
+        raise ValueError('Query Number is outside output qualifiers')
+    _, coefficient, exponent = value.as_tuple()
+    # A nonzero fractional tail beyond the declared scale cannot be stored
+    # exactly. No Decimal context, scaling or large exponent expansion needed.
+    power = exponent + scale
+    if power < 0 and any(coefficient[power:]):
+        raise ValueError('Query Number is outside output qualifiers')
+
+
 def normalize_number(value, qualifiers):
     bound_number(value)
     if (type(qualifiers) is not tuple or len(qualifiers) != 3
