@@ -11,13 +11,13 @@ from yadinassi.db.database_transactions import query_view as _transaction_query_
 
 from dataclasses import dataclass
 from yadinassi.execution.direct.posting_activation import ACTIVE_POSTING
-from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_EVEN
+from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from yadinassi.db.catalog.catalog_backend import (CatalogOrder,
                               CatalogScanRequest, CatalogValuePage, CatalogValueRow,
                               CatalogKey, CatalogSectionPage, CatalogSectionRecord, TabularRow, BackendError)
-from yadinassi.db.catalog.catalog_qualifiers import bound_number, validate_string
+from yadinassi.db.catalog.catalog_qualifiers import validate_exact_number, validate_string
 from yadinassi.db.catalog.catalog_types import BSLCatalogReference
 from yadinassi.db.document.document_types import BSLDocumentReference
 from yadinassi.db.metadata.enum_types import BSLEnumReference
@@ -126,18 +126,7 @@ def _section_value(manager, field, value):
         if field.kind == 'string':
             validate_string(value, field.qualifiers[0])
         elif field.kind == 'number':
-            bound_number(value)
-            digits, scale, sign = field.qualifiers
-            # A hostile ambient/default Decimal context cannot alter validation.
-            context = Context(prec=80, rounding=ROUND_HALF_EVEN, Emin=-999999,
-                              Emax=999999, capitals=1, clamp=0, flags=[],
-                              traps=[InvalidOperation])
-            quantum = Decimal((0, (1,), -scale))
-            ceiling = Decimal((0, (1,), digits - scale))
-            if (context.quantize(value, quantum) != value
-                    or value.copy_abs() >= ceiling
-                    or (sign == 'Nonnegative' and value < 0)):
-                raise BackendError('integrity')
+            validate_exact_number(value, field.qualifiers)
         elif field.kind == 'catalog_ref':
             if (type(value) is not CatalogKey
                     or any(type(identity) is not UUID for identity in
