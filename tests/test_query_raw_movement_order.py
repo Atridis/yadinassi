@@ -40,6 +40,8 @@ class RawMovementOrderTests(unittest.TestCase):
         return query.execute()._rows
 
     def test_prepared_full_movements_reuse_validated_snapshot_payload(self):
+        import cProfile
+        from yadinassi.db.catalog.catalog_qualifiers import normalize_number
         from yadinassi.db.sqlite import sqlite_accumulation_movements, sqlite_recorder_movements
 
         for module,case,storage,source,expected in (
@@ -57,16 +59,21 @@ class RawMovementOrderTests(unittest.TestCase):
                 connection = fixture.context.backend._read_handle.connection
                 trace = []
                 connection.set_trace_callback(trace.append)
+                profile = cProfile.Profile()
                 try:
                     with patch.object(storage,'encode_typed_columns',
                                       wraps=storage.encode_typed_columns) as encode:
-                        result = fixture.vm.execute_prepared(prepared)
+                        result = profile.runcall(fixture.vm.execute_prepared,prepared)
                 finally:
                     connection.set_trace_callback(None)
                 self.assertEqual(result._rows,expected)
                 marker = 'amove_' if module is accumulation else 'rmove_'
                 self.assertEqual(sum(sql.startswith('SELECT ') and marker in sql for sql in trace),1,trace)
                 self.assertEqual(encode.call_count,0)
+                # Already exact persisted movement numbers need validation,
+                # not assignment normalization followed by an equality test.
+                self.assertEqual(sum(stat.callcount for stat in profile.getstats()
+                                     if stat.code is normalize_number.__code__),0)
 
     def test_bounded_literal_projection_over_movements(self):
         for module,case,source,field in (
