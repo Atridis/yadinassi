@@ -3,6 +3,7 @@ from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest import mock
 
@@ -277,6 +278,66 @@ Try ValueToStringInternal(Q); Except Message("no-codec"); EndTry;''')
         with self.assertRaises(ValueError): serialization.value_to_string_internal(reader(b'a'))
 
 class DataIOLookaheadTests(unittest.TestCase):
+    def test_prepared_read_chars_fixed_width_and_surrogate_boundaries(self):
+        for extensions in (False, True):
+            with self.subTest(extensions=extensions), closing(Interpreter(allow_extensions=extensions)) as vm:
+                for code in (
+                    "R=New DataReader(B, Encoding); X=R.ReadChars(K); "
+                    "Position=R.SourceStream().CurrentPosition(); Done=R.ReadCompleted; Tail=R.ReadChars();",
+                    "R=Новый ЧтениеДанных(B, Encoding); X=R.ПрочитатьСимволы(K); "
+                    "Position=R.ИсходныйПоток().ТекущаяПозиция(); Done=R.ЧтениеЗавершено; Tail=R.ПрочитатьСимволы();",
+                ):
+                    plan = vm.prepare(code)
+                    for codec in ('utf-8', 'utf-16-le', 'utf-16-be'):
+                        for text, count, expected, consumed, tail, done in (
+                            ('A' * 16384 + 'Ж', 16384, 'A' * 16384, 'A' * 16384, 'Ж', False),
+                            ('AB', 3, 'AB', 'AB', '', True),
+                            ('Ж😀x', 2, 'Ж\ud83d', 'Ж😀', 'x', False),
+                            ('😀x', 0, '', '', '😀x', False),
+                        ):
+                            with self.subTest(codec=codec, count=count, text=text[:8]):
+                                vm.variables.update(b=Binary.from_bytes(text.encode(codec)), encoding=codec, k=count)
+                                vm.execute_prepared(plan)
+                                self.assertEqual(tuple(vm.variables[name] for name in ('x', 'position', 'done', 'tail')),
+                                    (expected, len(consumed.encode(codec)), done, tail))
+
+    def test_prepared_read_chars_does_not_convert_each_unit(self):
+        # Profile the public BSL path rather than timing or inspecting bytecode.
+        # No ord() or int.from_bytes() loop is needed in the reader for these
+        # normal paths, including non-ASCII UTF-16 code units.
+        for extensions in (False, True):
+            with closing(Interpreter(allow_extensions=extensions)) as vm:
+                for method in (
+                    "R=New DataReader(B, Encoding); X=R.ReadChars({count});",
+                    "R=Новый ЧтениеДанных(B, Encoding); X=R.ПрочитатьСимволы({count});",
+                ):
+                    for codec, text, count in (
+                        ('utf-8', 'A' * 32768, 16384),
+                        ('utf-8', 'Ж😀' * 8192, None),
+                        ('utf-16-le', 'Ж' * 32768, 16384),
+                        ('utf-16-be', 'Ж' * 32768, 16384),
+                    ):
+                        with self.subTest(extensions=extensions, codec=codec, count=count, method=method):
+                            plan = vm.prepare(method.format(count='' if count is None else 'K'))
+                            vm.variables.update(b=Binary.from_bytes(text.encode(codec)), encoding=codec, k=count)
+                            calls = {'ord': 0, 'from_bytes': 0}
+
+                            def profile(frame, event, arg):
+                                if event == 'c_call' and frame.f_globals is api.__dict__:
+                                    if arg is ord:
+                                        calls['ord'] += 1
+                                    elif arg == int.from_bytes:
+                                        calls['from_bytes'] += 1
+
+                            previous = sys.getprofile()
+                            sys.setprofile(profile)
+                            try:
+                                vm.execute_prepared(plan)
+                            finally:
+                                sys.setprofile(previous)
+                            self.assertEqual(vm.variables['x'], text if count is None else text[:count])
+                            self.assertEqual(calls, {'ord': 0, 'from_bytes': 0})
+
     def test_read_chars_requested_bytes_scale_with_consumed_prefix(self):
         for size in (8000, 16000):
             source = reader(b'x' * size)
