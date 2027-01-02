@@ -53,6 +53,54 @@ class ReferencePagesIntegrationTests(unittest.TestCase):
         reopened=self.open('Document.Receipt.Form.Card',request='reopen-pages',record=rows[0]['key'])
         self.assertEqual(self.broker.objects[reopened].object.get_member('Warehouse').get_member('Code'),'X0031')
 
+    def test_clear_search_reuses_full_admitted_reference_rows(self):
+        import sys
+        from unittest.mock import patch
+        from yadinassi.forms import reference_choice_pages
+
+        sid = self.open('Document.Receipt.Form.Card')
+        self.seed(512)
+        first = self.begin(sid)
+        self.assertEqual(first['navigation']['total'], 513)
+        token = first['ticket']
+        narrow = self.reference(sid, dict(action='search', ticket=token,
+                                          query='X0511'))['state']['choice']
+        self.assertEqual([row['code'] for row in narrow['rows']], ['X0511'])
+        previous = sys.getprofile()
+        folded = 0
+
+        def profile(frame, event, arg):
+            nonlocal folded
+            if (event == 'c_call' and getattr(arg, '__name__', None) == 'casefold'
+                    and frame.f_globals.get('__name__') == reference_choice_pages.__name__):
+                folded += 1
+
+        # Clearing a search must reuse the already admitted complete snapshot;
+        # it is not a fresh scan or a filter over every individual code.
+        with patch.object(reference_choice_pages, 'load_choices',
+                          side_effect=AssertionError('unexpected reload')):
+            try:
+                sys.setprofile(profile)
+                cleared = self.reference(sid, dict(action='search', ticket=token,
+                                                   query=''))['state']['choice']
+            finally:
+                sys.setprofile(previous)
+        self.assertEqual(cleared['navigation']['total'], 513)
+        self.assertEqual(cleared['navigation']['page'], 1)
+        self.assertEqual(cleared['navigation']['query'], '')
+        self.assertEqual([(r['code'], r['description']) for r in cleared['rows']],
+                         [(r['code'], r['description']) for r in first['rows']])
+        self.assertFalse(set(r['choice'] for r in first['rows']) &
+                         set(r['choice'] for r in cleared['rows']))
+        self.assertNotEqual(cleared['navigation']['next'], first['navigation']['next'])
+        self.assertEqual(folded, 0)
+        chooser = self.broker.sessions[sid][0]._reference_choice
+        self.assertIs(chooser._pages.filtered, chooser._pages.rows)
+        second = self.reference(sid, dict(action='page', ticket=token,
+            cursor=cleared['navigation']['next']))['state']['choice']
+        self.assertEqual(second['navigation']['page'], 2)
+        self.assertEqual(second['navigation']['total'], 513)
+
     def test_choice_above_old_row_limit_can_select_last_storage_record(self):
         sid=self.prepare();self.seed(8192)
         first=self.begin(sid)
