@@ -168,10 +168,7 @@ class BSLHTTPRequest(_FileMethods):
         text = _text(text, MAX_BODY); codec = _encoding(encoding, 'utf-8')
         if bom is None: bom = BSLByteOrderMarkUse.AUTO
         if type(bom) is not BSLByteOrderMarkUse: raise TypeError('HTTP: ожидается ИспользованиеByteOrderMark')
-        width = (sum(1 if ord(c)<128 else 2 if ord(c)<2048 else 3 if ord(c)<65536 else 4 for c in text) if codec=='utf-8' else
-                 2*sum(1+(ord(c)>65535) for c in text) if codec.startswith('utf-16') else len(text))
-        if width>MAX_BODY: raise ValueError('HTTP: превышен предел тела')
-        data = _encoded(text, codec)
+        data = _encoded(text, codec, MAX_BODY, 'HTTP: превышен предел тела')
         auto = encoding is BSLTextEncoding.UTF16 or (type(encoding) is str and encoding.casefold().replace('_','-') in ('utf-16','utf16'))
         if bom is BSLByteOrderMarkUse.USE or (bom is BSLByteOrderMarkUse.AUTO and auto):
             mark = next((b for b,c in _BOMS if c == codec), b'')

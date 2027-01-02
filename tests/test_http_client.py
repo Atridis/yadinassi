@@ -3,6 +3,7 @@ from decimal import Decimal
 import http.server
 from pathlib import Path
 import tempfile
+import sys
 import threading
 import unittest
 from unittest import mock
@@ -106,9 +107,32 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(request.get_body_as_binary_data()._data,b'\xef\xbb\xbfa')
         with self.assertRaises(UnicodeEncodeError): request.set_body_from_string('Я','ascii')
         self.assertEqual(request.get_body_as_string(),'a')
-        with mock.patch.object(api,'MAX_BODY',3),mock.patch.object(api,'_encoded') as encoded:
-            with self.assertRaises(ValueError):request.set_body_from_string('😀')
-            encoded.assert_not_called()
+        # The byte-budget rejection must precede encoding/allocation, not
+        # merely precede a particular helper call.
+        from yadinassi.streams import data_io
+        encoded = []
+
+        def profile(frame, event, arg):
+            if (event == 'c_call' and getattr(arg, '__name__', '') == 'encode' and
+                    frame.f_globals is data_io.__dict__):
+                encoded.append(arg.__self__)
+
+        previous = sys.getprofile()
+        try:
+            sys.setprofile(profile)
+            with mock.patch.object(api, 'MAX_BODY', 3):
+                for text in ('😀', '\ud800😀'):
+                    with self.assertRaisesRegex(ValueError, 'превышен предел тела'):
+                        request.set_body_from_string(text)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(encoded, [])
+        self.assertEqual(request.get_body_as_string(), 'a')
+        with mock.patch.object(api, 'MAX_BODY', 3):
+            with self.assertRaises(UnicodeEncodeError):
+                request.set_body_from_string('\ud800')
+            request.set_body_from_string('Жa')
+            self.assertEqual(request.get_body_as_binary_data()._data, 'Жa'.encode('utf-8'))
 
     def test_owned_file_input_output_and_deferred_file(self):
         with tempfile.TemporaryDirectory() as tmp:
