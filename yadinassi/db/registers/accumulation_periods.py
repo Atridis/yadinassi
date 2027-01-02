@@ -108,19 +108,9 @@ class StatementReducer:
         self.width = len(schema.resources)
 
     def _coefficients(self, resources):
-        # Reuse the existing exact input normalization and its hostile-context
-        # guards. A single normalized vector has precisely the declared scale,
-        # so integer extraction needs neither Decimal math nor a large power.
-        from .accumulation_movements import _sum_resource_vectors
-        normalized = _sum_resource_vectors(self.schema, (resources,), (1,), enum_domain=self.enum_domain)
-        result = []
-        for value in normalized:
-            sign, digits, _ = value.as_tuple()
-            coefficient = 0
-            for digit in digits:
-                coefficient = coefficient * 10 + digit
-            result.append(-coefficient if sign else coefficient)
-        return result
+        from .accumulation_movements import _resource_coefficients, validate_schema
+        validate_schema(self.schema, enum_domain=self.enum_domain)
+        return _resource_coefficients(self.schema, resources)
 
     def add(self, dimensions, key, row):
         from .accumulation_movements import AccumulationDirection
