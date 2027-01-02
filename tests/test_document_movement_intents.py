@@ -20,6 +20,45 @@ class MovementIntentTests(unittest.TestCase):
     def test_empty_replacement_still_snapshot_bound(self):
         self.check(replace(self.request,rows=()))
         with self.assertRaises(BackendError):self.check(replace(self.request,rows=(),expected_snapshot=None))
+    def test_scalar_qualifier_checks_keep_empty_partition_contract(self):
+        from decimal import Decimal
+        field = self.schema.fields[0]
+        empty = replace(self.request,rows=())
+        for kind, value, malformed in (
+                ('string','A',((),(True,),(65537,),[8],(8,8))),
+                ('number',Decimal(1),((),(True,0,'Any'),(12,False,'Any'),
+                                      (12,13,'Any'),(39,0,'Any'),(12,2,'other'),
+                                      [12,2,'Any']))):
+            for qualifiers in malformed:
+                schema = replace(self.schema,fields=(replace(field,kind=kind,qualifiers=qualifiers),))
+                request = replace(self.request,rows=(RecorderMovementRow(1,True,(value,)),))
+                with self.subTest(kind=kind,qualifiers=qualifiers):
+                    self.assertIs(validate_replacement(schema,empty,self.database),empty)
+                    with self.assertRaises(BackendError) as caught:
+                        validate_replacement(schema,request,self.database)
+                    self.assertEqual(caught.exception.code,'invalid_input')
+
+    def test_scalar_validation_does_not_change_exact_value_representation(self):
+        from decimal import Decimal,Inexact,Rounded,localcontext
+        field = self.schema.fields[0]
+        schema = replace(self.schema,fields=(
+            replace(field,kind='number',qualifiers=(12,2,'Nonnegative')),))
+        with localcontext() as context:
+            context.prec=2;context.traps[Inexact]=context.traps[Rounded]=True
+            context.clear_flags();context.flags[Rounded]=True
+            before=dict(context.flags)
+            for text in ('-0E+999999999','0E-999999999','1.2300','9999999999.99'):
+                value=Decimal(text)
+                request=replace(self.request,rows=(RecorderMovementRow(1,True,(value,)),))
+                self.assertIs(validate_replacement(schema,request,self.database),request)
+                self.assertEqual(request.rows[0].values[0].as_tuple(),value.as_tuple())
+            for text in ('1.23001','-0.01','10000000000','1E-999999999','NaN','sNaN'):
+                request=replace(self.request,rows=(RecorderMovementRow(1,True,(Decimal(text),)),))
+                with self.assertRaises(BackendError) as caught:
+                    validate_replacement(schema,request,self.database)
+                self.assertEqual(caught.exception.code,'invalid_input')
+            self.assertEqual(dict(context.flags),before)
+
     def test_cross_database_refused(self):
         with self.assertRaises(BackendError):self.check(replace(self.request,recorder=replace(self.request.recorder,database_id=uuid4())))
     def test_unlisted_recorder_refused(self):
