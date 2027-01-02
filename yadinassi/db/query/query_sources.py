@@ -60,28 +60,37 @@ def _external_value(value, column, nullable):
         return value
     if column.reference_binding is not None:
         return column.reference_binding.value(value)
-    if column.kind == 'number' and type(value) is int:
-        # Direct numeric lowering can retain exact integral cells internally.
-        if value.bit_length() > 127:
-            raise ValueError('Query Number is outside output qualifiers')
-        value = Decimal(value)
-    expected = {'string': str, 'number': Decimal, 'datetime': BSLDate, 'boolean': bool}[column.kind]
-    if type(value) is not expected:
-        raise TypeError('External query cell requires exact declared scalar type')
-    if column.kind == 'number':
-        _check_number(value, column.qualifiers)
-    elif column.kind == 'string':
-        units = len(value.encode('utf-16-le')) // 2
+    kind = column.kind
+    if kind == 'string':
+        if type(value) is not str:
+            raise TypeError('External query cell requires exact declared scalar type')
+        units = len(value) if value.isascii() else len(value.encode('utf-16-le')) // 2
         length = column.qualifiers[0]
         if length and (units > length or (column.qualifiers[1:] == ('Fixed',) and units != length)):
             raise ValueError('External query String is outside declared qualifiers')
-    elif column.kind == 'datetime':
+    elif kind == 'number':
+        if type(value) is int:
+            # Direct numeric lowering can retain exact integral cells internally.
+            if value.bit_length() > 127:
+                raise ValueError('Query Number is outside output qualifiers')
+            value = Decimal(value)
+        if type(value) is not Decimal:
+            raise TypeError('External query cell requires exact declared scalar type')
+        _check_number(value, column.qualifiers)
+    elif kind == 'datetime':
+        if type(value) is not BSLDate:
+            raise TypeError('External query cell requires exact declared scalar type')
         value.require_known()
         day = 86400 * TICKS_PER_SECOND
         fraction = column.qualifiers[0]
         if ((fraction == 'Date' and value.ticks % day)
                 or (fraction == 'Time' and (value.ticks >= day or value.ticks % TICKS_PER_SECOND))):
             raise ValueError('External query Date is outside declared qualifiers')
+    elif kind == 'boolean':
+        if type(value) is not bool:
+            raise TypeError('External query cell requires exact declared scalar type')
+    else:
+        raise KeyError(kind)
     return value
 
 
