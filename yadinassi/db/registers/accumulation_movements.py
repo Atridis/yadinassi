@@ -13,7 +13,7 @@ from enum import Enum
 from uuid import UUID
 
 from yadinassi.db.catalog.catalog_backend import BackendError, CatalogKey, FieldSchema
-from yadinassi.db.catalog.catalog_qualifiers import normalize_field, validate_exact_number, validate_string
+from yadinassi.db.catalog.catalog_qualifiers import validate_exact_number, validate_string
 from yadinassi.db.document.document_backend import DocumentKey
 
 
@@ -179,6 +179,35 @@ def validate_schema(schema, *, enum_domain=None):
     return schema
 
 
+def _resource_coefficients(schema, vector):
+    """Extract exact scaled integers from a vector in an already checked schema."""
+    if type(vector) is not tuple or len(vector) != len(schema.resources):
+        raise BackendError('invalid_input')
+    result = []
+    for value, field in zip(vector, schema.resources):
+        if type(value) is not Decimal or not value.is_finite():
+            raise BackendError('invalid_input')
+        if value.is_zero():
+            result.append(0)
+            continue
+        precision, scale, allowed_sign = field.qualifiers
+        sign, digits, exponent = value.as_tuple()
+        power = exponent + scale
+        if power < 0:
+            if -power >= len(digits) or any(digits[power:]):
+                raise BackendError('invalid_input')
+            digits = digits[:power]
+            power = 0
+        if len(digits) + power > precision or (sign and allowed_sign == 'Nonnegative'):
+            raise BackendError('invalid_input')
+        coefficient = 0
+        for digit in digits:
+            coefficient = coefficient * 10 + digit
+        coefficient *= 10 ** power
+        result.append(-coefficient if sign else coefficient)
+    return result
+
+
 def _sum_resource_vectors(schema, vectors, weights, *, enum_domain=None):
     """Exact host arithmetic, not Balance/Turnovers or a result-field schema.
 
@@ -196,25 +225,10 @@ def _sum_resource_vectors(schema, vectors, weights, *, enum_domain=None):
         raise BackendError('invalid_input')
     totals = [0] * len(schema.resources)
     for vector, weight in zip(vectors, weights):
-        if (type(vector) is not tuple or len(vector) != len(schema.resources)
-                or type(weight) is not int or weight not in (-1, 1)):
+        if type(weight) is not int or weight not in (-1, 1):
             raise BackendError('invalid_input')
-        for index, (value, field) in enumerate(zip(vector, schema.resources)):
-            try:
-                normalized = normalize_field(value, field)
-            except (TypeError, ValueError):
-                raise BackendError('invalid_input') from None
-            if type(normalized) is not Decimal or normalized != value:
-                raise BackendError('invalid_input')
-            sign, digits, exponent = normalized.as_tuple()
-            coefficient = 0
-            for digit in digits:
-                coefficient = coefficient * 10 + digit
-            # Normalization bounds the coefficient and exponent before this
-            # power, including extreme-exponent zero. Equality above refuses
-            # any rounding/clamping instead of silently changing the input.
-            coefficient *= 10 ** (exponent + field.qualifiers[1])
-            totals[index] += weight * (-coefficient if sign else coefficient)
+        for index, coefficient in enumerate(_resource_coefficients(schema, vector)):
+            totals[index] += weight * coefficient
     result = []
     for total, field in zip(totals, schema.resources):
         # Both int conversion and tuple construction are exact: no Decimal

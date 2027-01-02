@@ -186,6 +186,49 @@ class AccumulationQueryRuntimeTests(unittest.TestCase):
         self.assertEqual(self.query(vm, 'SELECT AmountBalance,QuantityBalance FROM ' + REG + '.Balance(&At)', At=AT)._rows, ((Decimal(7), Decimal(4)),))
         self.assertEqual(self.query(vm, 'SELECT COUNT(*) AS N FROM ' + REG)._rows, ((Decimal(3),),))
 
+    def test_prepared_virtual_tables_use_exact_resource_coefficients(self):
+        import cProfile
+        from yadinassi.db.catalog.catalog_qualifiers import normalize_number
+        from yadinassi.db.registers.accumulation_movements import _sum_resource_vectors
+
+        vm, context = self.make()
+        self.seed(vm, [('A', 1, '3.25', '2.125', False, -1),
+                       ('A', 1, '5.50', '3.250', False, 0),
+                       ('A', 1, '2.00', '1.125', True, 1)])
+        cases = (
+            ('AmountBalance,QuantityBalance', 'Balance(&At)', ('6.75', '4.250'), False),
+            ('AmountTurnover,QuantityTurnover', 'Turnovers(&Start,&At)', ('3.50', '2.125'), False),
+            ('AmountTurnover,QuantityTurnover', 'Turnovers(&Start,&At,Day)', ('3.50', '2.125'), True),
+            ('AmountOpeningBalance,AmountClosingBalance,QuantityClosingBalance',
+             'BalanceAndTurnovers(&Start,&At)', ('3.25', '6.75', '4.250'), True),
+        )
+        for fields, source, expected, period_reducer in cases:
+            with self.subTest(source=source):
+                vm.variables['sql'] = 'SELECT ' + fields + ' FROM ' + REG + '.' + source
+                vm.execute('Q=New Query(Sql);Q.SetParameter("Start",Date(2024,1,1,12,0,0));'
+                           'Q.SetParameter("At",Date(2024,1,1,12,0,2));')
+                prepared = vm.prepare('Q.Execute()')
+                vm.execute_prepared(prepared)
+                connection = context.backend._read_handle.connection
+                trace = []
+                connection.set_trace_callback(trace.append)
+                profile = cProfile.Profile()
+                try:
+                    result = profile.runcall(vm.execute_prepared, prepared)
+                finally:
+                    connection.set_trace_callback(None)
+                self.assertEqual(tuple(value.as_tuple() for value in result._rows[0]),
+                                 tuple(Decimal(value).as_tuple() for value in expected))
+                self.assertEqual(len(result._rows), 1)
+                self.assertEqual(sum(sql.startswith('SELECT ') and 'amove_' in sql
+                                     for sql in trace), 1, trace)
+                calls = {stat.code: stat.callcount for stat in profile.getstats()}
+                self.assertEqual(calls.get(normalize_number.__code__, 0), 0)
+                if period_reducer:
+                    # Period aggregation consumes coefficients directly,
+                    # not one normalized Decimal output vector per movement.
+                    self.assertEqual(calls.get(_sum_resource_vectors.__code__, 0), 0)
+
     def test_balance_endpoint_is_exclusive(self):
         vm, _ = self.make()
         self.seed(vm, [('A', 1, 1, 1, False, -1), ('A', 1, 10, 10, False, 0), ('A', 1, 100, 100, False, 1)])
