@@ -361,6 +361,26 @@ Message(A[2].IsEmpty());M.Close();''')
         with self.assertRaisesRegex(TypeError, 'Malformed external query table schema'):
             self.rows('SELECT N FROM &T', [('T', source)])
 
+    def test_prepared_external_ascii_uses_direct_string_length(self):
+        import cProfile
+        from yadinassi.db.query.query_sources import _external_value
+
+        self.vm.execute('P=Catalogs.Products.FindByCode("2").GetObject();P.Text="Я😀";P.Write();'
+                        'Q=New Query("SELECT Text AS A,Text AS B FROM Catalog.Products ORDER BY Code");'
+                        'Data=Q.Execute().Unload();'
+                        'External=New Query("SELECT A,B FROM &Input ORDER BY A");'
+                        'External.SetParameter("Input",Data);')
+        prepared = self.vm.prepare('External.Execute()')
+        self.vm.execute_prepared(prepared)
+        profile = cProfile.Profile()
+        actual = profile.runcall(self.vm.execute_prepared,prepared)
+        self.assertEqual(actual._rows,(('text','text'),('text','text'),('Я😀','Я😀')))
+        validation = next(stat for stat in profile.getstats()
+                          if stat.code is _external_value.__code__)
+        self.assertEqual(validation.callcount,6)
+        self.assertEqual(sum(call.callcount for call in validation.calls or ()
+                             if call.code=="<method 'encode' of 'str' objects>"),2)
+
     def test_external_checks_utf16_fixed_and_date_fraction_limits(self):
         cases = [(string(1), '😀'), (string(4,True),'x'), (string(4),'\ud800'),
                  (BSLTypeDescription('Date',None,None,BSLDateQualifiers(BSLDateFractions.DATE)), BSLDate(1))]
