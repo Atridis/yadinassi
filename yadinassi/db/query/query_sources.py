@@ -4,10 +4,10 @@ No ValueTable codec, implicit casts or dynamic TypeDescription admission. Source
 buffers never escape into results; every external cell is validated before reads.
 """
 from dataclasses import replace
-from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_EVEN
+from decimal import Decimal
 
 from . import query_parser as syntax
-from yadinassi.db.catalog.catalog_qualifiers import bound_number
+from yadinassi.db.catalog.catalog_qualifiers import validate_exact_number as _check_number
 from yadinassi.temporal.dates import BSLDate, TICKS_PER_SECOND
 from yadinassi.types.type_descriptions import BSLTypeDescription
 from yadinassi.types.type_qualifiers import BSLAllowedLength, BSLAllowedSign, BSLDateFractions
@@ -52,17 +52,6 @@ def _external_column(column):
     else:
         raise TypeError('External query columns support only String, Number, Boolean and Date')
     return _Column(column.name, None, name, qualifiers, explicit_alias=True)
-
-
-def _check_number(value, qualifiers):
-    bound_number(value)
-    digits, scale, sign = qualifiers
-    context = Context(prec=80, rounding=ROUND_HALF_EVEN, Emin=-999999,
-                      Emax=999999, capitals=1, clamp=0, flags=[], traps=[InvalidOperation])
-    if (value.copy_abs() >= Decimal((0, (1,), digits - scale))
-            or (sign == 'Nonnegative' and value < 0)
-            or context.quantize(value, Decimal((0, (1,), -scale))) != value):
-        raise ValueError('Query Number is outside output qualifiers')
 
 
 def _external_value(value, column, nullable):
