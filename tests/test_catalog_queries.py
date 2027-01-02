@@ -37,6 +37,42 @@ Message(S.Next());Message(TypeOf(Q)=Type("Query"));Message(TypeOf(R)=Type("Query
 Message(TypeOf(S)=Type("QueryResultSelection"));''')
         self.assertEqual(self.output, ['3','30','2','20','Нет','Да','Да','Да'])
 
+    def test_prepared_cursor_reads_bind_column_names_once(self):
+        import cProfile
+        from yadinassi.db.query.queries import BSLQueryResultSelection
+
+        self.vm.execute('Q=New Query("SELECT Код,Amount AS Code,Amount AS Next,'
+                        'Amount AS Следующий,Amount AS N FROM Catalog.Products ORDER BY Amount");'
+                        'Result=Q.Execute();')
+        prepared = self.vm.prepare(
+            'S=Result.Select();Before=S.N;R=0;While S.Next() Do '
+            'R=R+S.n+S.Next+S.Следующий;Last=S.Код;Alias=S.Code;EndDo;'
+            'Again=S.Следующий();After=S.N;R')
+        profile = cProfile.Profile()
+        self.assertEqual(profile.runcall(self.vm.execute_prepared,prepared),Decimal(180))
+        state = self.vm.variables
+        self.assertEqual((state['before'],state['last'],state['alias'],state['again'],state['after']),
+                         (None,'3','3',False,Decimal(30)))
+        selection = state['s']
+        self.assertEqual(selection['cOdE'],'3')
+        self.assertEqual(selection['КОД'],'3')
+        self.assertEqual(selection['Next'],Decimal(30))
+        with self.assertRaisesRegex(ValueError,'column not found'):
+            selection['missing']
+        # The localized implicit Code alias does not outrank an earlier
+        # explicit Code column.
+        other = BSLQuery(self.vm._catalogs,
+            'SELECT Amount AS Code,Код FROM Catalog.Products ORDER BY Amount').execute().select()
+        self.assertIsNone(other['Code'])
+        self.assertTrue(other.next())
+        self.assertEqual((other['Code'],other['Код']),(Decimal(10),'1'))
+        read = next(stat for stat in profile.getstats()
+                    if stat.code is BSLQueryResultSelection.__getitem__.__code__)
+        self.assertGreater(read.callcount,0)
+        self.assertEqual(sum(call.callcount for call in read.calls or ()
+                             if call.code=="<method 'casefold' of 'str' objects>"),
+                         read.callcount)
+
     def test_scalar_unload_is_typed_detached_and_independent(self):
         self.vm.execute('''Q=New Query("SELECT Code,Amount,Active,Stamp FROM Catalog.Products ORDER BY Amount");
 R=Q.Execute();T=R.Unload();Message(T.Count());Message(T.Columns[0].ValueType.ContainsType(Type("String")));
